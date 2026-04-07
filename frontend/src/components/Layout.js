@@ -22,6 +22,7 @@ import {
 
 const adminNavItems = [
   { path: '/admin/queue', label: 'Queue' },
+  { path: '/admin/takedowns', label: 'Takedowns' },
   { path: '/admin/partners', label: 'Partners' },
   { path: '/admin/tickets', label: 'Tickets' },
   { path: '/admin/export', label: 'Export' },

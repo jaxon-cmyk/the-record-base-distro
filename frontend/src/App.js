@@ -28,6 +28,7 @@ import Support from "./pages/Support";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
+import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
 import AdminExport from "./pages/admin/Export";
@@ -102,6 +103,11 @@ function App() {
           <Route path="/admin/queue" element={
             <AdminRoute>
               <AdminQueue />
+            </AdminRoute>
+          } />
+          <Route path="/admin/takedowns" element={
+            <AdminRoute>
+              <AdminTakedowns />
             </AdminRoute>
           } />
           <Route path="/admin/partners" element={

@@ -19,7 +19,9 @@ import secrets
 import csv
 import io
 import asyncio
+import smtplib
 import resend
+from email.message import EmailMessage
 from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
 
 # Configure Resend
@@ -47,6 +49,7 @@ UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 
 
 def ensure_upload_dirs() -> None:
@@ -88,6 +91,25 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
     return f"{PUBLIC_API_BASE_URL}/uploads/{normalized}"
 
 
+def build_export_audio_url(release: dict) -> str:
+    release_key = str(release.get("_id") or "").strip()
+    if not release_key:
+        return ""
+    return f"{PUBLIC_API_BASE_URL}/uploads/audio/{release_key}_audio.wav"
+
+
+def build_export_artwork_url(release: dict) -> str:
+    release_key = str(release.get("_id") or "").strip()
+    if not release_key:
+        return ""
+    return f"{PUBLIC_API_BASE_URL}/uploads/artwork/{release_key}_artwork.jpg"
+
+
+def sanitize_export_code(value: Optional[str]) -> str:
+    code = (value or "").strip()
+    return "" if code.startswith("TRB") else code
+
+
 def remove_file_if_exists(file_path: Path) -> None:
     if os.path.exists(file_path):
         os.remove(file_path)
@@ -125,6 +147,45 @@ async def send_notification_email(to_email: str, subject: str, html: str):
     except Exception as e:
         logger.error(f"Failed to send email to {to_email}: {e}")
         return None
+
+
+async def send_invite_email(email: str, label_name: str, invite_link: str):
+    subject = f"You're invited to join {label_name} on The Record Base"
+    html = (
+        f"<p>You've been invited to join {label_name} on The Record Base.</p>"
+        f"<p>Click here to join: <a href=\"{invite_link}\">{invite_link}</a></p>"
+    )
+
+    smtp_host = os.environ.get("SMTP_HOST")
+    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
+    smtp_username = os.environ.get("SMTP_USERNAME")
+    smtp_password = os.environ.get("SMTP_PASSWORD")
+    smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
+
+    if smtp_host and smtp_username and smtp_password:
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = SENDER_EMAIL
+        message["To"] = email
+        message.set_content(f"You've been invited to join {label_name} on The Record Base. Click here to join: {invite_link}")
+        message.add_alternative(html, subtype="html")
+
+        def _send_smtp():
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as smtp:
+                if smtp_use_tls:
+                    smtp.starttls()
+                smtp.login(smtp_username, smtp_password)
+                smtp.send_message(message)
+
+        try:
+            await asyncio.to_thread(_send_smtp)
+            logger.info(f"Invite email sent to {email} via SMTP")
+            return {"sent": True, "provider": "smtp"}
+        except Exception as e:
+            logger.error(f"SMTP invite email failed for {email}: {e}")
+
+    result = await send_notification_email(email, subject, html)
+    return {"sent": bool(result), "provider": "resend" if result else "none"}
 
 # Password helpers
 def hash_password(password: str) -> str:
@@ -235,6 +296,13 @@ class ReleaseUpdate(BaseModel):
     genre: Optional[str] = None
     language: Optional[str] = None
     release_date: Optional[str] = None
+
+
+def serialize_release(release: dict) -> dict:
+    serialized = dict(release)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
 
 class TeamMemberInvite(BaseModel):
     email: EmailStr
@@ -734,6 +802,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "artwork_path": None,
         "audio_path": None,
         "status": "draft",
+        "takedown_date": None,
         "is_exported": False,
         "exported_at": None,
         "p_line": f"℗ {datetime.now().year} {brand_name}",
@@ -815,13 +884,49 @@ async def delete_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     
-    # Admin can delete any release, users can only delete their own
-    if user["role"] not in INTERNAL_ROLES and release["user_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    cleanup_release_files(release)
-    await db.releases.delete_one({"id": release_id})
-    return {"message": "Release deleted"}
+    if user["role"] not in INTERNAL_ROLES:
+        if release["user_id"] != user["_id"] and release.get("team_id") != user.get("team_id"):
+            raise HTTPException(status_code=403, detail="Access denied")
+
+    if release.get("status") == "takedown_requested":
+        return {"message": "Takedown already requested", "status": "takedown_requested", "takedown_date": release.get("takedown_date")}
+
+    request_date = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "status": "takedown_requested",
+            "takedown_date": request_date,
+            "updated_at": request_date
+        }}
+    )
+    return {"message": "Takedown requested", "status": "takedown_requested", "takedown_date": request_date}
+
+
+@api_router.post("/releases/{release_id}/request-takedown")
+async def request_takedown(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if user["role"] not in INTERNAL_ROLES:
+        if release["user_id"] != user["_id"] and release.get("team_id") != user.get("team_id"):
+            raise HTTPException(status_code=403, detail="Access denied")
+
+    if release.get("status") == "takedown_requested":
+        return {"message": "Takedown already requested"}
+
+    request_date = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "status": "takedown_requested",
+            "takedown_date": request_date,
+            "updated_at": request_date
+        }}
+    )
+    return {"message": "Takedown requested", "status": "takedown_requested", "takedown_date": request_date}
 
 # File upload routes
 @api_router.post("/releases/{release_id}/artwork")
@@ -986,18 +1091,31 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     if invite_data.role not in ["label_manager", "artist", "viewer"]:
         raise HTTPException(status_code=400, detail="Invalid role")
     
+    team_id = user.get("team_id") or user["_id"]
+    label_name = user.get("label_name") or user.get("artist_name") or "The Record Base"
+    invite_id = str(uuid.uuid4())
+    invite_link = f"{FRONTEND_URL}/signup?invite={invite_id}"
+
     invite_doc = {
-        "id": str(uuid.uuid4()),
-        "team_id": user["_id"],
+        "id": invite_id,
+        "team_id": team_id,
         "email": invite_data.email.lower(),
         "name": invite_data.name,
         "role": invite_data.role,
         "status": "pending",
         "invited_by": user["_id"],
+        "label_name": label_name,
+        "invite_link": invite_link,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.team_invites.insert_one(invite_doc)
-    return {"message": "Invite sent", "id": invite_doc["id"]}
+    email_result = await send_invite_email(invite_doc["email"], label_name, invite_link)
+    return {
+        "message": "Invite sent",
+        "id": invite_doc["id"],
+        "invite_link": invite_link,
+        "email_sent": email_result.get("sent", False)
+    }
 
 # Support tickets
 @api_router.post("/tickets")
@@ -1087,6 +1205,31 @@ async def get_admin_queue(request: Request):
     
     releases = await db.releases.find({"status": "pending"}, {"_id": 0}).sort("created_at", 1).to_list(100)
     return releases
+
+
+@api_router.get("/admin/takedowns")
+async def get_admin_takedowns(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    releases = await db.releases.find({"status": "takedown_requested"}).sort("takedown_date", 1).to_list(200)
+    return [serialize_release(release) for release in releases]
+
+
+@api_router.delete("/admin/releases/{release_id}/purge")
+async def purge_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    cleanup_release_files(release)
+    await db.releases.delete_one({"id": release_id})
+    return {"message": "Release purged"}
 
 @api_router.post("/admin/releases/{release_id}/approve")
 async def approve_release(release_id: str, request: Request):
@@ -1296,7 +1439,7 @@ async def export_csv(request: Request):
     
     # Only pull approved, non-exported releases
     releases = await db.releases.find(
-        {"status": "approved", "is_exported": {"$ne": True}}, {"_id": 0}
+        {"status": "approved", "is_exported": {"$ne": True}}
     ).to_list(1000)
     
     output = io.StringIO()
@@ -1339,6 +1482,8 @@ async def export_csv(request: Request):
 
         label_name = r.get("label_name") or "The Record Base"
         explicit_value = "YES" if (r.get("is_explicit") or r.get("explicit", False)) else "NO"
+        upc_value = sanitize_export_code(r.get("upc"))
+        isrc_value = sanitize_export_code(r.get("isrc"))
         
         writer.writerow([
             r.get("title", ""),
@@ -1347,8 +1492,8 @@ async def export_csv(request: Request):
             r.get("genre", ""),
             r.get("language", ""),
             r.get("release_date", ""),
-            r.get("upc", ""),
-            r.get("isrc", ""),
+            upc_value,
+            isrc_value,
             label_name,
             r.get("p_line", f"℗ {datetime.now().year} {label_name}"),
             r.get("c_line", f"© {datetime.now().year} {label_name}"),
@@ -1356,8 +1501,8 @@ async def export_csv(request: Request):
             "" if is_new else r.get("apple_uri", "") or "",
             "YES" if is_new else "NO",
             explicit_value,
-            build_public_upload_url(r.get("audio_path")),
-            build_public_upload_url(r.get("artwork_path")),
+            build_export_audio_url(r),
+            build_export_artwork_url(r),
             ", ".join(dict.fromkeys(filter(None, instagram_handles))),
             "; ".join(artist_socials_parts)
         ])

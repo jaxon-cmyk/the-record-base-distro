@@ -20,6 +20,11 @@ class FakeCursor:
     def __init__(self, items):
         self.items = items
 
+    def sort(self, field, direction):
+        reverse = direction == -1
+        self.items = sorted(self.items, key=lambda item: item.get(field) or "", reverse=reverse)
+        return self
+
     async def to_list(self, _limit):
         return list(self.items)
 
@@ -167,7 +172,7 @@ def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     assert artwork_response["url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
 
 
-def test_delete_release_removes_local_files(monkeypatch, tmp_path):
+def test_delete_release_requests_takedown(monkeypatch, tmp_path):
     audio_path = tmp_path / "audio" / "release-2_audio.wav"
     artwork_path = tmp_path / "artwork" / "release-2_artwork.png"
     audio_path.parent.mkdir()
@@ -186,21 +191,118 @@ def test_delete_release_removes_local_files(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "db", fake_db)
 
     async def fake_user(_request):
-        return {"_id": "user-2", "role": "label_owner"}
+        return {"_id": "admin-2", "role": "owner"}
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
 
     response = run(server.delete_release("release-2", make_request()))
 
-    assert response["message"] == "Release deleted"
-    assert not audio_path.exists()
-    assert not artwork_path.exists()
-    assert "release-2" not in fake_db.releases.docs
+    assert response["message"] == "Takedown requested"
+    assert audio_path.exists()
+    assert artwork_path.exists()
+    assert fake_db.releases.docs["release-2"]["status"] == "takedown_requested"
+    assert fake_db.releases.docs["release-2"]["takedown_date"] is not None
+
+
+def test_request_takedown_updates_release_status(monkeypatch):
+    release = {
+        "_id": "mongo-release-3",
+        "id": "release-3",
+        "user_id": "user-3",
+        "team_id": None,
+        "status": "approved",
+        "takedown_date": None,
+    }
+    fake_db = FakeDB([release])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "user-3", "role": "label_owner", "team_id": None}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    response = run(server.request_takedown("release-3", make_request()))
+
+    assert response["status"] == "takedown_requested"
+    stored = fake_db.releases.docs["release-3"]
+    assert stored["status"] == "takedown_requested"
+    assert stored["takedown_date"] is not None
+
+
+def test_invite_member_sends_email(monkeypatch):
+    fake_db = SimpleNamespace(team_invites=SimpleNamespace(insert_one=None))
+    captured_doc = {}
+
+    async def fake_insert_one(doc):
+        captured_doc.update(doc)
+        return SimpleNamespace(inserted_id=doc["id"])
+
+    fake_db.team_invites.insert_one = fake_insert_one
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {
+            "_id": "owner-1",
+            "team_id": None,
+            "role": "label_owner",
+            "label_name": "Test Label",
+            "artist_name": "Fallback Artist"
+        }
+
+    sent = {}
+
+    async def fake_send_invite_email(email, label_name, invite_link):
+        sent.update({"email": email, "label_name": label_name, "invite_link": invite_link})
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "send_invite_email", fake_send_invite_email)
+
+    payload = server.TeamMemberInvite(email="invitee@example.com", role="artist", name="Invitee")
+    response = run(server.invite_member(payload, make_request()))
+
+    assert response["email_sent"] is True
+    assert sent["email"] == "invitee@example.com"
+    assert sent["label_name"] == "Test Label"
+    assert sent["invite_link"].endswith(f"/signup?invite={captured_doc['id']}")
+
+
+def test_admin_takedowns_returns_requested_releases(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "_id": "mongo-release-4",
+            "id": "release-4",
+            "user_id": "user-4",
+            "status": "takedown_requested",
+            "takedown_date": "2026-04-07T10:00:00+00:00",
+            "title": "Needs Removal",
+        },
+        {
+            "_id": "mongo-release-5",
+            "id": "release-5",
+            "user_id": "user-5",
+            "status": "approved",
+            "title": "Should Not Show",
+        },
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    response = run(server.get_admin_takedowns(make_request()))
+
+    assert len(response) == 1
+    assert response[0]["id"] == "release-4"
+    assert response[0]["_id"] == "mongo-release-4"
 
 
 def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
     fake_db = FakeDB([
         {
+            "_id": "mongo-free-release",
             "id": "free-release",
             "status": "approved",
             "is_exported": False,
@@ -212,8 +314,8 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
             "genre": "Pop",
             "language": "English",
             "release_date": "2026-04-07",
-            "upc": "UPC1",
-            "isrc": "ISRC1",
+            "upc": "TRB123456789",
+            "isrc": "TRBREC2026ABC123",
             "label_name": "The Record Base",
             "p_line": "℗ 2026 The Record Base",
             "c_line": "© 2026 The Record Base",
@@ -221,11 +323,10 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
             "apple_uri": "apple:should_blank",
             "is_new_artist": True,
             "is_explicit": True,
-            "audio_path": "uploads/audio/free-release_audio.wav",
-            "artwork_path": "uploads/artwork/free-release_artwork.jpg",
             "instagram_handle": "@legacyfree",
         },
         {
+            "_id": "mongo-label-release",
             "id": "label-release",
             "status": "approved",
             "is_exported": False,
@@ -246,8 +347,6 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
             "apple_uri": "apple:keep_me",
             "is_new_artist": False,
             "explicit": False,
-            "audio_path": "uploads/audio/label-release_audio.wav",
-            "artwork_path": "uploads/artwork/label-release_artwork.png",
             "instagram_handle": "@legacylabel",
         },
     ])
@@ -277,16 +376,22 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
     artwork_idx = header.index("artwork_url")
     instagram_idx = header.index("instagram_handle")
     label_idx = header.index("label_name")
+    upc_idx = header.index("upc")
+    isrc_idx = header.index("isrc")
 
     assert free_row[spotify_idx] == ""
     assert free_row[apple_idx] == ""
     assert free_row[explicit_idx] == "YES"
-    assert free_row[audio_idx] == "https://api.therecordbase.com/uploads/audio/free-release_audio.wav"
-    assert free_row[artwork_idx] == "https://api.therecordbase.com/uploads/artwork/free-release_artwork.jpg"
+    assert free_row[upc_idx] == ""
+    assert free_row[isrc_idx] == ""
+    assert free_row[audio_idx] == "https://api.therecordbase.com/uploads/audio/mongo-free-release_audio.wav"
+    assert free_row[artwork_idx] == "https://api.therecordbase.com/uploads/artwork/mongo-free-release_artwork.jpg"
     assert free_row[instagram_idx] == "@freeartist, @featureartist"
     assert free_row[label_idx] == "The Record Base"
 
     assert label_row[spotify_idx] == "spotify:artist:keep_me"
     assert label_row[apple_idx] == "apple:keep_me"
     assert label_row[explicit_idx] == "NO"
+    assert label_row[upc_idx] == "UPC2"
+    assert label_row[isrc_idx] == "ISRC2"
     assert label_row[label_idx] == "Custom Label"

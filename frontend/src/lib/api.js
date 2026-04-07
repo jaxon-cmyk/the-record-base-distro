@@ -64,6 +64,7 @@ export const releasesAPI = {
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),
   delete: (id) => api.delete(`/releases/${id}`),
+  requestTakedown: (id) => api.post(`/releases/${id}/request-takedown`),
   uploadArtwork: (id, file, onProgress) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -117,9 +118,11 @@ export const toolsAPI = {
 // Admin
 export const adminAPI = {
   getQueue: () => api.get('/admin/queue'),
+  getTakedowns: () => api.get('/admin/takedowns'),
   approveRelease: (id) => api.post(`/admin/releases/${id}/approve`),
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
   deleteRelease: (id) => api.delete(`/releases/${id}`),
+  purgeRelease: (id) => api.delete(`/admin/releases/${id}/purge`),
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),

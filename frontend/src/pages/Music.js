@@ -17,7 +17,9 @@ const statusConfig = {
   draft: { label: 'Draft', color: 'badge-draft', icon: FileText },
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
-  rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle }
+  rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle },
+  takedown_requested: { label: 'Takedown Pending', color: 'badge-pending', icon: Clock },
+  deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
 };
 
 export default function MusicCatalog() {
@@ -52,13 +54,13 @@ export default function MusicCatalog() {
     }
   };
 
-  const handleDelete = async (releaseId, title) => {
-    if (!window.confirm(`Are you sure you want to delete "${title}"? This cannot be undone.`)) return;
+  const handleRequestTakedown = async (releaseId, title) => {
+    if (!window.confirm(`Request takedown for "${title}"? This will request a takedown from all stores. This process can take 2-5 business days. Proceed?`)) return;
     try {
-      await releasesAPI.delete(releaseId);
+      await releasesAPI.requestTakedown(releaseId);
       loadReleases();
     } catch (err) {
-      console.error('Failed to delete release:', err);
+      console.error('Failed to request takedown:', err);
     }
   };
 
@@ -111,6 +113,7 @@ export default function MusicCatalog() {
               <SelectItem value="pending" className="text-white">Pending</SelectItem>
               <SelectItem value="approved" className="text-white">Approved</SelectItem>
               <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
+              <SelectItem value="takedown_requested" className="text-white">Takedown Pending</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -194,17 +197,27 @@ export default function MusicCatalog() {
                         </Button>
                       )}
 
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDelete(release.id, release.title)}
-                        className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
-                        data-testid={`delete-release-${release.id}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
+                      {release.status !== 'takedown_requested' && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleRequestTakedown(release.id, release.title)}
+                          className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                          data-testid={`request-takedown-${release.id}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
                     </div>
                   </div>
+
+                  {release.status === 'takedown_requested' && (
+                    <div className="mt-3 p-3 rounded bg-amber-500/10 border border-amber-500/30">
+                      <p className="text-sm text-amber-300">
+                        Takedown requested. Store removals usually complete within 2-5 business days.
+                      </p>
+                    </div>
+                  )}
 
                   {release.status === 'rejected' && release.rejection_reason && (
                     <div className="mt-3 p-3 rounded bg-red-500/10 border border-red-500/30">

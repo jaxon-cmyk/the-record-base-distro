@@ -67,7 +67,7 @@ export default function AdminQueue() {
     if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
     setActionLoading(true);
     try {
-      await adminAPI.deleteRelease(releaseId);
+      await adminAPI.purgeRelease(releaseId);
       loadQueue();
     } catch (err) {
       console.error('Failed to delete:', err);
