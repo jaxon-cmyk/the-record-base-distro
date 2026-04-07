@@ -4,25 +4,14 @@ import { dashboardAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
-  Disc, Play, Loader2, ArrowUpRight
+  Disc, Play, Loader2, ArrowUpRight, BarChart3
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts';
-
-// Mock streaming data for chart
-const mockChartData = [
-  { name: 'Mon', streams: 1200 },
-  { name: 'Tue', streams: 1800 },
-  { name: 'Wed', streams: 2400 },
-  { name: 'Thu', streams: 1900 },
-  { name: 'Fri', streams: 2800 },
-  { name: 'Sat', streams: 3200 },
-  { name: 'Sun', streams: 2600 },
-];
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -140,33 +129,68 @@ export default function Dashboard() {
               >
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="font-unbounded font-semibold text-white">Streaming Activity</h2>
-                  <span className="text-xs text-gray-400">Last 7 days</span>
+                  <span className="text-xs text-gray-400">Reported streams</span>
                 </div>
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={mockChartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#333" />
-                      <XAxis dataKey="name" stroke="#666" fontSize={12} />
-                      <YAxis stroke="#666" fontSize={12} />
-                      <Tooltip 
-                        contentStyle={{ 
-                          backgroundColor: '#1a1d24', 
-                          border: '1px solid rgba(255,255,255,0.1)',
-                          borderRadius: '8px'
-                        }}
-                        labelStyle={{ color: '#fff' }}
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="streams" 
-                        stroke="#0070f3" 
-                        strokeWidth={2}
-                        dot={{ fill: '#0070f3', strokeWidth: 2 }}
-                        activeDot={{ r: 6, fill: '#0070f3' }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                
+                {(stats?.total_streams || 0) === 0 ? (
+                  <div className="h-64 flex flex-col items-center justify-center">
+                    <div className="w-16 h-16 rounded-full bg-[#0070f3]/10 flex items-center justify-center mb-4">
+                      <BarChart3 className="w-8 h-8 text-[#0070f3]/50" />
+                    </div>
+                    <p className="text-gray-400 text-center mb-2">No streams reported yet</p>
+                    <p className="text-gray-500 text-sm text-center max-w-xs">
+                      Stream data will appear here once your approved releases start getting plays on platforms.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={stats?.streaming_data || []}>
+                        <defs>
+                          <linearGradient id="streamGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#0070f3" stopOpacity={0.3}/>
+                            <stop offset="95%" stopColor="#0070f3" stopOpacity={0}/>
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
+                        <XAxis 
+                          dataKey="date" 
+                          stroke="#555" 
+                          fontSize={11}
+                          tickLine={false}
+                          axisLine={{ stroke: '#333' }}
+                        />
+                        <YAxis 
+                          stroke="#555" 
+                          fontSize={11}
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={(value) => value.toLocaleString()}
+                        />
+                        <Tooltip 
+                          contentStyle={{ 
+                            backgroundColor: '#1a1d24', 
+                            border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '8px',
+                            boxShadow: '0 4px 20px rgba(0,0,0,0.5)'
+                          }}
+                          labelStyle={{ color: '#fff', fontWeight: 600, marginBottom: 4 }}
+                          itemStyle={{ color: '#0070f3' }}
+                          formatter={(value) => [value.toLocaleString(), 'Streams']}
+                        />
+                        <Area 
+                          type="monotone" 
+                          dataKey="streams" 
+                          stroke="#0070f3" 
+                          strokeWidth={2}
+                          fill="url(#streamGradient)"
+                          dot={{ fill: '#0070f3', strokeWidth: 0, r: 3 }}
+                          activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </motion.div>
 
               {/* Wallet Summary */}

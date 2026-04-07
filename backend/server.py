@@ -550,13 +550,24 @@ async def get_dashboard_stats(request: Request):
     result = await db.releases.aggregate(pipeline).to_list(1)
     totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
     
+    # Get streaming data from stream_reports collection (reported streams)
+    streaming_data = []
+    stream_reports = await db.stream_reports.find(
+        {"user_id": user["_id"]},
+        {"_id": 0, "date": 1, "streams": 1}
+    ).sort("date", 1).to_list(30)
+    
+    if stream_reports:
+        streaming_data = [{"date": r["date"], "streams": r["streams"]} for r in stream_reports]
+    
     return {
         "total_releases": total_releases,
         "approved_releases": approved_releases,
         "pending_releases": pending_releases,
         "total_streams": totals.get("total_streams", 0),
         "total_revenue": totals.get("total_revenue", 0),
-        "wallet_balance": user.get("wallet_balance", 0)
+        "wallet_balance": user.get("wallet_balance", 0),
+        "streaming_data": streaming_data
     }
 
 # Bank/Wallet routes
