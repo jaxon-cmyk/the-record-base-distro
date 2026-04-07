@@ -97,8 +97,10 @@ export const ticketsAPI = {
 
 // Tools
 export const toolsAPI = {
-  oacRequest: (spotifyUri, releaseId) => 
-    api.post(`/tools/oac-request?spotify_uri=${encodeURIComponent(spotifyUri)}&release_id=${releaseId}`),
+  youtubeOacRequest: (channelId, topicLink, releaseId) => 
+    api.post('/tools/youtube-oac-request', { channel_id: channelId, topic_link: topicLink, release_id: releaseId }),
+  spotifyVerificationRequest: (spotifyUri, releaseId) => 
+    api.post('/tools/spotify-verification-request', { spotify_uri: spotifyUri, release_id: releaseId }),
   getVault: () => api.get('/tools/vault'),
 };
 

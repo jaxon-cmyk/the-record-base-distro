@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock
 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from './ui/button';
@@ -13,16 +13,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
-
-const navItems = [
-  { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { path: '/upload', label: 'Upload', icon: Upload },
-  { path: '/music', label: 'Music', icon: Music },
-  { path: '/bank', label: 'Bank', icon: Wallet },
-  { path: '/tools', label: 'Tools', icon: Wrench },
-  { path: '/team', label: 'Team', icon: Users },
-  { path: '/support', label: 'Support', icon: HelpCircle },
-];
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
 
 const adminNavItems = [
   { path: '/admin/queue', label: 'Queue' },
@@ -36,12 +32,39 @@ export function Layout({ children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
+  const isLabelPlan = user?.plan === 'label' || isAdmin;
+
+  // Nav items with conditional team access
+  const getNavItems = () => {
+    const baseItems = [
+      { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { path: '/upload', label: 'Upload', icon: Upload },
+      { path: '/music', label: 'Music', icon: Music },
+      { path: '/bank', label: 'Bank', icon: Wallet },
+      { path: '/tools', label: 'Tools', icon: Wrench },
+      { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
+      { path: '/support', label: 'Support', icon: HelpCircle },
+    ];
+    return baseItems;
+  };
+
+  const navItems = getNavItems();
 
   const handleLogout = async () => {
     await logout();
     navigate('/');
+  };
+
+  const handleNavClick = (item, e) => {
+    if (item.requiresLabel && !isLabelPlan) {
+      e.preventDefault();
+      setUpgradeModalOpen(true);
+      return false;
+    }
+    return true;
   };
 
   return (
@@ -65,19 +88,27 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
+                const isLocked = item.requiresLabel && !isLabelPlan;
+                
                 return (
                   <Link
                     key={item.path}
-                    to={item.path}
+                    to={isLocked ? '#' : item.path}
+                    onClick={(e) => handleNavClick(item, e)}
                     data-testid={`nav-${item.label.toLowerCase()}`}
                     className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                       isActive 
                         ? 'bg-[#0070f3]/20 text-[#0070f3]' 
+                        : isLocked
+                        ? 'text-gray-500 hover:text-gray-400 cursor-pointer'
                         : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                   >
                     <Icon className="w-4 h-4" />
                     {item.label}
+                    {isLocked && (
+                      <Lock className="w-3 h-3 text-gray-600" />
+                    )}
                   </Link>
                 );
               })}
@@ -125,7 +156,7 @@ export function Layout({ children }) {
                   <div className="px-3 py-2">
                     <p className="text-sm text-white font-medium">{user?.name}</p>
                     <p className="text-xs text-gray-400">{user?.email}</p>
-                    <p className="text-xs text-[#0070f3] mt-1 capitalize">{user?.role?.replace('_', ' ')}</p>
+                    <p className="text-xs text-[#0070f3] mt-1 capitalize">{user?.plan || user?.role?.replace('_', ' ')} Plan</p>
                   </div>
                   <DropdownMenuSeparator className="bg-white/10" />
                   <DropdownMenuItem 
@@ -158,19 +189,30 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
+                const isLocked = item.requiresLabel && !isLabelPlan;
+                
                 return (
                   <Link
                     key={item.path}
-                    to={item.path}
-                    onClick={() => setMobileMenuOpen(false)}
+                    to={isLocked ? '#' : item.path}
+                    onClick={(e) => {
+                      if (handleNavClick(item, e)) {
+                        setMobileMenuOpen(false);
+                      }
+                    }}
                     className={`flex items-center gap-3 px-3 py-3 rounded-md text-sm font-medium ${
                       isActive 
                         ? 'bg-[#0070f3]/20 text-[#0070f3]' 
+                        : isLocked
+                        ? 'text-gray-500'
                         : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                   >
                     <Icon className="w-5 h-5" />
                     {item.label}
+                    {isLocked && (
+                      <Lock className="w-3 h-3 text-gray-600 ml-auto" />
+                    )}
                   </Link>
                 );
               })}
@@ -200,6 +242,65 @@ export function Layout({ children }) {
       <main className="pt-16 min-h-screen">
         {children}
       </main>
+
+      {/* Premium Upgrade Modal */}
+      <Dialog open={upgradeModalOpen} onOpenChange={setUpgradeModalOpen}>
+        <DialogContent className="bg-surface border-white/10 max-w-md">
+          <DialogHeader>
+            <div className="w-16 h-16 rounded-full bg-[#0070f3]/20 flex items-center justify-center mx-auto mb-4">
+              <Users className="w-8 h-8 text-[#0070f3]" />
+            </div>
+            <DialogTitle className="text-white text-center text-xl font-unbounded">
+              Unlock Team Management
+            </DialogTitle>
+          </DialogHeader>
+          <div className="text-center py-4">
+            <p className="text-gray-400 mb-6">
+              Collaborative features, staff roles, and artist invites are exclusive to 
+              <span className="text-[#0070f3] font-semibold"> The Record Base Label Plan</span>.
+            </p>
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-elevated border border-white/5">
+                <div className="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
+                  <Shield className="w-4 h-4 text-emerald-400" />
+                </div>
+                <div>
+                  <p className="text-white text-sm font-medium">Role-Based Access</p>
+                  <p className="text-gray-500 text-xs">Managers, Artists, Viewers</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-elevated border border-white/5">
+                <div className="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center shrink-0">
+                  <Wallet className="w-4 h-4 text-purple-400" />
+                </div>
+                <div>
+                  <p className="text-white text-sm font-medium">Royalty Splits</p>
+                  <p className="text-gray-500 text-xs">Manage team payments</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="flex gap-3">
+            <Button
+              variant="ghost"
+              onClick={() => setUpgradeModalOpen(false)}
+              className="flex-1 text-gray-400"
+            >
+              Maybe Later
+            </Button>
+            <Button
+              onClick={() => {
+                setUpgradeModalOpen(false);
+                navigate('/pricing');
+              }}
+              className="flex-1 bg-[#0070f3] hover:bg-[#328bf6] text-white"
+              data-testid="upgrade-now-btn"
+            >
+              Upgrade Now
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

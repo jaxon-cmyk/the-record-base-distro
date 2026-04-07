@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { teamAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -13,7 +14,7 @@ import {
 } from '../components/ui/dialog';
 import { 
   Users, UserPlus, Loader2, Crown, Shield, 
-  Music, Eye, Mail, Clock
+  Music, Eye, Mail, Clock, Lock, Wallet
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -26,6 +27,7 @@ const roleConfig = {
 
 export default function Team() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [teamData, setTeamData] = useState({ members: [], invites: [] });
   const [loading, setLoading] = useState(true);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -36,10 +38,16 @@ export default function Team() {
   const [error, setError] = useState('');
 
   const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
+  const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
+  const isLabelPlan = user?.plan === 'label' || isAdmin;
 
   useEffect(() => {
-    loadTeam();
-  }, []);
+    if (isLabelPlan) {
+      loadTeam();
+    } else {
+      setLoading(false);
+    }
+  }, [isLabelPlan]);
 
   const loadTeam = async () => {
     try {
@@ -82,6 +90,60 @@ export default function Team() {
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Check if user has Label plan */}
+        {!isLabelPlan ? (
+          <div className="max-w-lg mx-auto text-center py-20">
+            <div className="w-20 h-20 rounded-full bg-[#0070f3]/20 flex items-center justify-center mx-auto mb-6">
+              <Lock className="w-10 h-10 text-[#0070f3]" />
+            </div>
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-3">
+              Unlock Team Management
+            </h1>
+            <p className="text-gray-400 mb-8">
+              Collaborative features, staff roles, and artist invites are exclusive to 
+              <span className="text-[#0070f3] font-semibold"> The Record Base Label Plan</span>.
+            </p>
+            
+            <div className="space-y-3 mb-8">
+              <div className="flex items-center gap-3 text-left p-4 rounded-lg bg-surface border border-white/10">
+                <div className="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div>
+                  <p className="text-white font-medium">Role-Based Access Control</p>
+                  <p className="text-gray-500 text-sm">Invite Managers, Artists, and Viewers</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 text-left p-4 rounded-lg bg-surface border border-white/10">
+                <div className="w-10 h-10 rounded-full bg-purple-500/20 flex items-center justify-center shrink-0">
+                  <Wallet className="w-5 h-5 text-purple-400" />
+                </div>
+                <div>
+                  <p className="text-white font-medium">Royalty Splits</p>
+                  <p className="text-gray-500 text-sm">Manage team payments and distributions</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 text-left p-4 rounded-lg bg-surface border border-white/10">
+                <div className="w-10 h-10 rounded-full bg-amber-500/20 flex items-center justify-center shrink-0">
+                  <Crown className="w-5 h-5 text-amber-400" />
+                </div>
+                <div>
+                  <p className="text-white font-medium">Custom Label Branding</p>
+                  <p className="text-gray-500 text-sm">Your label name on all releases</p>
+                </div>
+              </div>
+            </div>
+            
+            <Button
+              onClick={() => navigate('/pricing')}
+              className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8"
+              data-testid="upgrade-now-btn"
+            >
+              Upgrade to Label Plan
+            </Button>
+          </div>
+        ) : (
+          <>
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
@@ -278,6 +340,8 @@ export default function Team() {
                 </div>
               </div>
             )}
+          </>
+        )}
           </>
         )}
       </div>

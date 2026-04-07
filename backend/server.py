@@ -683,19 +683,47 @@ async def get_tickets(request: Request):
     return tickets
 
 # Tools routes
-@api_router.post("/tools/oac-request")
-async def oac_request(request: Request, spotify_uri: str = Query(...), release_id: str = Query(...)):
+class YoutubeOacRequest(BaseModel):
+    channel_id: str
+    topic_link: Optional[str] = None
+    release_id: str
+
+class SpotifyVerificationRequest(BaseModel):
+    spotify_uri: str
+    release_id: str
+
+@api_router.post("/tools/youtube-oac-request")
+async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     user = await get_current_user(request)
     oac_doc = {
         "id": str(uuid.uuid4()),
+        "type": "youtube_oac",
         "user_id": user["_id"],
-        "release_id": release_id,
-        "spotify_uri": spotify_uri,
+        "user_email": user["email"],
+        "release_id": data.release_id,
+        "channel_id": data.channel_id,
+        "topic_link": data.topic_link,
         "status": "pending",
         "created_at": datetime.now(timezone.utc).isoformat()
     }
-    await db.oac_requests.insert_one(oac_doc)
-    return {"message": "OAC request submitted", "id": oac_doc["id"]}
+    await db.special_access_requests.insert_one(oac_doc)
+    return {"message": "YouTube OAC request submitted", "id": oac_doc["id"]}
+
+@api_router.post("/tools/spotify-verification-request")
+async def spotify_verification_request(data: SpotifyVerificationRequest, request: Request):
+    user = await get_current_user(request)
+    spotify_doc = {
+        "id": str(uuid.uuid4()),
+        "type": "spotify_verification",
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "release_id": data.release_id,
+        "spotify_uri": data.spotify_uri,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.special_access_requests.insert_one(spotify_doc)
+    return {"message": "Spotify verification request submitted", "id": spotify_doc["id"]}
 
 @api_router.get("/tools/vault")
 async def get_vault(request: Request):

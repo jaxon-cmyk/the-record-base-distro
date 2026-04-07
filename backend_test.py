@@ -257,6 +257,59 @@ class RecordBaseAPITester:
             print(f"❌ Failed - Error: {str(e)}")
             return False
 
+    def test_youtube_oac_request(self):
+        """Test YouTube OAC request"""
+        if not self.release_id:
+            print("   Skipping - No release ID available")
+            return True
+            
+        success, response = self.run_test(
+            "YouTube OAC Request",
+            "POST",
+            "tools/youtube-oac-request",
+            200,
+            data={
+                "channel_id": "UC1234567890abcdef",
+                "topic_link": "https://www.youtube.com/channel/UC1234567890abcdef",
+                "release_id": self.release_id
+            }
+        )
+        if success and 'id' in response:
+            print(f"   YouTube OAC Request ID: {response['id']}")
+        return success
+
+    def test_spotify_verification_request(self):
+        """Test Spotify verification request"""
+        if not self.release_id:
+            print("   Skipping - No release ID available")
+            return True
+            
+        success, response = self.run_test(
+            "Spotify Verification Request",
+            "POST",
+            "tools/spotify-verification-request",
+            200,
+            data={
+                "spotify_uri": "spotify:artist:1234567890abcdef",
+                "release_id": self.release_id
+            }
+        )
+        if success and 'id' in response:
+            print(f"   Spotify Verification Request ID: {response['id']}")
+        return success
+
+    def test_tools_vault(self):
+        """Test tools vault access"""
+        success, response = self.run_test(
+            "Tools Vault",
+            "GET",
+            "tools/vault",
+            200
+        )
+        if success:
+            print(f"   Vault has {len(response)} approved releases")
+        return success
+
     def test_logout(self):
         """Test logout"""
         success, response = self.run_test(
@@ -284,6 +337,9 @@ def main():
         ("Dashboard Stats", tester.test_dashboard_stats),
         ("Create Release", tester.test_create_release),
         ("Get Releases", tester.test_get_releases),
+        ("YouTube OAC Request", tester.test_youtube_oac_request),
+        ("Spotify Verification Request", tester.test_spotify_verification_request),
+        ("Tools Vault", tester.test_tools_vault),
         ("Admin Queue", tester.test_admin_queue),
         ("Admin CSV Export", tester.test_admin_export_csv),
         ("Logout", tester.test_logout)
