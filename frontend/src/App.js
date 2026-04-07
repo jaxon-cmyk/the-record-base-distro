@@ -33,6 +33,7 @@ import AdminTickets from "./pages/admin/Tickets";
 import AdminExport from "./pages/admin/Export";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
+import AdminUsers from "./pages/admin/Users";
 
 function App() {
   return (
@@ -126,6 +127,11 @@ function App() {
           <Route path="/admin/staff" element={
             <AdminRoute>
               <AdminStaff />
+            </AdminRoute>
+          } />
+          <Route path="/admin/users" element={
+            <AdminRoute>
+              <AdminUsers />
             </AdminRoute>
           } />
 

@@ -594,8 +594,9 @@ async def stripe_webhook(request: Request):
 @api_router.post("/onboarding/plan")
 async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
-    if plan_data.plan not in ["artist", "partner", "label"]:
-        raise HTTPException(status_code=400, detail="Invalid plan")
+    # Partner requires application approval, Label requires payment
+    if plan_data.plan not in ["artist", "label"]:
+        raise HTTPException(status_code=400, detail="Invalid plan. Partner requires application approval.")
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": plan_data.plan}})
     return {"message": "Plan selected", "plan": plan_data.plan}
 
@@ -615,10 +616,17 @@ async def set_profile(profile_data: OnboardingProfile, request: Request):
 @api_router.post("/partner/apply")
 async def apply_partner(application: PartnerApplication, request: Request):
     user = await get_current_user(request)
+    
+    # Check for existing pending application
+    existing = await db.partner_applications.find_one({"user_id": user["_id"], "status": "pending"})
+    if existing:
+        raise HTTPException(status_code=400, detail="You already have a pending application")
+    
     app_doc = {
+        "id": str(uuid.uuid4()),
         "user_id": user["_id"],
         "user_email": user["email"],
-        "user_name": user["name"],
+        "user_name": user.get("name", user["email"]),
         "instagram": application.instagram,
         "spotify": application.spotify,
         "youtube": application.youtube,
@@ -1079,9 +1087,54 @@ async def approve_partner(app_id: str, request: Request):
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     
-    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved"}})
+    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved", "processed_at": datetime.now(timezone.utc).isoformat()}})
     await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": "partner"}})
-    return {"message": "Partner approved"}
+    
+    # Send approval email
+    user_email = app.get("user_email")
+    if user_email:
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Welcome to the Partner Program
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Your application has been approved!
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Plan</td>
+                        <td style="color: #0070f3; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">Partner</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Royalties</td>
+                        <td style="color: #10b981; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">95%</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Delivery</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">Priority</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Store Mapping</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">Spotify + Apple</td>
+                    </tr>
+                </table>
+            </div>
+            <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                Log in to your dashboard to start using your new Partner features.
+            </p>
+            <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
+                The Record Base &mdash; Your music, your brand, everywhere.
+            </p>
+        </div>
+        """
+        await send_notification_email(to_email=user_email, subject="You're in! Partner Application Approved - The Record Base", html=html)
+    
+    return {"message": "Partner approved", "email_sent": bool(user_email)}
 
 @api_router.post("/admin/partners/{app_id}/reject")
 async def reject_partner(app_id: str, request: Request):
@@ -1089,8 +1142,34 @@ async def reject_partner(app_id: str, request: Request):
     if user["role"] not in ["owner", "admin"]:
         raise HTTPException(status_code=403, detail="Not authorized")
     
-    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "rejected"}})
-    return {"message": "Partner rejected"}
+    app = await db.partner_applications.find_one({"id": app_id})
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    
+    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "rejected", "processed_at": datetime.now(timezone.utc).isoformat()}})
+    
+    # Send rejection email
+    user_email = app.get("user_email")
+    if user_email:
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Partner Application Update
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Unfortunately, your application was not approved at this time. You can continue using the Artist plan and re-apply in the future.
+            </p>
+            <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
+                The Record Base
+            </p>
+        </div>
+        """
+        await send_notification_email(to_email=user_email, subject="Partner Application Update - The Record Base", html=html)
+    
+    return {"message": "Partner rejected", "email_sent": bool(user_email)}
 
 @api_router.get("/admin/tickets")
 async def get_admin_tickets(request: Request):
@@ -1109,6 +1188,52 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
     
     await db.tickets.update_one({"id": ticket_id}, {"$set": {"status": status, "handled_by": user["_id"]}})
     return {"message": "Ticket updated"}
+
+# Admin Users Management
+@api_router.get("/admin/users")
+async def get_all_users(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    users_cursor = await db.users.find({}, {"password_hash": 0}).sort("created_at", -1).to_list(500)
+    users_list = []
+    for u in users_cursor:
+        u["id"] = str(u.pop("_id"))
+        users_list.append(u)
+    return users_list
+
+@api_router.patch("/admin/users/{user_id}")
+async def update_user(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    if admin["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    body = await request.json()
+    update_fields = {}
+    
+    allowed_plans = ["artist", "partner", "label"]
+    allowed_roles = ["label_owner", "label_manager", "artist", "viewer", "owner", "admin", "qc_officer", "support_agent"]
+    
+    # Prevent owner from accidentally downgrading themselves
+    if user_id == admin["_id"] and "role" in body and body["role"] != "owner":
+        raise HTTPException(status_code=400, detail="Cannot change your own owner role")
+    
+    if "plan" in body and body["plan"] in allowed_plans:
+        update_fields["plan"] = body["plan"]
+    if "role" in body and body["role"] in allowed_roles:
+        update_fields["role"] = body["role"]
+    
+    if not update_fields:
+        raise HTTPException(status_code=400, detail="No valid fields to update")
+    
+    update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    
+    result = await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_fields})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {"message": "User updated", "updated_fields": list(update_fields.keys())}
 
 # CSV Export (Too Lost)
 @api_router.get("/admin/export/pending-count")

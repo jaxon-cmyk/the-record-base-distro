@@ -1,0 +1,307 @@
+import { useState, useEffect } from 'react';
+import { Layout } from '../../components/Layout';
+import { adminAPI } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
+} from '../../components/ui/select';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle
+} from '../../components/ui/dialog';
+import {
+  Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
+  Building2, Headphones, UserCog, ChevronDown
+} from 'lucide-react';
+import { motion } from 'framer-motion';
+
+const planOptions = [
+  { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
+  { value: 'partner', label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20' },
+  { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
+];
+
+const roleOptions = [
+  { value: 'label_owner', label: 'Label Owner' },
+  { value: 'label_manager', label: 'Label Manager' },
+  { value: 'artist', label: 'Artist' },
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'owner', label: 'Owner (Internal)' },
+  { value: 'admin', label: 'Admin (Internal)' },
+  { value: 'qc_officer', label: 'QC Officer (Internal)' },
+  { value: 'support_agent', label: 'Support Agent (Internal)' },
+];
+
+const roleIcon = (role) => {
+  switch(role) {
+    case 'owner': return Crown;
+    case 'admin': return Shield;
+    case 'label_owner': return Building2;
+    case 'label_manager': return UserCog;
+    case 'qc_officer': return Headphones;
+    case 'artist': return Mic2;
+    case 'viewer': return Eye;
+    default: return Users2;
+  }
+};
+
+export default function AdminUsers() {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [filterPlan, setFilterPlan] = useState('all');
+  const [editUser, setEditUser] = useState(null);
+  const [editPlan, setEditPlan] = useState('');
+  const [editRole, setEditRole] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const loadUsers = async () => {
+    try {
+      const { data } = await adminAPI.getUsers();
+      setUsers(data);
+    } catch (err) {
+      console.error('Failed to load users:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openEdit = (user) => {
+    setEditUser(user);
+    setEditPlan(user.plan || 'artist');
+    setEditRole(user.role || 'artist');
+  };
+
+  const handleSave = async () => {
+    if (!editUser) return;
+    setSaving(true);
+    try {
+      await adminAPI.updateUser(editUser.id, { plan: editPlan, role: editRole });
+      setEditUser(null);
+      loadUsers();
+    } catch (err) {
+      console.error('Failed to update user:', err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filtered = users.filter(u => {
+    const matchesSearch = !search || 
+      (u.name || '').toLowerCase().includes(search.toLowerCase()) ||
+      (u.email || '').toLowerCase().includes(search.toLowerCase()) ||
+      (u.artist_name || '').toLowerCase().includes(search.toLowerCase());
+    const matchesPlan = filterPlan === 'all' || u.plan === filterPlan;
+    return matchesSearch && matchesPlan;
+  });
+
+  const planBadge = (plan) => {
+    const p = planOptions.find(o => o.value === plan) || planOptions[0];
+    return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${p.bg} ${p.color}`}>{p.label}</span>;
+  };
+
+  const roleBadge = (role) => {
+    const internal = ['owner', 'admin', 'qc_officer', 'support_agent'].includes(role);
+    return (
+      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${internal ? 'bg-amber-500/20 text-amber-400' : 'bg-white/10 text-gray-300'}`}>
+        {roleOptions.find(r => r.value === role)?.label || role}
+      </span>
+    );
+  };
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Header */}
+        <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+              <Users2 className="w-5 h-5 text-[#0070f3]" />
+            </div>
+            <div>
+              <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-users-title">
+                All Users
+              </h1>
+              <p className="text-gray-400 text-sm">
+                {users.length} total users on the platform
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-col sm:flex-row gap-3 mb-6">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by name, email, or artist name..."
+              className="pl-10 bg-surface border-white/10 text-white"
+              data-testid="users-search"
+            />
+          </div>
+          <Select value={filterPlan} onValueChange={setFilterPlan}>
+            <SelectTrigger className="w-40 bg-surface border-white/10 text-white" data-testid="users-plan-filter">
+              <SelectValue placeholder="Filter by plan" />
+            </SelectTrigger>
+            <SelectContent className="bg-surface border-white/10">
+              <SelectItem value="all" className="text-white hover:bg-white/10">All Plans</SelectItem>
+              <SelectItem value="artist" className="text-white hover:bg-white/10">Artist</SelectItem>
+              <SelectItem value="partner" className="text-white hover:bg-white/10">Partner</SelectItem>
+              <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Stats Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+          {[
+            { label: 'Total', count: users.length, color: 'text-white' },
+            { label: 'Artist', count: users.filter(u => u.plan === 'artist').length, color: 'text-gray-300' },
+            { label: 'Partner', count: users.filter(u => u.plan === 'partner').length, color: 'text-purple-400' },
+            { label: 'Label', count: users.filter(u => u.plan === 'label').length, color: 'text-[#0070f3]' },
+          ].map(s => (
+            <div key={s.label} className="p-3 rounded-lg bg-surface border border-white/10 text-center" data-testid={`stat-${s.label.toLowerCase()}`}>
+              <p className={`text-xl font-bold ${s.color}`}>{s.count}</p>
+              <p className="text-xs text-gray-500">{s.label}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Users Table */}
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : (
+          <div className="rounded-lg border border-white/10 overflow-hidden">
+            <table className="w-full" data-testid="users-table">
+              <thead>
+                <tr className="bg-surface-elevated border-b border-white/10">
+                  <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase">User</th>
+                  <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase hidden sm:table-cell">Plan</th>
+                  <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase hidden md:table-cell">Role</th>
+                  <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase hidden lg:table-cell">Joined</th>
+                  <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((u, i) => {
+                  const Icon = roleIcon(u.role);
+                  return (
+                    <motion.tr
+                      key={u.id}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ delay: i * 0.02 }}
+                      className="border-b border-white/5 hover:bg-white/[0.02]"
+                      data-testid={`user-row-${u.id}`}
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-full bg-[#0070f3]/20 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4 text-[#0070f3]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-white text-sm font-medium truncate">{u.name || u.artist_name || 'Unnamed'}</p>
+                            <p className="text-gray-500 text-xs truncate">{u.email}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 hidden sm:table-cell">{planBadge(u.plan)}</td>
+                      <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
+                      <td className="px-4 py-3 hidden lg:table-cell text-xs text-gray-500">
+                        {u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => openEdit(u)}
+                          className="text-[#0070f3] hover:bg-[#0070f3]/10"
+                          data-testid={`edit-user-${u.id}`}
+                        >
+                          Edit
+                        </Button>
+                      </td>
+                    </motion.tr>
+                  );
+                })}
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-12 text-center text-gray-500">
+                      No users found
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Edit User Dialog */}
+        <Dialog open={!!editUser} onOpenChange={(open) => !open && setEditUser(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">Edit User</DialogTitle>
+            </DialogHeader>
+            {editUser && (
+              <div className="space-y-5 mt-2">
+                <div className="p-3 rounded-lg bg-surface-elevated border border-white/5">
+                  <p className="text-white font-medium">{editUser.name || editUser.email}</p>
+                  <p className="text-gray-500 text-sm">{editUser.email}</p>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Plan</label>
+                  <Select value={editPlan} onValueChange={setEditPlan}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white" data-testid="edit-plan-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {planOptions.map(p => (
+                        <SelectItem key={p.value} value={p.value} className="text-white hover:bg-white/10">
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Role</label>
+                  <Select value={editRole} onValueChange={setEditRole}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white" data-testid="edit-role-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {roleOptions.map(r => (
+                        <SelectItem key={r.value} value={r.value} className="text-white hover:bg-white/10">
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <Button
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                  data-testid="save-user-btn"
+                >
+                  {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Check className="w-4 h-4 mr-2" /> Save Changes</>}
+                </Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      </div>
+    </Layout>
+  );
+}

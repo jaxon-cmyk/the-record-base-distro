@@ -110,19 +110,23 @@ export default function OnboardingPlan() {
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
+              const isPartner = plan.requiresApplication;
               
               return (
                 <button
                   key={plan.id}
-                  onClick={() => setSelectedPlan(plan.id)}
+                  onClick={() => !isPartner && setSelectedPlan(plan.id)}
+                  disabled={isPartner}
                   className={`relative p-6 rounded-lg border text-left transition-all ${
-                    isSelected
+                    isPartner
+                      ? 'border-white/5 bg-surface opacity-60 cursor-not-allowed'
+                      : isSelected
                       ? 'border-[#0070f3] bg-[#0070f3]/10'
                       : 'border-white/10 bg-surface hover:border-white/30'
                   }`}
                   data-testid={`plan-option-${plan.id}`}
                 >
-                  {isSelected && (
+                  {isSelected && !isPartner && (
                     <div className="absolute top-4 right-4">
                       <div className="w-6 h-6 rounded-full bg-[#0070f3] flex items-center justify-center">
                         <Check className="w-4 h-4 text-white" />
@@ -150,7 +154,9 @@ export default function OnboardingPlan() {
                   </ul>
 
                   {plan.requiresApplication && (
-                    <p className="text-xs text-amber-400 mt-4">* Requires application approval</p>
+                    <div className="mt-4 p-2 rounded bg-amber-500/10 border border-amber-500/30">
+                      <p className="text-xs text-amber-400">Requires application — apply from the Pricing page after sign up</p>
+                    </div>
                   )}
                 </button>
               );

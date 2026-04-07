@@ -134,4 +134,6 @@ export const adminAPI = {
   getStaff: () => api.get('/admin/staff'),
   createStaff: (data) => api.post('/admin/staff', data),
   deleteStaff: (id) => api.delete(`/admin/staff/${id}`),
+  getUsers: () => api.get('/admin/users'),
+  updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
 };
