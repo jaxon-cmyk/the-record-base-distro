@@ -1,0 +1,103 @@
+import { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Button } from '../components/ui/button';
+import { Music, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { paymentsAPI } from '../lib/api';
+
+export default function PaymentSuccess() {
+  const [searchParams] = useSearchParams();
+  const sessionId = searchParams.get('session_id');
+  const [status, setStatus] = useState('polling');
+  const [attempts, setAttempts] = useState(0);
+
+  useEffect(() => {
+    if (!sessionId) { setStatus('error'); return; }
+
+    const poll = async () => {
+      try {
+        const { data } = await paymentsAPI.checkStatus(sessionId);
+        if (data.payment_status === 'paid') {
+          setStatus('success');
+          return;
+        }
+        if (data.status === 'expired') {
+          setStatus('expired');
+          return;
+        }
+        if (attempts < 5) {
+          setTimeout(() => setAttempts(a => a + 1), 2000);
+        } else {
+          setStatus('timeout');
+        }
+      } catch {
+        setStatus('error');
+      }
+    };
+
+    poll();
+  }, [sessionId, attempts]);
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4">
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-md text-center"
+      >
+        <Link to="/" className="inline-flex items-center gap-2 mb-10" data-testid="payment-logo">
+          <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
+            <Music className="w-6 h-6 text-white" />
+          </div>
+          <span className="font-unbounded font-bold text-white text-xl">The Record Base</span>
+        </Link>
+
+        {status === 'polling' && (
+          <div data-testid="payment-polling">
+            <Loader2 className="w-16 h-16 text-[#0070f3] animate-spin mx-auto mb-6" />
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Processing Payment</h1>
+            <p className="text-gray-400">Confirming your payment with Stripe...</p>
+          </div>
+        )}
+
+        {status === 'success' && (
+          <div data-testid="payment-success">
+            <div className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-6">
+              <CheckCircle2 className="w-10 h-10 text-emerald-400" />
+            </div>
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to Label Plan</h1>
+            <p className="text-gray-400 mb-8">
+              Your account has been upgraded. You now have 100% royalties, custom branding, team management, and full bank access.
+            </p>
+            <Link to="/dashboard">
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-dashboard">
+                Go to Dashboard
+              </Button>
+            </Link>
+          </div>
+        )}
+
+        {(status === 'error' || status === 'expired' || status === 'timeout') && (
+          <div data-testid="payment-error">
+            <div className="w-20 h-20 rounded-full bg-red-500/20 flex items-center justify-center mx-auto mb-6">
+              <XCircle className="w-10 h-10 text-red-400" />
+            </div>
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-2">
+              {status === 'expired' ? 'Session Expired' : 'Payment Issue'}
+            </h1>
+            <p className="text-gray-400 mb-8">
+              {status === 'expired'
+                ? 'Your checkout session has expired. Please try again.'
+                : 'We could not confirm your payment. If you were charged, please contact support.'}
+            </p>
+            <Link to="/pricing">
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8">
+                Back to Pricing
+              </Button>
+            </Link>
+          </div>
+        )}
+      </motion.div>
+    </div>
+  );
+}

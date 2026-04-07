@@ -65,21 +65,21 @@ export default function Upload() {
   const [language, setLanguage] = useState('English');
   const [releaseDate, setReleaseDate] = useState(null);
   const [releaseTime, setReleaseTime] = useState('00:00');
+  const [explicit, setExplicit] = useState(false);
   
-  // Step 2: Artists
+  // Step 2: Artists (per-artist socials)
   const [primaryArtists, setPrimaryArtists] = useState([{ 
     name: user?.artist_name || '', 
     isNewArtist: false,
     spotifyUri: '',
-    appleId: ''
+    appleId: '',
+    showSocials: false,
+    instagram: '',
+    tiktok: ''
   }]);
   const [featuredArtists, setFeaturedArtists] = useState([]);
   const [producers, setProducers] = useState([]);
   const [remixers, setRemixers] = useState([]);
-  
-  // Social Media
-  const [instagramHandle, setInstagramHandle] = useState('');
-  const [tiktokHandle, setTiktokHandle] = useState('');
   
   // Step 3: Codes
   const [generateCodes, setGenerateCodes] = useState(true);
@@ -118,7 +118,7 @@ export default function Upload() {
   };
 
   const addPrimaryArtist = () => {
-    setPrimaryArtists([...primaryArtists, { name: '', isNewArtist: false, spotifyUri: '', appleId: '' }]);
+    setPrimaryArtists([...primaryArtists, { name: '', isNewArtist: false, spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '' }]);
   };
 
   const updatePrimaryArtist = (index, field, value) => {
@@ -221,11 +221,28 @@ export default function Upload() {
     setError('');
     
     try {
-      // Prepare artist data
-      const artistNames = primaryArtists.filter(a => a.name.trim()).map(a => a.name);
-      const primarySpotifyUri = primaryArtists.find(a => a.spotifyUri)?.spotifyUri || null;
-      const primaryAppleId = primaryArtists.find(a => a.appleId)?.appleId || null;
-      const hasNewArtist = primaryArtists.some(a => a.isNewArtist);
+      // Prepare per-artist data
+      const primaryData = primaryArtists.filter(a => a.name.trim()).map(a => ({
+        name: a.name,
+        isNewArtist: a.isNewArtist,
+        spotifyUri: a.isNewArtist ? null : (a.spotifyUri || null),
+        appleId: a.isNewArtist ? null : (a.appleId || null),
+        instagram: a.showSocials ? (a.instagram || null) : null,
+        tiktok: a.showSocials ? (a.tiktok || null) : null
+      }));
+      
+      const featuredData = featuredArtists.filter(a => typeof a === 'string' ? a.trim() : a.name?.trim()).map(a => {
+        if (typeof a === 'string') return { name: a };
+        return {
+          name: a.name,
+          instagram: a.showSocials ? (a.instagram || null) : null,
+          tiktok: a.showSocials ? (a.tiktok || null) : null
+        };
+      });
+      
+      const hasNewArtist = primaryData.some(a => a.isNewArtist);
+      const primarySpotifyUri = primaryData.find(a => a.spotifyUri)?.spotifyUri || null;
+      const primaryAppleId = primaryData.find(a => a.appleId)?.appleId || null;
 
       const releaseData = {
         title,
@@ -233,8 +250,8 @@ export default function Upload() {
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
-        primary_artists: artistNames,
-        featured_artists: featuredArtists.filter(a => a.trim()),
+        primary_artists: primaryData,
+        featured_artists: featuredData,
         producers: producers.filter(a => a.trim()),
         remixers: remixers.filter(a => a.trim()),
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
@@ -245,8 +262,7 @@ export default function Upload() {
         credits: credits.filter(c => c.name && c.role),
         songwriter_names: songwriterNames.filter(s => s.trim()),
         is_new_artist: hasNewArtist,
-        instagram_handle: instagramHandle || null,
-        tiktok_handle: tiktokHandle || null
+        explicit
       };
 
       const { data: release } = await releasesAPI.create(releaseData);
@@ -361,6 +377,30 @@ export default function Upload() {
                   data-testid="upload-time"
                 />
               </div>
+            </div>
+
+            {/* Explicit Content Toggle */}
+            <div className="p-4 rounded-lg bg-surface-elevated border border-white/10">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-medium text-white">Explicit Content (Parental Advisory)</h3>
+                  <p className="text-gray-500 text-sm mt-1">
+                    Does this release contain explicit language or content?
+                  </p>
+                </div>
+                <Switch
+                  checked={explicit}
+                  onCheckedChange={setExplicit}
+                  data-testid="explicit-toggle"
+                />
+              </div>
+              {explicit && (
+                <div className="mt-3 p-2 rounded bg-red-500/10 border border-red-500/30">
+                  <p className="text-xs text-red-400">
+                    This release will be marked with a Parental Advisory label on all streaming platforms.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         );
@@ -496,6 +536,50 @@ export default function Upload() {
                               </p>
                             </div>
                           )}
+
+                          {/* Per-Artist Social Profiles */}
+                          <div className="pt-4 border-t border-white/10">
+                            <div className="flex items-center justify-between mb-3">
+                              <div className="flex items-center gap-2">
+                                <Instagram className="w-4 h-4 text-gray-400" />
+                                <span className="text-sm text-gray-300">Add social profiles for {artist.name}?</span>
+                              </div>
+                              <Switch
+                                checked={artist.showSocials || false}
+                                onCheckedChange={(v) => updatePrimaryArtist(i, 'showSocials', v)}
+                                data-testid={`socials-toggle-${i}`}
+                              />
+                            </div>
+                            {artist.showSocials && (
+                              <div className="grid sm:grid-cols-2 gap-3">
+                                <div>
+                                  <Label className="text-gray-400 text-xs flex items-center gap-1">
+                                    <Instagram className="w-3 h-3" /> Instagram
+                                  </Label>
+                                  <Input
+                                    value={artist.instagram || ''}
+                                    onChange={(e) => updatePrimaryArtist(i, 'instagram', e.target.value)}
+                                    placeholder="@username"
+                                    className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                    data-testid={`artist-instagram-${i}`}
+                                  />
+                                </div>
+                                <div>
+                                  <Label className="text-gray-400 text-xs flex items-center gap-1">
+                                    <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>
+                                    TikTok
+                                  </Label>
+                                  <Input
+                                    value={artist.tiktok || ''}
+                                    onChange={(e) => updatePrimaryArtist(i, 'tiktok', e.target.value)}
+                                    placeholder="@username"
+                                    className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                    data-testid={`artist-tiktok-${i}`}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -516,82 +600,96 @@ export default function Upload() {
               {/* Featured Artists */}
               <div>
                 <Label className="text-gray-300">Featured Artist(s)</Label>
-                <div className="space-y-2 mt-2">
+                <p className="text-xs text-gray-500 mb-2">Add featured artists for this release</p>
+                <div className="space-y-3 mt-2">
                   {featuredArtists.map((artist, i) => (
-                    <div key={i} className="flex gap-2">
-                      <Input
-                        value={artist}
-                        onChange={(e) => updateSimpleArtist(setFeaturedArtists, featuredArtists, i, e.target.value)}
-                        placeholder="Featured artist"
-                        className="bg-surface border-white/10 text-white"
-                        data-testid={`featured-artist-${i}`}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => removeSimpleArtist(setFeaturedArtists, featuredArtists, i)}
-                        className="text-gray-400 hover:text-red-400"
-                      >
-                        <X className="w-4 h-4" />
-                      </Button>
+                    <div key={i} className="p-3 rounded-lg bg-surface-elevated border border-white/5">
+                      <div className="flex gap-2 mb-2">
+                        <Input
+                          value={typeof artist === 'string' ? artist : (artist.name || '')}
+                          onChange={(e) => {
+                            const updated = [...featuredArtists];
+                            if (typeof updated[i] === 'string') {
+                              updated[i] = { name: e.target.value, showSocials: false, instagram: '', tiktok: '' };
+                            } else {
+                              updated[i] = { ...updated[i], name: e.target.value };
+                            }
+                            setFeaturedArtists(updated);
+                          }}
+                          placeholder="Featured artist name"
+                          className="bg-surface border-white/10 text-white"
+                          data-testid={`featured-artist-${i}`}
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => setFeaturedArtists(featuredArtists.filter((_, idx) => idx !== i))}
+                          className="text-gray-400 hover:text-red-400 shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </Button>
+                      </div>
+                      {/* Featured artist social toggle */}
+                      {(typeof artist === 'object' ? artist.name : artist)?.trim() && (
+                        <div>
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs text-gray-400 flex items-center gap-1">
+                              <Instagram className="w-3 h-3" /> Add socials?
+                            </span>
+                            <Switch
+                              checked={(typeof artist === 'object' && artist.showSocials) || false}
+                              onCheckedChange={(v) => {
+                                const updated = [...featuredArtists];
+                                if (typeof updated[i] === 'string') {
+                                  updated[i] = { name: updated[i], showSocials: v, instagram: '', tiktok: '' };
+                                } else {
+                                  updated[i] = { ...updated[i], showSocials: v };
+                                }
+                                setFeaturedArtists(updated);
+                              }}
+                              data-testid={`featured-socials-toggle-${i}`}
+                            />
+                          </div>
+                          {typeof artist === 'object' && artist.showSocials && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <Input
+                                value={artist.instagram || ''}
+                                onChange={(e) => {
+                                  const updated = [...featuredArtists];
+                                  updated[i] = { ...updated[i], instagram: e.target.value };
+                                  setFeaturedArtists(updated);
+                                }}
+                                placeholder="@instagram"
+                                className="bg-surface border-white/10 text-white text-sm"
+                                data-testid={`featured-instagram-${i}`}
+                              />
+                              <Input
+                                value={artist.tiktok || ''}
+                                onChange={(e) => {
+                                  const updated = [...featuredArtists];
+                                  updated[i] = { ...updated[i], tiktok: e.target.value };
+                                  setFeaturedArtists(updated);
+                                }}
+                                placeholder="@tiktok"
+                                className="bg-surface border-white/10 text-white text-sm"
+                                data-testid={`featured-tiktok-${i}`}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => addSimpleArtist(setFeaturedArtists, featuredArtists)}
+                    onClick={() => setFeaturedArtists([...featuredArtists, { name: '', showSocials: false, instagram: '', tiktok: '' }])}
                     className="text-[#0070f3]"
                   >
                     <Plus className="w-4 h-4 mr-1" /> Add Featured
                   </Button>
-                </div>
-              </div>
-
-              {/* Marketing & Socials */}
-              <div className="pt-6 border-t border-white/10">
-                <div className="flex items-center gap-2 mb-4">
-                  <h3 className="text-base font-semibold text-white">Marketing & Socials</h3>
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <Info className="w-4 h-4 text-gray-500" />
-                    </TooltipTrigger>
-                    <TooltipContent className="bg-surface border-white/10 max-w-xs">
-                      <p className="text-sm">We use this to tag the artist in promo cards and ensure the music is correctly linked to their Instagram/TikTok Music library.</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <Label className="text-gray-400 text-sm flex items-center gap-2">
-                      <Instagram className="w-4 h-4" />
-                      Instagram Handle
-                    </Label>
-                    <Input
-                      value={instagramHandle}
-                      onChange={(e) => setInstagramHandle(e.target.value)}
-                      placeholder="@username"
-                      className="mt-1 bg-surface border-white/10 text-white"
-                      data-testid="instagram-handle"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-gray-400 text-sm flex items-center gap-2">
-                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/>
-                      </svg>
-                      TikTok Handle
-                    </Label>
-                    <Input
-                      value={tiktokHandle}
-                      onChange={(e) => setTiktokHandle(e.target.value)}
-                      placeholder="@username"
-                      className="mt-1 bg-surface border-white/10 text-white"
-                      data-testid="tiktok-handle"
-                    />
-                  </div>
                 </div>
               </div>
             </div>

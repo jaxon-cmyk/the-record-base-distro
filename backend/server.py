@@ -20,10 +20,14 @@ import csv
 import io
 import asyncio
 import resend
+from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
 
 # Configure Resend
 resend.api_key = os.environ.get("RESEND_API_KEY")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "noreply@therecordbase.com")
+
+# Configure Stripe  
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY")
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -184,8 +188,8 @@ class ReleaseCreate(BaseModel):
     language: str
     release_date: str
     release_time: Optional[str] = "00:00"
-    primary_artists: List[str]
-    featured_artists: Optional[List[str]] = []
+    primary_artists: List[dict] = []
+    featured_artists: Optional[List[dict]] = []
     producers: Optional[List[str]] = []
     remixers: Optional[List[str]] = []
     spotify_uri: Optional[str] = None
@@ -198,6 +202,7 @@ class ReleaseCreate(BaseModel):
     is_new_artist: Optional[bool] = False
     instagram_handle: Optional[str] = None
     tiktok_handle: Optional[str] = None
+    explicit: Optional[bool] = False
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
@@ -455,6 +460,136 @@ async def reset_password(data: ResetPasswordRequest):
     
     return {"message": "Password reset successfully. You can now log in."}
 
+# Stripe Payment routes
+LABEL_PLAN_PRICE = 10.00
+
+@api_router.post("/payments/create-checkout")
+async def create_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    
+    host_url = str(request.base_url).rstrip("/")
+    webhook_url = f"{host_url}api/webhook/stripe"
+    stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+    
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin_url}/pricing"
+    
+    checkout_request = CheckoutSessionRequest(
+        amount=LABEL_PLAN_PRICE,
+        currency="usd",
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={
+            "user_id": user["_id"],
+            "user_email": user["email"],
+            "plan": "label"
+        }
+    )
+    
+    session = await stripe_checkout.create_checkout_session(checkout_request)
+    
+    # Create payment transaction record
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.session_id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": LABEL_PLAN_PRICE,
+        "currency": "usd",
+        "plan": "label",
+        "payment_status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    })
+    
+    return {"url": session.url, "session_id": session.session_id}
+
+@api_router.get("/payments/status/{session_id}")
+async def check_payment_status(session_id: str, request: Request):
+    user = await get_current_user(request)
+    
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    
+    host_url = str(request.base_url).rstrip("/")
+    webhook_url = f"{host_url}api/webhook/stripe"
+    stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+    
+    status = await stripe_checkout.get_checkout_status(session_id)
+    
+    # Update payment transaction
+    txn = await db.payment_transactions.find_one({"session_id": session_id})
+    if txn and txn.get("payment_status") != "paid":
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {
+                "payment_status": status.payment_status,
+                "status": status.status,
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            }}
+        )
+        
+        # Upgrade user to label plan if paid (only once)
+        if status.payment_status == "paid":
+            await db.users.update_one(
+                {"_id": ObjectId(user["_id"])},
+                {"$set": {"plan": "label", "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+            )
+    
+    return {
+        "status": status.status,
+        "payment_status": status.payment_status,
+        "amount_total": status.amount_total,
+        "currency": status.currency
+    }
+
+@app.post("/api/webhook/stripe")
+async def stripe_webhook(request: Request):
+    body = await request.body()
+    signature = request.headers.get("Stripe-Signature", "")
+    
+    try:
+        if not STRIPE_API_KEY:
+            return {"status": "error", "message": "Stripe not configured"}
+        
+        host_url = str(request.base_url).rstrip("/")
+        webhook_url = f"{host_url}api/webhook/stripe"
+        stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+        webhook_response = await stripe_checkout.handle_webhook(body, signature)
+        
+        if webhook_response.payment_status == "paid":
+            metadata = webhook_response.metadata or {}
+            user_id = metadata.get("user_id")
+            
+            # Update transaction
+            await db.payment_transactions.update_one(
+                {"session_id": webhook_response.session_id},
+                {"$set": {
+                    "payment_status": "paid",
+                    "event_type": webhook_response.event_type,
+                    "updated_at": datetime.now(timezone.utc).isoformat()
+                }}
+            )
+            
+            # Upgrade user plan
+            if user_id:
+                await db.users.update_one(
+                    {"_id": ObjectId(user_id)},
+                    {"$set": {"plan": "label", "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                )
+        
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Stripe webhook error: {e}")
+        return {"status": "error", "message": str(e)}
+
 # Onboarding routes
 @api_router.post("/onboarding/plan")
 async def set_plan(plan_data: OnboardingPlan, request: Request):
@@ -506,9 +641,31 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         upc = f"TRB{secrets.token_hex(6).upper()}"
         isrc = f"TRBREC{datetime.now().year}{secrets.token_hex(3).upper()}"
     
+    # Normalize artists - accept both dicts and plain strings for backward compatibility
+    primary_artists = []
+    for a in release_data.primary_artists:
+        if isinstance(a, dict):
+            primary_artists.append(a)
+        else:
+            primary_artists.append({"name": str(a), "isNewArtist": False})
+    
+    featured_artists = []
+    for a in (release_data.featured_artists or []):
+        if isinstance(a, dict):
+            featured_artists.append(a)
+        else:
+            featured_artists.append({"name": str(a)})
+    
+    # Extract artist name lists for CSV/display
+    primary_names = [a.get("name", "") for a in primary_artists]
+    featured_names = [a.get("name", "") for a in featured_artists]
+    
+    # Determine new artist status from any primary artist
+    has_new_artist = any(a.get("isNewArtist", False) for a in primary_artists)
+    
     # Enforce: new artists have no store URIs
-    spotify_uri = None if release_data.is_new_artist else release_data.spotify_uri
-    apple_uri = None if release_data.is_new_artist else release_data.apple_uri
+    spotify_uri = None if has_new_artist else release_data.spotify_uri
+    apple_uri = None if has_new_artist else release_data.apple_uri
     
     release_doc = {
         "id": str(uuid.uuid4()),
@@ -520,8 +677,10 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "language": release_data.language,
         "release_date": release_data.release_date,
         "release_time": release_data.release_time,
-        "primary_artists": release_data.primary_artists,
-        "featured_artists": release_data.featured_artists,
+        "primary_artists": primary_names,
+        "primary_artists_full": primary_artists,
+        "featured_artists": featured_names,
+        "featured_artists_full": featured_artists,
         "producers": release_data.producers,
         "remixers": release_data.remixers,
         "spotify_uri": spotify_uri,
@@ -530,12 +689,15 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "isrc": isrc,
         "credits": release_data.credits,
         "songwriter_names": release_data.songwriter_names,
-        "is_new_artist": release_data.is_new_artist,
+        "is_new_artist": has_new_artist,
         "instagram_handle": release_data.instagram_handle,
         "tiktok_handle": release_data.tiktok_handle,
+        "explicit": release_data.explicit or False,
         "artwork_path": None,
         "audio_path": None,
         "status": "draft",
+        "is_exported": False,
+        "exported_at": None,
         "p_line": f"℗ {datetime.now().year} {user.get('label_name', 'Independent')}",
         "c_line": f"© {datetime.now().year} {user.get('label_name', 'Independent')}",
         "streams": 0,
@@ -949,25 +1111,54 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
     return {"message": "Ticket updated"}
 
 # CSV Export (Too Lost)
+@api_router.get("/admin/export/pending-count")
+async def export_pending_count(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    count = await db.releases.count_documents({"status": "approved", "is_exported": {"$ne": True}})
+    return {"pending_count": count}
+
 @api_router.get("/admin/export/csv")
 async def export_csv(request: Request):
     user = await get_current_user(request)
     if user["role"] not in INTERNAL_ROLES:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    releases = await db.releases.find({"status": "approved"}, {"_id": 0}).to_list(1000)
+    # Only pull approved, non-exported releases
+    releases = await db.releases.find(
+        {"status": "approved", "is_exported": {"$ne": True}}, {"_id": 0}
+    ).to_list(1000)
     
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
         "title", "primary_artists", "featured_artists", "genre", "language",
         "release_date", "upc", "isrc", "label_name", "p_line", "c_line",
-        "spotify_uri", "apple_uri", "is_new_artist", "instagram_handle"
+        "spotify_uri", "apple_uri", "is_new_artist", "explicit",
+        "instagram_handle", "artist_socials"
     ])
     
+    release_ids = []
     for r in releases:
-        # For new artists, leave spotify_uri and apple_uri blank
+        release_ids.append(r.get("id"))
         is_new = r.get("is_new_artist", False)
+        
+        # Build per-artist socials string
+        artist_socials_parts = []
+        for a in r.get("primary_artists_full", []):
+            name = a.get("name", "")
+            ig = a.get("instagram", "")
+            tt = a.get("tiktok", "")
+            if ig or tt:
+                artist_socials_parts.append(f"{name}(IG:{ig}|TT:{tt})")
+        for a in r.get("featured_artists_full", []):
+            name = a.get("name", "")
+            ig = a.get("instagram", "")
+            tt = a.get("tiktok", "")
+            if ig or tt:
+                artist_socials_parts.append(f"{name}(IG:{ig}|TT:{tt})")
+        
         writer.writerow([
             r.get("title", ""),
             ", ".join(r.get("primary_artists", [])),
@@ -980,11 +1171,20 @@ async def export_csv(request: Request):
             r.get("label_name", ""),
             r.get("p_line", ""),
             r.get("c_line", ""),
-            "" if is_new else r.get("spotify_uri", ""),
-            "" if is_new else r.get("apple_uri", ""),
+            "" if is_new else r.get("spotify_uri", "") or "",
+            "" if is_new else r.get("apple_uri", "") or "",
             "YES" if is_new else "NO",
-            r.get("instagram_handle", "")
+            "YES" if r.get("explicit", False) else "NO",
+            r.get("instagram_handle", "") or "",
+            "; ".join(artist_socials_parts)
         ])
+    
+    # Stamp exported releases
+    if release_ids:
+        await db.releases.update_many(
+            {"id": {"$in": release_ids}},
+            {"$set": {"is_exported": True, "exported_at": datetime.now(timezone.utc).isoformat()}}
+        )
     
     output.seek(0)
     return Response(

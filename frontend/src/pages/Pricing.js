@@ -9,7 +9,8 @@ import {
 } from '../components/ui/dialog';
 import { Music, Check, ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { partnerAPI } from '../lib/api';
+import { partnerAPI, paymentsAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 
 const plans = [
   {
@@ -73,17 +74,19 @@ const plans = [
 
 export default function Pricing() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [applyOpen, setApplyOpen] = useState(false);
   const [applyLoading, setApplyLoading] = useState(false);
   const [applySuccess, setApplySuccess] = useState(false);
   const [applyError, setApplyError] = useState('');
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [instagram, setInstagram] = useState('');
   const [spotify, setSpotify] = useState('');
   const [youtube, setYoutube] = useState('');
   const [listeners, setListeners] = useState('');
   const [description, setDescription] = useState('');
 
-  const handleCTA = (action) => {
+  const handleCTA = async (action) => {
     switch (action) {
       case 'signup':
         navigate('/signup', { state: { plan: 'artist' } });
@@ -92,7 +95,25 @@ export default function Pricing() {
         setApplyOpen(true);
         break;
       case 'onboarding':
-        navigate('/signup', { state: { plan: 'label' } });
+        if (!user) {
+          navigate('/signup', { state: { plan: 'label' } });
+          return;
+        }
+        // Trigger Stripe checkout for authenticated users
+        setCheckoutLoading(true);
+        try {
+          const origin = window.location.origin;
+          const { data } = await paymentsAPI.createCheckout(origin);
+          window.location.href = data.url;
+        } catch (err) {
+          console.error('Checkout error:', err);
+          // If not logged in, redirect to signup
+          if (err.response?.status === 401) {
+            navigate('/signup', { state: { plan: 'label' } });
+          }
+        } finally {
+          setCheckoutLoading(false);
+        }
         break;
       default:
         navigate('/signup');
@@ -224,6 +245,7 @@ export default function Pricing() {
 
                 <Button 
                   onClick={() => handleCTA(plan.ctaAction)}
+                  disabled={checkoutLoading && plan.ctaAction === 'onboarding'}
                   className={`w-full ${
                     plan.popular 
                       ? 'bg-[#0070f3] hover:bg-[#328bf6] text-white' 
@@ -233,8 +255,11 @@ export default function Pricing() {
                   }`}
                   data-testid={`plan-${plan.name.toLowerCase()}-cta`}
                 >
-                  {plan.cta}
-                  <ArrowRight className="w-4 h-4 ml-2" />
+                  {checkoutLoading && plan.ctaAction === 'onboarding' ? (
+                    <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Processing...</>
+                  ) : (
+                    <>{plan.cta}<ArrowRight className="w-4 h-4 ml-2" /></>
+                  )}
                 </Button>
 
                 {plan.note && (

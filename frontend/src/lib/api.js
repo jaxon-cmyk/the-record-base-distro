@@ -51,6 +51,11 @@ export const partnerAPI = {
   apply: (data) => api.post('/partner/apply', data),
 };
 
+export const paymentsAPI = {
+  createCheckout: (originUrl) => api.post('/payments/create-checkout', { origin_url: originUrl }),
+  checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
+};
+
 // Releases
 export const releasesAPI = {
   create: (data) => api.post('/releases', data),
@@ -121,6 +126,7 @@ export const adminAPI = {
   getTickets: () => api.get('/admin/tickets'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
   exportCSV: () => api.get('/admin/export/csv', { responseType: 'blob' }),
+  exportPendingCount: () => api.get('/admin/export/pending-count'),
   // Special Access
   getSpecialAccessRequests: () => api.get('/admin/special-access'),
   updateSpecialAccessRequest: (id, status) => api.patch(`/admin/special-access/${id}?status=${status}`),
