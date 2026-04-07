@@ -28,6 +28,8 @@ import AdminQueue from "./pages/admin/Queue";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
 import AdminExport from "./pages/admin/Export";
+import AdminSpecialAccess from "./pages/admin/SpecialAccess";
+import AdminStaff from "./pages/admin/Staff";
 
 function App() {
   return (
@@ -108,6 +110,16 @@ function App() {
           <Route path="/admin/export" element={
             <AdminRoute>
               <AdminExport />
+            </AdminRoute>
+          } />
+          <Route path="/admin/special-access" element={
+            <AdminRoute>
+              <AdminSpecialAccess />
+            </AdminRoute>
+          } />
+          <Route path="/admin/staff" element={
+            <AdminRoute>
+              <AdminStaff />
             </AdminRoute>
           } />
 

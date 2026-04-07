@@ -115,4 +115,11 @@ export const adminAPI = {
   getTickets: () => api.get('/admin/tickets'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
   exportCSV: () => api.get('/admin/export/csv', { responseType: 'blob' }),
+  // Special Access
+  getSpecialAccessRequests: () => api.get('/admin/special-access'),
+  updateSpecialAccessRequest: (id, status) => api.patch(`/admin/special-access/${id}?status=${status}`),
+  // Staff Management
+  getStaff: () => api.get('/admin/staff'),
+  createStaff: (data) => api.post('/admin/staff', data),
+  deleteStaff: (id) => api.delete(`/admin/staff/${id}`),
 };

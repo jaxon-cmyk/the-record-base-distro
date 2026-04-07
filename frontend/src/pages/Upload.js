@@ -4,7 +4,6 @@ import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Textarea } from '../components/ui/textarea';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
@@ -12,9 +11,17 @@ import { Switch } from '../components/ui/switch';
 import { Progress } from '../components/ui/progress';
 import { Calendar } from '../components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '../components/ui/tooltip';
+import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import { 
   Music, ArrowRight, ArrowLeft, Check, Upload as UploadIcon, 
-  CalendarIcon, Plus, X, Loader2, Image, FileAudio
+  CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
+  ExternalLink, Search, Instagram
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
@@ -38,7 +45,7 @@ const creditRoles = [
 
 const steps = [
   { id: 1, name: 'Metadata', description: 'Basic release info' },
-  { id: 2, name: 'Artists', description: 'Credits & collaborators' },
+  { id: 2, name: 'Artists', description: 'Credits & store profiles' },
   { id: 3, name: 'Codes', description: 'UPC & ISRC' },
   { id: 4, name: 'Assets', description: 'Artwork & audio' },
   { id: 5, name: 'Credits', description: 'Final details' }
@@ -60,12 +67,19 @@ export default function Upload() {
   const [releaseTime, setReleaseTime] = useState('00:00');
   
   // Step 2: Artists
-  const [primaryArtists, setPrimaryArtists] = useState([user?.artist_name || '']);
+  const [primaryArtists, setPrimaryArtists] = useState([{ 
+    name: user?.artist_name || '', 
+    isNewArtist: false,
+    spotifyUri: '',
+    appleId: ''
+  }]);
   const [featuredArtists, setFeaturedArtists] = useState([]);
   const [producers, setProducers] = useState([]);
   const [remixers, setRemixers] = useState([]);
-  const [spotifyUri, setSpotifyUri] = useState('');
-  const [appleUri, setAppleUri] = useState('');
+  
+  // Social Media
+  const [instagramHandle, setInstagramHandle] = useState('');
+  const [tiktokHandle, setTiktokHandle] = useState('');
   
   // Step 3: Codes
   const [generateCodes, setGenerateCodes] = useState(true);
@@ -101,17 +115,36 @@ export default function Upload() {
     }
   };
 
-  const addArtist = (setter, current) => {
+  const addPrimaryArtist = () => {
+    setPrimaryArtists([...primaryArtists, { name: '', isNewArtist: false, spotifyUri: '', appleId: '' }]);
+  };
+
+  const updatePrimaryArtist = (index, field, value) => {
+    const updated = [...primaryArtists];
+    updated[index] = { ...updated[index], [field]: value };
+    // If switching to new artist, clear the URIs
+    if (field === 'isNewArtist' && value === true) {
+      updated[index].spotifyUri = '';
+      updated[index].appleId = '';
+    }
+    setPrimaryArtists(updated);
+  };
+
+  const removePrimaryArtist = (index) => {
+    setPrimaryArtists(primaryArtists.filter((_, i) => i !== index));
+  };
+
+  const addSimpleArtist = (setter, current) => {
     setter([...current, '']);
   };
 
-  const updateArtist = (setter, current, index, value) => {
+  const updateSimpleArtist = (setter, current, index, value) => {
     const updated = [...current];
     updated[index] = value;
     setter(updated);
   };
 
-  const removeArtist = (setter, current, index) => {
+  const removeSimpleArtist = (setter, current, index) => {
     setter(current.filter((_, i) => i !== index));
   };
 
@@ -133,6 +166,12 @@ export default function Upload() {
     setSongwriterNames([...songwriterNames, '']);
   };
 
+  const verifySpotifyUri = (uri) => {
+    if (!uri) return;
+    const artistId = uri.replace('spotify:artist:', '');
+    window.open(`https://open.spotify.com/artist/${artistId}`, '_blank');
+  };
+
   const validateStep = () => {
     setError('');
     
@@ -143,8 +182,14 @@ export default function Upload() {
         if (!releaseDate) return setError('Release date is required');
         break;
       case 2:
-        if (primaryArtists.filter(a => a.trim()).length === 0) {
+        if (primaryArtists.filter(a => a.name.trim()).length === 0) {
           return setError('At least one primary artist is required');
+        }
+        // Validate that existing artists have URIs
+        for (const artist of primaryArtists) {
+          if (!artist.isNewArtist && artist.name.trim() && !artist.spotifyUri && !artist.appleId) {
+            return setError(`Please provide Spotify URI or Apple ID for "${artist.name}", or mark as new artist`);
+          }
         }
         break;
       case 4:
@@ -172,24 +217,32 @@ export default function Upload() {
     setError('');
     
     try {
-      // Create release
+      // Prepare artist data
+      const artistNames = primaryArtists.filter(a => a.name.trim()).map(a => a.name);
+      const primarySpotifyUri = primaryArtists.find(a => a.spotifyUri)?.spotifyUri || null;
+      const primaryAppleId = primaryArtists.find(a => a.appleId)?.appleId || null;
+      const hasNewArtist = primaryArtists.some(a => a.isNewArtist);
+
       const releaseData = {
         title,
         genre,
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
-        primary_artists: primaryArtists.filter(a => a.trim()),
+        primary_artists: artistNames,
         featured_artists: featuredArtists.filter(a => a.trim()),
         producers: producers.filter(a => a.trim()),
         remixers: remixers.filter(a => a.trim()),
-        spotify_uri: spotifyUri || null,
-        apple_uri: appleUri || null,
+        spotify_uri: hasNewArtist ? null : primarySpotifyUri,
+        apple_uri: hasNewArtist ? null : primaryAppleId,
         upc: generateCodes ? null : upc,
         isrc: generateCodes ? null : isrc,
         generate_codes: generateCodes,
         credits: credits.filter(c => c.name && c.role),
-        songwriter_names: songwriterNames.filter(s => s.trim())
+        songwriter_names: songwriterNames.filter(s => s.trim()),
+        is_new_artist: hasNewArtist,
+        instagram_handle: instagramHandle || null,
+        tiktok_handle: tiktokHandle || null
       };
 
       const { data: release } = await releasesAPI.create(releaseData);
@@ -310,107 +363,235 @@ export default function Upload() {
 
       case 2:
         return (
-          <div className="space-y-6">
-            {/* Primary Artists */}
-            <div>
-              <Label className="text-gray-300">Primary Artist(s) *</Label>
-              <div className="space-y-2 mt-2">
-                {primaryArtists.map((artist, i) => (
-                  <div key={i} className="flex gap-2">
-                    <Input
-                      value={artist}
-                      onChange={(e) => updateArtist(setPrimaryArtists, primaryArtists, i, e.target.value)}
-                      placeholder="Artist name"
-                      className="bg-surface border-white/10 text-white"
-                      data-testid={`primary-artist-${i}`}
-                    />
-                    {primaryArtists.length > 1 && (
+          <TooltipProvider>
+            <div className="space-y-8">
+              {/* Primary Artists with Smart Mapping */}
+              <div>
+                <Label className="text-gray-300 text-base font-semibold">Primary Artist(s) *</Label>
+                <p className="text-xs text-gray-500 mb-4">Add artist details to prevent profile splitting on stores</p>
+                
+                <div className="space-y-6">
+                  {primaryArtists.map((artist, i) => (
+                    <div key={i} className="p-4 rounded-lg bg-surface-elevated border border-white/5">
+                      <div className="flex items-start gap-3 mb-4">
+                        <Input
+                          value={artist.name}
+                          onChange={(e) => updatePrimaryArtist(i, 'name', e.target.value)}
+                          placeholder="Artist name"
+                          className="flex-1 bg-surface border-white/10 text-white"
+                          data-testid={`primary-artist-${i}`}
+                        />
+                        {primaryArtists.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => removePrimaryArtist(i)}
+                            className="text-gray-400 hover:text-red-400 shrink-0"
+                          >
+                            <X className="w-4 h-4" />
+                          </Button>
+                        )}
+                      </div>
+
+                      {artist.name.trim() && (
+                        <div className="space-y-4">
+                          {/* New Artist Toggle */}
+                          <RadioGroup 
+                            value={artist.isNewArtist ? 'new' : 'existing'}
+                            onValueChange={(v) => updatePrimaryArtist(i, 'isNewArtist', v === 'new')}
+                            className="space-y-2"
+                          >
+                            <div className="flex items-center space-x-3 p-3 rounded-lg bg-surface border border-white/10 cursor-pointer hover:border-white/20">
+                              <RadioGroupItem value="existing" id={`existing-${i}`} />
+                              <label htmlFor={`existing-${i}`} className="flex-1 cursor-pointer">
+                                <p className="text-white text-sm font-medium">Existing Artist</p>
+                                <p className="text-xs text-gray-500">This artist already has music on Spotify/Apple</p>
+                              </label>
+                            </div>
+                            <div className="flex items-center space-x-3 p-3 rounded-lg bg-surface border border-white/10 cursor-pointer hover:border-white/20">
+                              <RadioGroupItem value="new" id={`new-${i}`} />
+                              <label htmlFor={`new-${i}`} className="flex-1 cursor-pointer">
+                                <p className="text-white text-sm font-medium">New Artist</p>
+                                <p className="text-xs text-gray-500">This is a brand new artist's first release</p>
+                              </label>
+                            </div>
+                          </RadioGroup>
+
+                          {/* Store Profile Mapping - Only for existing artists */}
+                          {!artist.isNewArtist && (
+                            <div className="pt-4 border-t border-white/10">
+                              <div className="flex items-center gap-2 mb-4">
+                                <h4 className="text-sm font-medium text-white">Store Profile Mapping</h4>
+                                <Tooltip>
+                                  <TooltipTrigger>
+                                    <Info className="w-4 h-4 text-gray-500" />
+                                  </TooltipTrigger>
+                                  <TooltipContent className="bg-surface border-white/10 max-w-xs">
+                                    <p className="text-sm">Link to existing profiles to prevent duplicate artist pages on streaming platforms.</p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </div>
+
+                              <div className="space-y-4">
+                                {/* Spotify URI */}
+                                <div>
+                                  <div className="flex items-center gap-2 mb-1">
+                                    <Label className="text-gray-400 text-sm">Spotify Artist URI</Label>
+                                    <Tooltip>
+                                      <TooltipTrigger>
+                                        <Info className="w-3 h-3 text-gray-500" />
+                                      </TooltipTrigger>
+                                      <TooltipContent className="bg-surface border-white/10 max-w-xs">
+                                        <p className="text-sm">Find this by going to your Spotify Profile → Share → Copy Spotify URI</p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </div>
+                                  <div className="flex gap-2">
+                                    <Input
+                                      value={artist.spotifyUri}
+                                      onChange={(e) => updatePrimaryArtist(i, 'spotifyUri', e.target.value)}
+                                      placeholder="spotify:artist:..."
+                                      className="flex-1 bg-surface border-white/10 text-white font-mono text-sm"
+                                      data-testid={`spotify-uri-${i}`}
+                                    />
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => verifySpotifyUri(artist.spotifyUri)}
+                                      disabled={!artist.spotifyUri}
+                                      className="border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/10 shrink-0"
+                                    >
+                                      <ExternalLink className="w-4 h-4 mr-1" />
+                                      Verify
+                                    </Button>
+                                  </div>
+                                </div>
+
+                                {/* Apple Music ID */}
+                                <div>
+                                  <Label className="text-gray-400 text-sm">Apple Music Artist ID</Label>
+                                  <Input
+                                    value={artist.appleId}
+                                    onChange={(e) => updatePrimaryArtist(i, 'appleId', e.target.value)}
+                                    placeholder="Apple Music Artist ID"
+                                    className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                    data-testid={`apple-id-${i}`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* New Artist Notice */}
+                          {artist.isNewArtist && (
+                            <div className="p-3 rounded-lg bg-[#0070f3]/10 border border-[#0070f3]/30">
+                              <p className="text-sm text-[#0070f3]">
+                                <strong>New Artist:</strong> We will create new profiles for "{artist.name}" on all platforms.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={addPrimaryArtist}
+                    className="text-[#0070f3]"
+                  >
+                    <Plus className="w-4 h-4 mr-1" /> Add Another Artist
+                  </Button>
+                </div>
+              </div>
+
+              {/* Featured Artists */}
+              <div>
+                <Label className="text-gray-300">Featured Artist(s)</Label>
+                <div className="space-y-2 mt-2">
+                  {featuredArtists.map((artist, i) => (
+                    <div key={i} className="flex gap-2">
+                      <Input
+                        value={artist}
+                        onChange={(e) => updateSimpleArtist(setFeaturedArtists, featuredArtists, i, e.target.value)}
+                        placeholder="Featured artist"
+                        className="bg-surface border-white/10 text-white"
+                        data-testid={`featured-artist-${i}`}
+                      />
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        onClick={() => removeArtist(setPrimaryArtists, primaryArtists, i)}
+                        onClick={() => removeSimpleArtist(setFeaturedArtists, featuredArtists, i)}
                         className="text-gray-400 hover:text-red-400"
                       >
                         <X className="w-4 h-4" />
                       </Button>
-                    )}
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => addArtist(setPrimaryArtists, primaryArtists)}
-                  className="text-[#0070f3]"
-                >
-                  <Plus className="w-4 h-4 mr-1" /> Add Artist
-                </Button>
+                    </div>
+                  ))}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => addSimpleArtist(setFeaturedArtists, featuredArtists)}
+                    className="text-[#0070f3]"
+                  >
+                    <Plus className="w-4 h-4 mr-1" /> Add Featured
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            {/* Featured Artists */}
-            <div>
-              <Label className="text-gray-300">Featured Artist(s)</Label>
-              <div className="space-y-2 mt-2">
-                {featuredArtists.map((artist, i) => (
-                  <div key={i} className="flex gap-2">
+              {/* Marketing & Socials */}
+              <div className="pt-6 border-t border-white/10">
+                <div className="flex items-center gap-2 mb-4">
+                  <h3 className="text-base font-semibold text-white">Marketing & Socials</h3>
+                  <Tooltip>
+                    <TooltipTrigger>
+                      <Info className="w-4 h-4 text-gray-500" />
+                    </TooltipTrigger>
+                    <TooltipContent className="bg-surface border-white/10 max-w-xs">
+                      <p className="text-sm">We use this to tag the artist in promo cards and ensure the music is correctly linked to their Instagram/TikTok Music library.</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <Label className="text-gray-400 text-sm flex items-center gap-2">
+                      <Instagram className="w-4 h-4" />
+                      Instagram Handle
+                    </Label>
                     <Input
-                      value={artist}
-                      onChange={(e) => updateArtist(setFeaturedArtists, featuredArtists, i, e.target.value)}
-                      placeholder="Featured artist"
-                      className="bg-surface border-white/10 text-white"
-                      data-testid={`featured-artist-${i}`}
+                      value={instagramHandle}
+                      onChange={(e) => setInstagramHandle(e.target.value)}
+                      placeholder="@username"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="instagram-handle"
                     />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => removeArtist(setFeaturedArtists, featuredArtists, i)}
-                      className="text-gray-400 hover:text-red-400"
-                    >
-                      <X className="w-4 h-4" />
-                    </Button>
                   </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => addArtist(setFeaturedArtists, featuredArtists)}
-                  className="text-[#0070f3]"
-                >
-                  <Plus className="w-4 h-4 mr-1" /> Add Featured
-                </Button>
+                  <div>
+                    <Label className="text-gray-400 text-sm flex items-center gap-2">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/>
+                      </svg>
+                      TikTok Handle
+                    </Label>
+                    <Input
+                      value={tiktokHandle}
+                      onChange={(e) => setTiktokHandle(e.target.value)}
+                      placeholder="@username"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="tiktok-handle"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
-
-            {/* URIs */}
-            <div className="grid sm:grid-cols-2 gap-6">
-              <div>
-                <Label htmlFor="spotifyUri" className="text-gray-300">Spotify Artist URI</Label>
-                <Input
-                  id="spotifyUri"
-                  value={spotifyUri}
-                  onChange={(e) => setSpotifyUri(e.target.value)}
-                  placeholder="spotify:artist:..."
-                  className="mt-1 bg-surface border-white/10 text-white"
-                  data-testid="upload-spotify-uri"
-                />
-              </div>
-              <div>
-                <Label htmlFor="appleUri" className="text-gray-300">Apple Music ID</Label>
-                <Input
-                  id="appleUri"
-                  value={appleUri}
-                  onChange={(e) => setAppleUri(e.target.value)}
-                  placeholder="Apple Music Artist ID"
-                  className="mt-1 bg-surface border-white/10 text-white"
-                  data-testid="upload-apple-uri"
-                />
-              </div>
-            </div>
-          </div>
+          </TooltipProvider>
         );
 
       case 3:
@@ -687,7 +868,7 @@ export default function Upload() {
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Header */}
         <div className="mb-8">
-          <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-title">
+          <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
             New Release
           </h1>
           <p className="text-gray-400 mt-1">

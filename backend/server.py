@@ -170,6 +170,9 @@ class ReleaseCreate(BaseModel):
     generate_codes: bool = True
     credits: Optional[List[dict]] = []
     songwriter_names: Optional[List[str]] = []
+    is_new_artist: Optional[bool] = False
+    instagram_handle: Optional[str] = None
+    tiktok_handle: Optional[str] = None
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
@@ -417,6 +420,9 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "isrc": isrc,
         "credits": release_data.credits,
         "songwriter_names": release_data.songwriter_names,
+        "is_new_artist": release_data.is_new_artist,
+        "instagram_handle": release_data.instagram_handle,
+        "tiktok_handle": release_data.tiktok_handle,
         "artwork_path": None,
         "audio_path": None,
         "status": "draft",
@@ -832,10 +838,12 @@ async def export_csv(request: Request):
     writer.writerow([
         "title", "primary_artists", "featured_artists", "genre", "language",
         "release_date", "upc", "isrc", "label_name", "p_line", "c_line",
-        "spotify_uri", "apple_uri"
+        "spotify_uri", "apple_uri", "is_new_artist", "instagram_handle"
     ])
     
     for r in releases:
+        # For new artists, leave spotify_uri and apple_uri blank
+        is_new = r.get("is_new_artist", False)
         writer.writerow([
             r.get("title", ""),
             ", ".join(r.get("primary_artists", [])),
@@ -848,8 +856,10 @@ async def export_csv(request: Request):
             r.get("label_name", ""),
             r.get("p_line", ""),
             r.get("c_line", ""),
-            r.get("spotify_uri", ""),
-            r.get("apple_uri", "")
+            "" if is_new else r.get("spotify_uri", ""),
+            "" if is_new else r.get("apple_uri", ""),
+            "YES" if is_new else "NO",
+            r.get("instagram_handle", "")
         ])
     
     output.seek(0)
@@ -858,6 +868,105 @@ async def export_csv(request: Request):
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=too_lost_export.csv"}
     )
+
+# Admin Special Access Requests
+@api_router.get("/admin/special-access")
+async def get_special_access_requests(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    requests_list = await db.special_access_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return requests_list
+
+@api_router.patch("/admin/special-access/{request_id}")
+async def update_special_access_request(request_id: str, request: Request, status: str = Query(...)):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    result = await db.special_access_requests.update_one(
+        {"id": request_id},
+        {"$set": {"status": status, "processed_by": user["_id"], "processed_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Request not found")
+    
+    # TODO: Send email notification to user about status change
+    return {"message": f"Request {status}"}
+
+# Admin Staff Management
+class StaffCreate(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+    role: str
+
+@api_router.get("/admin/staff")
+async def get_staff(request: Request):
+    user = await get_current_user(request)
+    if user["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    
+    staff = await db.users.find(
+        {"role": {"$in": INTERNAL_ROLES}},
+        {"_id": 0, "password_hash": 0}
+    ).sort("created_at", -1).to_list(100)
+    
+    # Add id field from _id
+    for s in staff:
+        if "_id" in s:
+            s["id"] = str(s["_id"])
+    
+    return staff
+
+@api_router.post("/admin/staff")
+async def create_staff(staff_data: StaffCreate, request: Request):
+    user = await get_current_user(request)
+    if user["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    
+    if staff_data.role not in ["admin", "qc_officer", "support_agent"]:
+        raise HTTPException(status_code=400, detail="Invalid role")
+    
+    email = staff_data.email.lower()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    hashed = hash_password(staff_data.password)
+    staff_doc = {
+        "email": email,
+        "password_hash": hashed,
+        "name": staff_data.name,
+        "role": staff_data.role,
+        "label_name": None,
+        "artist_name": None,
+        "legal_name": staff_data.name,
+        "plan": "admin",
+        "onboarding_complete": True,
+        "team_id": None,
+        "wallet_balance": 0.0,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    result = await db.users.insert_one(staff_doc)
+    return {"message": "Staff member created", "id": str(result.inserted_id)}
+
+@api_router.delete("/admin/staff/{user_id}")
+async def delete_staff(user_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    if target["role"] == "owner":
+        raise HTTPException(status_code=400, detail="Cannot delete owner account")
+    
+    await db.users.delete_one({"_id": ObjectId(user_id)})
+    return {"message": "Staff member deleted"}
 
 # Health check
 @api_router.get("/")
