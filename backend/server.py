@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Query, Header, Response, Depends
+from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -16,10 +16,12 @@ import bcrypt
 import jwt
 from bson import ObjectId
 import secrets
+import json
 import csv
 import io
 import asyncio
 import smtplib
+import subprocess
 import resend
 from email.message import EmailMessage
 from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
@@ -50,6 +52,9 @@ AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
+ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "cMGHrkOUyA")
+YOUTUBE_PROBE_SCRIPT = Path(os.environ.get("YOUTUBE_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "youtube-copyright-probe.js"))
+ACOUSTID_PROBE_SCRIPT = Path(os.environ.get("ACOUSTID_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "acoustid-probe.js"))
 
 
 def ensure_upload_dirs() -> None:
@@ -128,6 +133,200 @@ def cleanup_release_files(release: dict) -> None:
 
     for candidate in get_artwork_file_candidates(release["id"]):
         remove_file_if_exists(candidate)
+
+
+def normalize_moderation_text(value: str) -> str:
+    return "".join(ch.lower() for ch in value if ch.isalnum())
+
+
+def levenshtein_distance(left: str, right: str) -> int:
+    if left == right:
+        return 0
+    if not left:
+        return len(right)
+    if not right:
+        return len(left)
+
+    previous = list(range(len(right) + 1))
+    for i, left_char in enumerate(left, start=1):
+        current = [i]
+        for j, right_char in enumerate(right, start=1):
+            insertions = previous[j] + 1
+            deletions = current[j - 1] + 1
+            substitutions = previous[j - 1] + (left_char != right_char)
+            current.append(min(insertions, deletions, substitutions))
+        previous = current
+    return previous[-1]
+
+
+def extract_artist_names(release: dict) -> List[str]:
+    if release.get("primary_artists_full"):
+        return [artist.get("name", "") for artist in release["primary_artists_full"] if artist.get("name")]
+    return [name for name in release.get("primary_artists", []) if name]
+
+
+async def run_levenshtein_check(release: dict) -> dict:
+    candidate_names = [name for name in extract_artist_names(release) if normalize_moderation_text(name)]
+    if not candidate_names:
+        return {"passed": True, "reason": None}
+
+    other_releases = await db.releases.find(
+        {"id": {"$ne": release["id"]}},
+        {"_id": 0, "id": 1, "user_id": 1, "team_id": 1, "primary_artists": 1, "primary_artists_full": 1}
+    ).to_list(2000)
+
+    for candidate_name in candidate_names:
+        normalized_candidate = normalize_moderation_text(candidate_name)
+        for other_release in other_releases:
+            if other_release.get("user_id") == release.get("user_id"):
+                continue
+            if release.get("team_id") and other_release.get("team_id") == release.get("team_id"):
+                continue
+
+            for existing_name in extract_artist_names(other_release):
+                normalized_existing = normalize_moderation_text(existing_name)
+                if not normalized_existing:
+                    continue
+                distance = levenshtein_distance(normalized_candidate, normalized_existing)
+                if normalized_candidate == normalized_existing or distance <= 1:
+                    return {
+                        "passed": False,
+                        "reason": f'Potential name squatting detected: "{candidate_name}" is too similar to "{existing_name}".'
+                    }
+
+    return {"passed": True, "reason": None}
+
+
+async def run_acoustid_check(audio_path: str) -> dict:
+    if not ACOUSTID_PROBE_SCRIPT.exists():
+        return {"passed": False, "reason": "AcoustID probe script is missing."}
+
+    process = await asyncio.create_subprocess_exec(
+        "node",
+        str(ACOUSTID_PROBE_SCRIPT),
+        str(audio_path),
+        "--json-only",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, "ACOUSTID_API_KEY": ACOUSTID_API_KEY, "ACOUSTID_JSON_ONLY": "1"},
+    )
+    stdout, stderr = await process.communicate()
+
+    if process.returncode != 0:
+        logger.error(f"AcoustID probe failed: {stderr.decode().strip()}")
+        return {"passed": False, "reason": "AcoustID probe failed."}
+
+    try:
+        payload = json.loads(stdout.decode().strip() or "{}")
+    except json.JSONDecodeError:
+        logger.error(f"AcoustID probe returned invalid JSON: {stdout.decode().strip()}")
+        return {"passed": False, "reason": "AcoustID probe returned invalid data."}
+
+    return {
+        "passed": bool(payload.get("passed")),
+        "reason": payload.get("reason"),
+        "raw": payload.get("raw"),
+    }
+
+
+async def run_youtube_probe_check(audio_path: str) -> dict:
+    if not YOUTUBE_PROBE_SCRIPT.exists():
+        return {"passed": False, "reason": "YouTube probe script is missing."}
+
+    process = await asyncio.create_subprocess_exec(
+        "node",
+        str(YOUTUBE_PROBE_SCRIPT),
+        str(audio_path),
+        "--json-only",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, "YT_PROBE_JSON_ONLY": "1"},
+    )
+    stdout, stderr = await process.communicate()
+
+    if process.returncode != 0:
+        logger.error(f"YouTube probe failed: {stderr.decode().strip()}")
+        return {"passed": False, "reason": "YouTube Content ID probe failed."}
+
+    try:
+        payload = json.loads(stdout.decode().strip() or "{}")
+    except json.JSONDecodeError:
+        logger.error(f"YouTube probe returned invalid JSON: {stdout.decode().strip()}")
+        return {"passed": False, "reason": "YouTube Content ID probe returned invalid data."}
+
+    if payload.get("result") == "REJECTED":
+        return {"passed": False, "reason": payload.get("reason") or "Copyright Match (YouTube Content ID)"}
+
+    return {"passed": True, "reason": None}
+
+
+async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
+    update_payload = {
+        "moderation_status": status,
+        "moderation_reason": reason,
+        "moderation_checked_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if details is not None:
+        update_payload["moderation_details"] = details
+    await db.releases.update_one({"id": release_id}, {"$set": update_payload})
+
+
+async def run_release_moderation_pipeline(release_id: str):
+    try:
+        release = await db.releases.find_one({"id": release_id})
+        if not release or not release.get("audio_path"):
+            return
+
+        await set_release_moderation_state(release_id, "PROCESSING", None)
+
+        levenshtein_result = await run_levenshtein_check(release)
+        if not levenshtein_result["passed"]:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                levenshtein_result["reason"],
+                {"levenshtein": levenshtein_result},
+            )
+            return
+
+        acoustid_result = await run_acoustid_check(release["audio_path"])
+        if not acoustid_result["passed"]:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                acoustid_result["reason"],
+                {"levenshtein": levenshtein_result, "acoustid": acoustid_result},
+            )
+            return
+
+        youtube_result = await run_youtube_probe_check(release["audio_path"])
+        if not youtube_result["passed"]:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                youtube_result["reason"],
+                {
+                    "levenshtein": levenshtein_result,
+                    "acoustid": acoustid_result,
+                    "youtube_probe": youtube_result,
+                },
+            )
+            return
+
+        await set_release_moderation_state(
+            release_id,
+            "CLEARED",
+            None,
+            {
+                "levenshtein": levenshtein_result,
+                "acoustid": acoustid_result,
+                "youtube_probe": youtube_result,
+            },
+        )
+    except Exception as e:
+        logger.error(f"Moderation pipeline failed for {release_id}: {e}")
+        await set_release_moderation_state(release_id, "FLAGGED", "Moderation pipeline error.", {"error": str(e)})
 
 # Email helper
 async def send_notification_email(to_email: str, subject: str, html: str):
@@ -298,6 +497,11 @@ class ReleaseUpdate(BaseModel):
     release_date: Optional[str] = None
 
 
+class MarkDistributedRequest(BaseModel):
+    upc: Optional[str] = None
+    isrc: Optional[str] = None
+
+
 def serialize_release(release: dict) -> dict:
     serialized = dict(release)
     if "_id" in serialized:
@@ -308,6 +512,13 @@ class TeamMemberInvite(BaseModel):
     email: EmailStr
     role: str  # label_manager, artist, viewer
     name: str
+
+
+def serialize_invite(invite: dict) -> dict:
+    serialized = dict(invite)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
 
 class TicketCreate(BaseModel):
     subject: str
@@ -803,6 +1014,10 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "audio_path": None,
         "status": "draft",
         "takedown_date": None,
+        "moderation_status": "PENDING",
+        "moderation_reason": None,
+        "moderation_checked_at": None,
+        "moderation_details": None,
         "is_exported": False,
         "exported_at": None,
         "p_line": f"℗ {datetime.now().year} {brand_name}",
@@ -956,7 +1171,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
     return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
 
 @api_router.post("/releases/{release_id}/audio")
-async def upload_audio(release_id: str, request: Request, file: UploadFile = File(...)):
+async def upload_audio(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     user = await get_current_user(request)
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -973,8 +1188,16 @@ async def upload_audio(release_id: str, request: Request, file: UploadFile = Fil
     stored_path = str(path)
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {"audio_path": stored_path, "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {
+            "audio_path": stored_path,
+            "moderation_status": "PROCESSING",
+            "moderation_reason": None,
+            "moderation_checked_at": None,
+            "moderation_details": None,
+            "updated_at": datetime.now(timezone.utc).isoformat()
+        }}
     )
+    background_tasks.add_task(run_release_moderation_pipeline, release_id)
     
     return {"message": "Audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
 
@@ -1094,7 +1317,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     team_id = user.get("team_id") or user["_id"]
     label_name = user.get("label_name") or user.get("artist_name") or "The Record Base"
     invite_id = str(uuid.uuid4())
-    invite_link = f"{FRONTEND_URL}/signup?invite={invite_id}"
+    invite_link = f"{FRONTEND_URL}/invite/{invite_id}"
 
     invite_doc = {
         "id": invite_id,
@@ -1115,6 +1338,74 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         "id": invite_doc["id"],
         "invite_link": invite_link,
         "email_sent": email_result.get("sent", False)
+    }
+
+
+@api_router.get("/team/invites/{invite_id}")
+async def get_team_invite(invite_id: str):
+    invite = await db.team_invites.find_one({"id": invite_id})
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invite not found")
+    if invite.get("status") != "pending":
+        raise HTTPException(status_code=400, detail="Invite is no longer available")
+
+    return {
+        "id": invite["id"],
+        "email": invite.get("email"),
+        "name": invite.get("name"),
+        "role": invite.get("role"),
+        "label_name": invite.get("label_name", "The Record Base"),
+        "invite_link": invite.get("invite_link"),
+        "created_at": invite.get("created_at"),
+        "status": invite.get("status"),
+    }
+
+
+@api_router.post("/team/invites/{invite_id}/accept")
+async def accept_team_invite(invite_id: str, request: Request):
+    user = await get_current_user(request)
+    invite = await db.team_invites.find_one({"id": invite_id})
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invite not found")
+    if invite.get("status") != "pending":
+        raise HTTPException(status_code=400, detail="Invite is no longer available")
+
+    invite_email = invite.get("email", "").lower()
+    user_email = user.get("email", "").lower()
+    if invite_email and invite_email != user_email:
+        raise HTTPException(status_code=403, detail="This invite belongs to a different email address")
+
+    existing_team_id = user.get("team_id")
+    if existing_team_id and existing_team_id != invite.get("team_id"):
+        raise HTTPException(status_code=400, detail="You are already assigned to another label team")
+
+    if user.get("role") in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Internal staff accounts cannot accept label invites")
+
+    accepted_at = datetime.now(timezone.utc).isoformat()
+    user_update = {
+        "team_id": invite.get("team_id"),
+        "role": invite.get("role", user.get("role", "artist")),
+        "label_name": invite.get("label_name", user.get("label_name")),
+        "onboarding_complete": True,
+        "updated_at": accepted_at,
+    }
+
+    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": user_update})
+    await db.team_invites.update_one(
+        {"id": invite_id},
+        {"$set": {
+            "status": "accepted",
+            "accepted_by": user["_id"],
+            "accepted_at": accepted_at
+        }}
+    )
+
+    return {
+        "message": "Invite accepted",
+        "team_id": invite.get("team_id"),
+        "role": invite.get("role"),
+        "label_name": invite.get("label_name", "The Record Base"),
     }
 
 # Support tickets
@@ -1236,6 +1527,14 @@ async def approve_release(release_id: str, request: Request):
     user = await get_current_user(request)
     if user["role"] not in ["owner", "admin", "qc_officer"]:
         raise HTTPException(status_code=403, detail="Not authorized")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("moderation_status") == "FLAGGED":
+        raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Release is flagged by moderation.")
+    if release.get("moderation_status") != "CLEARED":
+        raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
     
     await db.releases.update_one(
         {"id": release_id},
@@ -1430,6 +1729,48 @@ async def export_pending_count(request: Request):
         raise HTTPException(status_code=403, detail="Admin access required")
     count = await db.releases.count_documents({"status": "approved", "is_exported": {"$ne": True}})
     return {"pending_count": count}
+
+
+@api_router.get("/admin/export/pending")
+async def export_pending_releases(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    releases = await db.releases.find(
+        {"status": "approved", "is_exported": {"$ne": True}}
+    ).sort("created_at", 1).to_list(500)
+    return [serialize_release(release) for release in releases]
+
+
+@api_router.post("/admin/releases/{release_id}/mark-distributed")
+async def mark_release_distributed(release_id: str, payload: MarkDistributedRequest, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("moderation_status") == "FLAGGED":
+        raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Flagged releases cannot be distributed.")
+    if release.get("moderation_status") != "CLEARED":
+        raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
+
+    distributed_at = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "is_exported": True,
+        "exported_at": distributed_at,
+        "updated_at": distributed_at,
+    }
+
+    upc = (payload.upc or "").strip()
+    isrc = (payload.isrc or "").strip()
+    update_fields["upc"] = upc or None
+    update_fields["isrc"] = isrc or None
+
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    return {"message": "Release marked as distributed", "exported_at": distributed_at}
 
 @api_router.get("/admin/export/csv")
 async def export_csv(request: Request):

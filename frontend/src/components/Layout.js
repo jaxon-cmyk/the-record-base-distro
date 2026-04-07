@@ -39,7 +39,7 @@ export function Layout({ children }) {
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const isLabelPlan = user?.plan === 'label' || isAdmin;
+  const isLabelPlan = user?.plan === 'label' || isAdmin || !!user?.team_id;
 
   // Nav items with conditional team access
   const getNavItems = () => {

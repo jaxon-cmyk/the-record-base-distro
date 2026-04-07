@@ -9,6 +9,8 @@ import { motion } from 'framer-motion';
 
 export default function Signup() {
   const location = useLocation();
+  const searchParams = new URLSearchParams(location.search);
+  const inviteId = searchParams.get('invite');
   const initialPlan = location.state?.plan || '';
   
   const [name, setName] = useState('');
@@ -33,7 +35,11 @@ export default function Signup() {
 
     try {
       await register(email, password, name);
-      navigate('/onboarding/plan', { state: { selectedPlan: initialPlan } });
+      if (inviteId) {
+        navigate(`/invite/${inviteId}`);
+      } else {
+        navigate('/onboarding/plan', { state: { selectedPlan: initialPlan } });
+      }
     } catch (err) {
       setError(err.message || 'Registration failed');
     } finally {
@@ -157,7 +163,7 @@ export default function Signup() {
 
           <p className="mt-6 text-center text-gray-400">
             Already have an account?{' '}
-            <Link to="/login" className="text-[#0070f3] hover:text-[#328bf6]" data-testid="signup-login-link">
+            <Link to={inviteId ? `/login?invite=${encodeURIComponent(inviteId)}` : "/login"} className="text-[#0070f3] hover:text-[#328bf6]" data-testid="signup-login-link">
               Sign in
             </Link>
           </p>

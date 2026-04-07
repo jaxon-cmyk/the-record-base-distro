@@ -12,6 +12,13 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
+const moderationConfig = {
+  CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
+  FLAGGED: { label: 'Flagged', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
+  PROCESSING: { label: 'Scanning', className: 'bg-amber-500/10 text-amber-200 border border-amber-500/30' },
+  PENDING: { label: 'Pending Scan', className: 'bg-surface-elevated text-gray-300 border border-white/10' },
+};
+
 export default function AdminQueue() {
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -137,6 +144,16 @@ export default function AdminQueue() {
                 className="p-6 rounded-lg bg-surface border border-white/10"
                 data-testid={`queue-item-${release.id}`}
               >
+                {release.moderation_status && (
+                  <div className="mb-4 flex flex-wrap items-center gap-2">
+                    <span className={`px-3 py-1 rounded-full text-xs font-medium ${moderationConfig[release.moderation_status]?.className || moderationConfig.PENDING.className}`}>
+                      {moderationConfig[release.moderation_status]?.label || release.moderation_status}
+                    </span>
+                    {release.moderation_reason && (
+                      <span className="text-xs text-red-300">{release.moderation_reason}</span>
+                    )}
+                  </div>
+                )}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-6">
                   {/* Artwork */}
                   <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0">
@@ -191,7 +208,7 @@ export default function AdminQueue() {
                   <div className="flex lg:flex-col gap-3">
                     <Button
                       onClick={() => handleApprove(release.id)}
-                      disabled={actionLoading}
+                      disabled={actionLoading || release.moderation_status !== 'CLEARED'}
                       className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
                       data-testid={`approve-${release.id}`}
                     >

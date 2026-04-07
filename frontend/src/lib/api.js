@@ -98,6 +98,8 @@ export const bankAPI = {
 export const teamAPI = {
   get: () => api.get('/team'),
   invite: (data) => api.post('/team/invite', data),
+  getInvite: (inviteId) => api.get(`/team/invites/${inviteId}`),
+  acceptInvite: (inviteId) => api.post(`/team/invites/${inviteId}/accept`),
 };
 
 // Tickets
@@ -128,8 +130,9 @@ export const adminAPI = {
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
   getTickets: () => api.get('/admin/tickets'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
-  exportCSV: () => api.get('/admin/export/csv', { responseType: 'blob' }),
   exportPendingCount: () => api.get('/admin/export/pending-count'),
+  getPendingSubmissions: () => api.get('/admin/export/pending'),
+  markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),
   // Special Access
   getSpecialAccessRequests: () => api.get('/admin/special-access'),
   updateSpecialAccessRequest: (id, status) => api.patch(`/admin/special-access/${id}?status=${status}`),

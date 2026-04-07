@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -8,6 +8,8 @@ import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 
 export default function Login() {
+  const [searchParams] = useSearchParams();
+  const inviteId = searchParams.get('invite');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -23,7 +25,9 @@ export default function Login() {
 
     try {
       const user = await login(email, password);
-      if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer' || user.role === 'support_agent') {
+      if (inviteId) {
+        navigate(`/invite/${inviteId}`);
+      } else if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer' || user.role === 'support_agent') {
         navigate('/admin/queue');
       } else if (!user.onboarding_complete) {
         navigate('/onboarding/plan');
@@ -132,7 +136,7 @@ export default function Login() {
 
           <p className="mt-6 text-center text-gray-400">
             Don't have an account?{' '}
-            <Link to="/signup" className="text-[#0070f3] hover:text-[#328bf6]" data-testid="login-signup-link">
+            <Link to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"} className="text-[#0070f3] hover:text-[#328bf6]" data-testid="login-signup-link">
               Sign up
             </Link>
           </p>

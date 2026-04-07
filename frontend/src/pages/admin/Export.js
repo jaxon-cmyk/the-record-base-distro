@@ -1,61 +1,167 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clipboard,
+  Eye,
+  FileSpreadsheet,
+  Loader2,
+  Save,
+} from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
-import { 
-  Download, FileSpreadsheet, Loader2, CheckCircle2, AlertCircle
-} from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Input } from '../../components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
+
+const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
+
+function MetadataRow({ label, value, onCopy }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-3 border-b border-white/5 last:border-b-0">
+      <div className="min-w-0">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">{label}</p>
+        <p className="text-white break-words">{value || '—'}</p>
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        onClick={onCopy}
+        className="text-gray-400 hover:text-white hover:bg-white/5 shrink-0"
+      >
+        <Clipboard className="w-4 h-4" />
+      </Button>
+    </div>
+  );
+}
+
+const moderationConfig = {
+  CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
+  FLAGGED: { label: 'Flagged', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
+  PROCESSING: { label: 'Scanning', className: 'bg-amber-500/10 text-amber-200 border border-amber-500/30' },
+  PENDING: { label: 'Pending Scan', className: 'bg-surface-elevated text-gray-300 border border-white/10' },
+};
 
 export default function AdminExport() {
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [releases, setReleases] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [pendingCount, setPendingCount] = useState(null);
+  const [selectedRelease, setSelectedRelease] = useState(null);
+  const [formState, setFormState] = useState({});
+  const [actionLoading, setActionLoading] = useState('');
+  const [copiedField, setCopiedField] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
-  const loadPendingCount = async () => {
+  const loadPageData = async () => {
+    setLoading(true);
     try {
-      const { data } = await adminAPI.exportPendingCount();
-      setPendingCount(data.pending_count);
+      const [{ data: countData }, { data: releasesData }] = await Promise.all([
+        adminAPI.exportPendingCount(),
+        adminAPI.getPendingSubmissions(),
+      ]);
+      setPendingCount(countData.pending_count);
+      setReleases(releasesData);
+      setFormState(
+        Object.fromEntries(
+          releasesData.map((release) => [
+            release.id,
+            {
+              upc: release.upc && !release.upc.startsWith('TRB') ? release.upc : '',
+              isrc: release.isrc && !release.isrc.startsWith('TRB') ? release.isrc : '',
+            },
+          ])
+        )
+      );
     } catch (err) {
-      console.error('Failed to load pending count:', err);
+      console.error('Failed to load pending submissions:', err);
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadPendingCount();
+    loadPageData();
   }, []);
 
-  const handleExport = async () => {
-    setLoading(true);
-    setSuccess(false);
-    
+  const selectedForm = selectedRelease ? formState[selectedRelease.id] || { upc: '', isrc: '' } : { upc: '', isrc: '' };
+
+  const buildUploadUrl = (release, type) => {
+    if (!backendBaseUrl || !release?.id) return '';
+    if (type === 'audio') return `${backendBaseUrl}/uploads/audio/${release.id}_audio.wav`;
+    const ext = release?.artwork_path?.split('.').pop() || 'jpg';
+    return `${backendBaseUrl}/uploads/artwork/${release.id}_artwork.${ext}`;
+  };
+
+  const metadataRows = useMemo(() => {
+    if (!selectedRelease) return [];
+
+    return [
+      ['Title', selectedRelease.title],
+      ['Primary Artist', selectedRelease.primary_artists?.join(', ')],
+      ['Featured Artists', selectedRelease.featured_artists?.join(', ')],
+      ['Genre', selectedRelease.genre],
+      ['Language', selectedRelease.language],
+      ['Release Date', selectedRelease.release_date],
+      ['Label Name', selectedRelease.label_name],
+      ['P-Line', selectedRelease.p_line],
+      ['C-Line', selectedRelease.c_line],
+      ['Spotify URI', selectedRelease.spotify_uri],
+      ['Apple URI', selectedRelease.apple_uri],
+      ['Instagram', selectedRelease.instagram_handle],
+      ['Explicit', selectedRelease.is_explicit || selectedRelease.explicit ? 'YES' : 'NO'],
+      ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
+      ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
+    ];
+  }, [selectedRelease]);
+
+  const handleCopy = async (label, value) => {
     try {
-      const response = await adminAPI.exportCSV();
-      
-      const blob = new Blob([response.data], { type: 'text/csv' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `too_lost_export_${new Date().toISOString().split('T')[0]}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-      
-      setSuccess(true);
-      loadPendingCount();
-      setTimeout(() => setSuccess(false), 3000);
+      await navigator.clipboard.writeText(value || '');
+      setCopiedField(label);
+      window.setTimeout(() => setCopiedField(''), 1500);
     } catch (err) {
-      console.error('Failed to export:', err);
+      console.error(`Failed to copy ${label}:`, err);
+    }
+  };
+
+  const updateCode = (releaseId, field, value) => {
+    setFormState((current) => ({
+      ...current,
+      [releaseId]: {
+        ...(current[releaseId] || { upc: '', isrc: '' }),
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleMarkDistributed = async (release) => {
+    const values = formState[release.id] || { upc: '', isrc: '' };
+    setActionLoading(release.id);
+    try {
+      await adminAPI.markDistributed(release.id, values);
+      setSuccessMessage(`${release.title} marked as distributed.`);
+      if (selectedRelease?.id === release.id) {
+        setSelectedRelease(null);
+      }
+      await loadPageData();
+      window.setTimeout(() => setSuccessMessage(''), 2500);
+    } catch (err) {
+      console.error('Failed to mark as distributed:', err);
     } finally {
-      setLoading(false);
+      setActionLoading('');
     }
   };
 
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
         <div className="mb-8">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
@@ -63,128 +169,196 @@ export default function AdminExport() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-export-title">
-                Too Lost Export
+                Pending Submissions Queue
               </h1>
               <p className="text-gray-400 text-sm">
-                Generate CSV for bulk release distribution
+                Review metadata, copy fields, and bridge approved releases into the distributor dashboard.
               </p>
             </div>
           </div>
         </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-2xl"
-        >
-          {/* Pending Counter */}
-          {pendingCount !== null && (
-            <div className={`p-4 rounded-lg border mb-6 flex items-center justify-between ${
-              pendingCount > 0 
-                ? 'bg-[#0070f3]/10 border-[#0070f3]/30' 
-                : 'bg-surface border-white/10'
-            }`} data-testid="pending-export-counter">
-              <div className="flex items-center gap-3">
-                {pendingCount > 0 ? (
-                  <AlertCircle className="w-5 h-5 text-[#0070f3]" />
-                ) : (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                )}
-                <div>
-                  <p className="text-white font-semibold">
-                    {pendingCount > 0 ? `${pendingCount} release${pendingCount !== 1 ? 's' : ''} pending export` : 'All caught up'}
-                  </p>
-                  <p className="text-sm text-gray-400">
-                    {pendingCount > 0 ? 'Approved releases waiting to be shipped to Too Lost' : 'No new releases to export'}
-                  </p>
-                </div>
-              </div>
-              {pendingCount > 0 && (
-                <span className="text-2xl font-unbounded font-bold text-[#0070f3]">{pendingCount}</span>
+        {pendingCount !== null && (
+          <div
+            className={`p-4 rounded-lg border mb-6 flex items-center justify-between ${
+              pendingCount > 0 ? 'bg-[#0070f3]/10 border-[#0070f3]/30' : 'bg-surface border-white/10'
+            }`}
+            data-testid="pending-export-counter"
+          >
+            <div className="flex items-center gap-3">
+              {pendingCount > 0 ? (
+                <AlertCircle className="w-5 h-5 text-[#0070f3]" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
               )}
-            </div>
-          )}
-
-          {/* Export Card */}
-          <div className="p-8 rounded-lg bg-surface border border-white/10">
-            <div className="flex items-center gap-4 mb-6">
-              <div className="w-16 h-16 rounded-xl bg-emerald-500/20 flex items-center justify-center">
-                <FileSpreadsheet className="w-8 h-8 text-emerald-400" />
-              </div>
               <div>
-                <h2 className="font-unbounded font-semibold text-white text-xl">
-                  Bulk CSV Generator
-                </h2>
-                <p className="text-gray-400">
-                  Export approved, un-exported releases
+                <p className="text-white font-semibold">
+                  {pendingCount > 0 ? `${pendingCount} submission${pendingCount !== 1 ? 's' : ''} ready` : 'All caught up'}
+                </p>
+                <p className="text-sm text-gray-400">
+                  {pendingCount > 0 ? 'Approved releases waiting for manual distributor entry' : 'No pending submissions in the bridge queue'}
                 </p>
               </div>
             </div>
+            {pendingCount > 0 && (
+              <span className="text-2xl font-unbounded font-bold text-[#0070f3]">{pendingCount}</span>
+            )}
+          </div>
+        )}
 
-            <div className="space-y-4 mb-8">
-              <h3 className="font-medium text-white">Included Fields:</h3>
-              <div className="grid grid-cols-2 gap-2 text-sm text-gray-400">
-                <span>Title</span>
-                <span>Primary Artists</span>
-                <span>Featured Artists</span>
-                <span>Genre / Language</span>
-                <span>Release Date</span>
-                <span>UPC / ISRC</span>
-                <span>Label Name</span>
-                <span>P-Line / C-Line</span>
-                <span>Spotify URI / Apple ID</span>
-                <span>Explicit (YES/NO)</span>
-                <span>New Artist Flag</span>
-                <span>Per-Artist Socials</span>
-              </div>
+        {successMessage && (
+          <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm mb-6">
+            {successMessage}
+          </div>
+        )}
+
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-xl border border-white/10 bg-surface overflow-hidden"
+        >
+          <div className="grid grid-cols-[1.6fr_1.2fr_0.9fr_1fr_1.1fr_1.1fr_0.9fr] gap-4 px-6 py-4 border-b border-white/10 text-xs uppercase tracking-[0.2em] text-gray-500">
+            <span>Title</span>
+            <span>Artist</span>
+            <span>Moderation</span>
+            <span>Genre</span>
+            <span>UPC</span>
+            <span>ISRC</span>
+            <span>Action</span>
+          </div>
+
+          {loading ? (
+            <div className="flex items-center justify-center py-20">
+              <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
             </div>
-
-            <div className="p-4 rounded-lg bg-surface-elevated border border-white/5 mb-6">
-              <h4 className="font-medium text-white mb-2">Branding Injection</h4>
-              <ul className="space-y-1 text-sm text-[#0070f3]">
-                <li>label_name = User's Custom Label</li>
-                <li>p_line = "℗ 2026 [Label Name]"</li>
-                <li>c_line = "© 2026 [Label Name]"</li>
-              </ul>
+          ) : releases.length === 0 ? (
+            <div className="text-center py-20">
+              <CheckCircle2 className="w-16 h-16 text-emerald-500/40 mx-auto mb-4" />
+              <h3 className="text-xl font-semibold text-white mb-2">No pending submissions</h3>
+              <p className="text-gray-400">Approved releases will appear here for manual distribution.</p>
             </div>
+          ) : (
+            releases.map((release, index) => (
+              <motion.div
+                key={release.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: index * 0.03 }}
+                className="grid grid-cols-[1.6fr_1.2fr_0.9fr_1fr_1.1fr_1.1fr_0.9fr] gap-4 px-6 py-5 border-b border-white/5 last:border-b-0 items-center"
+                data-testid={`pending-submission-${release.id}`}
+              >
+                <div className="min-w-0">
+                  <p className="text-white font-medium truncate">{release.title}</p>
+                  <p className="text-xs text-gray-500 truncate">{release.release_date}</p>
+                </div>
+                <p className="text-gray-300 text-sm truncate">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+                <div>
+                  <span className={`inline-flex px-3 py-1 rounded-full text-xs font-medium ${moderationConfig[release.moderation_status || 'PENDING']?.className || moderationConfig.PENDING.className}`}>
+                    {moderationConfig[release.moderation_status || 'PENDING']?.label || release.moderation_status}
+                  </span>
+                  {release.moderation_reason && (
+                    <p className="text-xs text-red-300 mt-2">{release.moderation_reason}</p>
+                  )}
+                </div>
+                <p className="text-gray-400 text-sm">{release.genre || '—'}</p>
+                <Input
+                  value={formState[release.id]?.upc || ''}
+                  onChange={(e) => updateCode(release.id, 'upc', e.target.value)}
+                  placeholder="Enter UPC"
+                  className="bg-surface-elevated border-white/10 text-white"
+                  data-testid={`submission-upc-${release.id}`}
+                />
+                <Input
+                  value={formState[release.id]?.isrc || ''}
+                  onChange={(e) => updateCode(release.id, 'isrc', e.target.value)}
+                  placeholder="Enter ISRC"
+                  className="bg-surface-elevated border-white/10 text-white"
+                  data-testid={`submission-isrc-${release.id}`}
+                />
+                <div className="flex items-center gap-2">
+                  {release.moderation_status === 'FLAGGED' ? (
+                    <span className="text-xs text-red-300">Blocked</span>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setSelectedRelease(release)}
+                      className="border-white/10 text-white hover:bg-white/5"
+                      data-testid={`view-submission-${release.id}`}
+                    >
+                      <Eye className="w-4 h-4 mr-2" />
+                      View Data
+                    </Button>
+                  )}
+                </div>
+              </motion.div>
+            ))
+          )}
+        </motion.div>
 
-            <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/30 mb-6">
-              <h4 className="font-medium text-amber-400 mb-1">Duplicate Protection</h4>
-              <p className="text-sm text-gray-400">
-                Each export only includes releases that haven't been exported before. Once downloaded, releases are stamped as exported with a timestamp.
-              </p>
-            </div>
+        <Dialog open={!!selectedRelease} onOpenChange={(open) => !open && setSelectedRelease(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-3xl">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">
+                {selectedRelease?.title || 'Submission Data'}
+              </DialogTitle>
+            </DialogHeader>
 
-            {success && (
-              <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/50 text-emerald-400 text-sm mb-6 flex items-center gap-2" data-testid="export-success">
-                <CheckCircle2 className="w-4 h-4" />
-                CSV exported successfully! Releases have been stamped as exported.
+            {selectedRelease && (
+              <div className="space-y-6">
+                <div className="rounded-xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-400">
+                  {copiedField ? `${copiedField} copied to clipboard.` : 'Copy any field below for fast manual entry.'}
+                </div>
+
+                <div className="max-h-[48vh] overflow-y-auto rounded-xl border border-white/10 bg-surface-elevated px-4">
+                  {metadataRows.map(([label, value]) => (
+                    <MetadataRow key={label} label={label} value={value} onCopy={() => handleCopy(label, value)} />
+                  ))}
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">UPC</p>
+                    <Input
+                      value={selectedForm.upc}
+                      onChange={(e) => updateCode(selectedRelease.id, 'upc', e.target.value)}
+                      placeholder="Enter distributor UPC"
+                      className="bg-surface-elevated border-white/10 text-white"
+                    />
+                  </div>
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">ISRC</p>
+                    <Input
+                      value={selectedForm.isrc}
+                      onChange={(e) => updateCode(selectedRelease.id, 'isrc', e.target.value)}
+                      placeholder="Enter distributor ISRC"
+                      className="bg-surface-elevated border-white/10 text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <Button
+                    onClick={() => handleMarkDistributed(selectedRelease)}
+                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status === 'FLAGGED'}
+                    className="bg-emerald-500 hover:bg-emerald-600 text-white"
+                    data-testid="mark-distributed-btn"
+                  >
+                    {actionLoading === selectedRelease.id ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4 mr-2" />
+                    )}
+                    Mark as Distributed
+                  </Button>
+                  <Button variant="ghost" onClick={() => setSelectedRelease(null)} className="text-gray-300 hover:text-white">
+                    Close
+                  </Button>
+                </div>
               </div>
             )}
-
-            <Button
-              onClick={handleExport}
-              disabled={loading || pendingCount === 0}
-              size="lg"
-              className="w-full bg-emerald-500 hover:bg-emerald-600 text-white disabled:opacity-50"
-              data-testid="export-csv-btn"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                  Generating CSV...
-                </>
-              ) : pendingCount === 0 ? (
-                'No Releases to Export'
-              ) : (
-                <>
-                  <Download className="w-5 h-5 mr-2" />
-                  Export {pendingCount || ''} Release{pendingCount !== 1 ? 's' : ''}
-                </>
-              )}
-            </Button>
-          </div>
-        </motion.div>
+          </DialogContent>
+        </Dialog>
       </div>
     </Layout>
   );

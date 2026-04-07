@@ -12,6 +12,7 @@ import Signup from "./pages/Signup";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import PaymentSuccess from "./pages/PaymentSuccess";
+import InvitePage from "./pages/Invite";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -49,6 +50,7 @@ function App() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/payment/success" element={<PaymentSuccess />} />
+          <Route path="/invite/:inviteId" element={<InvitePage />} />
 
           {/* Onboarding Routes */}
           <Route path="/onboarding/plan" element={

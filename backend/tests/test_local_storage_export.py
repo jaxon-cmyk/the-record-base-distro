@@ -264,7 +264,58 @@ def test_invite_member_sends_email(monkeypatch):
     assert response["email_sent"] is True
     assert sent["email"] == "invitee@example.com"
     assert sent["label_name"] == "Test Label"
-    assert sent["invite_link"].endswith(f"/signup?invite={captured_doc['id']}")
+    assert sent["invite_link"].endswith(f"/invite/{captured_doc['id']}")
+
+
+def test_accept_team_invite_assigns_team_access(monkeypatch):
+    user_updates = {}
+    invite_updates = {}
+
+    class FakeUsersCollection:
+        async def update_one(self, query, update):
+            user_updates.update(update.get("$set", {}))
+            return SimpleNamespace(modified_count=1)
+
+    class FakeInvitesCollection:
+        async def find_one(self, query):
+            if query.get("id") == "invite-123":
+                return {
+                    "id": "invite-123",
+                    "status": "pending",
+                    "email": "member@example.com",
+                    "team_id": "team-123",
+                    "role": "artist",
+                    "label_name": "Joined Label"
+                }
+            return None
+
+        async def update_one(self, query, update):
+            invite_updates.update(update.get("$set", {}))
+            return SimpleNamespace(modified_count=1)
+
+    fake_db = SimpleNamespace(team_invites=FakeInvitesCollection(), users=FakeUsersCollection())
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "ObjectId", lambda value: value)
+
+    async def fake_user(_request):
+        return {
+            "_id": "user-123",
+            "email": "member@example.com",
+            "team_id": None,
+            "role": "viewer",
+            "label_name": None
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    response = run(server.accept_team_invite("invite-123", make_request()))
+
+    assert response["message"] == "Invite accepted"
+    assert user_updates["team_id"] == "team-123"
+    assert user_updates["role"] == "artist"
+    assert user_updates["label_name"] == "Joined Label"
+    assert user_updates["onboarding_complete"] is True
+    assert invite_updates["status"] == "accepted"
 
 
 def test_admin_takedowns_returns_requested_releases(monkeypatch):
@@ -297,6 +348,36 @@ def test_admin_takedowns_returns_requested_releases(monkeypatch):
     assert len(response) == 1
     assert response[0]["id"] == "release-4"
     assert response[0]["_id"] == "mongo-release-4"
+
+
+def test_mark_release_distributed_updates_codes_and_export_flags(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "_id": "mongo-release-6",
+            "id": "release-6",
+            "status": "approved",
+            "is_exported": False,
+            "moderation_status": "CLEARED",
+            "upc": None,
+            "isrc": None,
+        }
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.MarkDistributedRequest(upc="CUSTOMUPC", isrc="CUSTOMISRC")
+    response = run(server.mark_release_distributed("release-6", payload, make_request()))
+
+    assert response["message"] == "Release marked as distributed"
+    stored = fake_db.releases.docs["release-6"]
+    assert stored["is_exported"] is True
+    assert stored["upc"] == "CUSTOMUPC"
+    assert stored["isrc"] == "CUSTOMISRC"
+    assert stored["exported_at"] is not None
 
 
 def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
