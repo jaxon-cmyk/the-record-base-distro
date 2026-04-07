@@ -2,6 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Query, Header, Response, Depends
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -15,7 +16,6 @@ import bcrypt
 import jwt
 from bson import ObjectId
 import secrets
-import requests
 import csv
 import io
 import asyncio
@@ -43,47 +43,69 @@ JWT_ALGORITHM = "HS256"
 def get_jwt_secret() -> str:
     return os.environ["JWT_SECRET"]
 
-# Object Storage Config
-STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
-EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY")
-APP_NAME = "therecordbase"
-storage_key = None
+UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
+AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
+ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
+PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 
-def init_storage():
-    global storage_key
-    if storage_key:
-        return storage_key
-    if not EMERGENT_KEY:
-        logger.warning("EMERGENT_LLM_KEY not set, file uploads will be mocked")
-        return None
-    try:
-        resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
-        resp.raise_for_status()
-        storage_key = resp.json()["storage_key"]
-        return storage_key
-    except Exception as e:
-        logger.error(f"Storage init failed: {e}")
-        return None
 
-def put_object(path: str, data: bytes, content_type: str) -> dict:
-    key = init_storage()
-    if not key:
-        return {"path": path, "size": len(data), "mocked": True}
-    resp = requests.put(
-        f"{STORAGE_URL}/objects/{path}",
-        headers={"X-Storage-Key": key, "Content-Type": content_type},
-        data=data, timeout=120
-    )
-    resp.raise_for_status()
-    return resp.json()
+def ensure_upload_dirs() -> None:
+    AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-def get_object(path: str):
-    key = init_storage()
-    if not key:
-        return None, "application/octet-stream"
-    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
-    resp.raise_for_status()
-    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+def get_release_brand_name(user: dict) -> str:
+    if user.get("plan") == "label" and user.get("label_name"):
+        return user["label_name"]
+    return "The Record Base"
+
+
+def get_audio_file_path(release_id: str) -> Path:
+    return AUDIO_UPLOAD_DIR / f"{release_id}_audio.wav"
+
+
+def get_artwork_file_candidates(release_id: str) -> List[Path]:
+    return sorted(ARTWORK_UPLOAD_DIR.glob(f"{release_id}_artwork.*"))
+
+
+def get_release_explicit_value(release_data: "ReleaseCreate") -> bool:
+    if release_data.is_explicit is not None:
+        return bool(release_data.is_explicit)
+    return bool(release_data.explicit)
+
+
+def build_public_upload_url(file_path: Optional[str]) -> str:
+    if not file_path:
+        return ""
+
+    path_obj = Path(file_path)
+    if path_obj.parent.name in {"audio", "artwork"}:
+        normalized = f"{path_obj.parent.name}/{path_obj.name}"
+    else:
+        normalized = file_path.replace("\\", "/").lstrip("/")
+        if normalized.startswith("uploads/"):
+            normalized = normalized[len("uploads/"):]
+    return f"{PUBLIC_API_BASE_URL}/uploads/{normalized}"
+
+
+def remove_file_if_exists(file_path: Path) -> None:
+    if os.path.exists(file_path):
+        os.remove(file_path)
+
+
+def cleanup_release_files(release: dict) -> None:
+    audio_path = release.get("audio_path")
+    if audio_path:
+        remove_file_if_exists(Path(audio_path))
+    else:
+        remove_file_if_exists(get_audio_file_path(release["id"]))
+
+    artwork_path = release.get("artwork_path")
+    if artwork_path:
+        remove_file_if_exists(Path(artwork_path))
+
+    for candidate in get_artwork_file_candidates(release["id"]):
+        remove_file_if_exists(candidate)
 
 # Email helper
 async def send_notification_email(to_email: str, subject: str, html: str):
@@ -183,13 +205,15 @@ class OnboardingProfile(BaseModel):
     label_name: Optional[str] = None
 
 class ReleaseCreate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     title: str
     genre: str
     language: str
     release_date: str
     release_time: Optional[str] = "00:00"
-    primary_artists: List[dict] = []
-    featured_artists: Optional[List[dict]] = []
+    primary_artists: List[dict | str] = []
+    featured_artists: Optional[List[dict | str]] = []
     producers: Optional[List[str]] = []
     remixers: Optional[List[str]] = []
     spotify_uri: Optional[str] = None
@@ -202,7 +226,8 @@ class ReleaseCreate(BaseModel):
     is_new_artist: Optional[bool] = False
     instagram_handle: Optional[str] = None
     tiktok_handle: Optional[str] = None
-    explicit: Optional[bool] = False
+    explicit: Optional[bool] = None
+    is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
@@ -243,6 +268,8 @@ class ResetPasswordRequest(BaseModel):
 # Create the app
 app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
+ensure_upload_dirs()
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Auth routes
 @api_router.post("/auth/register")
@@ -642,6 +669,8 @@ async def apply_partner(application: PartnerApplication, request: Request):
 @api_router.post("/releases")
 async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
+    brand_name = get_release_brand_name(user)
+    explicit_value = get_release_explicit_value(release_data)
     
     upc = release_data.upc
     isrc = release_data.isrc
@@ -669,7 +698,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     featured_names = [a.get("name", "") for a in featured_artists]
     
     # Determine new artist status from any primary artist
-    has_new_artist = any(a.get("isNewArtist", False) for a in primary_artists)
+    has_new_artist = bool(release_data.is_new_artist) or any(a.get("isNewArtist", False) for a in primary_artists)
     
     # Enforce: new artists have no store URIs
     spotify_uri = None if has_new_artist else release_data.spotify_uri
@@ -679,7 +708,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
         "team_id": user.get("team_id"),
-        "label_name": user.get("label_name", "Independent"),
+        "label_name": brand_name,
         "title": release_data.title,
         "genre": release_data.genre,
         "language": release_data.language,
@@ -700,14 +729,15 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "is_new_artist": has_new_artist,
         "instagram_handle": release_data.instagram_handle,
         "tiktok_handle": release_data.tiktok_handle,
-        "explicit": release_data.explicit or False,
+        "explicit": explicit_value,
+        "is_explicit": explicit_value,
         "artwork_path": None,
         "audio_path": None,
         "status": "draft",
         "is_exported": False,
         "exported_at": None,
-        "p_line": f"℗ {datetime.now().year} {user.get('label_name', 'Independent')}",
-        "c_line": f"© {datetime.now().year} {user.get('label_name', 'Independent')}",
+        "p_line": f"℗ {datetime.now().year} {brand_name}",
+        "c_line": f"© {datetime.now().year} {brand_name}",
         "streams": 0,
         "revenue": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -789,6 +819,7 @@ async def delete_release(release_id: str, request: Request):
     if user["role"] not in INTERNAL_ROLES and release["user_id"] != user["_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
     
+    cleanup_release_files(release)
     await db.releases.delete_one({"id": release_id})
     return {"message": "Release deleted"}
 
@@ -803,13 +834,21 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         raise HTTPException(status_code=403, detail="Access denied")
     
     content = await file.read()
-    ext = file.filename.split(".")[-1] if "." in file.filename else "jpg"
-    path = f"{APP_NAME}/artwork/{user['_id']}/{release_id}.{ext}"
+    ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "jpg"
+
+    for existing_path in get_artwork_file_candidates(release_id):
+        remove_file_if_exists(existing_path)
+
+    path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.{ext}"
+    path.write_bytes(content)
+
+    stored_path = str(path)
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {"artwork_path": stored_path, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
     
-    result = put_object(path, content, file.content_type or "image/jpeg")
-    await db.releases.update_one({"id": release_id}, {"$set": {"artwork_path": result.get("path", path)}})
-    
-    return {"message": "Artwork uploaded", "path": result.get("path", path)}
+    return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
 
 @api_router.post("/releases/{release_id}/audio")
 async def upload_audio(release_id: str, request: Request, file: UploadFile = File(...)):
@@ -821,13 +860,18 @@ async def upload_audio(release_id: str, request: Request, file: UploadFile = Fil
         raise HTTPException(status_code=403, detail="Access denied")
     
     content = await file.read()
-    ext = file.filename.split(".")[-1] if "." in file.filename else "wav"
-    path = f"{APP_NAME}/audio/{user['_id']}/{release_id}.{ext}"
+    path = get_audio_file_path(release_id)
+
+    remove_file_if_exists(path)
+    path.write_bytes(content)
+
+    stored_path = str(path)
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {"audio_path": stored_path, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
     
-    result = put_object(path, content, file.content_type or "audio/wav")
-    await db.releases.update_one({"id": release_id}, {"$set": {"audio_path": result.get("path", path)}})
-    
-    return {"message": "Audio uploaded", "path": result.get("path", path)}
+    return {"message": "Audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
 
 # Dashboard stats
 @api_router.get("/dashboard/stats")
@@ -1260,7 +1304,8 @@ async def export_csv(request: Request):
     writer.writerow([
         "title", "primary_artists", "featured_artists", "genre", "language",
         "release_date", "upc", "isrc", "label_name", "p_line", "c_line",
-        "spotify_uri", "apple_uri", "is_new_artist", "explicit",
+        "spotify_uri", "apple_uri", "is_new_artist", "is_explicit",
+        "audio_url", "artwork_url",
         "instagram_handle", "artist_socials"
     ])
     
@@ -1271,18 +1316,29 @@ async def export_csv(request: Request):
         
         # Build per-artist socials string
         artist_socials_parts = []
+        instagram_handles = []
         for a in r.get("primary_artists_full", []):
             name = a.get("name", "")
             ig = a.get("instagram", "")
             tt = a.get("tiktok", "")
+            if ig:
+                instagram_handles.append(ig)
             if ig or tt:
                 artist_socials_parts.append(f"{name}(IG:{ig}|TT:{tt})")
         for a in r.get("featured_artists_full", []):
             name = a.get("name", "")
             ig = a.get("instagram", "")
             tt = a.get("tiktok", "")
+            if ig:
+                instagram_handles.append(ig)
             if ig or tt:
                 artist_socials_parts.append(f"{name}(IG:{ig}|TT:{tt})")
+
+        if not instagram_handles and r.get("instagram_handle"):
+            instagram_handles.append(r["instagram_handle"])
+
+        label_name = r.get("label_name") or "The Record Base"
+        explicit_value = "YES" if (r.get("is_explicit") or r.get("explicit", False)) else "NO"
         
         writer.writerow([
             r.get("title", ""),
@@ -1293,14 +1349,16 @@ async def export_csv(request: Request):
             r.get("release_date", ""),
             r.get("upc", ""),
             r.get("isrc", ""),
-            r.get("label_name", ""),
-            r.get("p_line", ""),
-            r.get("c_line", ""),
+            label_name,
+            r.get("p_line", f"℗ {datetime.now().year} {label_name}"),
+            r.get("c_line", f"© {datetime.now().year} {label_name}"),
             "" if is_new else r.get("spotify_uri", "") or "",
             "" if is_new else r.get("apple_uri", "") or "",
             "YES" if is_new else "NO",
-            "YES" if r.get("explicit", False) else "NO",
-            r.get("instagram_handle", "") or "",
+            explicit_value,
+            build_public_upload_url(r.get("audio_path")),
+            build_public_upload_url(r.get("artwork_path")),
+            ", ".join(dict.fromkeys(filter(None, instagram_handles))),
             "; ".join(artist_socials_parts)
         ])
     
@@ -1532,12 +1590,12 @@ async def seed_admin():
 
 @app.on_event("startup")
 async def startup():
+    ensure_upload_dirs()
     await db.users.create_index("email", unique=True)
     await db.login_attempts.create_index("identifier")
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
     await seed_admin()
-    init_storage()
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
