@@ -1,0 +1,125 @@
+{
+  "project_name": "The Record Base",
+  "theme_and_archetype": {
+    "domain": "Music Tech SaaS / Distribution",
+    "theme": "Dark",
+    "archetype": "Archetype 5 (Jewel & Luxury) mixed with Archetype 4 (Swiss/High-Contrast)",
+    "reasoning": "The user requested a 'Spotify Matte Black' (#0a0a0a) base with 'Electric Blue' (#0070f3) accents. This perfectly aligns with a premium, cinematic dark mode suited for music creatives, combined with the precision-first dashboard architecture required for managing royalties, ISRC/UPC codes, and multi-step uploads."
+  },
+  "colors": {
+    "backgrounds": {
+      "app": "#0a0a0a",
+      "surface": "#12141a",
+      "surface_elevated": "#1a1d24",
+      "glass": "rgba(10, 10, 10, 0.65)"
+    },
+    "accents": {
+      "primary": "#0070f3",
+      "primary_hover": "#328bf6",
+      "primary_glow": "rgba(0, 112, 243, 0.3)"
+    },
+    "feedback": {
+      "success": "#10B981",
+      "warning": "#F59E0B",
+      "error": "#EF4444",
+      "info": "#3B82F6"
+    },
+    "text": {
+      "primary": "#ffffff",
+      "secondary": "#9ca3af",
+      "tertiary": "#6b7280",
+      "code": "#0070f3"
+    },
+    "borders": {
+      "subtle": "rgba(255, 255, 255, 0.1)",
+      "strong": "rgba(255, 255, 255, 0.2)",
+      "focus_ring": "#0070f3"
+    }
+  },
+  "typography": {
+    "rules": {
+      "anti_default": "Banned: Inter, Roboto, Open Sans. Headings must have tension and character. Body must remain legible for dense dashboard data."
+    },
+    "families": {
+      "headings": "'Unbounded', sans-serif",
+      "body": "'Manrope', sans-serif",
+      "mono": "'JetBrains Mono', monospace"
+    },
+    "scales": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tighter font-black",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight font-bold",
+      "h3": "text-xl sm:text-2xl font-semibold",
+      "body": "text-base leading-relaxed text-gray-300",
+      "small": "text-sm text-gray-400",
+      "overline": "text-xs font-bold uppercase tracking-[0.2em] text-[#0070f3]"
+    }
+  },
+  "spacing_and_layout": {
+    "marketing_pages": {
+      "grid_system": "Mode A: Tetris Grid. Asymmetric, grid-cols-1 md:grid-cols-12, wide gaps (gap-8 to gap-12).",
+      "spacing": "Generous (p-12, p-16, p-24) to let visual assets and soundwave backgrounds breathe.",
+      "hero_overlay": "bg-black/40 with gradient-to-b from-transparent to-[#0a0a0a]"
+    },
+    "dashboard_and_portal": {
+      "grid_system": "Mode B: Control Room Grid. Dense, strict hierarchy, grid-cols-1 md:grid-cols-3 lg:grid-cols-4, tight gaps (gap-4 to gap-6).",
+      "spacing": "Functional (p-4 to p-8). Internal padding must match border radius logic.",
+      "cards": "Flat solid surfaces with 1px border-white/10. Avoid heavy shadows; rely on high-contrast lines and typography for hierarchy."
+    }
+  },
+  "surfaces_and_effects": {
+    "header_nav": "Crystal Glassmorphism. bg-[#0a0a0a]/60 backdrop-blur-xl border-b border-white/10.",
+    "dashboard_widgets": "Grid Borders/Technical Look. border-collapse layouts, 1px subtle borders right/bottom. Minimal corner radii (rounded-md max).",
+    "buttons_cta": "Matte finish with sharp edge inner glow. Primary CTA uses bg-[#0070f3] text-white hover:bg-[#328bf6] transition-all.",
+    "upload_engine": "The Tracing Beam effect for active step indicator, using Framer Motion to animate the border or progress bar."
+  },
+  "components": {
+    "buttons": "Shadcn based. Override default radii to 'rounded-none' or 'rounded-sm' for a sharper, technical music-industry vibe.",
+    "forms": "Shadcn Input/Select. Must use high contrast focus states: focus:ring-2 focus:ring-[#0070f3]. No native HTML inputs.",
+    "upload_progress": "High-speed simulated progress bars using Framer Motion for the Asset upload step.",
+    "status_badges": "Custom styled spans. Approved (Green border + text, transparent bg), Pending (Amber), Rejected (Red). Use lucide-react icons in badges.",
+    "charts": "Shadcn Charts (Recharts). Use purely stroke-based charts (no massive area fills) using the Electric Blue accent color to feel like soundwaves."
+  },
+  "interactions_and_motion": {
+    "hover": "ALWAYS explicitly set text color on hover. E.g., hover:bg-white/10 hover:text-white.",
+    "page_transitions": "Framer motion staggered fade-ins for dashboard elements (0.05s delay per widget).",
+    "scrolling": "Use 'lenis' for momentum scrolling on marketing pages."
+  },
+  "media": {
+    "icon_library": "lucide-react (Standardized for SaaS apps, easily accessible)",
+    "images": [
+      {
+        "category": "hero_background",
+        "description": "Abstract 3D soundwave rendering, matte black background with glowing electric blue frequencies",
+        "url": "https://static.prod-images.emergentagent.com/jobs/4a129c39-5f53-4086-8e25-9cc60a78911c/images/c1e382282360e5d182b4e65bc7ce70fadfd9f07ae25907922f936e118fe920ce.png",
+        "usage": "Use as full-screen background for Home page hero section. Apply bg-black/50 overlay."
+      },
+      {
+        "category": "marketing_abstract",
+        "description": "Matte black vinyl record spinning, subtle electric blue edge lighting",
+        "url": "https://static.prod-images.emergentagent.com/jobs/4a129c39-5f53-4086-8e25-9cc60a78911c/images/24636d445dc0af585380e50507aac72006a2df222ec34730bc2235ff4e2741dc.png",
+        "usage": "Use in feature grids or Pricing tier showcase to signify premium distribution."
+      },
+      {
+        "category": "artist_community",
+        "description": "A crowd of people at a concert with blue lighting",
+        "url": "https://images.unsplash.com/photo-1733547535220-7a9f4241d635?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTJ8MHwxfHNlYXJjaHwxfHxjb25jZXJ0JTIwc3RhZ2UlMjBibHVlfGVufDB8fHx8MTc3NTU2ODg3Mnww&ixlib=rb-4.1.0&q=85",
+        "usage": "Use on 'Partner Plan / Apply Now' page or team collaboration section."
+      },
+      {
+        "category": "producer_focus",
+        "description": "Music producer workspace, headphones on keyboard, dark mood",
+        "url": "https://images.unsplash.com/photo-1655931546470-7b2e167b5fef?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzF8MHwxfHNlYXJjaHwzfHxtdXNpYyUyMHByb2R1Y2VyJTIwZGFya3xlbnwwfHx8fDE3NzU1Njg4NzJ8MA&ixlib=rb-4.1.0&q=85",
+        "usage": "Use as background for The Vault or Upload Engine empty state."
+      }
+    ]
+  },
+  "instructions_to_main_agent": {
+    "file_extensions": "CRITICAL: The environment uses Javascript. Use .js or .jsx extensions exclusively. Do NOT use .tsx or .ts files.",
+    "testing_attributes": "CRITICAL: All interactive and key informational elements MUST include a data-testid attribute in kebab-case (e.g., data-testid='upload-submit-button', data-testid='login-email-input').",
+    "state_management": "Use Local JSON State for initial testing of the multi-step upload engine, catalog manager, and admin queue as requested.",
+    "tailwind_config": "Extend tailwind.config.js to include Unbounded, Manrope, JetBrains Mono font families, and custom color palette (#0a0a0a, #0070f3).",
+    "dependencies_to_install": "yarn add lucide-react framer-motion clsx tailwind-merge @radix-ui/react-slot lenis recharts",
+    "role_based_ui": "Implement view/edit toggles in the code based on the user roles (Owner, Admin, QC_Officer, Support_Agent, Label Owner, Label Manager, Artist) explicitly using conditional rendering.",
+    "branding_injection": "Ensure the 'Too Lost Power Logic' includes visible fields showing '℗ 2026 [Label Name]' format during Step 5 of the Upload Engine."
+  }
+}
