@@ -177,24 +177,26 @@ export default function Upload() {
     
     switch (currentStep) {
       case 1:
-        if (!title.trim()) return setError('Title is required');
-        if (!genre) return setError('Genre is required');
-        if (!releaseDate) return setError('Release date is required');
+        if (!title.trim()) { setError('Title is required'); return false; }
+        if (!genre) { setError('Genre is required'); return false; }
+        if (!releaseDate) { setError('Release date is required'); return false; }
         break;
       case 2:
         if (primaryArtists.filter(a => a.name.trim()).length === 0) {
-          return setError('At least one primary artist is required');
+          setError('At least one primary artist is required');
+          return false;
         }
-        // Validate that existing artists have URIs
+        // Validate that existing artists have at least one URI
         for (const artist of primaryArtists) {
           if (!artist.isNewArtist && artist.name.trim() && !artist.spotifyUri && !artist.appleId) {
-            return setError(`Please provide Spotify URI or Apple ID for "${artist.name}", or mark as new artist`);
+            setError(`Please provide Spotify URI or Apple ID for "${artist.name}", or mark as new artist`);
+            return false;
           }
         }
         break;
       case 4:
-        if (!artworkFile) return setError('Artwork is required');
-        if (!audioFile) return setError('Audio file is required');
+        if (!artworkFile) { setError('Artwork is required'); return false; }
+        if (!audioFile) { setError('Audio file is required'); return false; }
         break;
       default:
         break;

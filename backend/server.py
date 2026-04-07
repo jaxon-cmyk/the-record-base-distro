@@ -400,6 +400,10 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         upc = f"TRB{secrets.token_hex(6).upper()}"
         isrc = f"TRBREC{datetime.now().year}{secrets.token_hex(3).upper()}"
     
+    # Enforce: new artists have no store URIs
+    spotify_uri = None if release_data.is_new_artist else release_data.spotify_uri
+    apple_uri = None if release_data.is_new_artist else release_data.apple_uri
+    
     release_doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
@@ -414,8 +418,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "featured_artists": release_data.featured_artists,
         "producers": release_data.producers,
         "remixers": release_data.remixers,
-        "spotify_uri": release_data.spotify_uri,
-        "apple_uri": release_data.apple_uri,
+        "spotify_uri": spotify_uri,
+        "apple_uri": apple_uri,
         "upc": upc,
         "isrc": isrc,
         "credits": release_data.credits,
@@ -908,15 +912,15 @@ async def get_staff(request: Request):
     if user["role"] != "owner":
         raise HTTPException(status_code=403, detail="Owner access required")
     
-    staff = await db.users.find(
+    staff_cursor = await db.users.find(
         {"role": {"$in": INTERNAL_ROLES}},
-        {"_id": 0, "password_hash": 0}
+        {"password_hash": 0}
     ).sort("created_at", -1).to_list(100)
     
-    # Add id field from _id
-    for s in staff:
-        if "_id" in s:
-            s["id"] = str(s["_id"])
+    staff = []
+    for s in staff_cursor:
+        s["id"] = str(s.pop("_id"))
+        staff.append(s)
     
     return staff
 

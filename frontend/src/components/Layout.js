@@ -25,6 +25,8 @@ const adminNavItems = [
   { path: '/admin/partners', label: 'Partners' },
   { path: '/admin/tickets', label: 'Tickets' },
   { path: '/admin/export', label: 'Export' },
+  { path: '/admin/special-access', label: 'Special Access' },
+  { path: '/admin/staff', label: 'Staff' },
 ];
 
 export function Layout({ children }) {
