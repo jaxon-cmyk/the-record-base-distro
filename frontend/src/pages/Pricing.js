@@ -1,64 +1,127 @@
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
-import { Music, Check, ArrowRight } from 'lucide-react';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Textarea } from '../components/ui/textarea';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle
+} from '../components/ui/dialog';
+import { Music, Check, ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { partnerAPI } from '../lib/api';
 
 const plans = [
   {
     name: "Artist",
-    price: "$19.99",
+    price: "$0",
     period: "/year",
+    tag: "Free Forever",
     description: "Perfect for independent artists releasing their first tracks.",
     features: [
       "Unlimited releases",
       "150+ streaming platforms",
-      "Keep 100% royalties",
-      "Basic analytics",
-      "Standard support",
-      "Auto-generated UPC/ISRC"
+      "90% royalties",
+      "Auto-generated UPC & ISRC",
+      "Standard store delivery",
+      "Email support"
     ],
-    cta: "Start as Artist",
+    cta: "Get Started",
+    ctaAction: "signup",
     popular: false
   },
   {
     name: "Partner",
-    price: "$49.99",
+    price: "$0",
     period: "/year",
-    description: "For established artists with growing audiences.",
+    tag: "Free via Application",
+    description: "For established artists with a proven catalog and growing audiences.",
     features: [
       "Everything in Artist",
-      "Priority distribution",
-      "Advanced analytics",
-      "Spotify for Artists linking",
-      "Apple Music for Artists",
+      "95% royalties",
+      "Priority store delivery",
+      "Spotify for Artists mapping",
+      "Apple Music mapping",
       "Priority support",
-      "Custom release scheduling"
+      "Release scheduling"
     ],
-    cta: "Apply for Partner",
+    cta: "Apply Now",
+    ctaAction: "apply",
     popular: true,
     note: "Requires application approval"
   },
   {
     name: "Label",
-    price: "$99.99",
+    price: "$10",
     period: "/year",
-    description: "Run your own label with full team collaboration.",
+    tag: "Best Value",
+    description: "Run your own label with full team collaboration and custom branding.",
     features: [
       "Everything in Partner",
-      "Custom label branding",
-      "Team management",
+      "100% royalties",
+      "Custom label branding (℗ & ©)",
+      "Team management (Staff & Artists)",
+      "The Bank (Withdrawals)",
       "Royalty split tools",
-      "Bank & withdrawal access",
-      "Bulk release tools",
-      "Dedicated support",
-      "API access"
+      "Dedicated support"
     ],
-    cta: "Start Your Label",
+    cta: "Go Pro",
+    ctaAction: "onboarding",
     popular: false
   }
 ];
 
 export default function Pricing() {
+  const navigate = useNavigate();
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [applyLoading, setApplyLoading] = useState(false);
+  const [applySuccess, setApplySuccess] = useState(false);
+  const [applyError, setApplyError] = useState('');
+  const [instagram, setInstagram] = useState('');
+  const [spotify, setSpotify] = useState('');
+  const [youtube, setYoutube] = useState('');
+  const [listeners, setListeners] = useState('');
+  const [description, setDescription] = useState('');
+
+  const handleCTA = (action) => {
+    switch (action) {
+      case 'signup':
+        navigate('/signup', { state: { plan: 'artist' } });
+        break;
+      case 'apply':
+        setApplyOpen(true);
+        break;
+      case 'onboarding':
+        navigate('/signup', { state: { plan: 'label' } });
+        break;
+      default:
+        navigate('/signup');
+    }
+  };
+
+  const handleApply = async () => {
+    if (!description.trim()) {
+      setApplyError('Please describe your music career');
+      return;
+    }
+    setApplyLoading(true);
+    setApplyError('');
+    try {
+      await partnerAPI.apply({
+        instagram: instagram || null,
+        spotify: spotify || null,
+        youtube: youtube || null,
+        monthly_listeners: listeners ? parseInt(listeners) : null,
+        description
+      });
+      setApplySuccess(true);
+    } catch (err) {
+      setApplyError(err.response?.data?.detail || 'Failed to submit application. Please sign up first, then apply.');
+    } finally {
+      setApplyLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
       {/* Navigation */}
@@ -101,7 +164,7 @@ export default function Pricing() {
               Simple, Transparent Pricing
             </h1>
             <p className="text-lg text-gray-400 max-w-2xl mx-auto">
-              Choose the plan that fits your music career. No hidden fees, ever.
+              Start distributing for free. Upgrade when you're ready.
             </p>
           </motion.div>
         </div>
@@ -133,9 +196,14 @@ export default function Pricing() {
                 )}
 
                 <div className="mb-6">
-                  <h3 className="font-unbounded text-xl font-bold text-white mb-2">
-                    {plan.name}
-                  </h3>
+                  <div className="flex items-center gap-2 mb-2">
+                    <h3 className="font-unbounded text-xl font-bold text-white">
+                      {plan.name}
+                    </h3>
+                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#0070f3]/15 text-[#0070f3]">
+                      {plan.tag}
+                    </span>
+                  </div>
                   <div className="flex items-baseline gap-1">
                     <span className="font-unbounded text-4xl font-black text-white">
                       {plan.price}
@@ -154,19 +222,20 @@ export default function Pricing() {
                   ))}
                 </ul>
 
-                <Link to="/signup" state={{ plan: plan.name.toLowerCase() }}>
-                  <Button 
-                    className={`w-full ${
-                      plan.popular 
-                        ? 'bg-[#0070f3] hover:bg-[#328bf6] text-white' 
-                        : 'bg-white/10 hover:bg-white/20 text-white'
-                    }`}
-                    data-testid={`plan-${plan.name.toLowerCase()}-cta`}
-                  >
-                    {plan.cta}
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </Button>
-                </Link>
+                <Button 
+                  onClick={() => handleCTA(plan.ctaAction)}
+                  className={`w-full ${
+                    plan.popular 
+                      ? 'bg-[#0070f3] hover:bg-[#328bf6] text-white' 
+                      : plan.ctaAction === 'onboarding'
+                      ? 'bg-white/10 hover:bg-white/20 text-white border border-[#0070f3]/50'
+                      : 'bg-white/10 hover:bg-white/20 text-white'
+                  }`}
+                  data-testid={`plan-${plan.name.toLowerCase()}-cta`}
+                >
+                  {plan.cta}
+                  <ArrowRight className="w-4 h-4 ml-2" />
+                </Button>
 
                 {plan.note && (
                   <p className="text-xs text-gray-500 text-center mt-3">{plan.note}</p>
@@ -187,20 +256,24 @@ export default function Pricing() {
           <div className="space-y-6">
             {[
               {
-                q: "Do I keep 100% of my royalties?",
-                a: "Yes! We never take a cut of your royalties. You keep 100% of what you earn from streaming platforms."
-              },
-              {
-                q: "How fast can I release my music?",
-                a: "Most releases go live within 24-48 hours on major platforms. Some platforms may take up to 1-2 weeks."
+                q: "Is the Artist plan really free?",
+                a: "Yes! The Artist plan is completely free. You keep 90% of your royalties and get unlimited releases to 150+ streaming platforms with no annual fee."
               },
               {
                 q: "What's the difference between Artist and Partner?",
-                a: "Partner plan includes priority distribution, advanced analytics, and direct linking to Spotify for Artists and Apple Music for Artists. It requires application approval."
+                a: "Partner plan is also free but requires application approval. You get 95% royalties (vs 90%), priority store delivery, and direct Spotify/Apple Music profile mapping. It's designed for artists with an established catalog."
+              },
+              {
+                q: "What does the Label plan include?",
+                a: "For just $10/year, you get 100% royalties, custom label branding (your own ℗ and © lines), team management to invite staff and artists, and full access to The Bank for withdrawals and royalty splits."
               },
               {
                 q: "Can I upgrade my plan later?",
-                a: "Absolutely! You can upgrade your plan at any time. We'll prorate the difference."
+                a: "Absolutely! You can upgrade your plan at any time from your dashboard settings."
+              },
+              {
+                q: "How fast can I release my music?",
+                a: "Most releases go live within 24-48 hours on major platforms. Partner and Label plans get priority delivery."
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>
@@ -225,11 +298,83 @@ export default function Pricing() {
               </span>
             </div>
             <p className="text-gray-500 text-sm">
-              © 2026 The Record Base. All rights reserved.
+              &copy; 2026 The Record Base. All rights reserved.
             </p>
           </div>
         </div>
       </footer>
+
+      {/* Partner Application Modal */}
+      <Dialog open={applyOpen} onOpenChange={(open) => { setApplyOpen(open); if (!open) { setApplySuccess(false); setApplyError(''); } }}>
+        <DialogContent className="bg-surface border-white/10 max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+                <Sparkles className="w-5 h-5 text-[#0070f3]" />
+              </div>
+              <DialogTitle className="text-white font-unbounded">
+                Apply for Partner
+              </DialogTitle>
+            </div>
+          </DialogHeader>
+
+          {applySuccess ? (
+            <div className="text-center py-6">
+              <div className="w-16 h-16 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-4">
+                <Check className="w-8 h-8 text-emerald-400" />
+              </div>
+              <h3 className="text-white font-semibold text-lg mb-2">Application Submitted</h3>
+              <p className="text-gray-400 text-sm">We'll review your application and get back to you via email.</p>
+              <Button onClick={() => setApplyOpen(false)} className="mt-4 bg-[#0070f3] text-white">
+                Close
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4 mt-2">
+              {applyError && (
+                <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm" data-testid="apply-error">
+                  {applyError}
+                </div>
+              )}
+
+              <p className="text-gray-400 text-sm">
+                Tell us about your music career. Partner plan gives you 95% royalties, priority delivery, and store profile mapping — all for free.
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-gray-400 text-xs">Instagram</Label>
+                  <Input value={instagram} onChange={(e) => setInstagram(e.target.value)} placeholder="@username" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-instagram" />
+                </div>
+                <div>
+                  <Label className="text-gray-400 text-xs">Spotify Profile</Label>
+                  <Input value={spotify} onChange={(e) => setSpotify(e.target.value)} placeholder="spotify:artist:..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-spotify" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-gray-400 text-xs">YouTube Channel</Label>
+                  <Input value={youtube} onChange={(e) => setYoutube(e.target.value)} placeholder="Channel URL" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-youtube" />
+                </div>
+                <div>
+                  <Label className="text-gray-400 text-xs">Monthly Listeners</Label>
+                  <Input type="number" value={listeners} onChange={(e) => setListeners(e.target.value)} placeholder="e.g. 5000" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-listeners" />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-gray-400 text-xs">Tell us about yourself *</Label>
+                <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe your music career, releases, and goals..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm h-24 resize-none" data-testid="apply-description" />
+              </div>
+
+              <Button onClick={handleApply} disabled={applyLoading} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="apply-submit-btn">
+                {applyLoading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Submitting...</> : 'Submit Application'}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

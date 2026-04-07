@@ -87,10 +87,12 @@ export default function Upload() {
   const [isrc, setIsrc] = useState('');
   
   // Step 4: Assets
+  // Upload progress
   const [artworkFile, setArtworkFile] = useState(null);
   const [artworkPreview, setArtworkPreview] = useState(null);
   const [audioFile, setAudioFile] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadPhase, setUploadPhase] = useState('');
   const artworkRef = useRef(null);
   const audioRef = useRef(null);
   
@@ -739,7 +741,7 @@ export default function Upload() {
             {uploadProgress > 0 && uploadProgress < 100 && (
               <div>
                 <Progress value={uploadProgress} className="h-2" />
-                <p className="text-sm text-gray-400 mt-2">Uploading... {uploadProgress}%</p>
+                <p className="text-sm text-gray-400 mt-2">{uploadPhase} {uploadProgress}%</p>
               </div>
             )}
           </div>

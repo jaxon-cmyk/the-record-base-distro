@@ -8,7 +8,7 @@ import {
 } from '../components/ui/select';
 import { 
   Disc, Search, Filter, Loader2, Calendar, 
-  CheckCircle2, Clock, XCircle, FileText
+  CheckCircle2, Clock, XCircle, FileText, Trash2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -49,6 +49,16 @@ export default function MusicCatalog() {
       loadReleases();
     } catch (err) {
       console.error('Failed to submit release:', err);
+    }
+  };
+
+  const handleDelete = async (releaseId, title) => {
+    if (!window.confirm(`Are you sure you want to delete "${title}"? This cannot be undone.`)) return;
+    try {
+      await releasesAPI.delete(releaseId);
+      loadReleases();
+    } catch (err) {
+      console.error('Failed to delete release:', err);
     }
   };
 
@@ -183,6 +193,16 @@ export default function MusicCatalog() {
                           Submit
                         </Button>
                       )}
+
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleDelete(release.id, release.title)}
+                        className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                        data-testid={`delete-release-${release.id}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
                     </div>
                   </div>
 

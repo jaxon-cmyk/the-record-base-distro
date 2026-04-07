@@ -228,6 +228,13 @@ class WithdrawalRequest(BaseModel):
     payment_method: str
     payment_details: str
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: str
+
 # Create the app
 app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
@@ -373,6 +380,80 @@ async def refresh_token(request: Request, response: Response):
         raise HTTPException(status_code=401, detail="Refresh token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+# Password Reset
+@api_router.post("/auth/forgot-password")
+async def forgot_password(data: ForgotPasswordRequest):
+    email = data.email.lower()
+    user = await db.users.find_one({"email": email})
+    # Always return success to prevent email enumeration
+    if not user:
+        return {"message": "If that email exists, a reset link has been sent."}
+    
+    # Generate reset token (expires in 1 hour)
+    reset_token = secrets.token_urlsafe(32)
+    await db.password_resets.update_one(
+        {"email": email},
+        {"$set": {
+            "email": email,
+            "token": reset_token,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "used": False
+        }},
+        upsert=True
+    )
+    
+    frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+    reset_link = f"{frontend_url}/reset-password?token={reset_token}"
+    
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">Reset Your Password</h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            Click the button below to set a new password. This link expires in 1 hour.
+        </p>
+        <div style="text-align: center; margin-bottom: 24px;">
+            <a href="{reset_link}" style="display: inline-block; background: #0070f3; color: white; text-decoration: none; padding: 12px 32px; border-radius: 8px; font-weight: 600; font-size: 14px;">
+                Reset Password
+            </a>
+        </div>
+        <p style="color: #4b5563; text-align: center; font-size: 12px; margin: 0;">
+            If you didn't request this, you can safely ignore this email.
+        </p>
+        <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
+            The Record Base
+        </p>
+    </div>
+    """
+    
+    await send_notification_email(
+        to_email=email,
+        subject="Reset your password - The Record Base",
+        html=html
+    )
+    
+    return {"message": "If that email exists, a reset link has been sent."}
+
+@api_router.post("/auth/reset-password")
+async def reset_password(data: ResetPasswordRequest):
+    record = await db.password_resets.find_one({"token": data.token, "used": False})
+    if not record:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset link")
+    
+    if datetime.fromisoformat(record["expires_at"]) < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Reset link has expired")
+    
+    if len(data.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    
+    hashed = hash_password(data.password)
+    await db.users.update_one({"email": record["email"]}, {"$set": {"password_hash": hashed}})
+    await db.password_resets.update_one({"token": data.token}, {"$set": {"used": True}})
+    
+    return {"message": "Password reset successfully. You can now log in."}
 
 # Onboarding routes
 @api_router.post("/onboarding/plan")
@@ -526,6 +607,20 @@ async def submit_release(release_id: str, request: Request):
         {"$set": {"status": "pending", "updated_at": datetime.now(timezone.utc).isoformat()}}
     )
     return {"message": "Release submitted for review"}
+
+@api_router.delete("/releases/{release_id}")
+async def delete_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    
+    # Admin can delete any release, users can only delete their own
+    if user["role"] not in INTERNAL_ROLES and release["user_id"] != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    await db.releases.delete_one({"id": release_id})
+    return {"message": "Release deleted"}
 
 # File upload routes
 @api_router.post("/releases/{release_id}/artwork")

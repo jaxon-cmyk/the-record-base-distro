@@ -11,26 +11,26 @@ const plans = [
     id: 'artist',
     name: 'Artist',
     icon: Mic2,
-    price: '$19.99/year',
+    price: 'Free',
     description: 'Perfect for independent artists',
-    features: ['Unlimited releases', '150+ platforms', 'Keep 100% royalties', 'Basic analytics']
+    features: ['Unlimited releases', '150+ platforms', '90% royalties', 'Auto-generated UPC & ISRC']
   },
   {
     id: 'partner',
     name: 'Partner',
     icon: Users,
-    price: '$49.99/year',
+    price: 'Free',
     description: 'For established artists',
-    features: ['Priority distribution', 'Advanced analytics', 'Spotify/Apple linking', 'Priority support'],
+    features: ['95% royalties', 'Priority store delivery', 'Spotify/Apple mapping', 'Priority support'],
     requiresApplication: true
   },
   {
     id: 'label',
     name: 'Label',
     icon: Building2,
-    price: '$99.99/year',
+    price: '$10/year',
     description: 'Run your own label',
-    features: ['Custom branding', 'Team management', 'Royalty splits', 'Bank access']
+    features: ['100% royalties', 'Custom branding (℗ & ©)', 'Team management', 'Bank & withdrawals']
   }
 ];
 

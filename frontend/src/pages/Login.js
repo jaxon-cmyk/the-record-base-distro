@@ -124,6 +124,12 @@ export default function Login() {
             </Button>
           </form>
 
+          <div className="flex items-center justify-between mt-4">
+            <Link to="/forgot-password" className="text-sm text-gray-500 hover:text-[#0070f3] transition-colors" data-testid="forgot-password-link">
+              Forgot password?
+            </Link>
+          </div>
+
           <p className="mt-6 text-center text-gray-400">
             Don't have an account?{' '}
             <Link to="/signup" className="text-[#0070f3] hover:text-[#328bf6]" data-testid="login-signup-link">

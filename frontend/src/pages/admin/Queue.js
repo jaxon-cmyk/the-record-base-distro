@@ -8,7 +8,7 @@ import {
 } from '../../components/ui/dialog';
 import { 
   ClipboardList, Search, Loader2, CheckCircle2, XCircle, 
-  Calendar, Music, User, Play
+  Calendar, Music, User, Play, Trash2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -58,6 +58,19 @@ export default function AdminQueue() {
       loadQueue();
     } catch (err) {
       console.error('Failed to reject:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDelete = async (releaseId, title) => {
+    if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
+    setActionLoading(true);
+    try {
+      await adminAPI.deleteRelease(releaseId);
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to delete:', err);
     } finally {
       setActionLoading(false);
     }
@@ -194,6 +207,16 @@ export default function AdminQueue() {
                     >
                       <XCircle className="w-4 h-4 mr-2" />
                       Reject
+                    </Button>
+                    <Button
+                      onClick={() => handleDelete(release.id, release.title)}
+                      disabled={actionLoading}
+                      variant="ghost"
+                      className="flex-1 lg:flex-none text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                      data-testid={`delete-${release.id}`}
+                    >
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      Delete
                     </Button>
                   </div>
                 </div>

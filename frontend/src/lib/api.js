@@ -36,6 +36,8 @@ export const authAPI = {
   register: (data) => api.post('/auth/register', data),
   logout: () => api.post('/auth/logout'),
   me: () => api.get('/auth/me'),
+  forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
+  resetPassword: (token, password) => api.post('/auth/reset-password', { token, password }),
 };
 
 // Onboarding
@@ -56,18 +58,21 @@ export const releasesAPI = {
   getOne: (id) => api.get(`/releases/${id}`),
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),
-  uploadArtwork: (id, file) => {
+  delete: (id) => api.delete(`/releases/${id}`),
+  uploadArtwork: (id, file, onProgress) => {
     const formData = new FormData();
     formData.append('file', file);
     return api.post(`/releases/${id}/artwork`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total))
     });
   },
-  uploadAudio: (id, file) => {
+  uploadAudio: (id, file, onProgress) => {
     const formData = new FormData();
     formData.append('file', file);
     return api.post(`/releases/${id}/audio`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total))
     });
   },
 };
@@ -109,6 +114,7 @@ export const adminAPI = {
   getQueue: () => api.get('/admin/queue'),
   approveRelease: (id) => api.post(`/admin/releases/${id}/approve`),
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
+  deleteRelease: (id) => api.delete(`/releases/${id}`),
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),

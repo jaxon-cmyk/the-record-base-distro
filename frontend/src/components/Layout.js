@@ -258,8 +258,7 @@ export function Layout({ children }) {
           </DialogHeader>
           <div className="text-center py-4">
             <p className="text-gray-400 mb-6">
-              Collaborative features, staff roles, and artist invites are exclusive to 
-              <span className="text-[#0070f3] font-semibold"> The Record Base Label Plan</span>.
+              Collaborate with your crew. Invite Managers and Artists to your roster for just <span className="text-[#0070f3] font-semibold">$10/year</span> on the Label Plan.
             </p>
             <div className="space-y-3">
               <div className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-elevated border border-white/5">
