@@ -1,0 +1,249 @@
+import { useState, useEffect } from 'react';
+import { Layout } from '../../components/Layout';
+import { adminAPI } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle
+} from '../../components/ui/dialog';
+import { 
+  ClipboardList, Search, Loader2, CheckCircle2, XCircle, 
+  Calendar, Music, User, Play
+} from 'lucide-react';
+import { motion } from 'framer-motion';
+
+export default function AdminQueue() {
+  const [releases, setReleases] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [selectedRelease, setSelectedRelease] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [actionLoading, setActionLoading] = useState(false);
+
+  useEffect(() => {
+    loadQueue();
+  }, []);
+
+  const loadQueue = async () => {
+    try {
+      const { data } = await adminAPI.getQueue();
+      setReleases(data);
+    } catch (err) {
+      console.error('Failed to load queue:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleApprove = async (releaseId) => {
+    setActionLoading(true);
+    try {
+      await adminAPI.approveRelease(releaseId);
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to approve:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!rejectReason.trim() || !selectedRelease) return;
+    
+    setActionLoading(true);
+    try {
+      await adminAPI.rejectRelease(selectedRelease.id, rejectReason);
+      setSelectedRelease(null);
+      setRejectReason('');
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to reject:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const filteredReleases = releases.filter((r) =>
+    r.title.toLowerCase().includes(search.toLowerCase()) ||
+    r.primary_artists?.some((a) => a.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Header */}
+        <div className="mb-8">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+              <ClipboardList className="w-5 h-5 text-[#0070f3]" />
+            </div>
+            <div>
+              <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-queue-title">
+                Release Queue
+              </h1>
+              <p className="text-gray-400 text-sm">
+                Review and approve pending releases
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Search */}
+        <div className="relative mb-6">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search releases..."
+            className="pl-10 bg-surface border-white/10 text-white max-w-md"
+            data-testid="queue-search"
+          />
+        </div>
+
+        {/* Queue */}
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : filteredReleases.length === 0 ? (
+          <div className="text-center py-20">
+            <CheckCircle2 className="w-16 h-16 text-emerald-500/50 mx-auto mb-4" />
+            <h3 className="text-xl font-semibold text-white mb-2">Queue is empty</h3>
+            <p className="text-gray-400">
+              No releases pending approval at this time
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filteredReleases.map((release, i) => (
+              <motion.div
+                key={release.id}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.05 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+                data-testid={`queue-item-${release.id}`}
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center gap-6">
+                  {/* Artwork */}
+                  <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0">
+                    {release.artwork_path ? (
+                      <div className="w-full h-full bg-gradient-to-br from-[#0070f3]/30 to-purple-500/30 rounded" />
+                    ) : (
+                      <Music className="w-10 h-10 text-gray-500" />
+                    )}
+                  </div>
+
+                  {/* Info */}
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-unbounded font-semibold text-white text-lg mb-1">
+                      {release.title}
+                    </h3>
+                    <p className="text-[#0070f3] mb-2">
+                      {release.primary_artists?.join(', ')}
+                    </p>
+                    
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                      <div>
+                        <span className="text-gray-500">Genre</span>
+                        <p className="text-white">{release.genre}</p>
+                      </div>
+                      <div>
+                        <span className="text-gray-500">Release Date</span>
+                        <p className="text-white">{release.release_date}</p>
+                      </div>
+                      <div>
+                        <span className="text-gray-500">Label</span>
+                        <p className="text-white">{release.label_name}</p>
+                      </div>
+                      <div>
+                        <span className="text-gray-500">UPC</span>
+                        <p className="text-white font-mono text-xs">{release.upc}</p>
+                      </div>
+                    </div>
+
+                    {/* Branding */}
+                    <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
+                      <p className="text-xs text-gray-500 mb-1">YouTube Branding</p>
+                      <p className="text-sm text-white font-mono">
+                        Provided to YouTube by {release.label_name}
+                      </p>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {release.p_line} • {release.c_line}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex lg:flex-col gap-3">
+                    <Button
+                      onClick={() => handleApprove(release.id)}
+                      disabled={actionLoading}
+                      className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
+                      data-testid={`approve-${release.id}`}
+                    >
+                      <CheckCircle2 className="w-4 h-4 mr-2" />
+                      Approve
+                    </Button>
+                    <Button
+                      onClick={() => setSelectedRelease(release)}
+                      disabled={actionLoading}
+                      variant="outline"
+                      className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
+                      data-testid={`reject-${release.id}`}
+                    >
+                      <XCircle className="w-4 h-4 mr-2" />
+                      Reject
+                    </Button>
+                  </div>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        )}
+
+        {/* Reject Dialog */}
+        <Dialog open={!!selectedRelease} onOpenChange={() => setSelectedRelease(null)}>
+          <DialogContent className="bg-surface border-white/10">
+            <DialogHeader>
+              <DialogTitle className="text-white">Reject Release</DialogTitle>
+            </DialogHeader>
+            <div className="mt-4">
+              <p className="text-gray-400 mb-4">
+                Provide a reason for rejecting "{selectedRelease?.title}"
+              </p>
+              <Input
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Rejection reason..."
+                className="bg-surface-elevated border-white/10 text-white"
+                data-testid="reject-reason"
+              />
+              <div className="flex gap-3 mt-4">
+                <Button
+                  onClick={() => setSelectedRelease(null)}
+                  variant="ghost"
+                  className="flex-1 text-gray-400"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  onClick={handleReject}
+                  disabled={!rejectReason.trim() || actionLoading}
+                  className="flex-1 bg-red-500 hover:bg-red-600 text-white"
+                  data-testid="confirm-reject"
+                >
+                  {actionLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    'Reject Release'
+                  )}
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </Layout>
+  );
+}

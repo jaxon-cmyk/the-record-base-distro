@@ -1,53 +1,122 @@
-import { useEffect } from "react";
-import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
+import "@/index.css";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { AuthProvider } from "./contexts/AuthContext";
+import { ProtectedRoute, AdminRoute } from "./components/ProtectedRoute";
+import { Toaster } from "./components/ui/sonner";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+// Public Pages
+import Home from "./pages/Home";
+import Pricing from "./pages/Pricing";
+import Login from "./pages/Login";
+import Signup from "./pages/Signup";
 
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
+// Onboarding
+import OnboardingPlan from "./pages/onboarding/Plan";
+import OnboardingProfile from "./pages/onboarding/Profile";
 
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
+// Portal Pages
+import Dashboard from "./pages/Dashboard";
+import Upload from "./pages/Upload";
+import Music from "./pages/Music";
+import Bank from "./pages/Bank";
+import Tools from "./pages/Tools";
+import Team from "./pages/Team";
+import Support from "./pages/Support";
 
-  return (
-    <div>
-      <header className="App-header">
-        <a
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
-  );
-};
+// Admin Pages
+import AdminQueue from "./pages/admin/Queue";
+import AdminPartners from "./pages/admin/Partners";
+import AdminTickets from "./pages/admin/Tickets";
+import AdminExport from "./pages/admin/Export";
 
 function App() {
   return (
-    <div className="App">
+    <AuthProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
+          {/* Public Routes */}
+          <Route path="/" element={<Home />} />
+          <Route path="/pricing" element={<Pricing />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+
+          {/* Onboarding Routes */}
+          <Route path="/onboarding/plan" element={
+            <ProtectedRoute>
+              <OnboardingPlan />
+            </ProtectedRoute>
+          } />
+          <Route path="/onboarding/profile" element={
+            <ProtectedRoute>
+              <OnboardingProfile />
+            </ProtectedRoute>
+          } />
+
+          {/* Portal Routes */}
+          <Route path="/dashboard" element={
+            <ProtectedRoute>
+              <Dashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/upload" element={
+            <ProtectedRoute>
+              <Upload />
+            </ProtectedRoute>
+          } />
+          <Route path="/music" element={
+            <ProtectedRoute>
+              <Music />
+            </ProtectedRoute>
+          } />
+          <Route path="/bank" element={
+            <ProtectedRoute>
+              <Bank />
+            </ProtectedRoute>
+          } />
+          <Route path="/tools" element={
+            <ProtectedRoute>
+              <Tools />
+            </ProtectedRoute>
+          } />
+          <Route path="/team" element={
+            <ProtectedRoute>
+              <Team />
+            </ProtectedRoute>
+          } />
+          <Route path="/support" element={
+            <ProtectedRoute>
+              <Support />
+            </ProtectedRoute>
+          } />
+
+          {/* Admin Routes */}
+          <Route path="/admin/queue" element={
+            <AdminRoute>
+              <AdminQueue />
+            </AdminRoute>
+          } />
+          <Route path="/admin/partners" element={
+            <AdminRoute>
+              <AdminPartners />
+            </AdminRoute>
+          } />
+          <Route path="/admin/tickets" element={
+            <AdminRoute>
+              <AdminTickets />
+            </AdminRoute>
+          } />
+          <Route path="/admin/export" element={
+            <AdminRoute>
+              <AdminExport />
+            </AdminRoute>
+          } />
+
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
-    </div>
+      <Toaster position="top-right" />
+    </AuthProvider>
   );
 }
 

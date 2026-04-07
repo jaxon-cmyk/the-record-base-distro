@@ -1,89 +1,897 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
+load_dotenv()
+
+from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Query, Header, Response, Depends
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
+from pydantic import BaseModel, Field, ConfigDict, EmailStr
+from typing import List, Optional
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import bcrypt
+import jwt
+from bson import ObjectId
+import secrets
+import requests
+import csv
+import io
 
-
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+# JWT Config
+JWT_ALGORITHM = "HS256"
+def get_jwt_secret() -> str:
+    return os.environ["JWT_SECRET"]
 
-# Create a router with the /api prefix
+# Object Storage Config
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY")
+APP_NAME = "therecordbase"
+storage_key = None
+
+def init_storage():
+    global storage_key
+    if storage_key:
+        return storage_key
+    if not EMERGENT_KEY:
+        logger.warning("EMERGENT_LLM_KEY not set, file uploads will be mocked")
+        return None
+    try:
+        resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
+        resp.raise_for_status()
+        storage_key = resp.json()["storage_key"]
+        return storage_key
+    except Exception as e:
+        logger.error(f"Storage init failed: {e}")
+        return None
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    if not key:
+        return {"path": path, "size": len(data), "mocked": True}
+    resp = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+def get_object(path: str):
+    key = init_storage()
+    if not key:
+        return None, "application/octet-stream"
+    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+# Password helpers
+def hash_password(password: str) -> str:
+    salt = bcrypt.gensalt()
+    hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
+    return hashed.decode("utf-8")
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+
+# JWT helpers
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {"sub": user_id, "email": email, "exp": datetime.now(timezone.utc) + timedelta(minutes=60), "type": "access"}
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+def create_refresh_token(user_id: str) -> str:
+    payload = {"sub": user_id, "exp": datetime.now(timezone.utc) + timedelta(days=7), "type": "refresh"}
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+async def get_current_user(request: Request) -> dict:
+    token = request.cookies.get("access_token")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        user["_id"] = str(user["_id"])
+        user.pop("password_hash", None)
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+# Roles
+INTERNAL_ROLES = ["owner", "admin", "qc_officer", "support_agent"]
+EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
+ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
+
+# Pydantic Models
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+    role: str = "label_owner"
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    label_name: Optional[str] = None
+    artist_name: Optional[str] = None
+    legal_name: Optional[str] = None
+    plan: Optional[str] = None
+    onboarding_complete: bool = False
+    team_id: Optional[str] = None
+    created_at: str
+
+class OnboardingPlan(BaseModel):
+    plan: str  # artist, partner, label
+
+class OnboardingProfile(BaseModel):
+    legal_name: str
+    artist_name: str
+    label_name: Optional[str] = None
+
+class ReleaseCreate(BaseModel):
+    title: str
+    genre: str
+    language: str
+    release_date: str
+    release_time: Optional[str] = "00:00"
+    primary_artists: List[str]
+    featured_artists: Optional[List[str]] = []
+    producers: Optional[List[str]] = []
+    remixers: Optional[List[str]] = []
+    spotify_uri: Optional[str] = None
+    apple_uri: Optional[str] = None
+    upc: Optional[str] = None
+    isrc: Optional[str] = None
+    generate_codes: bool = True
+    credits: Optional[List[dict]] = []
+    songwriter_names: Optional[List[str]] = []
+
+class ReleaseUpdate(BaseModel):
+    title: Optional[str] = None
+    status: Optional[str] = None
+    genre: Optional[str] = None
+    language: Optional[str] = None
+    release_date: Optional[str] = None
+
+class TeamMemberInvite(BaseModel):
+    email: EmailStr
+    role: str  # label_manager, artist, viewer
+    name: str
+
+class TicketCreate(BaseModel):
+    subject: str
+    message: str
+    category: str = "general"
+
+class PartnerApplication(BaseModel):
+    instagram: Optional[str] = None
+    spotify: Optional[str] = None
+    youtube: Optional[str] = None
+    monthly_listeners: Optional[int] = None
+    description: str
+
+class WithdrawalRequest(BaseModel):
+    amount: float
+    payment_method: str
+    payment_details: str
+
+# Create the app
+app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
 
-
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
+# Auth routes
+@api_router.post("/auth/register")
+async def register(user_data: UserRegister, response: Response):
+    email = user_data.email.lower()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
     
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    hashed = hash_password(user_data.password)
+    user_doc = {
+        "email": email,
+        "password_hash": hashed,
+        "name": user_data.name,
+        "role": user_data.role if user_data.role in EXTERNAL_ROLES else "label_owner",
+        "label_name": None,
+        "artist_name": None,
+        "legal_name": None,
+        "plan": None,
+        "onboarding_complete": False,
+        "team_id": None,
+        "wallet_balance": 0.0,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    result = await db.users.insert_one(user_doc)
+    user_id = str(result.inserted_id)
+    
+    access_token = create_access_token(user_id, email)
+    refresh_token = create_refresh_token(user_id)
+    
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+    
+    return {
+        "id": user_id,
+        "email": email,
+        "name": user_data.name,
+        "role": user_doc["role"],
+        "onboarding_complete": False,
+        "created_at": user_doc["created_at"],
+        "token": access_token
+    }
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+@api_router.post("/auth/login")
+async def login(credentials: UserLogin, response: Response, request: Request):
+    email = credentials.email.lower()
+    identifier = f"{request.client.host}:{email}"
+    
+    # Check brute force
+    attempts = await db.login_attempts.find_one({"identifier": identifier})
+    if attempts and attempts.get("count", 0) >= 5:
+        lockout_time = attempts.get("locked_until")
+        if lockout_time and datetime.fromisoformat(lockout_time) > datetime.now(timezone.utc):
+            raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
+    
+    user = await db.users.find_one({"email": email})
+    if not user:
+        await increment_login_attempts(identifier)
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    if not verify_password(credentials.password, user["password_hash"]):
+        await increment_login_attempts(identifier)
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    # Clear attempts on success
+    await db.login_attempts.delete_one({"identifier": identifier})
+    
+    user_id = str(user["_id"])
+    access_token = create_access_token(user_id, email)
+    refresh_token = create_refresh_token(user_id)
+    
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+    
+    return {
+        "id": user_id,
+        "email": user["email"],
+        "name": user["name"],
+        "role": user["role"],
+        "label_name": user.get("label_name"),
+        "artist_name": user.get("artist_name"),
+        "legal_name": user.get("legal_name"),
+        "plan": user.get("plan"),
+        "onboarding_complete": user.get("onboarding_complete", False),
+        "team_id": user.get("team_id"),
+        "created_at": user.get("created_at"),
+        "token": access_token
+    }
 
-# Add your routes to the router instead of directly to app
+async def increment_login_attempts(identifier: str):
+    await db.login_attempts.update_one(
+        {"identifier": identifier},
+        {
+            "$inc": {"count": 1},
+            "$set": {"locked_until": (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        },
+        upsert=True
+    )
+
+@api_router.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("refresh_token", path="/")
+    return {"message": "Logged out"}
+
+@api_router.get("/auth/me")
+async def get_me(request: Request):
+    user = await get_current_user(request)
+    return {
+        "id": user["_id"],
+        "email": user["email"],
+        "name": user["name"],
+        "role": user["role"],
+        "label_name": user.get("label_name"),
+        "artist_name": user.get("artist_name"),
+        "legal_name": user.get("legal_name"),
+        "plan": user.get("plan"),
+        "onboarding_complete": user.get("onboarding_complete", False),
+        "team_id": user.get("team_id"),
+        "wallet_balance": user.get("wallet_balance", 0.0),
+        "created_at": user.get("created_at")
+    }
+
+@api_router.post("/auth/refresh")
+async def refresh_token(request: Request, response: Response):
+    refresh_tok = request.cookies.get("refresh_token")
+    if not refresh_tok:
+        raise HTTPException(status_code=401, detail="No refresh token")
+    try:
+        payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "refresh":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        access_token = create_access_token(str(user["_id"]), user["email"])
+        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
+        return {"message": "Token refreshed"}
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Refresh token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+# Onboarding routes
+@api_router.post("/onboarding/plan")
+async def set_plan(plan_data: OnboardingPlan, request: Request):
+    user = await get_current_user(request)
+    if plan_data.plan not in ["artist", "partner", "label"]:
+        raise HTTPException(status_code=400, detail="Invalid plan")
+    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": plan_data.plan}})
+    return {"message": "Plan selected", "plan": plan_data.plan}
+
+@api_router.post("/onboarding/profile")
+async def set_profile(profile_data: OnboardingProfile, request: Request):
+    user = await get_current_user(request)
+    update_data = {
+        "legal_name": profile_data.legal_name,
+        "artist_name": profile_data.artist_name,
+        "label_name": profile_data.label_name or profile_data.artist_name,
+        "onboarding_complete": True
+    }
+    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
+    return {"message": "Profile updated", "onboarding_complete": True}
+
+# Partner application
+@api_router.post("/partner/apply")
+async def apply_partner(application: PartnerApplication, request: Request):
+    user = await get_current_user(request)
+    app_doc = {
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "user_name": user["name"],
+        "instagram": application.instagram,
+        "spotify": application.spotify,
+        "youtube": application.youtube,
+        "monthly_listeners": application.monthly_listeners,
+        "description": application.description,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.partner_applications.insert_one(app_doc)
+    return {"message": "Application submitted"}
+
+# Release/Music routes
+@api_router.post("/releases")
+async def create_release(release_data: ReleaseCreate, request: Request):
+    user = await get_current_user(request)
+    
+    upc = release_data.upc
+    isrc = release_data.isrc
+    if release_data.generate_codes:
+        upc = f"TRB{secrets.token_hex(6).upper()}"
+        isrc = f"TRBREC{datetime.now().year}{secrets.token_hex(3).upper()}"
+    
+    release_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "team_id": user.get("team_id"),
+        "label_name": user.get("label_name", "Independent"),
+        "title": release_data.title,
+        "genre": release_data.genre,
+        "language": release_data.language,
+        "release_date": release_data.release_date,
+        "release_time": release_data.release_time,
+        "primary_artists": release_data.primary_artists,
+        "featured_artists": release_data.featured_artists,
+        "producers": release_data.producers,
+        "remixers": release_data.remixers,
+        "spotify_uri": release_data.spotify_uri,
+        "apple_uri": release_data.apple_uri,
+        "upc": upc,
+        "isrc": isrc,
+        "credits": release_data.credits,
+        "songwriter_names": release_data.songwriter_names,
+        "artwork_path": None,
+        "audio_path": None,
+        "status": "draft",
+        "p_line": f"℗ {datetime.now().year} {user.get('label_name', 'Independent')}",
+        "c_line": f"© {datetime.now().year} {user.get('label_name', 'Independent')}",
+        "streams": 0,
+        "revenue": 0.0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.releases.insert_one(release_doc)
+    return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
+
+@api_router.get("/releases")
+async def get_releases(request: Request, status: Optional[str] = None):
+    user = await get_current_user(request)
+    query = {}
+    
+    if user["role"] in INTERNAL_ROLES:
+        if status:
+            query["status"] = status
+    else:
+        query["$or"] = [{"user_id": user["_id"]}, {"team_id": user.get("team_id")}]
+        if status:
+            query["status"] = status
+    
+    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return releases
+
+@api_router.get("/releases/{release_id}")
+async def get_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    
+    if user["role"] not in INTERNAL_ROLES:
+        if release["user_id"] != user["_id"] and release.get("team_id") != user.get("team_id"):
+            raise HTTPException(status_code=403, detail="Access denied")
+    
+    return release
+
+@api_router.patch("/releases/{release_id}")
+async def update_release(release_id: str, update_data: ReleaseUpdate, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    
+    if user["role"] not in INTERNAL_ROLES:
+        if release["user_id"] != user["_id"]:
+            raise HTTPException(status_code=403, detail="Access denied")
+    
+    update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    
+    await db.releases.update_one({"id": release_id}, {"$set": update_dict})
+    return {"message": "Release updated"}
+
+@api_router.post("/releases/{release_id}/submit")
+async def submit_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    
+    if release["user_id"] != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    await db.releases.update_one(
+        {"id": release_id}, 
+        {"$set": {"status": "pending", "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"message": "Release submitted for review"}
+
+# File upload routes
+@api_router.post("/releases/{release_id}/artwork")
+async def upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release["user_id"] != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    content = await file.read()
+    ext = file.filename.split(".")[-1] if "." in file.filename else "jpg"
+    path = f"{APP_NAME}/artwork/{user['_id']}/{release_id}.{ext}"
+    
+    result = put_object(path, content, file.content_type or "image/jpeg")
+    await db.releases.update_one({"id": release_id}, {"$set": {"artwork_path": result.get("path", path)}})
+    
+    return {"message": "Artwork uploaded", "path": result.get("path", path)}
+
+@api_router.post("/releases/{release_id}/audio")
+async def upload_audio(release_id: str, request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release["user_id"] != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    content = await file.read()
+    ext = file.filename.split(".")[-1] if "." in file.filename else "wav"
+    path = f"{APP_NAME}/audio/{user['_id']}/{release_id}.{ext}"
+    
+    result = put_object(path, content, file.content_type or "audio/wav")
+    await db.releases.update_one({"id": release_id}, {"$set": {"audio_path": result.get("path", path)}})
+    
+    return {"message": "Audio uploaded", "path": result.get("path", path)}
+
+# Dashboard stats
+@api_router.get("/dashboard/stats")
+async def get_dashboard_stats(request: Request):
+    user = await get_current_user(request)
+    
+    query = {"user_id": user["_id"]}
+    if user.get("team_id"):
+        query = {"$or": [{"user_id": user["_id"]}, {"team_id": user.get("team_id")}]}
+    
+    total_releases = await db.releases.count_documents(query)
+    approved_releases = await db.releases.count_documents({**query, "status": "approved"})
+    pending_releases = await db.releases.count_documents({**query, "status": "pending"})
+    
+    # Aggregate streams and revenue
+    pipeline = [
+        {"$match": query},
+        {"$group": {"_id": None, "total_streams": {"$sum": "$streams"}, "total_revenue": {"$sum": "$revenue"}}}
+    ]
+    result = await db.releases.aggregate(pipeline).to_list(1)
+    totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
+    
+    return {
+        "total_releases": total_releases,
+        "approved_releases": approved_releases,
+        "pending_releases": pending_releases,
+        "total_streams": totals.get("total_streams", 0),
+        "total_revenue": totals.get("total_revenue", 0),
+        "wallet_balance": user.get("wallet_balance", 0)
+    }
+
+# Bank/Wallet routes
+@api_router.get("/bank/summary")
+async def get_bank_summary(request: Request):
+    user = await get_current_user(request)
+    if user["role"] in ["label_manager", "artist", "viewer"]:
+        raise HTTPException(status_code=403, detail="Access denied to bank")
+    
+    withdrawals = await db.withdrawals.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(20)
+    splits = await db.royalty_splits.find({"owner_id": user["_id"]}, {"_id": 0}).to_list(50)
+    
+    return {
+        "wallet_balance": user.get("wallet_balance", 0),
+        "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
+        "withdrawals": withdrawals,
+        "splits": splits
+    }
+
+@api_router.post("/bank/withdraw")
+async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
+    user = await get_current_user(request)
+    if user["role"] in ["label_manager", "artist", "viewer"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    if withdrawal.amount > user.get("wallet_balance", 0):
+        raise HTTPException(status_code=400, detail="Insufficient balance")
+    
+    withdrawal_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "amount": withdrawal.amount,
+        "payment_method": withdrawal.payment_method,
+        "payment_details": withdrawal.payment_details,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.withdrawals.insert_one(withdrawal_doc)
+    return {"message": "Withdrawal requested", "id": withdrawal_doc["id"]}
+
+# Team routes
+@api_router.get("/team")
+async def get_team(request: Request):
+    user = await get_current_user(request)
+    if not user.get("team_id") and user["role"] != "label_owner":
+        return {"members": [], "invites": []}
+    
+    team_id = user.get("team_id") or user["_id"]
+    members = await db.users.find({"team_id": team_id}, {"_id": 0, "password_hash": 0}).to_list(50)
+    
+    # Add owner
+    if user["role"] == "label_owner":
+        owner_data = {
+            "id": user["_id"],
+            "email": user["email"],
+            "name": user["name"],
+            "role": "label_owner",
+            "is_owner": True
+        }
+        members = [owner_data] + members
+    
+    invites = await db.team_invites.find({"team_id": team_id, "status": "pending"}, {"_id": 0}).to_list(20)
+    
+    return {"members": members, "invites": invites}
+
+@api_router.post("/team/invite")
+async def invite_member(invite_data: TeamMemberInvite, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in ["label_owner", "owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Only label owners can invite")
+    
+    if invite_data.role not in ["label_manager", "artist", "viewer"]:
+        raise HTTPException(status_code=400, detail="Invalid role")
+    
+    invite_doc = {
+        "id": str(uuid.uuid4()),
+        "team_id": user["_id"],
+        "email": invite_data.email.lower(),
+        "name": invite_data.name,
+        "role": invite_data.role,
+        "status": "pending",
+        "invited_by": user["_id"],
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.team_invites.insert_one(invite_doc)
+    return {"message": "Invite sent", "id": invite_doc["id"]}
+
+# Support tickets
+@api_router.post("/tickets")
+async def create_ticket(ticket_data: TicketCreate, request: Request):
+    user = await get_current_user(request)
+    ticket_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "user_name": user["name"],
+        "subject": ticket_data.subject,
+        "message": ticket_data.message,
+        "category": ticket_data.category,
+        "status": "open",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.tickets.insert_one(ticket_doc)
+    return {"message": "Ticket created", "id": ticket_doc["id"]}
+
+@api_router.get("/tickets")
+async def get_tickets(request: Request):
+    user = await get_current_user(request)
+    if user["role"] in INTERNAL_ROLES:
+        tickets = await db.tickets.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    else:
+        tickets = await db.tickets.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return tickets
+
+# Tools routes
+@api_router.post("/tools/oac-request")
+async def oac_request(request: Request, spotify_uri: str = Query(...), release_id: str = Query(...)):
+    user = await get_current_user(request)
+    oac_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "release_id": release_id,
+        "spotify_uri": spotify_uri,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.oac_requests.insert_one(oac_doc)
+    return {"message": "OAC request submitted", "id": oac_doc["id"]}
+
+@api_router.get("/tools/vault")
+async def get_vault(request: Request):
+    user = await get_current_user(request)
+    releases = await db.releases.find(
+        {"user_id": user["_id"], "status": "approved"},
+        {"_id": 0, "id": 1, "title": 1, "artwork_path": 1, "audio_path": 1}
+    ).to_list(100)
+    return releases
+
+# Admin routes
+@api_router.get("/admin/queue")
+async def get_admin_queue(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    releases = await db.releases.find({"status": "pending"}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    return releases
+
+@api_router.post("/admin/releases/{release_id}/approve")
+async def approve_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in ["owner", "admin", "qc_officer"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {"status": "approved", "approved_by": user["_id"], "approved_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"message": "Release approved"}
+
+@api_router.post("/admin/releases/{release_id}/reject")
+async def reject_release(release_id: str, request: Request, reason: str = Query(...)):
+    user = await get_current_user(request)
+    if user["role"] not in ["owner", "admin", "qc_officer"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {"status": "rejected", "rejected_by": user["_id"], "rejection_reason": reason, "rejected_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"message": "Release rejected"}
+
+@api_router.get("/admin/partners")
+async def get_partner_applications(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    applications = await db.partner_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return applications
+
+@api_router.post("/admin/partners/{app_id}/approve")
+async def approve_partner(app_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    app = await db.partner_applications.find_one({"id": app_id})
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    
+    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved"}})
+    await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": "partner"}})
+    return {"message": "Partner approved"}
+
+@api_router.post("/admin/partners/{app_id}/reject")
+async def reject_partner(app_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "rejected"}})
+    return {"message": "Partner rejected"}
+
+@api_router.get("/admin/tickets")
+async def get_admin_tickets(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    tickets = await db.tickets.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return tickets
+
+@api_router.patch("/admin/tickets/{ticket_id}")
+async def update_ticket(ticket_id: str, request: Request, status: str = Query(...)):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.tickets.update_one({"id": ticket_id}, {"$set": {"status": status, "handled_by": user["_id"]}})
+    return {"message": "Ticket updated"}
+
+# CSV Export (Too Lost)
+@api_router.get("/admin/export/csv")
+async def export_csv(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    releases = await db.releases.find({"status": "approved"}, {"_id": 0}).to_list(1000)
+    
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "title", "primary_artists", "featured_artists", "genre", "language",
+        "release_date", "upc", "isrc", "label_name", "p_line", "c_line",
+        "spotify_uri", "apple_uri"
+    ])
+    
+    for r in releases:
+        writer.writerow([
+            r.get("title", ""),
+            ", ".join(r.get("primary_artists", [])),
+            ", ".join(r.get("featured_artists", [])),
+            r.get("genre", ""),
+            r.get("language", ""),
+            r.get("release_date", ""),
+            r.get("upc", ""),
+            r.get("isrc", ""),
+            r.get("label_name", ""),
+            r.get("p_line", ""),
+            r.get("c_line", ""),
+            r.get("spotify_uri", ""),
+            r.get("apple_uri", "")
+        ])
+    
+    output.seek(0)
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=too_lost_export.csv"}
+    )
+
+# Health check
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "The Record Base API", "version": "1.0.0"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
-
-# Include the router in the main app
+# Include router
 app.include_router(api_router)
 
+# CORS
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=[os.environ.get('FRONTEND_URL', 'http://localhost:3000')] + os.environ.get('CORS_ORIGINS', '').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+# Seed admin on startup
+async def seed_admin():
+    admin_email = os.environ.get("ADMIN_EMAIL", "jaxon@therecordbase.com")
+    admin_password = os.environ.get("ADMIN_PASSWORD", "therecordbaseadmin$$1")
+    
+    existing = await db.users.find_one({"email": admin_email})
+    if existing is None:
+        hashed = hash_password(admin_password)
+        await db.users.insert_one({
+            "email": admin_email,
+            "password_hash": hashed,
+            "name": "Jaxon",
+            "role": "owner",
+            "label_name": "The Record Base",
+            "artist_name": None,
+            "legal_name": "Jaxon Admin",
+            "plan": "admin",
+            "onboarding_complete": True,
+            "team_id": None,
+            "wallet_balance": 0.0,
+            "created_at": datetime.now(timezone.utc).isoformat()
+        })
+        logger.info(f"Admin user created: {admin_email}")
+    elif not verify_password(admin_password, existing["password_hash"]):
+        await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_password)}})
+        logger.info(f"Admin password updated: {admin_email}")
+    
+    # Write credentials
+    creds_path = Path("/app/memory/test_credentials.md")
+    creds_path.parent.mkdir(parents=True, exist_ok=True)
+    creds_path.write_text(f"""# Test Credentials
+
+## Admin (Owner)
+- Email: {admin_email}
+- Password: {admin_password}
+- Role: owner
+
+## Auth Endpoints
+- POST /api/auth/register
+- POST /api/auth/login
+- POST /api/auth/logout
+- GET /api/auth/me
+- POST /api/auth/refresh
+""")
+
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("email", unique=True)
+    await db.login_attempts.create_index("identifier")
+    await db.releases.create_index("user_id")
+    await db.releases.create_index("status")
+    await seed_admin()
+    init_storage()
+    logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
+async def shutdown():
     client.close()

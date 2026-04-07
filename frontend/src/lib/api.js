@@ -1,0 +1,116 @@
+import axios from 'axios';
+
+const API_URL = process.env.REACT_APP_BACKEND_URL + '/api';
+
+const api = axios.create({
+  baseURL: API_URL,
+  withCredentials: true,
+});
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('token');
+      if (window.location.pathname !== '/login' && window.location.pathname !== '/signup') {
+        window.location.href = '/login';
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+export default api;
+
+// Auth
+export const authAPI = {
+  login: (data) => api.post('/auth/login', data),
+  register: (data) => api.post('/auth/register', data),
+  logout: () => api.post('/auth/logout'),
+  me: () => api.get('/auth/me'),
+};
+
+// Onboarding
+export const onboardingAPI = {
+  setPlan: (plan) => api.post('/onboarding/plan', { plan }),
+  setProfile: (data) => api.post('/onboarding/profile', data),
+};
+
+// Partner
+export const partnerAPI = {
+  apply: (data) => api.post('/partner/apply', data),
+};
+
+// Releases
+export const releasesAPI = {
+  create: (data) => api.post('/releases', data),
+  getAll: (status) => api.get('/releases', { params: { status } }),
+  getOne: (id) => api.get(`/releases/${id}`),
+  update: (id, data) => api.patch(`/releases/${id}`, data),
+  submit: (id) => api.post(`/releases/${id}/submit`),
+  uploadArtwork: (id, file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/artwork`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+  },
+  uploadAudio: (id, file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/audio`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+  },
+};
+
+// Dashboard
+export const dashboardAPI = {
+  getStats: () => api.get('/dashboard/stats'),
+};
+
+// Bank
+export const bankAPI = {
+  getSummary: () => api.get('/bank/summary'),
+  withdraw: (data) => api.post('/bank/withdraw', data),
+};
+
+// Team
+export const teamAPI = {
+  get: () => api.get('/team'),
+  invite: (data) => api.post('/team/invite', data),
+};
+
+// Tickets
+export const ticketsAPI = {
+  create: (data) => api.post('/tickets', data),
+  getAll: () => api.get('/tickets'),
+};
+
+// Tools
+export const toolsAPI = {
+  oacRequest: (spotifyUri, releaseId) => 
+    api.post(`/tools/oac-request?spotify_uri=${encodeURIComponent(spotifyUri)}&release_id=${releaseId}`),
+  getVault: () => api.get('/tools/vault'),
+};
+
+// Admin
+export const adminAPI = {
+  getQueue: () => api.get('/admin/queue'),
+  approveRelease: (id) => api.post(`/admin/releases/${id}/approve`),
+  rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
+  getPartners: () => api.get('/admin/partners'),
+  approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
+  rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
+  getTickets: () => api.get('/admin/tickets'),
+  updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
+  exportCSV: () => api.get('/admin/export/csv', { responseType: 'blob' }),
+};

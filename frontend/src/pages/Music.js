@@ -1,0 +1,204 @@
+import { useState, useEffect } from 'react';
+import { Layout } from '../components/Layout';
+import { releasesAPI } from '../lib/api';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { 
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
+} from '../components/ui/select';
+import { 
+  Disc, Search, Filter, Loader2, Calendar, 
+  CheckCircle2, Clock, XCircle, FileText
+} from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Link } from 'react-router-dom';
+
+const statusConfig = {
+  draft: { label: 'Draft', color: 'badge-draft', icon: FileText },
+  pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
+  approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
+  rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle }
+};
+
+export default function MusicCatalog() {
+  const [releases, setReleases] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  useEffect(() => {
+    loadReleases();
+  }, [statusFilter]);
+
+  const loadReleases = async () => {
+    setLoading(true);
+    try {
+      const status = statusFilter !== 'all' ? statusFilter : undefined;
+      const { data } = await releasesAPI.getAll(status);
+      setReleases(data);
+    } catch (err) {
+      console.error('Failed to load releases:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (releaseId) => {
+    try {
+      await releasesAPI.submit(releaseId);
+      loadReleases();
+    } catch (err) {
+      console.error('Failed to submit release:', err);
+    }
+  };
+
+  const filteredReleases = releases.filter((r) =>
+    r.title.toLowerCase().includes(search.toLowerCase()) ||
+    r.primary_artists?.some((a) => a.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+          <div>
+            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="music-title">
+              Music Catalog
+            </h1>
+            <p className="text-gray-400 mt-1">
+              Manage your releases and track their status
+            </p>
+          </div>
+          <Link to="/upload">
+            <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-release-btn">
+              <Disc className="w-4 h-4 mr-2" />
+              New Release
+            </Button>
+          </Link>
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-col sm:flex-row gap-4 mb-6">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search releases..."
+              className="pl-10 bg-surface border-white/10 text-white"
+              data-testid="search-input"
+            />
+          </div>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-full sm:w-48 bg-surface border-white/10 text-white" data-testid="status-filter">
+              <Filter className="w-4 h-4 mr-2" />
+              <SelectValue placeholder="Filter by status" />
+            </SelectTrigger>
+            <SelectContent className="bg-surface border-white/10">
+              <SelectItem value="all" className="text-white">All Status</SelectItem>
+              <SelectItem value="draft" className="text-white">Draft</SelectItem>
+              <SelectItem value="pending" className="text-white">Pending</SelectItem>
+              <SelectItem value="approved" className="text-white">Approved</SelectItem>
+              <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Releases List */}
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : filteredReleases.length === 0 ? (
+          <div className="text-center py-20">
+            <Disc className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+            <h3 className="text-xl font-semibold text-white mb-2">No releases yet</h3>
+            <p className="text-gray-400 mb-6">
+              Start distributing your music to 150+ platforms
+            </p>
+            <Link to="/upload">
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                Create Your First Release
+              </Button>
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filteredReleases.map((release, i) => {
+              const status = statusConfig[release.status] || statusConfig.draft;
+              const StatusIcon = status.icon;
+
+              return (
+                <motion.div
+                  key={release.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: i * 0.05 }}
+                  className="p-4 rounded-lg bg-surface border border-white/10 hover:border-white/20 transition-colors"
+                  data-testid={`release-${release.id}`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                    {/* Artwork placeholder */}
+                    <div className="w-16 h-16 rounded bg-surface-elevated flex items-center justify-center shrink-0">
+                      {release.artwork_path ? (
+                        <div className="w-full h-full bg-gradient-to-br from-[#0070f3]/30 to-purple-500/30 rounded" />
+                      ) : (
+                        <Disc className="w-8 h-8 text-gray-500" />
+                      )}
+                    </div>
+
+                    {/* Info */}
+                    <div className="flex-1 min-w-0">
+                      <h3 className="font-semibold text-white truncate">{release.title}</h3>
+                      <p className="text-sm text-gray-400 truncate">
+                        {release.primary_artists?.join(', ')}
+                      </p>
+                      <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
+                        <span className="flex items-center gap-1">
+                          <Calendar className="w-3 h-3" />
+                          {release.release_date}
+                        </span>
+                        <span>{release.genre}</span>
+                        {release.upc && (
+                          <span className="font-mono">UPC: {release.upc}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Status & Actions */}
+                    <div className="flex items-center gap-3">
+                      <span className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${status.color}`}>
+                        <StatusIcon className="w-3 h-3" />
+                        {status.label}
+                      </span>
+
+                      {release.status === 'draft' && (
+                        <Button
+                          size="sm"
+                          onClick={() => handleSubmit(release.id)}
+                          className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                          data-testid={`submit-${release.id}`}
+                        >
+                          Submit
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {release.status === 'rejected' && release.rejection_reason && (
+                    <div className="mt-3 p-3 rounded bg-red-500/10 border border-red-500/30">
+                      <p className="text-sm text-red-400">
+                        <strong>Rejection reason:</strong> {release.rejection_reason}
+                      </p>
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </Layout>
+  );
+}

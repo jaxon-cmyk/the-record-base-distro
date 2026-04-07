@@ -1,0 +1,326 @@
+import { useState, useEffect } from 'react';
+import { Layout } from '../components/Layout';
+import { bankAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { 
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
+} from '../components/ui/select';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger
+} from '../components/ui/dialog';
+import { 
+  Wallet, ArrowDownToLine, Loader2, Clock, CheckCircle2, 
+  XCircle, DollarSign, PiggyBank
+} from 'lucide-react';
+import { motion } from 'framer-motion';
+
+export default function Bank() {
+  const { user } = useAuth();
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('');
+  const [paymentDetails, setPaymentDetails] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  // Check if user can access bank
+  const canAccessBank = !['label_manager', 'artist', 'viewer'].includes(user?.role);
+
+  useEffect(() => {
+    if (canAccessBank) {
+      loadSummary();
+    } else {
+      setLoading(false);
+    }
+  }, [canAccessBank]);
+
+  const loadSummary = async () => {
+    try {
+      const { data } = await bankAPI.getSummary();
+      setSummary(data);
+    } catch (err) {
+      console.error('Failed to load bank summary:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleWithdraw = async () => {
+    setError('');
+    
+    const amount = parseFloat(withdrawAmount);
+    if (isNaN(amount) || amount <= 0) {
+      setError('Please enter a valid amount');
+      return;
+    }
+    if (amount > (summary?.wallet_balance || 0)) {
+      setError('Insufficient balance');
+      return;
+    }
+    if (!paymentMethod) {
+      setError('Please select a payment method');
+      return;
+    }
+    if (!paymentDetails.trim()) {
+      setError('Please enter payment details');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await bankAPI.withdraw({
+        amount,
+        payment_method: paymentMethod,
+        payment_details: paymentDetails
+      });
+      setWithdrawOpen(false);
+      setWithdrawAmount('');
+      setPaymentMethod('');
+      setPaymentDetails('');
+      loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to request withdrawal');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!canAccessBank) {
+    return (
+      <Layout>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="text-center py-20">
+            <Wallet className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+            <h3 className="text-xl font-semibold text-white mb-2">Access Restricted</h3>
+            <p className="text-gray-400">
+              Only Label Owners can access the Bank section.
+            </p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+          <div>
+            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="bank-title">
+              Bank & Royalties
+            </h1>
+            <p className="text-gray-400 mt-1">
+              Manage your earnings and withdrawal requests
+            </p>
+          </div>
+          <Dialog open={withdrawOpen} onOpenChange={setWithdrawOpen}>
+            <DialogTrigger asChild>
+              <Button 
+                className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                disabled={(summary?.wallet_balance || 0) <= 0}
+                data-testid="withdraw-btn"
+              >
+                <ArrowDownToLine className="w-4 h-4 mr-2" />
+                Withdraw
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="bg-surface border-white/10">
+              <DialogHeader>
+                <DialogTitle className="text-white">Request Withdrawal</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 mt-4">
+                {error && (
+                  <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm">
+                    {error}
+                  </div>
+                )}
+
+                <div>
+                  <Label className="text-gray-300">Amount</Label>
+                  <div className="relative mt-1">
+                    <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={withdrawAmount}
+                      onChange={(e) => setWithdrawAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="pl-10 bg-surface-elevated border-white/10 text-white"
+                      data-testid="withdraw-amount"
+                    />
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Available: ${(summary?.wallet_balance || 0).toFixed(2)}
+                  </p>
+                </div>
+
+                <div>
+                  <Label className="text-gray-300">Payment Method</Label>
+                  <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                    <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="payment-method">
+                      <SelectValue placeholder="Select method" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      <SelectItem value="paypal" className="text-white">PayPal</SelectItem>
+                      <SelectItem value="bank_transfer" className="text-white">Bank Transfer</SelectItem>
+                      <SelectItem value="wise" className="text-white">Wise</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-gray-300">Payment Details</Label>
+                  <Input
+                    value={paymentDetails}
+                    onChange={(e) => setPaymentDetails(e.target.value)}
+                    placeholder={paymentMethod === 'paypal' ? 'PayPal email' : 'Account details'}
+                    className="mt-1 bg-surface-elevated border-white/10 text-white"
+                    data-testid="payment-details"
+                  />
+                </div>
+
+                <Button
+                  onClick={handleWithdraw}
+                  disabled={submitting}
+                  className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                  data-testid="submit-withdrawal"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Processing...
+                    </>
+                  ) : (
+                    'Request Withdrawal'
+                  )}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : (
+          <>
+            {/* Balance Cards */}
+            <div className="grid sm:grid-cols-3 gap-6 mb-8">
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+                data-testid="balance-card"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+                    <Wallet className="w-5 h-5 text-[#0070f3]" />
+                  </div>
+                  <span className="text-gray-400">Available Balance</span>
+                </div>
+                <p className="font-unbounded text-3xl font-bold text-white">
+                  ${(summary?.wallet_balance || 0).toFixed(2)}
+                </p>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                    <Clock className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <span className="text-gray-400">Pending Withdrawals</span>
+                </div>
+                <p className="font-unbounded text-3xl font-bold text-white">
+                  ${(summary?.pending_withdrawals || 0).toFixed(2)}
+                </p>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                    <PiggyBank className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <span className="text-gray-400">Total Earned</span>
+                </div>
+                <p className="font-unbounded text-3xl font-bold text-white">
+                  ${((summary?.wallet_balance || 0) + (summary?.pending_withdrawals || 0)).toFixed(2)}
+                </p>
+              </motion.div>
+            </div>
+
+            {/* Withdrawal History */}
+            <div className="rounded-lg bg-surface border border-white/10 p-6">
+              <h2 className="font-unbounded font-semibold text-white mb-6">Withdrawal History</h2>
+              
+              {(summary?.withdrawals || []).length === 0 ? (
+                <div className="text-center py-12">
+                  <ArrowDownToLine className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400">No withdrawals yet</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {summary.withdrawals.map((w, i) => (
+                    <div
+                      key={w.id || i}
+                      className="flex items-center justify-between p-4 rounded-lg bg-surface-elevated border border-white/5"
+                    >
+                      <div className="flex items-center gap-4">
+                        {w.status === 'pending' ? (
+                          <Clock className="w-5 h-5 text-amber-400" />
+                        ) : w.status === 'completed' ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                        ) : (
+                          <XCircle className="w-5 h-5 text-red-400" />
+                        )}
+                        <div>
+                          <p className="text-white font-medium">${w.amount?.toFixed(2)}</p>
+                          <p className="text-sm text-gray-400">{w.payment_method}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className={`text-sm capitalize ${
+                          w.status === 'pending' ? 'text-amber-400' :
+                          w.status === 'completed' ? 'text-emerald-400' : 'text-red-400'
+                        }`}>
+                          {w.status}
+                        </span>
+                        <p className="text-xs text-gray-500 mt-1">
+                          {new Date(w.created_at).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Tax Info Placeholder */}
+            <div className="mt-6 rounded-lg bg-surface border border-white/10 p-6">
+              <h2 className="font-unbounded font-semibold text-white mb-4">Tax Information</h2>
+              <p className="text-gray-400 text-sm">
+                Tax documentation and W-9 forms will be available here when you're eligible for payouts.
+              </p>
+            </div>
+          </>
+        )}
+      </div>
+    </Layout>
+  );
+}
