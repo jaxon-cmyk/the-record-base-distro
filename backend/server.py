@@ -18,6 +18,12 @@ import secrets
 import requests
 import csv
 import io
+import asyncio
+import resend
+
+# Configure Resend
+resend.api_key = os.environ.get("RESEND_API_KEY")
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "noreply@therecordbase.com")
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -74,6 +80,25 @@ def get_object(path: str):
     resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
     resp.raise_for_status()
     return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+# Email helper
+async def send_notification_email(to_email: str, subject: str, html: str):
+    if not resend.api_key:
+        logger.warning("RESEND_API_KEY not set, skipping email")
+        return None
+    try:
+        params = {
+            "from": SENDER_EMAIL,
+            "to": [to_email],
+            "subject": subject,
+            "html": html
+        }
+        result = await asyncio.to_thread(resend.Emails.send, params)
+        logger.info(f"Email sent to {to_email}: {result}")
+        return result
+    except Exception as e:
+        logger.error(f"Failed to send email to {to_email}: {e}")
+        return None
 
 # Password helpers
 def hash_password(password: str) -> str:
@@ -889,6 +914,11 @@ async def update_special_access_request(request_id: str, request: Request, statu
     if user["role"] not in INTERNAL_ROLES:
         raise HTTPException(status_code=403, detail="Admin access required")
     
+    # Fetch the request first to get user email
+    sa_request = await db.special_access_requests.find_one({"id": request_id})
+    if not sa_request:
+        raise HTTPException(status_code=404, detail="Request not found")
+    
     result = await db.special_access_requests.update_one(
         {"id": request_id},
         {"$set": {"status": status, "processed_by": user["_id"], "processed_at": datetime.now(timezone.utc).isoformat()}}
@@ -896,8 +926,54 @@ async def update_special_access_request(request_id: str, request: Request, statu
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="Request not found")
     
-    # TODO: Send email notification to user about status change
-    return {"message": f"Request {status}"}
+    # Send email notification
+    user_email = sa_request.get("user_email")
+    request_type = "YouTube OAC" if sa_request.get("type") == "youtube_oac" else "Spotify for Artists Verification"
+    
+    if user_email and status in ["approved", "rejected"]:
+        status_label = "Approved" if status == "approved" else "Rejected"
+        status_color = "#10b981" if status == "approved" else "#ef4444"
+        
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                {request_type} Request {status_label}
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Your request has been reviewed by our team.
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Type</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">{request_type}</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Status</td>
+                        <td style="color: {status_color}; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">{status_label}</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Processed</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">{datetime.now(timezone.utc).strftime('%B %d, %Y')}</td>
+                    </tr>
+                </table>
+            </div>
+            <p style="color: #6b7280; text-align: center; font-size: 12px; margin: 0;">
+                The Record Base &mdash; Your music, your brand, everywhere.
+            </p>
+        </div>
+        """
+        
+        await send_notification_email(
+            to_email=user_email,
+            subject=f"Your {request_type} Request has been {status_label}",
+            html=html
+        )
+    
+    return {"message": f"Request {status}", "email_sent": bool(user_email and status in ["approved", "rejected"])}
 
 # Admin Staff Management
 class StaffCreate(BaseModel):
