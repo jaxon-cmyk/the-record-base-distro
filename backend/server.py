@@ -177,11 +177,20 @@ def has_artist_roster_access(user: dict) -> bool:
     return bool(user.get("plan") in {"manager", "label", "enterprise"})
 
 
+def get_effective_team_id(user: dict) -> Optional[str]:
+    if user.get("team_id"):
+        return user["team_id"]
+    if user.get("role") == "label_owner":
+        return str(user.get("_id") or "")
+    return None
+
+
 def get_release_scope_query(user: dict) -> dict:
     if user.get("role") in INTERNAL_ROLES:
         return {"user_id": user["_id"]}
-    if user.get("team_id"):
-        return {"team_id": user["team_id"]}
+    effective_team_id = get_effective_team_id(user)
+    if effective_team_id:
+        return {"$or": [{"user_id": user["_id"]}, {"team_id": effective_team_id}]}
     return {"user_id": user["_id"]}
 
 
@@ -190,7 +199,8 @@ def can_access_release(user: dict, release: dict) -> bool:
         return True
     if release.get("user_id") == user.get("_id"):
         return True
-    return bool(user.get("team_id") and release.get("team_id") and user.get("team_id") == release.get("team_id"))
+    effective_team_id = get_effective_team_id(user)
+    return bool(effective_team_id and release.get("team_id") and effective_team_id == release.get("team_id"))
 
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
@@ -1792,7 +1802,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     release_doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
-        "team_id": user.get("team_id"),
+        "team_id": get_effective_team_id(user),
         "parent_label_name": parent_label_name,
         "sublabel_name": sublabel_name,
         "label_name": brand_name,

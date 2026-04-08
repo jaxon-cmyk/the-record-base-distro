@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
 import { ticketsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -48,11 +48,7 @@ export default function Support() {
   const [replying, setReplying] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    loadTickets();
-  }, []);
-
-  const loadTickets = async () => {
+  const loadTickets = useCallback(async () => {
     try {
       const { data } = await ticketsAPI.getAll();
       setTickets(data);
@@ -65,7 +61,11 @@ export default function Support() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedTicket]);
+
+  useEffect(() => {
+    loadTickets();
+  }, [loadTickets]);
 
   const openTicket = async (ticketId) => {
     try {

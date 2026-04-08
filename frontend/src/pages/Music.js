@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
@@ -60,7 +60,7 @@ export default function MusicCatalog() {
     return () => window.clearTimeout(timer);
   }, [showTakedownInfo]);
 
-  const loadReleases = async () => {
+  const loadReleases = useCallback(async () => {
     setLoading(true);
     try {
       const status = statusFilter !== 'all' ? statusFilter : undefined;
@@ -71,7 +71,7 @@ export default function MusicCatalog() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter]);
 
   const handleSubmit = async (releaseId) => {
     setSubmittingReleaseId(releaseId);
