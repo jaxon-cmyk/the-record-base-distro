@@ -156,6 +156,10 @@ export default function Upload() {
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
   const ownerShare = Math.max(0, 100 - collaboratorTotal);
+  const isSingleRelease = tracks.length === 1;
+  const releaseTitleLabel = isSingleRelease ? 'Single Title *' : 'Album Release Title *';
+  const releaseTitlePlaceholder = isSingleRelease ? 'Enter single title' : 'Enter album release title';
+  const reviewTitleLabel = isSingleRelease ? 'Single Title' : 'Album Release Title';
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const hasInvalidAllCaps = (value) => {
@@ -609,12 +613,12 @@ export default function Upload() {
         return (
           <div className="space-y-6">
             <div>
-              <Label htmlFor="title" className="text-gray-300">Release Title *</Label>
+              <Label htmlFor="title" className="text-gray-300">{releaseTitleLabel}</Label>
               <Input
                 id="title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Enter release title"
+                placeholder={releaseTitlePlaceholder}
                 className="mt-1 bg-surface border-white/10 text-white"
                 data-testid="upload-title"
               />
@@ -1516,7 +1520,7 @@ export default function Upload() {
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
               <h3 className="font-semibold text-white mb-3">Album Summary</h3>
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
-                <p className="text-gray-400">Album Title: <span className="text-white">{title || '—'}</span></p>
+                <p className="text-gray-400">{reviewTitleLabel}: <span className="text-white">{title || '—'}</span></p>
                 <p className="text-gray-400">Tracks: <span className="text-white">{tracks.length}</span></p>
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>

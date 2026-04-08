@@ -1370,7 +1370,7 @@ async def check_payment_status(session_id: str, request: Request):
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }}
         )
-        
+
         # Upgrade user to label plan if paid (only once)
         if status.payment_status == "paid":
             await db.users.update_one(
@@ -1393,12 +1393,12 @@ async def stripe_webhook(request: Request):
     try:
         if not STRIPE_API_KEY:
             return {"status": "error", "message": "Stripe not configured"}
-        
+
         host_url = str(request.base_url).rstrip("/")
         webhook_url = f"{host_url}api/webhook/stripe"
         stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
         webhook_response = await stripe_checkout.handle_webhook(body, signature)
-        
+
         if webhook_response.payment_status == "paid":
             metadata = webhook_response.metadata or {}
             user_id = metadata.get("user_id")
@@ -1419,7 +1419,7 @@ async def stripe_webhook(request: Request):
                     {"_id": ObjectId(user_id)},
                     {"$set": {"plan": "label", "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
                 )
-        
+
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Stripe webhook error: {e}")
@@ -1657,7 +1657,7 @@ async def get_release(release_id: str, request: Request):
     if user["role"] not in INTERNAL_ROLES:
         if release["user_id"] != user["_id"]:
             raise HTTPException(status_code=403, detail="Access denied")
-    
+
     return release
 
 
@@ -1975,77 +1975,89 @@ async def request_takedown(release_id: str, request: Request):
 # File upload routes
 @api_router.post("/releases/{release_id}/artwork")
 async def upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
-    user = await get_current_user(request)
-    release = await db.releases.find_one({"id": release_id})
-    if not release:
-        raise HTTPException(status_code=404, detail="Release not found")
-    if release["user_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    content = await file.read()
-    ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "jpg"
+    try:
+        user = await get_current_user(request)
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if release["user_id"] != user["_id"]:
+            raise HTTPException(status_code=403, detail="Access denied")
 
-    for existing_path in get_artwork_file_candidates(release_id):
-        remove_file_if_exists(existing_path)
+        content = await file.read()
+        ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "jpg"
 
-    path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.{ext}"
-    path.write_bytes(content)
+        for existing_path in get_artwork_file_candidates(release_id):
+            remove_file_if_exists(existing_path)
 
-    stored_path = str(path)
-    await db.releases.update_one(
-        {"id": release_id},
-        {"$set": {"artwork_path": stored_path, "updated_at": datetime.now(timezone.utc).isoformat()}}
-    )
-    
-    return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+        path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.{ext}"
+        path.write_bytes(content)
+
+        stored_path = str(path)
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {"artwork_path": stored_path, "updated_at": datetime.now(timezone.utc).isoformat()}}
+        )
+
+        return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Artwork upload failed for release %s", release_id)
+        raise HTTPException(status_code=500, detail=f"Artwork upload failed: {exc}")
 
 @api_router.post("/releases/{release_id}/tracks/{track_number}/audio")
 async def upload_track_audio(release_id: str, track_number: int, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
-    user = await get_current_user(request)
-    release = await db.releases.find_one({"id": release_id})
-    if not release:
-        raise HTTPException(status_code=404, detail="Release not found")
-    if release["user_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Access denied")
-    tracks = release.get("tracks") or []
-    if track_number < 1 or track_number > len(tracks):
-        raise HTTPException(status_code=404, detail="Track not found")
-    
-    filename = file.filename or ""
-    extension = filename.split(".")[-1].lower() if "." in filename else ""
-    allowed_extensions = {"wav", "mp3"}
-    if extension not in allowed_extensions:
-        raise HTTPException(status_code=400, detail="Only WAV and MP3 audio files are supported")
+    try:
+        user = await get_current_user(request)
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if release["user_id"] != user["_id"]:
+            raise HTTPException(status_code=403, detail="Access denied")
+        tracks = release.get("tracks") or []
+        if track_number < 1 or track_number > len(tracks):
+            raise HTTPException(status_code=404, detail="Track not found")
 
-    content = await file.read()
-    existing_path = tracks[track_number - 1].get("audio_path")
-    if existing_path:
-        remove_file_if_exists(Path(existing_path))
+        filename = file.filename or ""
+        extension = filename.split(".")[-1].lower() if "." in filename else ""
+        allowed_extensions = {"wav", "mp3"}
+        if extension not in allowed_extensions:
+            raise HTTPException(status_code=400, detail="Only WAV and MP3 audio files are supported")
 
-    path = get_track_audio_file_path(release_id, track_number, extension)
-    path.write_bytes(content)
+        content = await file.read()
+        existing_path = tracks[track_number - 1].get("audio_path")
+        if existing_path:
+            remove_file_if_exists(Path(existing_path))
 
-    stored_path = str(path)
-    tracks[track_number - 1]["audio_path"] = stored_path
-    tracks[track_number - 1]["audio_uploaded"] = True
-    tracks[track_number - 1]["audio_url"] = build_public_upload_url(stored_path)
-    first_track_path = tracks[0].get("audio_path")
-    await db.releases.update_one(
-        {"id": release_id},
-        {"$set": {
-            "audio_path": first_track_path,
-            "tracks": tracks,
-            "moderation_status": "PROCESSING",
-            "moderation_reason": None,
-            "moderation_checked_at": None,
-            "moderation_details": None,
-            "updated_at": datetime.now(timezone.utc).isoformat()
-        }}
-    )
-    if track_number == 1:
-        background_tasks.add_task(run_release_moderation_pipeline, release_id)
-    
-    return {"message": "Track audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+        path = get_track_audio_file_path(release_id, track_number, extension)
+        path.write_bytes(content)
+
+        stored_path = str(path)
+        tracks[track_number - 1]["audio_path"] = stored_path
+        tracks[track_number - 1]["audio_uploaded"] = True
+        tracks[track_number - 1]["audio_url"] = build_public_upload_url(stored_path)
+        first_track_path = tracks[0].get("audio_path")
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "audio_path": first_track_path,
+                "tracks": tracks,
+                "moderation_status": "PROCESSING",
+                "moderation_reason": None,
+                "moderation_checked_at": None,
+                "moderation_details": None,
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            }}
+        )
+        if track_number == 1:
+            background_tasks.add_task(run_release_moderation_pipeline, release_id)
+
+        return {"message": "Track audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Track upload failed for release %s track %s", release_id, track_number)
+        raise HTTPException(status_code=500, detail=f"Track upload failed: {exc}")
 
 
 @api_router.post("/releases/{release_id}/audio")

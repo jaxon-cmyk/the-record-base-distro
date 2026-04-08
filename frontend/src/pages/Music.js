@@ -28,9 +28,11 @@ export default function MusicCatalog() {
   const location = useLocation();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submittingReleaseId, setSubmittingReleaseId] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
+  const [errorMessage, setErrorMessage] = useState('');
   const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
 
   useEffect(() => {
@@ -42,6 +44,12 @@ export default function MusicCatalog() {
     const timer = window.setTimeout(() => setSuccessMessage(''), 4000);
     return () => window.clearTimeout(timer);
   }, [successMessage]);
+
+  useEffect(() => {
+    if (!errorMessage) return;
+    const timer = window.setTimeout(() => setErrorMessage(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [errorMessage]);
 
   useEffect(() => {
     if (!showTakedownInfo) return;
@@ -63,11 +71,18 @@ export default function MusicCatalog() {
   };
 
   const handleSubmit = async (releaseId) => {
+    setSubmittingReleaseId(releaseId);
+    setErrorMessage('');
+    setSuccessMessage('');
     try {
       await releasesAPI.submit(releaseId);
-      loadReleases();
+      setSuccessMessage('Release submitted for review.');
+      await loadReleases();
     } catch (err) {
       console.error('Failed to submit release:', err);
+      setErrorMessage(err.response?.data?.detail || err.response?.data?.message || 'Unable to submit this draft right now.');
+    } finally {
+      setSubmittingReleaseId('');
     }
   };
 
@@ -111,6 +126,12 @@ export default function MusicCatalog() {
         {successMessage && (
           <div className="mb-6 p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm" data-testid="music-success">
             {successMessage}
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="mb-6 p-3 rounded bg-red-500/10 border border-red-500/40 text-red-300 text-sm" data-testid="music-error">
+            {errorMessage}
           </div>
         )}
 
@@ -227,10 +248,18 @@ export default function MusicCatalog() {
                         <Button
                           size="sm"
                           onClick={() => handleSubmit(release.id)}
+                          disabled={submittingReleaseId === release.id}
                           className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
                           data-testid={`submit-${release.id}`}
                         >
-                          Submit
+                          {submittingReleaseId === release.id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Submitting...
+                            </>
+                          ) : (
+                            'Submit'
+                          )}
                         </Button>
                       )}
 
