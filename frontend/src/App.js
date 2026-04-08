@@ -33,6 +33,7 @@ import VerificationPortal from "./pages/VerificationPortal";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
+import AdminBank from "./pages/admin/Bank";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
@@ -118,6 +119,11 @@ function App() {
           <Route path="/admin/queue" element={
             <AdminRoute>
               <AdminQueue />
+            </AdminRoute>
+          } />
+          <Route path="/admin/bank" element={
+            <AdminRoute>
+              <AdminBank />
             </AdminRoute>
           } />
           <Route path="/admin/takedowns" element={

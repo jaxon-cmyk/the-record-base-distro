@@ -58,7 +58,7 @@ export default function Bank() {
       setError('Please enter a valid amount');
       return;
     }
-    if (amount > (summary?.wallet_balance || 0)) {
+    if (amount > (summary?.bank_balance || summary?.wallet_balance || 0)) {
       setError('Insufficient balance');
       return;
     }
@@ -123,16 +123,16 @@ export default function Bank() {
             <DialogTrigger asChild>
               <Button 
                 className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                disabled={(summary?.wallet_balance || 0) <= 0}
+                disabled={(summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
                 data-testid="withdraw-btn"
               >
                 <ArrowDownToLine className="w-4 h-4 mr-2" />
-                Withdraw
+                Request Payout
               </Button>
             </DialogTrigger>
             <DialogContent className="bg-surface border-white/10">
               <DialogHeader>
-                <DialogTitle className="text-white">Request Withdrawal</DialogTitle>
+                <DialogTitle className="text-white">Request Payout</DialogTitle>
               </DialogHeader>
               <div className="space-y-4 mt-4">
                 {error && (
@@ -156,7 +156,7 @@ export default function Bank() {
                     />
                   </div>
                   <p className="text-xs text-gray-500 mt-1">
-                    Available: ${(summary?.wallet_balance || 0).toFixed(2)}
+                    Available: ${(summary?.bank_balance || summary?.wallet_balance || 0).toFixed(2)}
                   </p>
                 </div>
 
@@ -197,7 +197,7 @@ export default function Bank() {
                       Processing...
                     </>
                   ) : (
-                    'Request Withdrawal'
+                    'Request Payout'
                   )}
                 </Button>
               </div>
@@ -223,10 +223,10 @@ export default function Bank() {
                   <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
                     <Wallet className="w-5 h-5 text-[#0070f3]" />
                   </div>
-                  <span className="text-gray-400">Available Balance</span>
+                  <span className="text-gray-400">Available Funds</span>
                 </div>
                 <p className="font-unbounded text-3xl font-bold text-white">
-                  ${(summary?.wallet_balance || 0).toFixed(2)}
+                  ${(summary?.bank_balance || summary?.wallet_balance || 0).toFixed(2)}
                 </p>
               </motion.div>
 
@@ -265,7 +265,6 @@ export default function Bank() {
               </motion.div>
             </div>
 
-            {/* Withdrawal History */}
             <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
               <h2 className="font-unbounded font-semibold text-white mb-6">Transaction History</h2>
 
@@ -275,18 +274,33 @@ export default function Bank() {
                   <p className="text-gray-400">No royalty transactions yet</p>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {summary.transaction_history.map((entry) => (
-                    <div key={entry.id} className="flex items-center justify-between rounded-lg border border-white/5 bg-surface-elevated px-4 py-4">
-                      <div>
-                        <p className="text-white font-medium">{entry.description}</p>
-                        <p className="text-xs text-gray-500 mt-1">
-                          {new Date(entry.created_at).toLocaleDateString()}
-                        </p>
-                      </div>
-                      <p className="font-semibold text-emerald-400">${Number(entry.amount || 0).toFixed(2)}</p>
-                    </div>
-                  ))}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-left text-gray-500 border-b border-white/10">
+                        <th className="pb-3 font-medium">Date</th>
+                        <th className="pb-3 font-medium">Description</th>
+                        <th className="pb-3 font-medium">Amount</th>
+                        <th className="pb-3 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.transaction_history.map((entry) => {
+                        const amount = Number(entry.amount || 0);
+                        const isCredit = (entry.type || 'Credit').toLowerCase() === 'credit' || amount >= 0;
+                        return (
+                          <tr key={entry.id} className="border-b border-white/5 last:border-b-0">
+                            <td className="py-4 pr-4 text-gray-400">{new Date(entry.created_at).toLocaleDateString()}</td>
+                            <td className="py-4 pr-4 text-white">{entry.description || entry.source}</td>
+                            <td className={`py-4 pr-4 font-semibold ${isCredit ? 'text-emerald-400' : 'text-amber-300'}`}>
+                              {isCredit ? '+' : '-'}${Math.abs(amount).toFixed(2)}
+                            </td>
+                            <td className="py-4 text-gray-300">{entry.status || 'completed'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>

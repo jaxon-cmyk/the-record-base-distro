@@ -147,6 +147,41 @@ def normalize_split_email(value: Optional[str]) -> str:
     return (value or "").strip().lower()
 
 
+def get_user_available_funds(user: dict) -> float:
+    return float(user.get("bank_balance", user.get("wallet_balance", 0.0)) or 0.0)
+
+
+async def create_transaction_entry(
+    *,
+    user_id,
+    release_id: Optional[str],
+    amount: float,
+    source: str,
+    entry_type: str,
+    status: str = "completed",
+    description: Optional[str] = None,
+    created_at: Optional[str] = None,
+    extra: Optional[dict] = None,
+):
+    created_at = created_at or datetime.now(timezone.utc).isoformat()
+    transaction_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "release_id": release_id,
+        "amount": round(float(amount or 0), 2),
+        "source": source,
+        "type": entry_type,
+        "status": status,
+        "description": description or source,
+        "created_at": created_at,
+    }
+    if extra:
+        transaction_doc.update(extra)
+    await db.transactions.insert_one(transaction_doc)
+    await db.transaction_history.insert_one(transaction_doc)
+    return transaction_doc
+
+
 def parse_collaborator_splits(raw_splits: Optional[List[dict]]) -> List[dict]:
     parsed_splits = []
     for split in raw_splits or []:
@@ -948,6 +983,7 @@ async def register(user_data: UserRegister, response: Response):
         "plan": None,
         "onboarding_complete": False,
         "team_id": None,
+        "bank_balance": 0.0,
         "wallet_balance": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -1013,6 +1049,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "created_at": user.get("created_at"),
+        "bank_balance": get_user_available_funds(user),
         "token": access_token
     }
 
@@ -1046,7 +1083,8 @@ async def get_me(request: Request):
         "plan": user.get("plan"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
-        "wallet_balance": user.get("wallet_balance", 0.0),
+        "wallet_balance": get_user_available_funds(user),
+        "bank_balance": get_user_available_funds(user),
         "created_at": user.get("created_at")
     }
 
@@ -1940,15 +1978,19 @@ async def get_bank_summary(request: Request):
     
     withdrawals = await db.withdrawals.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(20)
     splits = await db.royalty_splits.find({"owner_id": user["_id"]}, {"_id": 0}).to_list(50)
-    transaction_history = await db.transaction_history.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
-    net_income = round(sum(float(entry.get("amount", 0) or 0) for entry in transaction_history), 2)
+    transactions = await db.transactions.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    if not transactions:
+        transactions = await db.transaction_history.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    net_income = round(sum(float(entry.get("amount", 0) or 0) for entry in transactions if entry.get("type", "Credit").lower() == "credit"), 2)
     
     return {
-        "wallet_balance": user.get("wallet_balance", 0),
+        "wallet_balance": get_user_available_funds(user),
+        "bank_balance": get_user_available_funds(user),
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
         "splits": splits,
-        "transaction_history": transaction_history,
+        "transaction_history": transactions,
+        "transactions": transactions,
         "net_income": net_income,
     }
 
@@ -1958,19 +2000,53 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     if user["role"] in ["label_manager", "artist", "viewer"]:
         raise HTTPException(status_code=403, detail="Access denied")
     
-    if withdrawal.amount > user.get("wallet_balance", 0):
+    available_funds = get_user_available_funds(user)
+    if withdrawal.amount > available_funds:
         raise HTTPException(status_code=400, detail="Insufficient balance")
     
+    created_at = datetime.now(timezone.utc).isoformat()
     withdrawal_doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
+        "user_name": user.get("name"),
+        "user_email": user.get("email"),
         "amount": withdrawal.amount,
         "payment_method": withdrawal.payment_method,
         "payment_details": withdrawal.payment_details,
         "status": "pending",
-        "created_at": datetime.now(timezone.utc).isoformat()
+        "created_at": created_at
     }
     await db.withdrawals.insert_one(withdrawal_doc)
+    await create_transaction_entry(
+        user_id=user["_id"],
+        release_id=None,
+        amount=-abs(withdrawal.amount),
+        source="Payout Request",
+        entry_type="Withdrawal",
+        status="pending",
+        description=f"Payout request via {withdrawal.payment_method}",
+        created_at=created_at,
+    )
+
+    admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL") or SENDER_EMAIL
+    await send_notification_email(
+        admin_email,
+        f"Payout Request: {user.get('name', user.get('email'))}",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 20px;">New Payout Request</h2>
+            <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">A user requested a payout from The Record Base bank dashboard.</p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{user.get("name")} ({user.get("email")})</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Amount</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">${withdrawal.amount:.2f}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Method</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">{withdrawal.payment_method}</p>
+            </div>
+        </div>
+        """
+    )
     return {"message": "Withdrawal requested", "id": withdrawal_doc["id"]}
 
 # Team routes
@@ -2815,12 +2891,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     return {"message": "Release marked as distributed", "exported_at": distributed_at}
 
 
-@api_router.post("/admin/import-royalties")
-async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
-    user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
-
+async def process_royalty_report_file(file: UploadFile) -> dict:
     content = await file.read()
     try:
         decoded = content.decode("utf-8-sig")
@@ -2834,10 +2905,11 @@ async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
     imported_rows = 0
     matched_rows = 0
     total_amount = 0.0
+    updated_user_ids = set()
 
     for row in reader:
         imported_rows += 1
-        amount_raw = get_csv_value(row, "amount", "royalty_amount", "net_amount", "earnings")
+        amount_raw = get_csv_value(row, "net amount", "net_amount", "amount", "royalty_amount", "earnings")
         try:
             amount = float(amount_raw)
         except (TypeError, ValueError):
@@ -2870,21 +2942,25 @@ async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
         if owner_amount:
             await db.users.update_one(
                 {"_id": ObjectId(release["user_id"])},
-                {"$inc": {"wallet_balance": owner_amount}}
+                {"$inc": {"wallet_balance": owner_amount, "bank_balance": owner_amount}}
             )
-            await db.transaction_history.insert_one({
-                "id": str(uuid.uuid4()),
-                "user_id": release["user_id"],
-                "release_id": release["id"],
-                "amount": owner_amount,
-                "gross_amount": amount,
-                "description": description,
-                "period": period,
-                "upc": upc or None,
-                "isrc": isrc or None,
-                "split_role": "owner",
-                "created_at": created_at,
-            })
+            updated_user_ids.add(str(release["user_id"]))
+            await create_transaction_entry(
+                user_id=release["user_id"],
+                release_id=release["id"],
+                amount=owner_amount,
+                source=period,
+                entry_type="Credit",
+                description=description,
+                created_at=created_at,
+                extra={
+                    "gross_amount": amount,
+                    "period": period,
+                    "upc": upc or None,
+                    "isrc": isrc or None,
+                    "split_role": "owner",
+                },
+            )
 
         for index, split in enumerate(collaborator_splits):
             collaborator_amount = round(amount * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
@@ -2900,28 +2976,67 @@ async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
 
             await db.users.update_one(
                 {"_id": collaborator_user["_id"]},
-                {"$inc": {"wallet_balance": collaborator_amount}}
+                {"$inc": {"wallet_balance": collaborator_amount, "bank_balance": collaborator_amount}}
             )
-            await db.transaction_history.insert_one({
-                "id": str(uuid.uuid4()),
-                "user_id": collaborator_user["_id"],
-                "release_id": release["id"],
-                "amount": collaborator_amount,
-                "gross_amount": amount,
-                "description": f"{description} (Split from {', '.join(extract_artist_names(release)) or release.get('title', 'release')})",
-                "period": period,
-                "upc": upc or None,
-                "isrc": isrc or None,
-                "split_role": "collaborator",
-                "split_email": normalize_split_email(split.get("email")),
-                "created_at": created_at,
-            })
+            updated_user_ids.add(str(collaborator_user["_id"]))
+            await create_transaction_entry(
+                user_id=collaborator_user["_id"],
+                release_id=release["id"],
+                amount=collaborator_amount,
+                source=period,
+                entry_type="Credit",
+                description=f"{description} (Split from {', '.join(extract_artist_names(release)) or release.get('title', 'release')})",
+                created_at=created_at,
+                extra={
+                    "gross_amount": amount,
+                    "period": period,
+                    "upc": upc or None,
+                    "isrc": isrc or None,
+                    "split_role": "collaborator",
+                    "split_email": normalize_split_email(split.get("email")),
+                },
+            )
 
     return {
         "message": "Royalty import completed",
         "imported_rows": imported_rows,
         "matched_rows": matched_rows,
         "total_amount": round(total_amount, 2),
+        "users_updated": len(updated_user_ids),
+    }
+
+
+@api_router.post("/admin/import-royalties")
+async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return await process_royalty_report_file(file)
+
+
+@api_router.post("/admin/upload-report")
+async def upload_distributor_report(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return await process_royalty_report_file(file)
+
+
+@api_router.get("/admin/bank/summary")
+async def get_admin_bank_summary(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    pending_withdrawals = await db.withdrawals.find({"status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    total_funds = await db.users.aggregate([
+        {"$project": {"effective_balance": {"$ifNull": ["$bank_balance", "$wallet_balance"]}}},
+        {"$group": {"_id": None, "total": {"$sum": "$effective_balance"}}}
+    ]).to_list(1)
+    return {
+        "pending_withdrawals": pending_withdrawals,
+        "pending_count": len(pending_withdrawals),
+        "total_platform_balance": round(float((total_funds[0] if total_funds else {}).get("total", 0) or 0), 2),
     }
 
 @api_router.get("/admin/export/csv")
@@ -3142,6 +3257,7 @@ async def create_staff(staff_data: StaffCreate, request: Request):
         "plan": "admin",
         "onboarding_complete": True,
         "team_id": None,
+        "bank_balance": 0.0,
         "wallet_balance": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -3200,6 +3316,7 @@ async def seed_admin():
             "plan": "admin",
             "onboarding_complete": True,
             "team_id": None,
+            "bank_balance": 0.0,
             "wallet_balance": 0.0,
             "created_at": datetime.now(timezone.utc).isoformat()
         })

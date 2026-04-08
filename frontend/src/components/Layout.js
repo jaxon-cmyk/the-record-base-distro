@@ -24,6 +24,7 @@ import { SiteFooter } from './SiteFooter';
 
 const adminNavItems = [
   { path: '/admin/queue', label: 'Queue' },
+  { path: '/admin/bank', label: 'Bank' },
   { path: '/admin/takedowns', label: 'Takedowns' },
   { path: '/admin/partners', label: 'Partners' },
   { path: '/admin/tickets', label: 'Tickets' },

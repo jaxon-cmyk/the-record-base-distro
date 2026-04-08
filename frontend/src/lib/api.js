@@ -149,6 +149,14 @@ export const adminAPI = {
   getTicketSummary: () => api.get('/admin/tickets/summary'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
   replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
+  getBankSummary: () => api.get('/admin/bank/summary'),
+  uploadRoyaltyReport: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/upload-report', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   exportPendingCount: () => api.get('/admin/export/pending-count'),
   getPendingSubmissions: () => api.get('/admin/export/pending'),
   markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),
