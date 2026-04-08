@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clipboard,
+  Download,
   Eye,
   FileSpreadsheet,
   Loader2,
@@ -21,6 +22,11 @@ import {
 } from '../../components/ui/dialog';
 
 const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
+
+function sanitizeDisplayCode(value) {
+  if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
+  return value;
+}
 
 function MetadataRow({ label, value, onCopy }) {
   return (
@@ -73,8 +79,8 @@ export default function AdminExport() {
           releasesData.map((release) => [
             release.id,
             {
-              upc: release.upc && !release.upc.startsWith('TRB') ? release.upc : '',
-              isrc: release.isrc && !release.isrc.startsWith('TRB') ? release.isrc : '',
+              upc: release.upc && release.upc !== 'Not Assigned' ? release.upc : '',
+              isrc: release.isrc && release.isrc !== 'Not Assigned' ? release.isrc : '',
             },
           ])
         )
@@ -94,9 +100,25 @@ export default function AdminExport() {
 
   const buildUploadUrl = (release, type) => {
     if (!backendBaseUrl || !release?.id) return '';
-    if (type === 'audio') return `${backendBaseUrl}/uploads/audio/${release.id}_audio.wav`;
+    if (type === 'audio') {
+      const ext = release?.audio_path?.split('.').pop() || 'wav';
+      return `${backendBaseUrl}/uploads/audio/${release.id}_audio.${ext}`;
+    }
     const ext = release?.artwork_path?.split('.').pop() || 'jpg';
     return `${backendBaseUrl}/uploads/artwork/${release.id}_artwork.${ext}`;
+  };
+
+  const buildCombinedSocials = (release) => {
+    const handles = [];
+    const collect = (artists = []) => {
+      artists.forEach((artist) => {
+        if (artist?.instagram) handles.push(artist.instagram);
+        if (artist?.tiktok) handles.push(artist.tiktok);
+      });
+    };
+    collect(release?.primary_artists_full);
+    collect(release?.featured_artists_full);
+    return [...new Set(handles.filter(Boolean))].join(', ');
   };
 
   const metadataRows = useMemo(() => {
@@ -104,17 +126,15 @@ export default function AdminExport() {
 
     return [
       ['Title', selectedRelease.title],
-      ['Primary Artist', selectedRelease.primary_artists?.join(', ')],
+      ['Primary Artists', selectedRelease.primary_artists?.join(', ')],
       ['Featured Artists', selectedRelease.featured_artists?.join(', ')],
+      ['Instagram / TikTok', buildCombinedSocials(selectedRelease)],
       ['Genre', selectedRelease.genre],
       ['Language', selectedRelease.language],
       ['Release Date', selectedRelease.release_date],
       ['Label Name', selectedRelease.label_name],
       ['P-Line', selectedRelease.p_line],
       ['C-Line', selectedRelease.c_line],
-      ['Spotify URI', selectedRelease.spotify_uri],
-      ['Apple URI', selectedRelease.apple_uri],
-      ['Instagram', selectedRelease.instagram_handle],
       ['Explicit', selectedRelease.is_explicit || selectedRelease.explicit ? 'YES' : 'NO'],
       ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
       ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
@@ -257,21 +277,21 @@ export default function AdminExport() {
                     {moderationConfig[release.moderation_status || 'PENDING']?.label || release.moderation_status}
                   </span>
                   {release.moderation_reason && (
-                    <p className="text-xs text-red-300 mt-2">{release.moderation_reason}</p>
-                  )}
+                  <p className="text-xs text-red-300 mt-2">{release.moderation_reason}</p>
+                )}
                 </div>
                 <p className="text-gray-400 text-sm">{release.genre || '—'}</p>
                 <Input
                   value={formState[release.id]?.upc || ''}
                   onChange={(e) => updateCode(release.id, 'upc', e.target.value)}
-                  placeholder="Enter UPC"
+                  placeholder={sanitizeDisplayCode(release.upc)}
                   className="bg-surface-elevated border-white/10 text-white"
                   data-testid={`submission-upc-${release.id}`}
                 />
                 <Input
                   value={formState[release.id]?.isrc || ''}
                   onChange={(e) => updateCode(release.id, 'isrc', e.target.value)}
-                  placeholder="Enter ISRC"
+                  placeholder={sanitizeDisplayCode(release.isrc)}
                   className="bg-surface-elevated border-white/10 text-white"
                   data-testid={`submission-isrc-${release.id}`}
                 />
@@ -317,12 +337,33 @@ export default function AdminExport() {
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-4">
+                  <a
+                    href={buildUploadUrl(selectedRelease, 'audio')}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Download Audio
+                  </a>
+                  <a
+                    href={buildUploadUrl(selectedRelease, 'artwork')}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Download Artwork
+                  </a>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
                   <div>
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">UPC</p>
                     <Input
                       value={selectedForm.upc}
                       onChange={(e) => updateCode(selectedRelease.id, 'upc', e.target.value)}
-                      placeholder="Enter distributor UPC"
+                      placeholder={sanitizeDisplayCode(selectedRelease.upc)}
                       className="bg-surface-elevated border-white/10 text-white"
                     />
                   </div>
@@ -331,7 +372,7 @@ export default function AdminExport() {
                     <Input
                       value={selectedForm.isrc}
                       onChange={(e) => updateCode(selectedRelease.id, 'isrc', e.target.value)}
-                      placeholder="Enter distributor ISRC"
+                      placeholder={sanitizeDisplayCode(selectedRelease.isrc)}
                       className="bg-surface-elevated border-white/10 text-white"
                     />
                   </div>

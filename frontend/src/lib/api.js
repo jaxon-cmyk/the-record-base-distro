@@ -52,6 +52,10 @@ export const partnerAPI = {
   apply: (data) => api.post('/partner/apply', data),
 };
 
+export const publicAPI = {
+  submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
+};
+
 export const paymentsAPI = {
   createCheckout: (originUrl) => api.post('/payments/create-checkout', { origin_url: originUrl }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
@@ -125,6 +129,9 @@ export const toolsAPI = {
 export const adminAPI = {
   getQueue: () => api.get('/admin/queue'),
   getTakedowns: () => api.get('/admin/takedowns'),
+  getTakedownSummary: () => api.get('/admin/takedowns/summary'),
+  getPublicTakedownRequests: () => api.get('/admin/public-takedown-requests'),
+  updatePublicTakedownRequest: (id, status) => api.patch(`/admin/public-takedown-requests/${id}?status=${status}`),
   approveRelease: (id) => api.post(`/admin/releases/${id}/approve`),
   requestVerification: (id) => api.post(`/admin/releases/${id}/request-verification`),
   acceptVerification: (id) => api.post(`/admin/releases/${id}/accept-verification`),

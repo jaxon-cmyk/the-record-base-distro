@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
+import { SiteFooter } from '../components/SiteFooter';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
@@ -310,24 +311,7 @@ export default function Pricing() {
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="py-12 border-t border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded bg-[#0070f3] flex items-center justify-center">
-                <Music className="w-4 h-4 text-white" />
-              </div>
-              <span className="font-unbounded font-bold text-white text-sm">
-                The Record Base
-              </span>
-            </div>
-            <p className="text-gray-500 text-sm">
-              &copy; 2026 The Record Base. All rights reserved.
-            </p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
 
       {/* Partner Application Modal */}
       <Dialog open={applyOpen} onOpenChange={(open) => { setApplyOpen(open); if (!open) { setApplySuccess(false); setApplyError(''); } }}>

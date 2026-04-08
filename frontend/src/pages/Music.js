@@ -9,7 +9,7 @@ import {
 } from '../components/ui/select';
 import { 
   Disc, Search, Filter, Loader2, Calendar, 
-  CheckCircle2, Clock, XCircle, FileText, Trash2
+  CheckCircle2, Clock, XCircle, FileText, Trash2, Info
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -18,6 +18,7 @@ const statusConfig = {
   draft: { label: 'Draft', color: 'badge-draft', icon: FileText },
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
+  distributed: { label: 'Distributed', color: 'badge-approved', icon: CheckCircle2 },
   rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle },
   takedown_requested: { label: 'Takedown Pending', color: 'badge-pending', icon: Clock },
   deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
@@ -30,6 +31,7 @@ export default function MusicCatalog() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
+  const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
 
   useEffect(() => {
     loadReleases();
@@ -40,6 +42,12 @@ export default function MusicCatalog() {
     const timer = window.setTimeout(() => setSuccessMessage(''), 4000);
     return () => window.clearTimeout(timer);
   }, [successMessage]);
+
+  useEffect(() => {
+    if (!showTakedownInfo) return;
+    const timer = window.setTimeout(() => setShowTakedownInfo(false), 7000);
+    return () => window.clearTimeout(timer);
+  }, [showTakedownInfo]);
 
   const loadReleases = async () => {
     setLoading(true);
@@ -106,6 +114,19 @@ export default function MusicCatalog() {
           </div>
         )}
 
+        <div className="mb-6 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4 flex items-start gap-3">
+          <Info className="w-4 h-4 text-[#66a8ff] mt-0.5 shrink-0" />
+          <p className="text-sm text-blue-100">
+            Need to remove a release? Click the trashcan icon to start a formal Takedown Request. Please allow 2-5 business days for stores to process.
+          </p>
+        </div>
+
+        {showTakedownInfo && (
+          <div className="mb-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+            Use the trashcan icon next to the release you want removed. That will start a formal takedown request instead of deleting the release immediately.
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row gap-4 mb-6">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -127,6 +148,7 @@ export default function MusicCatalog() {
               <SelectItem value="draft" className="text-white">Draft</SelectItem>
               <SelectItem value="pending" className="text-white">Pending</SelectItem>
               <SelectItem value="approved" className="text-white">Approved</SelectItem>
+              <SelectItem value="distributed" className="text-white">Distributed</SelectItem>
               <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
               <SelectItem value="takedown_requested" className="text-white">Takedown Pending</SelectItem>
             </SelectContent>
@@ -188,7 +210,7 @@ export default function MusicCatalog() {
                           {release.release_date}
                         </span>
                         <span>{release.genre}</span>
-                        {release.upc && (
+                        {release.upc && !String(release.upc).startsWith('TRB') && (
                           <span className="font-mono">UPC: {release.upc}</span>
                         )}
                       </div>

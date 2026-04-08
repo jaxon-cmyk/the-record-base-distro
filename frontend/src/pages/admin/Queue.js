@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
+const sanitizeDisplayCode = (value) => {
+  if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
+  return value;
+};
+
 const moderationConfig = {
   CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
   FLAGGED: { label: 'Flagged', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
@@ -226,7 +231,7 @@ export default function AdminQueue() {
                       </div>
                       <div>
                         <span className="text-gray-500">UPC</span>
-                        <p className="text-white font-mono text-xs">{release.upc}</p>
+                        <p className="text-white font-mono text-xs">{sanitizeDisplayCode(release.upc)}</p>
                       </div>
                     </div>
 

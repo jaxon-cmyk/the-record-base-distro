@@ -121,6 +121,20 @@ def sanitize_export_code(value: Optional[str]) -> str:
     return "" if code.startswith("TRB") else code
 
 
+def sanitize_display_code(value: Optional[str]) -> Optional[str]:
+    code = sanitize_export_code(value)
+    return code or "Not Assigned"
+
+
+def get_release_display_label(release: dict) -> str:
+    return (
+        (release.get("sublabel_name") or "").strip()
+        or (release.get("label_name") or "").strip()
+        or (release.get("parent_label_name") or "").strip()
+        or "The Record Base"
+    )
+
+
 def remove_file_if_exists(file_path: Path) -> None:
     if os.path.exists(file_path):
         os.remove(file_path)
@@ -206,6 +220,84 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
     return f"{release_context} failed moderation: {base_reason}"
 
 
+def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]:
+    if not result:
+        return None
+
+    raw = result.get("raw") or {}
+    best_result = next((entry for entry in raw.get("results", []) if float(entry.get("score", 0) or 0) > 0.8), None)
+    if best_result:
+        recording = (best_result.get("recordings") or [{}])[0]
+        matched_title = recording.get("title") or "Unknown track"
+        matched_artists = ", ".join(artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name"))
+        if matched_artists:
+            return f'"{matched_title}" by {matched_artists}'
+        return f'"{matched_title}"'
+
+    raw_status = raw.get("rawStatus") or {}
+    rejection_reason = raw_status.get("rejectionReason") or raw_status.get("failureReason")
+    if rejection_reason:
+        return f"YouTube rejection reason: {rejection_reason}"
+
+    if result.get("raw_error"):
+        return None
+
+    return None
+
+
+async def send_release_flagged_email(release: dict, reason: Optional[str], details: Optional[dict] = None) -> None:
+    release_owner = await get_release_owner(release)
+    if not release_owner or not release_owner.get("email"):
+        return
+
+    matched_summary = None
+    if details:
+        matched_summary = (
+            get_moderation_match_summary(details.get("acoustid"))
+            or get_moderation_match_summary(details.get("youtube_probe"))
+        )
+
+    release_title = release.get("title", "Your release")
+    artist_names = ", ".join(extract_artist_names(release))
+    release_context = f'"{release_title}"'
+    if artist_names:
+        release_context = f'{release_context} by {artist_names}'
+
+    extra_copy = (
+        f"<p style=\"color: #ffffff; font-size: 14px; margin: 0;\">Potential matched recording: {matched_summary}</p>"
+        if matched_summary
+        else "<p style=\"color: #ffffff; font-size: 14px; margin: 0;\">We flagged this release for review. More information will follow after our team finishes checking the match.</p>"
+    )
+
+    subject = f"Release Flagged For Review: {release_title}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #f59e0b; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            Release Flagged For Review
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            {release_context} has been flagged by our moderation checks.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 16px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Current review note</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{reason or "This release is under review."}</p>
+            {extra_copy}
+        </div>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+            No action is required from you yet. We will send more information as soon as the review is complete.
+        </p>
+    </div>
+    """
+    await send_notification_email(
+        to_email=release_owner["email"],
+        subject=subject,
+        html=html
+    )
+
+
 async def run_levenshtein_check(release: dict) -> dict:
     candidate_names = [name for name in extract_artist_names(release) if normalize_moderation_text(name)]
     if not candidate_names:
@@ -256,8 +348,9 @@ async def run_acoustid_check(audio_path: str) -> dict:
     stdout, stderr = await process.communicate()
 
     if process.returncode != 0:
-        logger.error(f"AcoustID probe failed: {stderr.decode().strip()}")
-        return {"passed": False, "reason": "AcoustID probe failed."}
+        error_text = stderr.decode().strip()
+        logger.error(f"AcoustID probe failed: {error_text}")
+        return {"passed": False, "reason": "AcoustID probe failed.", "raw_error": error_text}
 
     try:
         payload = json.loads(stdout.decode().strip() or "{}")
@@ -269,6 +362,7 @@ async def run_acoustid_check(audio_path: str) -> dict:
         "passed": bool(payload.get("passed")),
         "reason": payload.get("reason"),
         "raw": payload.get("raw"),
+        "raw_error": payload.get("raw_error"),
     }
 
 
@@ -317,6 +411,10 @@ async def set_release_moderation_state(release_id: str, status: str, reason: Opt
     if details is not None:
         update_payload["moderation_details"] = details
     await db.releases.update_one({"id": release_id}, {"$set": update_payload})
+    if status == "FLAGGED":
+        release = await db.releases.find_one({"id": release_id})
+        if release:
+            await send_release_flagged_email(release, reason, details)
 
 
 async def run_release_moderation_pipeline(release_id: str):
@@ -377,9 +475,38 @@ async def run_release_moderation_pipeline(release_id: str):
 
 # Email helper
 async def send_notification_email(to_email: str, subject: str, html: str):
+    smtp_host = os.environ.get("SMTP_HOST")
+    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
+    smtp_username = os.environ.get("SMTP_USERNAME")
+    smtp_password = os.environ.get("SMTP_PASSWORD")
+    smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
+
+    if smtp_host and smtp_username and smtp_password:
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = SENDER_EMAIL
+        message["To"] = to_email
+        message.set_content("HTML email available in supported clients.")
+        message.add_alternative(html, subtype="html")
+
+        def _send_smtp():
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as smtp:
+                if smtp_use_tls:
+                    smtp.starttls()
+                smtp.login(smtp_username, smtp_password)
+                smtp.send_message(message)
+
+        try:
+            await asyncio.to_thread(_send_smtp)
+            logger.info(f"Email sent to {to_email} via SMTP")
+            return {"sent": True, "provider": "smtp"}
+        except Exception as e:
+            logger.error(f"SMTP email failed for {to_email}: {e}")
+
     if not resend.api_key:
-        logger.warning("RESEND_API_KEY not set, skipping email")
+        logger.warning("No SMTP configuration or Resend API key set, skipping email")
         return None
+
     try:
         params = {
             "from": SENDER_EMAIL,
@@ -388,7 +515,7 @@ async def send_notification_email(to_email: str, subject: str, html: str):
             "html": html
         }
         result = await asyncio.to_thread(resend.Emails.send, params)
-        logger.info(f"Email sent to {to_email}: {result}")
+        logger.info(f"Email sent to {to_email} via Resend: {result}")
         return result
     except Exception as e:
         logger.error(f"Failed to send email to {to_email}: {e}")
@@ -401,37 +528,30 @@ async def send_invite_email(email: str, label_name: str, invite_link: str):
         f"<p>You've been invited to join {label_name} on The Record Base.</p>"
         f"<p>Click here to join: <a href=\"{invite_link}\">{invite_link}</a></p>"
     )
-
-    smtp_host = os.environ.get("SMTP_HOST")
-    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
-    smtp_username = os.environ.get("SMTP_USERNAME")
-    smtp_password = os.environ.get("SMTP_PASSWORD")
-    smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
-
-    if smtp_host and smtp_username and smtp_password:
-        message = EmailMessage()
-        message["Subject"] = subject
-        message["From"] = SENDER_EMAIL
-        message["To"] = email
-        message.set_content(f"You've been invited to join {label_name} on The Record Base. Click here to join: {invite_link}")
-        message.add_alternative(html, subtype="html")
-
-        def _send_smtp():
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as smtp:
-                if smtp_use_tls:
-                    smtp.starttls()
-                smtp.login(smtp_username, smtp_password)
-                smtp.send_message(message)
-
-        try:
-            await asyncio.to_thread(_send_smtp)
-            logger.info(f"Invite email sent to {email} via SMTP")
-            return {"sent": True, "provider": "smtp"}
-        except Exception as e:
-            logger.error(f"SMTP invite email failed for {email}: {e}")
-
     result = await send_notification_email(email, subject, html)
-    return {"sent": bool(result), "provider": "resend" if result else "none"}
+    provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
+    return {"sent": bool(result), "provider": provider}
+
+
+async def send_public_takedown_email(name: str, email: str, infringing_link: str, reason: str):
+    admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL") or SENDER_EMAIL
+    subject = f"Public Takedown Request: {name}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Public Takedown Request</h2>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Name</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{name}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Email</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{email}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Link to infringing content</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{infringing_link}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Reason</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0; white-space: pre-wrap;">{reason}</p>
+        </div>
+    </div>
+    """
+    return await send_notification_email(admin_email, subject, html)
 
 # Password helpers
 def hash_password(password: str) -> str:
@@ -561,6 +681,9 @@ def serialize_release(release: dict) -> dict:
     serialized = dict(release)
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
+    serialized["label_name"] = get_release_display_label(serialized)
+    serialized["upc"] = sanitize_display_code(serialized.get("upc"))
+    serialized["isrc"] = sanitize_display_code(serialized.get("isrc"))
     return serialized
 
 class TeamMemberInvite(BaseModel):
@@ -584,6 +707,13 @@ class TicketCreate(BaseModel):
 class VerificationResponseCreate(BaseModel):
     message: str
     evidence_link: Optional[str] = None
+
+
+class PublicTakedownRequestCreate(BaseModel):
+    name: str
+    email: EmailStr
+    infringing_link: str
+    reason: str
 
 class PartnerApplication(BaseModel):
     instagram: Optional[str] = None
@@ -1376,6 +1506,7 @@ async def delete_release(release_id: str, request: Request):
         {"$set": {
             "status": "takedown_requested",
             "takedown_date": request_date,
+            "takedown_request_date": request_date,
             "updated_at": request_date
         }}
     )
@@ -1402,6 +1533,7 @@ async def request_takedown(release_id: str, request: Request):
         {"$set": {
             "status": "takedown_requested",
             "takedown_date": request_date,
+            "takedown_request_date": request_date,
             "updated_at": request_date
         }}
     )
@@ -1588,7 +1720,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     team_id = user.get("team_id") or user["_id"]
     label_name = user.get("label_name") or user.get("artist_name") or "The Record Base"
     invite_id = str(uuid.uuid4())
-    invite_link = f"{FRONTEND_URL}/invite/{invite_id}"
+    invite_link = f"{FRONTEND_URL}/accept-invite?token={invite_id}"
 
     invite_doc = {
         "id": invite_id,
@@ -1697,6 +1829,27 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
     await db.tickets.insert_one(ticket_doc)
     return {"message": "Ticket created", "id": ticket_doc["id"]}
 
+
+@api_router.post("/public/takedown-request")
+async def create_public_takedown_request(payload: PublicTakedownRequestCreate):
+    request_doc = {
+        "id": str(uuid.uuid4()),
+        "name": payload.name.strip(),
+        "email": payload.email.lower(),
+        "infringing_link": payload.infringing_link.strip(),
+        "reason": payload.reason.strip(),
+        "status": "open",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.public_takedown_requests.insert_one(request_doc)
+    await send_public_takedown_email(
+        name=request_doc["name"],
+        email=request_doc["email"],
+        infringing_link=request_doc["infringing_link"],
+        reason=request_doc["reason"],
+    )
+    return {"message": "Takedown request submitted", "id": request_doc["id"]}
+
 @api_router.get("/tickets")
 async def get_tickets(request: Request):
     user = await get_current_user(request)
@@ -1766,7 +1919,7 @@ async def get_admin_queue(request: Request):
         raise HTTPException(status_code=403, detail="Admin access required")
     
     releases = await db.releases.find({"status": "pending"}, {"_id": 0}).sort("created_at", 1).to_list(100)
-    return releases
+    return [serialize_release(release) for release in releases]
 
 
 @api_router.get("/admin/takedowns")
@@ -1777,6 +1930,44 @@ async def get_admin_takedowns(request: Request):
 
     releases = await db.releases.find({"status": "takedown_requested"}).sort("takedown_date", 1).to_list(200)
     return [serialize_release(release) for release in releases]
+
+
+@api_router.get("/admin/takedowns/summary")
+async def get_admin_takedown_summary(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    release_count = await db.releases.count_documents({"status": "takedown_requested"})
+    public_count = await db.public_takedown_requests.count_documents({"status": "open"})
+    return {
+        "release_count": release_count,
+        "public_count": public_count,
+        "total_count": release_count + public_count,
+    }
+
+
+@api_router.get("/admin/public-takedown-requests")
+async def get_admin_public_takedown_requests(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    requests = await db.public_takedown_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return requests
+
+
+@api_router.patch("/admin/public-takedown-requests/{request_id}")
+async def update_admin_public_takedown_request(request_id: str, request: Request, status: str = Query(...)):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    await db.public_takedown_requests.update_one(
+        {"id": request_id},
+        {"$set": {"status": status, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    return {"message": "Public takedown request updated"}
 
 
 @api_router.delete("/admin/releases/{release_id}/purge")
@@ -2211,6 +2402,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     distributed_at = datetime.now(timezone.utc).isoformat()
     update_fields = {
+        "status": "distributed",
         "is_exported": True,
         "exported_at": distributed_at,
         "updated_at": distributed_at,
@@ -2218,8 +2410,12 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     upc = (payload.upc or "").strip()
     isrc = (payload.isrc or "").strip()
-    update_fields["upc"] = upc or None
-    update_fields["isrc"] = isrc or None
+    if upc == "Not Assigned":
+        upc = ""
+    if isrc == "Not Assigned":
+        isrc = ""
+    update_fields["upc"] = sanitize_export_code(upc) or None
+    update_fields["isrc"] = sanitize_export_code(isrc) or None
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     return {"message": "Release marked as distributed", "exported_at": distributed_at}

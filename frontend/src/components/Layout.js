@@ -1,10 +1,11 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { adminAPI } from '../lib/api';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 import {
   DropdownMenu,
@@ -19,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
+import { SiteFooter } from './SiteFooter';
 
 const adminNavItems = [
   { path: '/admin/queue', label: 'Queue' },
@@ -37,9 +39,28 @@ export function Layout({ children }) {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [takedownBadgeCount, setTakedownBadgeCount] = useState(0);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const isLabelPlan = user?.plan === 'label' || isAdmin || !!user?.team_id;
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setTakedownBadgeCount(0);
+      return;
+    }
+
+    const loadTakedownBadge = async () => {
+      try {
+        const { data } = await adminAPI.getTakedownSummary();
+        setTakedownBadgeCount(data?.total_count || 0);
+      } catch (err) {
+        console.error('Failed to load takedown summary:', err);
+      }
+    };
+
+    loadTakedownBadge();
+  }, [isAdmin, location.pathname]);
 
   // Nav items with conditional team access
   const getNavItems = () => {
@@ -134,7 +155,14 @@ export function Layout({ children }) {
                         className="text-gray-300 hover:text-white cursor-pointer"
                         data-testid={`admin-nav-${item.label.toLowerCase()}`}
                       >
-                        {item.label}
+                        <span className="flex items-center gap-2">
+                          {item.label}
+                          {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
+                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                              !
+                            </span>
+                          )}
+                        </span>
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuContent>
@@ -234,7 +262,14 @@ export function Layout({ children }) {
                         onClick={() => setMobileMenuOpen(false)}
                         className="flex items-center gap-3 px-3 py-3 rounded-md text-sm font-medium text-gray-400 hover:text-white hover:bg-white/5"
                       >
-                        {item.label}
+                        <span className="flex items-center gap-2">
+                          {item.label}
+                          {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
+                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                              !
+                            </span>
+                          )}
+                        </span>
                       </Link>
                     ))}
                   </div>
@@ -249,6 +284,7 @@ export function Layout({ children }) {
       <main className="pt-16 min-h-screen">
         {children}
       </main>
+      <SiteFooter />
 
       {/* Premium Upgrade Modal */}
       <Dialog open={upgradeModalOpen} onOpenChange={setUpgradeModalOpen}>

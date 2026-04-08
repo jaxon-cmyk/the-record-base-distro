@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Loader2, Mail, Music, ShieldCheck, UserPlus } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Button } from '../components/ui/button';
@@ -13,7 +13,9 @@ const roleLabels = {
 };
 
 export default function InvitePage() {
-  const { inviteId } = useParams();
+  const { inviteId: inviteIdParam } = useParams();
+  const [searchParams] = useSearchParams();
+  const inviteId = inviteIdParam || searchParams.get('token');
   const navigate = useNavigate();
   const { user, loading: authLoading, refreshUser, logout } = useAuth();
   const [invite, setInvite] = useState(null);
