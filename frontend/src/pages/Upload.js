@@ -279,11 +279,6 @@ export default function Upload() {
       }
 
       const metadata = await loadImageMetadata(file);
-      if (metadata.width < 3000 || metadata.height < 3000) {
-        URL.revokeObjectURL(metadata.objectUrl);
-        throw new Error('Artwork must be at least 3000x3000 pixels.');
-      }
-
       const normalizedFile = await buildNormalizedArtworkFile(file, metadata);
       const normalizedPreview = URL.createObjectURL(normalizedFile);
 
@@ -1439,7 +1434,7 @@ export default function Upload() {
             <div>
               <Label className="text-gray-300">Album Artwork *</Label>
               <p className="text-xs text-gray-500 mt-1 mb-3">
-                Upload the release cover here. If it is larger than 3000x3000, we will auto center-crop and resize it to 3000x3000 for you.
+                Upload the release cover here. We will auto crop, resize, and upscale it to 3000x3000 for you if needed.
               </p>
               <div 
                 onClick={() => artworkRef.current?.click()}
@@ -1472,11 +1467,11 @@ export default function Upload() {
                     </div>
                   </div>
                 ) : (
-                  <div className="text-center">
-                    <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                    <p className="text-gray-300">Click to upload artwork</p>
-                    <p className="text-xs text-gray-500 mt-1">Minimum 3000x3000 source image, common image types accepted, auto cropped to 3000x3000</p>
-                  </div>
+                    <div className="text-center">
+                      <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
+                      <p className="text-gray-300">Click to upload artwork</p>
+                    <p className="text-xs text-gray-500 mt-1">Common image types accepted, auto cropped and upscaled to 3000x3000</p>
+                    </div>
                 )}
               </div>
             </div>
