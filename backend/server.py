@@ -394,35 +394,52 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
     if release_artists:
         release_context = f'{release_context} by {release_artists}'
 
-    if result and result.get("raw"):
-        raw = result["raw"]
-        best_result = next((entry for entry in raw.get("results", []) if float(entry.get("score", 0) or 0) > 0.8), None)
-        if best_result:
-            recording = (best_result.get("recordings") or [{}])[0]
-            matched_title = recording.get("title") or "Unknown track"
-            matched_artists = ", ".join(artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name"))
-            recording_id = recording.get("id")
-            link = f" https://musicbrainz.org/recording/{recording_id}" if recording_id else ""
-            artist_text = f" by {matched_artists}" if matched_artists else ""
-            return f'{release_context} failed moderation: matched "{matched_title}"{artist_text}.{link}'.strip()
+    match_details = extract_acoustid_match_details(result)
+    if match_details:
+        matched_title = match_details["title"]
+        matched_artists = match_details["artist_text"]
+        link = f' {match_details["link"]}' if match_details.get("link") else ""
+        artist_text = f" by {matched_artists}" if matched_artists else ""
+        return f'{release_context} failed moderation: matched "{matched_title}"{artist_text}.{link}'.strip()
 
     return f"{release_context} failed moderation: {base_reason}"
 
 
-def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]:
+def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[dict]:
     if not result:
         return None
 
     raw = result.get("raw") or {}
     best_result = next((entry for entry in raw.get("results", []) if float(entry.get("score", 0) or 0) > 0.8), None)
-    if best_result:
-        recording = (best_result.get("recordings") or [{}])[0]
-        matched_title = recording.get("title") or "Unknown track"
-        matched_artists = ", ".join(artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name"))
-        if matched_artists:
-            return f'"{matched_title}" by {matched_artists}'
-        return f'"{matched_title}"'
+    if not best_result:
+        return None
 
+    recording = (best_result.get("recordings") or [{}])[0]
+    matched_title = recording.get("title") or "Unknown track"
+    matched_artists = [artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name")]
+    artist_text = ", ".join(matched_artists)
+    recording_id = recording.get("id")
+    release = (recording.get("releases") or [{}])[0]
+
+    return {
+        "title": matched_title,
+        "artists": matched_artists,
+        "artist_text": artist_text,
+        "recording_id": recording_id,
+        "link": f"https://musicbrainz.org/recording/{recording_id}" if recording_id else None,
+        "release_title": release.get("title"),
+        "score": float(best_result.get("score", 0) or 0),
+    }
+
+
+def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]:
+    match_details = extract_acoustid_match_details(result)
+    if match_details:
+        if match_details["artist_text"]:
+            return f'"{match_details["title"]}" by {match_details["artist_text"]}'
+        return f'"{match_details["title"]}"'
+
+    raw = result.get("raw") or {}
     raw_status = raw.get("rawStatus") or {}
     rejection_reason = raw_status.get("rejectionReason") or raw_status.get("failureReason")
     if rejection_reason:
@@ -430,6 +447,37 @@ def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]
 
     if result.get("raw_error"):
         return None
+
+    return None
+
+
+def build_release_moderation_insight(release: dict) -> Optional[dict]:
+    details = release.get("moderation_details") or {}
+    acoustid_result = details.get("acoustid") or {}
+    match_details = extract_acoustid_match_details(acoustid_result)
+
+    if match_details:
+        return {
+            "source": "acoustid",
+            "status": "matched",
+            "title": match_details["title"],
+            "artists": match_details["artists"],
+            "artist_text": match_details["artist_text"],
+            "score": match_details["score"],
+            "release_title": match_details.get("release_title"),
+            "recording_id": match_details.get("recording_id"),
+            "link": match_details.get("link"),
+            "claimant": None,
+            "claimant_note": "AcoustID provides recording metadata, not a legal rights claimant.",
+        }
+
+    raw_error = acoustid_result.get("raw_error")
+    if raw_error:
+        return {
+            "source": "acoustid",
+            "status": "probe_failed",
+            "error": raw_error,
+        }
 
     return None
 
@@ -967,6 +1015,7 @@ def serialize_release(release: dict) -> dict:
         }
         for track in (serialized.get("tracks") or [])
     ]
+    serialized["moderation_insight"] = build_release_moderation_insight(serialized)
     return serialized
 
 class TeamMemberInvite(BaseModel):

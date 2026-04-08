@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { formatAcoustIdScore, getAcoustIdInsight } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -137,6 +138,66 @@ export default function AdminExport() {
   };
 
   const buildTrackUploadUrl = (track) => track?.audio_url || '';
+
+  const renderAcoustIdInsight = (release, compact = false) => {
+    const acoustIdInsight = getAcoustIdInsight(release);
+    if (!acoustIdInsight) {
+      return null;
+    }
+
+    if (compact) {
+      if (acoustIdInsight.status === 'matched') {
+        return (
+          <p className="text-xs text-amber-200 mt-2">
+            Match: {acoustIdInsight.title}
+            {acoustIdInsight.artist_text ? ` by ${acoustIdInsight.artist_text}` : ''}
+          </p>
+        );
+      }
+
+      return (
+        <p className="text-xs text-red-300 mt-2 line-clamp-3">
+          Probe error: {acoustIdInsight.error}
+        </p>
+      );
+    }
+
+    return (
+      <div className="rounded-xl border border-white/10 bg-surface-elevated p-4">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">AcoustID Insight</p>
+        {acoustIdInsight.status === 'matched' ? (
+          <>
+            <p className="text-sm text-white">
+              Matched track: <span className="font-medium">{acoustIdInsight.title}</span>
+              {acoustIdInsight.artist_text ? ` by ${acoustIdInsight.artist_text}` : ''}
+            </p>
+            {acoustIdInsight.release_title && (
+              <p className="text-xs text-gray-400 mt-1">Release: {acoustIdInsight.release_title}</p>
+            )}
+            {formatAcoustIdScore(acoustIdInsight.score) && (
+              <p className="text-xs text-gray-400 mt-1">Confidence score: {formatAcoustIdScore(acoustIdInsight.score)}</p>
+            )}
+            <p className="text-xs text-amber-200 mt-2">{acoustIdInsight.claimant_note}</p>
+            {acoustIdInsight.link && (
+              <a
+                href={acoustIdInsight.link}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex text-xs text-[#66a8ff] hover:text-white mt-2"
+              >
+                Open MusicBrainz recording
+              </a>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-white">Probe failed before a match could be identified.</p>
+            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error}</p>
+          </>
+        )}
+      </div>
+    );
+  };
 
   const metadataRows = useMemo(() => {
     if (!selectedRelease) return [];
@@ -370,8 +431,9 @@ export default function AdminExport() {
                     {moderationConfig[release.moderation_status || 'PENDING']?.label || release.moderation_status}
                   </span>
                   {release.moderation_reason && (
-                  <p className="text-xs text-red-300 mt-2">{release.moderation_reason}</p>
-                )}
+                    <p className="text-xs text-red-300 mt-2">{release.moderation_reason}</p>
+                  )}
+                  {renderAcoustIdInsight(release, true)}
                 </div>
                 <p className="text-gray-400 text-sm">{release.genre || '—'}</p>
                 <Input
@@ -422,6 +484,8 @@ export default function AdminExport() {
                 <div className="rounded-xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-400">
                   {copiedField ? `${copiedField} copied to clipboard.` : 'Copy any field below for fast manual entry.'}
                 </div>
+
+                {renderAcoustIdInsight(selectedRelease)}
 
                 <div className="max-h-[48vh] overflow-y-auto rounded-xl border border-white/10 bg-surface-elevated px-4">
                   {metadataRows.map(([label, value]) => (

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { formatAcoustIdScore, getAcoustIdInsight } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -129,6 +130,49 @@ export default function AdminQueue() {
       .join(' • ');
   };
 
+  const renderAcoustIdInsight = (release) => {
+    const acoustIdInsight = getAcoustIdInsight(release);
+    if (!acoustIdInsight) {
+      return null;
+    }
+
+    return (
+      <div className="mb-4 rounded-lg border border-white/10 bg-surface-elevated p-3">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">AcoustID Insight</p>
+        {acoustIdInsight.status === 'matched' ? (
+          <>
+            <p className="text-sm text-white">
+              Matched track: <span className="font-medium">{acoustIdInsight.title}</span>
+              {acoustIdInsight.artist_text ? ` by ${acoustIdInsight.artist_text}` : ''}
+            </p>
+            {acoustIdInsight.release_title && (
+              <p className="text-xs text-gray-400 mt-1">Release: {acoustIdInsight.release_title}</p>
+            )}
+            {formatAcoustIdScore(acoustIdInsight.score) && (
+              <p className="text-xs text-gray-400 mt-1">Confidence score: {formatAcoustIdScore(acoustIdInsight.score)}</p>
+            )}
+            <p className="text-xs text-amber-200 mt-2">{acoustIdInsight.claimant_note}</p>
+            {acoustIdInsight.link && (
+              <a
+                href={acoustIdInsight.link}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex text-xs text-[#66a8ff] hover:text-white mt-2"
+              >
+                Open MusicBrainz recording
+              </a>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-white">Probe failed before a match could be identified.</p>
+            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error}</p>
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -201,6 +245,7 @@ export default function AdminQueue() {
                     )}
                   </div>
                 )}
+                {renderAcoustIdInsight(release)}
                 {release.verification_status === 'responded' && release.verification_response_message && (
                   <div className="mb-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
                     <p className="text-xs uppercase tracking-[0.2em] text-emerald-300/80 mb-2">Verification Response</p>
