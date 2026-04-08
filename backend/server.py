@@ -433,6 +433,9 @@ def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[di
 
 
 def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]:
+    if not result:
+        return None
+
     match_details = extract_acoustid_match_details(result)
     if match_details:
         if match_details["artist_text"]:
