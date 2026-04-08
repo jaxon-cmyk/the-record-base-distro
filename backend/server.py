@@ -3520,7 +3520,7 @@ async def seed_admin():
         logger.info(f"Admin password updated: {admin_email}")
     
     # Write credentials
-    creds_path = Path("/app/memory/test_credentials.md")
+    creds_path = Path(__file__).resolve().parent.parent / "memory" / "test_credentials.md"
     creds_path.parent.mkdir(parents=True, exist_ok=True)
     creds_path.write_text(f"""# Test Credentials
 
