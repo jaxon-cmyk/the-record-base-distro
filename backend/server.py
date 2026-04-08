@@ -2375,8 +2375,9 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
         raise HTTPException(status_code=400, detail="This release is not awaiting owner review")
 
     if user["role"] not in INTERNAL_ROLES:
-        if user.get("role") != "label_owner" or user.get("team_id") != release.get("team_id"):
-            raise HTTPException(status_code=403, detail="Only the team owner can approve this release")
+        effective_team_id = get_effective_team_id(user)
+        if user.get("role") not in {"label_owner", "label_manager"} or effective_team_id != release.get("team_id"):
+            raise HTTPException(status_code=403, detail="Only team owners and managers can approve this release")
 
     now = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
