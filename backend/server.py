@@ -24,6 +24,7 @@ import asyncio
 import smtplib
 import subprocess
 import resend
+import stripe
 from email.message import EmailMessage
 try:
     from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionRequest
@@ -37,6 +38,7 @@ SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "noreply@therecordbase.com")
 
 # Configure Stripe  
 STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY")
+stripe.api_key = STRIPE_API_KEY
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -56,6 +58,23 @@ def get_jwt_secret() -> str:
 def require_stripe_checkout() -> None:
     if not STRIPE_API_KEY or StripeCheckout is None or CheckoutSessionRequest is None:
         raise HTTPException(status_code=500, detail="Stripe not configured")
+
+
+PAID_PLAN_CONFIG = {
+    "label": {
+        "price_id": os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL"),
+        "display_name": "Label",
+    },
+}
+
+
+def get_paid_plan_config(plan: str) -> dict:
+    config = PAID_PLAN_CONFIG.get(plan)
+    if not config:
+        raise HTTPException(status_code=400, detail="Unsupported paid plan")
+    if not config.get("price_id"):
+        raise HTTPException(status_code=500, detail=f"Stripe price is not configured for the {plan} plan")
+    return config
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -1315,67 +1334,72 @@ async def reset_password(data: ResetPasswordRequest):
     
     return {"message": "Password reset successfully. You can now log in."}
 
-# Stripe Payment routes
-LABEL_PLAN_PRICE = 10.00
-
 @api_router.post("/payments/create-checkout")
 async def create_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
     origin_url = body.get("origin_url", "")
+    plan = body.get("plan", "label")
     
     if not origin_url:
         raise HTTPException(status_code=400, detail="Origin URL required")
     
-    require_stripe_checkout()
-    
-    host_url = str(request.base_url).rstrip("/")
-    webhook_url = f"{host_url}api/webhook/stripe"
-    stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+    plan_config = get_paid_plan_config(plan)
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
     
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}"
     cancel_url = f"{origin_url}/pricing"
-    
-    checkout_request = CheckoutSessionRequest(
-        amount=LABEL_PLAN_PRICE,
-        currency="usd",
+
+    session = await asyncio.to_thread(
+        stripe.checkout.Session.create,
+        mode="payment",
         success_url=success_url,
         cancel_url=cancel_url,
+        client_reference_id=str(user["_id"]),
+        customer_email=user["email"],
+        line_items=[
+            {
+                "price": plan_config["price_id"],
+                "quantity": 1,
+            }
+        ],
         metadata={
-            "user_id": user["_id"],
+            "user_id": str(user["_id"]),
             "user_email": user["email"],
-            "plan": "label"
-        }
+            "plan": plan,
+            "price_id": plan_config["price_id"],
+        },
     )
-    
-    session = await stripe_checkout.create_checkout_session(checkout_request)
     
     # Create payment transaction record
     await db.payment_transactions.insert_one({
         "id": str(uuid.uuid4()),
-        "session_id": session.session_id,
+        "session_id": session.id,
         "user_id": user["_id"],
         "user_email": user["email"],
-        "amount": LABEL_PLAN_PRICE,
+        "amount": None,
         "currency": "usd",
-        "plan": "label",
+        "plan": plan,
+        "price_id": plan_config["price_id"],
         "payment_status": "pending",
         "created_at": datetime.now(timezone.utc).isoformat()
     })
     
-    return {"url": session.url, "session_id": session.session_id}
+    return {"url": session.url, "session_id": session.id}
 
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
     user = await get_current_user(request)
 
-    require_stripe_checkout()
-    
-    host_url = str(request.base_url).rstrip("/")
-    webhook_url = f"{host_url}api/webhook/stripe"
-    stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
-    
-    status = await stripe_checkout.get_checkout_status(session_id)
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    session = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id)
+    payment_status = session.payment_status
+    status = session.status
+    amount_total = session.amount_total
+    currency = session.currency
     
     # Update payment transaction
     txn = await db.payment_transactions.find_one({"session_id": session_id})
@@ -1383,24 +1407,26 @@ async def check_payment_status(session_id: str, request: Request):
         await db.payment_transactions.update_one(
             {"session_id": session_id},
             {"$set": {
-                "payment_status": status.payment_status,
-                "status": status.status,
+                "payment_status": payment_status,
+                "status": status,
+                "amount_total": amount_total,
+                "currency": currency,
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }}
         )
 
         # Upgrade user to label plan if paid (only once)
-        if status.payment_status == "paid":
+        if payment_status == "paid":
             await db.users.update_one(
                 {"_id": ObjectId(user["_id"])},
-                {"$set": {"plan": "label", "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                {"$set": {"plan": txn.get("plan", "label"), "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
             )
     
     return {
-        "status": status.status,
-        "payment_status": status.payment_status,
-        "amount_total": status.amount_total,
-        "currency": status.currency
+        "status": status,
+        "payment_status": payment_status,
+        "amount_total": amount_total,
+        "currency": currency
     }
 
 @app.post("/api/webhook/stripe")

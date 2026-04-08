@@ -104,7 +104,7 @@ export default function Pricing() {
         setCheckoutLoading(true);
         try {
           const origin = window.location.origin;
-          const { data } = await paymentsAPI.createCheckout(origin);
+          const { data } = await paymentsAPI.createCheckout(origin, 'label');
           window.location.href = data.url;
         } catch (err) {
           console.error('Checkout error:', err);

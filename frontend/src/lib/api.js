@@ -59,7 +59,7 @@ export const publicAPI = {
 };
 
 export const paymentsAPI = {
-  createCheckout: (originUrl) => api.post('/payments/create-checkout', { origin_url: originUrl }),
+  createCheckout: (originUrl, plan = 'label') => api.post('/payments/create-checkout', { origin_url: originUrl, plan }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };
 
