@@ -170,7 +170,11 @@ def has_team_access(user: dict) -> bool:
 
 
 def has_artist_roster_access(user: dict) -> bool:
-    return bool(user.get("plan") in {"manager", "label", "enterprise"} or user.get("role") in INTERNAL_ROLES)
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if user.get("role") in {"artist", "viewer"}:
+        return False
+    return bool(user.get("plan") in {"manager", "label", "enterprise"})
 
 
 def get_release_scope_query(user: dict) -> dict:
@@ -238,7 +242,9 @@ def build_export_artwork_url(release: dict) -> str:
     release_key = str(release.get("_id") or "").strip()
     if not release_key:
         return ""
-    return f"{PUBLIC_API_BASE_URL}/uploads/artwork/{release_key}_artwork.jpg"
+    artwork_path = release.get("artwork_path") or ""
+    artwork_extension = Path(artwork_path).suffix.lstrip(".") or "jpg"
+    return f"{PUBLIC_API_BASE_URL}/uploads/artwork/{release_key}_artwork.{artwork_extension}"
 
 
 def sanitize_export_code(value: Optional[str]) -> str:
@@ -337,6 +343,27 @@ def parse_collaborator_splits(raw_splits: Optional[List[dict]]) -> List[dict]:
     return list(deduped.values())
 
 
+def normalize_credit_entries(raw_credits: Optional[List[dict]]) -> List[dict]:
+    normalized = []
+    for credit in raw_credits or []:
+        if not isinstance(credit, dict):
+            continue
+        name = str(credit.get("name") or "").strip()
+        if not name:
+            continue
+        roles = credit.get("roles")
+        if isinstance(roles, list):
+            for role in roles:
+                role_name = str(role or "").strip()
+                if role_name:
+                    normalized.append({"name": name, "role": role_name})
+            continue
+        role_name = str(credit.get("role") or "").strip()
+        if role_name:
+            normalized.append({"name": name, "role": role_name})
+    return normalized
+
+
 def get_owner_split_percent(release: dict) -> float:
     collaborator_total = round(sum(float(split.get("share_percent", 0) or 0) for split in release.get("collaborator_splits", [])), 4)
     return max(0.0, round(100.0 - collaborator_total, 4))
@@ -390,7 +417,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "audio_url": None,
             "audio_uploaded": False,
             "isrc": sanitize_export_code((track.get("isrc") or "").strip()) or None,
-            "credits": [credit for credit in (track.get("credits") or []) if isinstance(credit, dict) and credit.get("name") and credit.get("role")],
+            "credits": normalize_credit_entries(track.get("credits") or []),
             "songwriter_names": [name.strip() for name in (track.get("songwriter_names") or []) if str(name).strip()],
             "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
             "genre": track.get("genre") or genre,
@@ -407,7 +434,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "audio_url": None,
             "audio_uploaded": False,
             "isrc": sanitize_export_code((release_data.isrc or "").strip()) or None,
-            "credits": [credit for credit in (release_data.credits or []) if isinstance(credit, dict) and credit.get("name") and credit.get("role")],
+            "credits": normalize_credit_entries(release_data.credits or []),
             "songwriter_names": [name.strip() for name in (release_data.songwriter_names or []) if str(name).strip()],
             "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
             "genre": genre,
@@ -1791,7 +1818,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "tracks": tracks,
         "collaborator_splits": collaborator_splits,
         "owner_split_percent": max(0.0, round(100.0 - sum(split["share_percent"] for split in collaborator_splits), 4)),
-        "credits": release_data.credits or primary_track.get("credits", []),
+        "credits": normalize_credit_entries(release_data.credits or primary_track.get("credits", [])),
         "songwriter_names": release_data.songwriter_names or primary_track.get("songwriter_names", []),
         "is_new_artist": has_new_artist,
         "instagram_handle": release_data.instagram_handle,
@@ -2328,7 +2355,7 @@ async def submit_release(release_id: str, request: Request):
 
 
 @api_router.post("/releases/{release_id}/owner-approve")
-async def owner_approve_release(release_id: str, request: Request):
+async def owner_approve_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -2344,8 +2371,18 @@ async def owner_approve_release(release_id: str, request: Request):
     now = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {"status": "pending", "owner_reviewed_at": now, "owner_reviewed_by": user.get("_id"), "updated_at": now}}
+        {"$set": {
+            "status": "pending",
+            "owner_reviewed_at": now,
+            "owner_reviewed_by": user.get("_id"),
+            "moderation_status": "PROCESSING",
+            "moderation_reason": None,
+            "moderation_checked_at": None,
+            "moderation_details": None,
+            "updated_at": now,
+        }}
     )
+    background_tasks.add_task(run_release_moderation_pipeline, release_id)
     return {"message": "Release approved for platform review"}
 
 @api_router.delete("/releases/{release_id}")
@@ -2466,19 +2503,20 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         tracks[track_number - 1]["audio_uploaded"] = True
         tracks[track_number - 1]["audio_url"] = build_public_upload_url(stored_path)
         first_track_path = tracks[0].get("audio_path")
+        moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
         await db.releases.update_one(
             {"id": release_id},
             {"$set": {
                 "audio_path": first_track_path,
                 "tracks": tracks,
-                "moderation_status": "PROCESSING",
+                "moderation_status": moderation_status,
                 "moderation_reason": None,
                 "moderation_checked_at": None,
                 "moderation_details": None,
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }}
         )
-        if track_number == 1:
+        if track_number == 1 and not release.get("owner_approval_required"):
             background_tasks.add_task(run_release_moderation_pipeline, release_id)
 
         return {"message": "Track audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
@@ -2498,9 +2536,10 @@ async def upload_audio(release_id: str, request: Request, background_tasks: Back
 async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     user = await get_current_user(request)
     
-    query = {"user_id": user["_id"]}
     if user["role"] in INTERNAL_ROLES and not owned_only:
         query = {}
+    else:
+        query = get_release_scope_query(user)
     
     total_releases = await db.releases.count_documents(query)
     approved_releases = await db.releases.count_documents({**query, "status": "approved"})

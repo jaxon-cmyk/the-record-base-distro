@@ -23,8 +23,8 @@ export default function Dashboard() {
   const [labelSaving, setLabelSaving] = useState(false);
   const [labelFeedback, setLabelFeedback] = useState('');
 
-  const canManageLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan);
-  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan);
+  const canManageLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan) && !['label_manager', 'artist', 'viewer'].includes(user?.role);
+  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
   const nextUnlocks = {
     artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
     partner: ['Paid team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],

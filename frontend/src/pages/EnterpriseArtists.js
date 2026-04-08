@@ -56,7 +56,7 @@ export default function EnterpriseArtists() {
   const [form, setForm] = useState(initialForm);
   const fileInputRef = useRef(null);
 
-  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan) || ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
+  const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role)) || ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
 
   useEffect(() => {
     if (hasArtistRosterAccess) {

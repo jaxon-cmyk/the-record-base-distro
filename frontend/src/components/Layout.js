@@ -44,8 +44,10 @@ export function Layout({ children }) {
   const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
+  const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
+  const canAccessBank = !['label_manager', 'artist', 'viewer'].includes(user?.role);
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
-  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan) || isAdmin;
+  const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) && !isRestrictedTeamRole) || isAdmin;
 
   useEffect(() => {
     if (!isAdmin) {
@@ -76,7 +78,7 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/bank', label: 'Bank', icon: Wallet },
+      { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
@@ -103,6 +105,10 @@ export function Layout({ children }) {
       setUpgradeModalOpen(true);
       return false;
     }
+    if (item.requiresBank && !canAccessBank) {
+      e.preventDefault();
+      return false;
+    }
     return true;
   };
 
@@ -127,7 +133,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess);
+                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link
@@ -243,7 +249,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess);
+                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link

@@ -5,6 +5,7 @@ const AuthContext = createContext(null);
 
 const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || window.location.origin).replace(/\/$/, '');
 const API = `${backendBaseUrl}/api`;
+const USER_CACHE_KEY = 'auth_user';
 
 function formatApiErrorDetail(detail) {
   if (detail == null) return "Something went wrong. Please try again.";
@@ -20,6 +21,20 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const cacheUser = useCallback((nextUser) => {
+    if (!nextUser) return;
+    localStorage.setItem(USER_CACHE_KEY, JSON.stringify(nextUser));
+  }, []);
+
+  const getCachedUser = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(USER_CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const checkAuth = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
@@ -34,13 +49,19 @@ export function AuthProvider({ children }) {
         withCredentials: true
       });
       setUser(data);
+      cacheUser(data);
     } catch (e) {
-      localStorage.removeItem('token');
-      setUser(false);
+      const cachedUser = getCachedUser();
+      if (cachedUser) {
+        setUser(cachedUser);
+        setError('We could not refresh your session right now, but you are still signed in locally.');
+      } else {
+        setUser(false);
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [cacheUser, getCachedUser]);
 
   useEffect(() => {
     checkAuth();
@@ -52,6 +73,7 @@ export function AuthProvider({ children }) {
       const { data } = await axios.post(`${API}/auth/login`, { email, password }, { withCredentials: true });
       localStorage.setItem('token', data.token);
       setUser(data);
+      cacheUser(data);
       return data;
     } catch (e) {
       const msg = formatApiErrorDetail(e.response?.data?.detail);
@@ -66,6 +88,7 @@ export function AuthProvider({ children }) {
       const { data } = await axios.post(`${API}/auth/register`, { email, password, name }, { withCredentials: true });
       localStorage.setItem('token', data.token);
       setUser(data);
+      cacheUser(data);
       return data;
     } catch (e) {
       const msg = formatApiErrorDetail(e.response?.data?.detail);
@@ -81,6 +104,7 @@ export function AuthProvider({ children }) {
       // ignore
     }
     localStorage.removeItem('token');
+    localStorage.removeItem(USER_CACHE_KEY);
     setUser(false);
   };
 

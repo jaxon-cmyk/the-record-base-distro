@@ -66,6 +66,13 @@ const createEmptyTrack = (trackNumber = 1) => ({
   trackNumber,
 });
 
+const normalizeCreditEntry = (credit = {}) => ({
+  name: credit.name || '',
+  roles: Array.isArray(credit.roles)
+    ? credit.roles.filter(Boolean)
+    : (credit.role ? [credit.role] : []),
+});
+
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
 
 const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
@@ -148,9 +155,9 @@ export default function Upload() {
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
-  const isLabelPlan = ['label', 'enterprise'].includes(user?.plan);
-  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan);
-  const activeBrandName = isLabelPlan && sublabelName.trim()
+  const canUseReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
+  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
+  const activeBrandName = canUseReleaseBranding && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
   const [rightsCertified, setRightsCertified] = useState(false);
@@ -210,6 +217,7 @@ export default function Upload() {
     const image = new window.Image();
     image.onload = () => {
       resolve({
+        image,
         width: image.width,
         height: image.height,
         objectUrl,
@@ -219,30 +227,76 @@ export default function Upload() {
     image.src = objectUrl;
   });
 
+  const buildNormalizedArtworkFile = async (file, metadata) => {
+    const targetSize = 3000;
+    const canvas = document.createElement('canvas');
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    const context = canvas.getContext('2d');
+
+    if (!context) {
+      throw new Error('Unable to prepare artwork for upload.');
+    }
+
+    const sourceSize = Math.min(metadata.width, metadata.height);
+    const sourceX = Math.max(0, Math.floor((metadata.width - sourceSize) / 2));
+    const sourceY = Math.max(0, Math.floor((metadata.height - sourceSize) / 2));
+
+    context.drawImage(
+      metadata.image,
+      sourceX,
+      sourceY,
+      sourceSize,
+      sourceSize,
+      0,
+      0,
+      targetSize,
+      targetSize,
+    );
+
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((nextBlob) => {
+        if (!nextBlob) {
+          reject(new Error('Unable to export normalized artwork.'));
+          return;
+        }
+        resolve(nextBlob);
+      }, 'image/jpeg', 0.92);
+    });
+
+    const normalizedName = `${file.name.replace(/\.[^.]+$/, '') || 'artwork'}-3000x3000.jpg`;
+    return new File([blob], normalizedName, { type: 'image/jpeg' });
+  };
+
   const handleArtworkChange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
     try {
       setError('');
-      const extension = file.name.split('.').pop()?.toLowerCase() || '';
-      if (file.type === 'image/png' || extension === 'png') {
-        throw new Error('PNG artwork is not store-compliant here. Please upload a high-quality JPG at 3000x3000.');
+      if (!file.type.startsWith('image/')) {
+        throw new Error('Artwork must be an image file.');
       }
 
       const metadata = await loadImageMetadata(file);
-      if (metadata.width !== metadata.height) {
-        URL.revokeObjectURL(metadata.objectUrl);
-        throw new Error('Artwork must be perfectly square (1:1 aspect ratio).');
-      }
       if (metadata.width < 3000 || metadata.height < 3000) {
         URL.revokeObjectURL(metadata.objectUrl);
         throw new Error('Artwork must be at least 3000x3000 pixels.');
       }
 
-      setArtworkFile(file);
-      setArtworkPreview(metadata.objectUrl);
-      setArtworkDetails({ width: metadata.width, height: metadata.height });
+      const normalizedFile = await buildNormalizedArtworkFile(file, metadata);
+      const normalizedPreview = URL.createObjectURL(normalizedFile);
+
+      URL.revokeObjectURL(metadata.objectUrl);
+
+      setArtworkFile(normalizedFile);
+      setArtworkPreview(normalizedPreview);
+      setArtworkDetails({
+        width: metadata.width,
+        height: metadata.height,
+        normalizedWidth: 3000,
+        normalizedHeight: 3000,
+      });
     } catch (err) {
       setArtworkFile(null);
       setArtworkPreview(null);
@@ -287,14 +341,26 @@ export default function Upload() {
 
   const addTrackCredit = (trackIndex) => {
     const updatedTracks = [...tracks];
-    updatedTracks[trackIndex].credits = [...(updatedTracks[trackIndex].credits || []), { name: '', role: '' }];
+    updatedTracks[trackIndex].credits = [...(updatedTracks[trackIndex].credits || []).map(normalizeCreditEntry), { name: '', roles: [] }];
     setTracks(updatedTracks);
   };
 
   const updateTrackCredit = (trackIndex, creditIndex, field, value) => {
     const updatedTracks = [...tracks];
-    const updatedCredits = [...(updatedTracks[trackIndex].credits || [])];
+    const updatedCredits = [...(updatedTracks[trackIndex].credits || []).map(normalizeCreditEntry)];
     updatedCredits[creditIndex] = { ...updatedCredits[creditIndex], [field]: value };
+    updatedTracks[trackIndex].credits = updatedCredits;
+    setTracks(updatedTracks);
+  };
+
+  const toggleTrackCreditRole = (trackIndex, creditIndex, role) => {
+    const updatedTracks = [...tracks];
+    const updatedCredits = [...(updatedTracks[trackIndex].credits || []).map(normalizeCreditEntry)];
+    const currentRoles = updatedCredits[creditIndex]?.roles || [];
+    const nextRoles = currentRoles.includes(role)
+      ? currentRoles.filter((entry) => entry !== role)
+      : [...currentRoles, role];
+    updatedCredits[creditIndex] = { ...updatedCredits[creditIndex], roles: nextRoles };
     updatedTracks[trackIndex].credits = updatedCredits;
     setTracks(updatedTracks);
   };
@@ -327,10 +393,10 @@ export default function Upload() {
 
   const copyCreditsFromTrackOne = (trackIndex) => {
     if (trackIndex === 0 || !tracks[0]) return;
-    const updatedTracks = [...tracks];
-    updatedTracks[trackIndex] = {
-      ...updatedTracks[trackIndex],
-      credits: (tracks[0].credits || []).map((credit) => ({ ...credit })),
+      const updatedTracks = [...tracks];
+      updatedTracks[trackIndex] = {
+        ...updatedTracks[trackIndex],
+      credits: (tracks[0].credits || []).map((credit) => ({ ...normalizeCreditEntry(credit) })),
       songwriterNames: [...(tracks[0].songwriterNames || [])],
     };
     setTracks(updatedTracks);
@@ -497,6 +563,13 @@ export default function Upload() {
     }
   };
 
+  const handleStepNavigation = (targetStep) => {
+    if (loading || targetStep === currentStep) return;
+    setError('');
+    setSuccessMessage('');
+    setCurrentStep(targetStep);
+  };
+
   const handleSubmit = async () => {
     setLoading(true);
     setError('');
@@ -533,7 +606,7 @@ export default function Upload() {
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
-        sublabel_name: isLabelPlan ? (sublabelName.trim() || null) : null,
+        sublabel_name: canUseReleaseBranding ? (sublabelName.trim() || null) : null,
         is_transfer: isTransfer,
         original_release_date: isTransfer ? originalReleaseDate : null,
         original_upc: isTransfer ? (originalUpc.trim() || null) : null,
@@ -550,7 +623,10 @@ export default function Upload() {
         tracks: tracks.map((track, index) => ({
           title: track.title,
           isrc: track.isrc || null,
-          credits: (track.credits || []).filter((credit) => credit.name && credit.role),
+          credits: (track.credits || [])
+            .map(normalizeCreditEntry)
+            .filter((credit) => credit.name && credit.roles.length > 0)
+            .flatMap((credit) => credit.roles.map((role) => ({ name: credit.name, role }))),
           songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
           genre: track.inheritedGenre || genre,
           language: track.inheritedLanguage || language,
@@ -666,7 +742,7 @@ export default function Upload() {
               </div>
             </div>
 
-            {isLabelPlan && (
+            {canUseReleaseBranding && (
               <div>
                 <Label htmlFor="sublabelName" className="text-gray-300">Sublabel / Imprint</Label>
                 <Input
@@ -1363,7 +1439,7 @@ export default function Upload() {
             <div>
               <Label className="text-gray-300">Album Artwork *</Label>
               <p className="text-xs text-gray-500 mt-1 mb-3">
-                Upload the release cover here. Exactly square, at least 3000x3000px, JPG only.
+                Upload the release cover here. If it is larger than 3000x3000, we will auto center-crop and resize it to 3000x3000 for you.
               </p>
               <div 
                 onClick={() => artworkRef.current?.click()}
@@ -1377,7 +1453,7 @@ export default function Upload() {
                 <input
                   ref={artworkRef}
                   type="file"
-                  accept="image/jpeg,image/jpg"
+                  accept="image/*"
                   onChange={handleArtworkChange}
                   className="hidden"
                 />
@@ -1391,7 +1467,7 @@ export default function Upload() {
                     <div>
                       <p className="text-white font-medium">{artworkFile?.name}</p>
                       <p className="text-sm text-gray-400">
-                        {artworkDetails ? `${artworkDetails.width}x${artworkDetails.height}px` : 'Click to change'}
+                        {artworkDetails ? `${artworkDetails.width}x${artworkDetails.height}px source -> ${artworkDetails.normalizedWidth}x${artworkDetails.normalizedHeight}px upload` : 'Click to change'}
                       </p>
                     </div>
                   </div>
@@ -1399,7 +1475,7 @@ export default function Upload() {
                   <div className="text-center">
                     <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
                     <p className="text-gray-300">Click to upload artwork</p>
-                    <p className="text-xs text-gray-500 mt-1">High-quality JPG only, minimum 3000x3000</p>
+                    <p className="text-xs text-gray-500 mt-1">Minimum 3000x3000 source image, common image types accepted, auto cropped to 3000x3000</p>
                   </div>
                 )}
               </div>
@@ -1494,26 +1570,41 @@ export default function Upload() {
                     <Label className="text-gray-300">Credits</Label>
                     <div className="space-y-3 mt-2">
                       {(track.credits || []).map((credit, creditIndex) => (
-                        <div key={creditIndex} className="flex gap-2">
-                          <Input
-                            value={credit.name}
-                            onChange={(e) => updateTrackCredit(trackIndex, creditIndex, 'name', e.target.value)}
-                            placeholder="Name"
-                            className="bg-surface border-white/10 text-white flex-1"
-                          />
-                          <Select value={credit.role} onValueChange={(value) => updateTrackCredit(trackIndex, creditIndex, 'role', value)}>
-                            <SelectTrigger className="w-48 bg-surface border-white/10 text-white">
-                              <SelectValue placeholder="Role" />
-                            </SelectTrigger>
-                            <SelectContent className="bg-surface border-white/10">
-                              {creditRoles.map((role) => (
-                                <SelectItem key={role} value={role} className="text-white">{role}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackCredit(trackIndex, creditIndex)} className="text-gray-400 hover:text-red-400">
-                            <X className="w-4 h-4" />
-                          </Button>
+                        <div key={creditIndex} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
+                          <div className="flex gap-2">
+                            <Input
+                              value={normalizeCreditEntry(credit).name}
+                              onChange={(e) => updateTrackCredit(trackIndex, creditIndex, 'name', e.target.value)}
+                              placeholder="Name"
+                              className="bg-surface border-white/10 text-white flex-1"
+                            />
+                            <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackCredit(trackIndex, creditIndex)} className="text-gray-400 hover:text-red-400">
+                              <X className="w-4 h-4" />
+                            </Button>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 mb-2">Roles</p>
+                            <div className="grid sm:grid-cols-2 gap-2">
+                              {creditRoles.map((role) => {
+                                const checked = normalizeCreditEntry(credit).roles.includes(role);
+                                return (
+                                  <button
+                                    key={role}
+                                    type="button"
+                                    onClick={() => toggleTrackCreditRole(trackIndex, creditIndex, role)}
+                                    className={`flex items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors ${
+                                      checked
+                                        ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white'
+                                        : 'border-white/10 bg-surface-elevated text-gray-300 hover:border-white/20'
+                                    }`}
+                                  >
+                                    <Checkbox checked={checked} className="border-white/20 data-[state=checked]:bg-[#0070f3] data-[state=checked]:border-[#0070f3]" />
+                                    <span>{role}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
                       ))}
                       <Button type="button" variant="ghost" size="sm" onClick={() => addTrackCredit(trackIndex)} className="text-[#0070f3]">
@@ -1610,7 +1701,7 @@ export default function Upload() {
                               {track.credits.map((credit, creditIndex) => (
                                 <p key={`review-credit-${trackIndex}-${creditIndex}`} className="text-gray-300">
                                   <span className="text-white">{credit.name || 'Unnamed'}</span>
-                                  {credit.role ? ` • ${credit.role}` : ''}
+                                  {(normalizeCreditEntry(credit).roles.length > 0 || credit.role) ? ` • ${normalizeCreditEntry(credit).roles.join(', ') || credit.role}` : ''}
                                 </p>
                               ))}
                             </div>
@@ -1643,7 +1734,7 @@ export default function Upload() {
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
               <h3 className="font-semibold text-white mb-4">Branding Preview</h3>
               <div className="space-y-2 text-sm">
-                {isLabelPlan && sublabelName.trim() && (
+                {canUseReleaseBranding && sublabelName.trim() && (
                   <p className="text-gray-500 text-xs mb-3">
                     Parent label: <span className="text-white">{user?.label_name}</span>
                   </p>
@@ -1705,18 +1796,21 @@ export default function Upload() {
             {steps.map((step, i) => (
               <div key={step.id} className="flex items-center">
                 <div className="flex flex-col items-center">
-                  <div 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm ${
+                  <button
+                    type="button"
+                    onClick={() => handleStepNavigation(step.id)}
+                    disabled={loading}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm transition-colors ${
                       currentStep > step.id
                         ? 'bg-[#0070f3] text-white'
                         : currentStep === step.id
                         ? 'bg-[#0070f3]/20 text-[#0070f3] border-2 border-[#0070f3]'
-                        : 'bg-white/10 text-gray-400'
+                        : 'bg-white/10 text-gray-400 hover:bg-white/15 hover:text-white'
                     }`}
                     data-testid={`step-${step.id}`}
                   >
                     {currentStep > step.id ? <Check className="w-5 h-5" /> : step.id}
-                  </div>
+                  </button>
                   <span className="text-xs text-gray-400 mt-2 hidden sm:block">{step.name}</span>
                 </div>
                 {i < steps.length - 1 && (
