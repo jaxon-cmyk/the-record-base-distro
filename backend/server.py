@@ -92,9 +92,44 @@ def ensure_upload_dirs() -> None:
 
 
 def get_release_brand_name(user: dict) -> str:
-    if user.get("plan") in {"label", "partner"} and user.get("label_name"):
+    if user.get("plan") in BRANDING_ENABLED_PLANS and user.get("label_name"):
         return user["label_name"]
     return "The Record Base"
+
+
+def normalize_plan_type(plan_type: Optional[str]) -> str:
+    normalized = (plan_type or "").strip().lower()
+    if normalized not in {"partner", "manager", "enterprise"}:
+        raise HTTPException(status_code=400, detail="Unsupported plan inquiry type")
+    return normalized
+
+
+async def create_plan_inquiry(user: dict, inquiry: PlanInquiryCreate) -> dict:
+    plan_type = normalize_plan_type(inquiry.plan_type)
+    existing = await db.partner_applications.find_one({"user_id": user["_id"], "plan_type": plan_type, "status": "pending"})
+    if existing:
+        raise HTTPException(status_code=400, detail=f"You already have a pending {plan_type} inquiry")
+
+    app_doc = {
+        "id": str(uuid.uuid4()),
+        "plan_type": plan_type,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "user_name": user.get("name", user["email"]),
+        "company_name": inquiry.company_name,
+        "website": inquiry.website,
+        "team_size": inquiry.team_size,
+        "roster_size": inquiry.roster_size,
+        "instagram": inquiry.instagram,
+        "spotify": inquiry.spotify,
+        "youtube": inquiry.youtube,
+        "monthly_listeners": inquiry.monthly_listeners,
+        "description": inquiry.description,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.partner_applications.insert_one(app_doc)
+    return app_doc
 
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
@@ -932,6 +967,8 @@ async def get_current_user(request: Request) -> dict:
 INTERNAL_ROLES = ["owner", "admin", "qc_officer", "support_agent"]
 EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
+TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
+BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
 
 # Pydantic Models
 class UserRegister(BaseModel):
@@ -958,7 +995,7 @@ class UserResponse(BaseModel):
     created_at: str
 
 class OnboardingPlan(BaseModel):
-    plan: str  # artist, partner, label
+    plan: str  # artist, label
 
 class OnboardingProfile(BaseModel):
     legal_name: str
@@ -1084,18 +1121,32 @@ class VerificationResponseCreate(BaseModel):
     evidence_link: Optional[str] = None
 
 
-class PublicTakedownRequestCreate(BaseModel):
-    name: str
-    email: EmailStr
-    infringing_link: str
-    reason: str
-
 class PartnerApplication(BaseModel):
     instagram: Optional[str] = None
     spotify: Optional[str] = None
     youtube: Optional[str] = None
     monthly_listeners: Optional[int] = None
     description: str
+
+
+class PlanInquiryCreate(BaseModel):
+    plan_type: str
+    company_name: Optional[str] = None
+    website: Optional[str] = None
+    team_size: Optional[int] = None
+    roster_size: Optional[int] = None
+    monthly_listeners: Optional[int] = None
+    instagram: Optional[str] = None
+    spotify: Optional[str] = None
+    youtube: Optional[str] = None
+    description: str
+
+
+class PublicTakedownRequestCreate(BaseModel):
+    name: str
+    email: EmailStr
+    infringing_link: str
+    reason: str
 
 class WithdrawalRequest(BaseModel):
     amount: float
@@ -1473,9 +1524,9 @@ async def stripe_webhook(request: Request):
 @api_router.post("/onboarding/plan")
 async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
-    # Partner requires application approval, Label requires payment
+    # Partner, Manager, and Enterprise require approval. Label is paid self-serve.
     if plan_data.plan not in ["artist", "label"]:
-        raise HTTPException(status_code=400, detail="Invalid plan. Partner requires application approval.")
+        raise HTTPException(status_code=400, detail="Invalid plan. Partner, Manager, and Enterprise require application or sales approval.")
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": plan_data.plan}})
     return {"message": "Plan selected", "plan": plan_data.plan}
 
@@ -1508,10 +1559,10 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
     if not update_data:
         raise HTTPException(status_code=400, detail="No profile fields provided")
 
-    if "label_name" in update_data and user.get("plan") not in {"label", "partner"}:
-        raise HTTPException(status_code=403, detail="Only label and partner plan users can set a custom label name")
+    if "label_name" in update_data and user.get("plan") not in BRANDING_ENABLED_PLANS:
+        raise HTTPException(status_code=403, detail="Only partner, label, and enterprise users can set a custom label name")
 
-    if "artist_name" in update_data and user.get("plan") not in {"label", "partner"} and "label_name" not in update_data:
+    if "artist_name" in update_data and user.get("plan") not in BRANDING_ENABLED_PLANS and "label_name" not in update_data:
         update_data["label_name"] = update_data["artist_name"]
 
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
@@ -1536,27 +1587,23 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
 @api_router.post("/partner/apply")
 async def apply_partner(application: PartnerApplication, request: Request):
     user = await get_current_user(request)
-    
-    # Check for existing pending application
-    existing = await db.partner_applications.find_one({"user_id": user["_id"], "status": "pending"})
-    if existing:
-        raise HTTPException(status_code=400, detail="You already have a pending application")
-    
-    app_doc = {
-        "id": str(uuid.uuid4()),
-        "user_id": user["_id"],
-        "user_email": user["email"],
-        "user_name": user.get("name", user["email"]),
-        "instagram": application.instagram,
-        "spotify": application.spotify,
-        "youtube": application.youtube,
-        "monthly_listeners": application.monthly_listeners,
-        "description": application.description,
-        "status": "pending",
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    await db.partner_applications.insert_one(app_doc)
+
+    await create_plan_inquiry(user, PlanInquiryCreate(
+        plan_type="partner",
+        instagram=application.instagram,
+        spotify=application.spotify,
+        youtube=application.youtube,
+        monthly_listeners=application.monthly_listeners,
+        description=application.description,
+    ))
     return {"message": "Application submitted"}
+
+
+@api_router.post("/plans/inquiries")
+async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Request):
+    user = await get_current_user(request)
+    await create_plan_inquiry(user, inquiry)
+    return {"message": "Inquiry submitted"}
 
 # Release/Music routes
 @api_router.post("/releases")
@@ -1564,7 +1611,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
     parent_label_name = get_release_brand_name(user)
     sublabel_name = (release_data.sublabel_name or "").strip() or None
-    brand_name = sublabel_name if user.get("plan") == "label" and sublabel_name else parent_label_name
+    brand_name = sublabel_name if user.get("plan") in {"label", "enterprise"} and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
     
     upc = (release_data.upc or "").strip() or None
@@ -1932,7 +1979,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     if "sublabel_name" in update_dict:
         parent_label_name = release.get("parent_label_name") or get_release_brand_name(user)
         sublabel_name = (update_dict.get("sublabel_name") or "").strip() or None
-        brand_name = sublabel_name if user.get("plan") == "label" and sublabel_name else parent_label_name
+        brand_name = sublabel_name if user.get("plan") in {"label", "enterprise"} and sublabel_name else parent_label_name
         update_dict["sublabel_name"] = sublabel_name
         update_dict["label_name"] = brand_name
         update_dict["p_line"] = f"℗ {datetime.now().year} {brand_name}"
@@ -2852,54 +2899,66 @@ async def approve_partner(app_id: str, request: Request):
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     
+    approved_plan = app.get("plan_type", "partner")
     await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved", "processed_at": datetime.now(timezone.utc).isoformat()}})
-    await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": "partner"}})
+    await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": approved_plan}})
     
     # Send approval email
     user_email = app.get("user_email")
     if user_email:
+        plan_label = approved_plan.title()
+        royalty_line = {
+            "partner": "95%",
+            "manager": "Collaborative",
+            "enterprise": "Custom",
+        }.get(approved_plan, "Included")
+        delivery_line = {
+            "partner": "Priority",
+            "manager": "Roster-first workflow",
+            "enterprise": "White-glove",
+        }.get(approved_plan, "Priority")
         html = f"""
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
             <div style="text-align: center; margin-bottom: 24px;">
                 <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
             </div>
             <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
-                Welcome to the Partner Program
+                Your {plan_label} Plan Is Ready
             </h2>
             <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
-                Your application has been approved!
+                Your application has been approved.
             </p>
             <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
                 <table style="width: 100%; border-collapse: collapse;">
                     <tr>
                         <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Plan</td>
-                        <td style="color: #0070f3; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">Partner</td>
+                        <td style="color: #0070f3; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">{plan_label}</td>
                     </tr>
                     <tr>
                         <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Royalties</td>
-                        <td style="color: #10b981; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">95%</td>
+                        <td style="color: #10b981; font-size: 13px; padding: 6px 0; text-align: right; font-weight: 600;">{royalty_line}</td>
                     </tr>
                     <tr>
                         <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Delivery</td>
-                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">Priority</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">{delivery_line}</td>
                     </tr>
                     <tr>
                         <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Store Mapping</td>
-                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">Spotify + Apple</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">{ "Spotify + Apple" if approved_plan == "partner" else "Tailored onboarding" }</td>
                     </tr>
                 </table>
             </div>
             <p style="color: #9ca3af; text-align: center; font-size: 13px;">
-                Log in to your dashboard to start using your new Partner features.
+                Log in to your dashboard to start using your new plan features.
             </p>
             <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
                 The Record Base &mdash; Your music, your brand, everywhere.
             </p>
         </div>
         """
-        await send_notification_email(to_email=user_email, subject="You're in! Partner Application Approved - The Record Base", html=html)
+        await send_notification_email(to_email=user_email, subject=f"You're in! {plan_label} Plan Approved - The Record Base", html=html)
     
-    return {"message": "Partner approved", "email_sent": bool(user_email)}
+    return {"message": f"{approved_plan.title()} inquiry approved", "email_sent": bool(user_email)}
 
 @api_router.post("/admin/partners/{app_id}/reject")
 async def reject_partner(app_id: str, request: Request):
@@ -2916,25 +2975,26 @@ async def reject_partner(app_id: str, request: Request):
     # Send rejection email
     user_email = app.get("user_email")
     if user_email:
+        plan_label = app.get("plan_type", "partner").title()
         html = f"""
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
             <div style="text-align: center; margin-bottom: 24px;">
                 <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
             </div>
             <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
-                Partner Application Update
+                {plan_label} Inquiry Update
             </h2>
             <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
-                Unfortunately, your application was not approved at this time. You can continue using the Artist plan and re-apply in the future.
+                Unfortunately, your request was not approved at this time. You can continue using your current plan and reach back out in the future.
             </p>
             <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
                 The Record Base
             </p>
         </div>
         """
-        await send_notification_email(to_email=user_email, subject="Partner Application Update - The Record Base", html=html)
+        await send_notification_email(to_email=user_email, subject=f"{plan_label} Inquiry Update - The Record Base", html=html)
     
-    return {"message": "Partner rejected", "email_sent": bool(user_email)}
+    return {"message": "Inquiry rejected", "email_sent": bool(user_email)}
 
 @api_router.get("/admin/tickets")
 async def get_admin_tickets(request: Request):
@@ -3002,7 +3062,7 @@ async def update_user(user_id: str, request: Request):
     body = await request.json()
     update_fields = {}
     
-    allowed_plans = ["artist", "partner", "label"]
+    allowed_plans = ["artist", "partner", "manager", "label", "enterprise"]
     allowed_roles = ["label_owner", "label_manager", "artist", "viewer", "owner", "admin", "qc_officer", "support_agent"]
     
     # Prevent owner from accidentally downgrading themselves

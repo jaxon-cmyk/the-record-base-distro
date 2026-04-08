@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
@@ -8,100 +8,205 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Music, Check, ArrowRight, Loader2, Sparkles } from 'lucide-react';
+import { Music, Check, ArrowRight, Loader2, Sparkles, Briefcase, Building2, Users } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
-import { partnerAPI, paymentsAPI } from '../lib/api';
+import { partnerAPI, paymentsAPI, planInquiryAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
 const plans = [
   {
-    name: "Artist",
-    price: "$0",
-    period: "/year",
-    tag: "Free Forever",
-    description: "Perfect for independent artists releasing their first tracks.",
+    id: 'artist',
+    name: 'Artist',
+    price: '$0',
+    period: '/year',
+    tag: 'Free Forever',
+    description: 'Perfect for independent artists releasing their first tracks.',
     features: [
-      "Unlimited releases",
-      "150+ streaming platforms",
-      "90% royalties",
-      "Auto-generated UPC & ISRC",
-      "Standard store delivery",
-      "Email support"
+      'Unlimited releases',
+      '150+ streaming platforms',
+      '90% royalties',
+      'Auto-generated UPC & ISRC',
+      'Standard store delivery',
+      'Email support'
     ],
-    cta: "Get Started",
-    ctaAction: "signup",
+    cta: 'Get Started',
+    ctaAction: 'signup',
     popular: false
   },
   {
-    name: "Partner",
-    price: "$0",
-    period: "/year",
-    tag: "Free via Application",
-    description: "For established artists with a proven catalog and growing audiences.",
+    id: 'partner',
+    name: 'Partner',
+    price: '$0',
+    period: '/year',
+    tag: 'Free via Application',
+    description: 'For established artists with a proven catalog and growing audiences.',
     features: [
-      "Everything in Artist",
-      "95% royalties",
-      "Priority store delivery",
-      "Spotify for Artists mapping",
-      "Apple Music mapping",
-      "Priority support",
-      "Release scheduling"
+      'Everything in Artist',
+      '95% royalties',
+      'Priority store delivery',
+      'Spotify for Artists mapping',
+      'Apple Music mapping',
+      'Priority support',
+      'Release scheduling'
     ],
-    cta: "Apply Now",
-    ctaAction: "apply",
+    cta: 'Apply Now',
+    ctaAction: 'partner',
     popular: true,
-    note: "Requires application approval"
+    note: 'Requires application approval'
   },
   {
-    name: "Label",
-    price: "$10",
-    period: "/year",
-    tag: "Best Value",
-    description: "Run your own label with full team collaboration and custom branding.",
+    id: 'manager',
+    name: 'Manager',
+    price: 'Custom',
+    period: '/year',
+    tag: 'Roster Ready',
+    description: 'Built for managers handling multiple artists, releases, and team coordination.',
     features: [
-      "Everything in Partner",
-      "100% royalties",
-      "Custom label branding (℗ & ©)",
-      "Team management (Staff & Artists)",
-      "The Bank (Withdrawals)",
-      "Royalty split tools",
-      "Dedicated support"
+      'Multi-artist oversight',
+      'Team collaboration tools',
+      'Shared release workflow',
+      'Priority support',
+      'Centralized catalog visibility',
+      'Manager-first onboarding'
     ],
-    cta: "Go Pro",
-    ctaAction: "onboarding",
+    cta: 'Apply for Manager',
+    ctaAction: 'manager',
+    popular: false,
+    note: 'Best for artist managers and boutique teams'
+  },
+  {
+    id: 'label',
+    name: 'Label',
+    price: '$10',
+    period: '/year',
+    tag: 'Best Value',
+    description: 'Run your own label with full team collaboration and custom branding.',
+    features: [
+      'Everything in Partner',
+      '100% royalties',
+      'Custom label branding (℗ & ©)',
+      'Team management (Staff & Artists)',
+      'The Bank (Withdrawals)',
+      'Royalty split tools',
+      'Dedicated support'
+    ],
+    cta: 'Go Pro',
+    ctaAction: 'label',
     popular: false
+  },
+  {
+    id: 'enterprise',
+    name: 'Enterprise',
+    price: 'Custom',
+    period: '',
+    tag: 'Contact Sales',
+    description: 'For labels, agencies, and organizations that need custom support and scale.',
+    features: [
+      'Everything in Label',
+      'Large roster and team support',
+      'Priority release operations',
+      'Dedicated account help',
+      'Custom onboarding and migration',
+      'Tailored workflow support'
+    ],
+    cta: 'Contact Sales',
+    ctaAction: 'enterprise',
+    popular: false,
+    note: 'Custom setup for scaling catalogs and teams'
   }
 ];
+
+const inquiryContent = {
+  partner: {
+    title: 'Apply for Partner',
+    intro: 'Tell us about your music career. Partner gives you 95% royalties, priority delivery, and profile mapping.',
+    icon: Sparkles,
+    submitLabel: 'Submit Application',
+    successTitle: 'Application Submitted',
+    successText: "We'll review your Partner application and follow up by email.",
+  },
+  manager: {
+    title: 'Apply for Manager',
+    intro: 'Tell us about your roster and team setup. Manager is built for artist managers and collaborative release oversight.',
+    icon: Briefcase,
+    submitLabel: 'Submit Manager Inquiry',
+    successTitle: 'Manager Inquiry Submitted',
+    successText: "We'll review your Manager inquiry and reach out with next steps.",
+  },
+  enterprise: {
+    title: 'Contact Sales',
+    intro: 'Tell us about your organization, roster, and workflow needs. We’ll shape an Enterprise setup around your operation.',
+    icon: Building2,
+    submitLabel: 'Send Enterprise Inquiry',
+    successTitle: 'Enterprise Inquiry Sent',
+    successText: "Our team will review your needs and follow up with a tailored plan.",
+  }
+};
+
+const initialInquiryState = {
+  instagram: '',
+  spotify: '',
+  youtube: '',
+  listeners: '',
+  companyName: '',
+  website: '',
+  teamSize: '',
+  rosterSize: '',
+  description: '',
+};
 
 export default function Pricing() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [applyOpen, setApplyOpen] = useState(false);
-  const [applyLoading, setApplyLoading] = useState(false);
-  const [applySuccess, setApplySuccess] = useState(false);
-  const [applyError, setApplyError] = useState('');
+  const [activeInquiry, setActiveInquiry] = useState(null);
+  const [inquiryLoading, setInquiryLoading] = useState(false);
+  const [inquirySuccess, setInquirySuccess] = useState(false);
+  const [inquiryError, setInquiryError] = useState('');
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [instagram, setInstagram] = useState('');
-  const [spotify, setSpotify] = useState('');
-  const [youtube, setYoutube] = useState('');
-  const [listeners, setListeners] = useState('');
-  const [description, setDescription] = useState('');
+  const [form, setForm] = useState(initialInquiryState);
+
+  const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
+  const InquiryIcon = inquiryMeta?.icon;
+
+  const updateForm = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const resetInquiryState = () => {
+    setInquirySuccess(false);
+    setInquiryError('');
+    setInquiryLoading(false);
+    setForm(initialInquiryState);
+  };
+
+  const openInquiry = (planType) => {
+    setActiveInquiry(planType);
+    resetInquiryState();
+  };
+
+  const closeInquiry = (open) => {
+    if (!open) {
+      setActiveInquiry(null);
+      resetInquiryState();
+    }
+  };
 
   const handleCTA = async (action) => {
     switch (action) {
       case 'signup':
         navigate('/signup', { state: { plan: 'artist' } });
         break;
-      case 'apply':
-        setApplyOpen(true);
+      case 'partner':
+      case 'manager':
+      case 'enterprise':
+        openInquiry(action);
         break;
-      case 'onboarding':
+      case 'label':
         if (!user) {
           navigate('/signup', { state: { plan: 'label' } });
           return;
         }
-        // Trigger Stripe checkout for authenticated users
         setCheckoutLoading(true);
         try {
           const origin = window.location.origin;
@@ -112,7 +217,6 @@ export default function Pricing() {
           window.location.href = data.url;
         } catch (err) {
           console.error('Checkout error:', err);
-          // If not logged in, redirect to signup
           if (err.response?.status === 401) {
             navigate('/signup', { state: { plan: 'label' } });
             return;
@@ -127,32 +231,52 @@ export default function Pricing() {
     }
   };
 
-  const handleApply = async () => {
-    if (!description.trim()) {
-      setApplyError('Please describe your music career');
+  const handleInquirySubmit = async () => {
+    if (!activeInquiry) return;
+    if (!form.description.trim()) {
+      setInquiryError('Please tell us about your goals and workflow.');
       return;
     }
-    setApplyLoading(true);
-    setApplyError('');
+
+    setInquiryLoading(true);
+    setInquiryError('');
     try {
-      await partnerAPI.apply({
-        instagram: instagram || null,
-        spotify: spotify || null,
-        youtube: youtube || null,
-        monthly_listeners: listeners ? parseInt(listeners) : null,
-        description
-      });
-      setApplySuccess(true);
+      if (activeInquiry === 'partner') {
+        await partnerAPI.apply({
+          instagram: form.instagram || null,
+          spotify: form.spotify || null,
+          youtube: form.youtube || null,
+          monthly_listeners: form.listeners ? parseInt(form.listeners, 10) : null,
+          description: form.description,
+        });
+      } else {
+        await planInquiryAPI.create({
+          plan_type: activeInquiry,
+          company_name: form.companyName || null,
+          website: form.website || null,
+          team_size: form.teamSize ? parseInt(form.teamSize, 10) : null,
+          roster_size: form.rosterSize ? parseInt(form.rosterSize, 10) : null,
+          monthly_listeners: form.listeners ? parseInt(form.listeners, 10) : null,
+          instagram: form.instagram || null,
+          spotify: form.spotify || null,
+          youtube: form.youtube || null,
+          description: form.description,
+        });
+      }
+      setInquirySuccess(true);
     } catch (err) {
-      setApplyError(err.response?.data?.detail || 'Failed to submit application. Please sign up first, then apply.');
+      if (err.response?.status === 401) {
+        navigate('/signup', { state: { plan: 'artist' } });
+        return;
+      }
+      setInquiryError(err.response?.data?.detail || 'Failed to submit inquiry. Please sign up first, then try again.');
     } finally {
-      setApplyLoading(false);
+      setInquiryLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
-      {/* Navigation */}
       <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
@@ -180,7 +304,6 @@ export default function Pricing() {
         </div>
       </nav>
 
-      {/* Hero */}
       <section className="pt-32 pb-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
@@ -189,28 +312,27 @@ export default function Pricing() {
             transition={{ duration: 0.6 }}
           >
             <h1 className="font-unbounded text-4xl sm:text-5xl font-black text-white tracking-tight mb-4" data-testid="pricing-title">
-              Simple, Transparent Pricing
+              Pricing For Every Stage Of Growth
             </h1>
-            <p className="text-lg text-gray-400 max-w-2xl mx-auto">
-              Start distributing for free. Upgrade when you're ready.
+            <p className="text-lg text-gray-400 max-w-3xl mx-auto">
+              Start free, upgrade into structured team workflows, and scale into custom support when your roster demands it.
             </p>
           </motion.div>
         </div>
       </section>
 
-      {/* Pricing Cards */}
       <section className="pb-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid md:grid-cols-3 gap-8">
+          <div className="grid md:grid-cols-2 xl:grid-cols-5 gap-8">
             {plans.map((plan, i) => (
               <motion.div
                 key={plan.name}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, delay: i * 0.1 }}
-                className={`relative rounded-lg border p-8 ${
-                  plan.popular 
-                    ? 'border-[#0070f3] bg-surface-elevated' 
+                transition={{ duration: 0.4, delay: i * 0.08 }}
+                className={`relative rounded-lg border p-8 flex flex-col ${
+                  plan.popular
+                    ? 'border-[#0070f3] bg-surface-elevated'
                     : 'border-white/10 bg-surface'
                 }`}
                 data-testid={`plan-${plan.name.toLowerCase()}`}
@@ -224,7 +346,7 @@ export default function Pricing() {
                 )}
 
                 <div className="mb-6">
-                  <div className="flex items-center gap-2 mb-2">
+                  <div className="flex items-center gap-2 mb-2 flex-wrap">
                     <h3 className="font-unbounded text-xl font-bold text-white">
                       {plan.name}
                     </h3>
@@ -236,12 +358,12 @@ export default function Pricing() {
                     <span className="font-unbounded text-4xl font-black text-white">
                       {plan.price}
                     </span>
-                    <span className="text-gray-400">{plan.period}</span>
+                    {plan.period && <span className="text-gray-400">{plan.period}</span>}
                   </div>
                   <p className="text-gray-400 text-sm mt-2">{plan.description}</p>
                 </div>
 
-                <ul className="space-y-3 mb-8">
+                <ul className="space-y-3 mb-8 flex-1">
                   {plan.features.map((feature, j) => (
                     <li key={j} className="flex items-start gap-3 text-gray-300 text-sm">
                       <Check className="w-5 h-5 text-[#0070f3] shrink-0 mt-0.5" />
@@ -250,19 +372,19 @@ export default function Pricing() {
                   ))}
                 </ul>
 
-                <Button 
+                <Button
                   onClick={() => handleCTA(plan.ctaAction)}
-                  disabled={checkoutLoading && plan.ctaAction === 'onboarding'}
+                  disabled={checkoutLoading && plan.ctaAction === 'label'}
                   className={`w-full ${
-                    plan.popular 
-                      ? 'bg-[#0070f3] hover:bg-[#328bf6] text-white' 
-                      : plan.ctaAction === 'onboarding'
+                    plan.popular
+                      ? 'bg-[#0070f3] hover:bg-[#328bf6] text-white'
+                      : plan.ctaAction === 'label'
                       ? 'bg-white/10 hover:bg-white/20 text-white border border-[#0070f3]/50'
                       : 'bg-white/10 hover:bg-white/20 text-white'
                   }`}
                   data-testid={`plan-${plan.name.toLowerCase()}-cta`}
                 >
-                  {checkoutLoading && plan.ctaAction === 'onboarding' ? (
+                  {checkoutLoading && plan.ctaAction === 'label' ? (
                     <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Processing...</>
                   ) : (
                     <>{plan.cta}<ArrowRight className="w-4 h-4 ml-2" /></>
@@ -278,34 +400,74 @@ export default function Pricing() {
         </div>
       </section>
 
-      {/* FAQ */}
+      <section className="py-20 border-t border-white/10">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid md:grid-cols-3 gap-6">
+            {[
+              {
+                title: 'For Artists',
+                body: 'Start on Artist, then move into Partner when your catalog and profile mapping needs grow.',
+                icon: Music,
+              },
+              {
+                title: 'For Managers',
+                body: 'Manager is built for people coordinating releases across multiple artists and collaborators.',
+                icon: Users,
+              },
+              {
+                title: 'For Organizations',
+                body: 'Enterprise gives agencies, labels, and catalog teams a high-touch setup with custom support.',
+                icon: Building2,
+              },
+            ].map((item, i) => {
+              const Icon = item.icon;
+              return (
+                <motion.div
+                  key={item.title}
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, delay: 0.15 + i * 0.06 }}
+                  className="rounded-lg border border-white/10 bg-surface p-6"
+                >
+                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center mb-4">
+                    <Icon className="w-5 h-5 text-[#0070f3]" />
+                  </div>
+                  <h3 className="text-white font-semibold mb-2">{item.title}</h3>
+                  <p className="text-sm text-gray-400">{item.body}</p>
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
       <section className="py-20 border-t border-white/10">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
           <h2 className="font-unbounded text-2xl font-bold text-white text-center mb-12" data-testid="faq-title">
             Frequently Asked Questions
           </h2>
-          
+
           <div className="space-y-6">
             {[
               {
-                q: "Is the Artist plan really free?",
-                a: "Yes! The Artist plan is completely free. You keep 90% of your royalties and get unlimited releases to 150+ streaming platforms with no annual fee."
+                q: 'Is the Artist plan really free?',
+                a: 'Yes. Artist is completely free and gives independent artists unlimited releases with standard delivery and 90% royalties.',
               },
               {
-                q: "What's the difference between Artist and Partner?",
-                a: "Partner plan is also free but requires application approval. You get 95% royalties (vs 90%), priority store delivery, and direct Spotify/Apple Music profile mapping. It's designed for artists with an established catalog."
+                q: "What's the difference between Partner and Manager?",
+                a: 'Partner is for established artists who want better royalties and faster release support. Manager is for people overseeing multiple artists and team workflows.',
               },
               {
-                q: "What does the Label plan include?",
-                a: "For just $10/year, you get 100% royalties, custom label branding (your own ℗ and © lines), team management to invite staff and artists, and full access to The Bank for withdrawals and royalty splits."
+                q: 'What does the Label plan include?',
+                a: 'Label gives you 100% royalties, custom branding, team management, bank access, and royalty split tools for a yearly Stripe subscription.',
               },
               {
-                q: "Can I upgrade my plan later?",
-                a: "Absolutely! You can upgrade your plan at any time from your dashboard settings."
+                q: 'How does Enterprise work?',
+                a: 'Enterprise is a tailored setup for labels, agencies, and roster-heavy operations that need custom support, onboarding, and workflow help.',
               },
               {
-                q: "How fast can I release my music?",
-                a: "Most releases go live within 24-48 hours on major platforms. Partner and Label plans get priority delivery."
+                q: 'Can I upgrade later?',
+                a: 'Yes. You can start on a lower tier and move into Label, Manager, or Enterprise as your operation grows.',
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>
@@ -319,74 +481,107 @@ export default function Pricing() {
 
       <SiteFooter />
 
-      {/* Partner Application Modal */}
-      <Dialog open={applyOpen} onOpenChange={(open) => { setApplyOpen(open); if (!open) { setApplySuccess(false); setApplyError(''); } }}>
+      <Dialog open={!!activeInquiry} onOpenChange={closeInquiry}>
         <DialogContent className="bg-surface border-white/10 max-w-md">
-          <DialogHeader>
-            <div className="flex items-center gap-3 mb-2">
-              <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
-                <Sparkles className="w-5 h-5 text-[#0070f3]" />
-              </div>
-              <DialogTitle className="text-white font-unbounded">
-                Apply for Partner
-              </DialogTitle>
-            </div>
-          </DialogHeader>
+          {inquiryMeta && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+                    {InquiryIcon && <InquiryIcon className="w-5 h-5 text-[#0070f3]" />}
+                  </div>
+                  <DialogTitle className="text-white font-unbounded">
+                    {inquiryMeta.title}
+                  </DialogTitle>
+                </div>
+              </DialogHeader>
 
-          {applySuccess ? (
-            <div className="text-center py-6">
-              <div className="w-16 h-16 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-4">
-                <Check className="w-8 h-8 text-emerald-400" />
-              </div>
-              <h3 className="text-white font-semibold text-lg mb-2">Application Submitted</h3>
-              <p className="text-gray-400 text-sm">We'll review your application and get back to you via email.</p>
-              <Button onClick={() => setApplyOpen(false)} className="mt-4 bg-[#0070f3] text-white">
-                Close
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-4 mt-2">
-              {applyError && (
-                <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm" data-testid="apply-error">
-                  {applyError}
+              {inquirySuccess ? (
+                <div className="text-center py-6">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-4">
+                    <Check className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <h3 className="text-white font-semibold text-lg mb-2">{inquiryMeta.successTitle}</h3>
+                  <p className="text-gray-400 text-sm">{inquiryMeta.successText}</p>
+                  <Button onClick={() => closeInquiry(false)} className="mt-4 bg-[#0070f3] text-white">
+                    Close
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4 mt-2">
+                  {inquiryError && (
+                    <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm" data-testid="plan-inquiry-error">
+                      {inquiryError}
+                    </div>
+                  )}
+
+                  <p className="text-gray-400 text-sm">
+                    {inquiryMeta.intro}
+                  </p>
+
+                  {(activeInquiry === 'partner' || activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-gray-400 text-xs">Instagram</Label>
+                        <Input value={form.instagram} onChange={(e) => updateForm('instagram', e.target.value)} placeholder="@username" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                      <div>
+                        <Label className="text-gray-400 text-xs">Spotify Profile</Label>
+                        <Input value={form.spotify} onChange={(e) => updateForm('spotify', e.target.value)} placeholder="spotify:artist:..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                    </div>
+                  )}
+
+                  {(activeInquiry === 'partner' || activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-gray-400 text-xs">YouTube Channel</Label>
+                        <Input value={form.youtube} onChange={(e) => updateForm('youtube', e.target.value)} placeholder="Channel URL" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                      <div>
+                        <Label className="text-gray-400 text-xs">Monthly Listeners</Label>
+                        <Input type="number" value={form.listeners} onChange={(e) => updateForm('listeners', e.target.value)} placeholder="e.g. 5000" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                    </div>
+                  )}
+
+                  {(activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-gray-400 text-xs">Company / Brand</Label>
+                        <Input value={form.companyName} onChange={(e) => updateForm('companyName', e.target.value)} placeholder="Your company name" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                      <div>
+                        <Label className="text-gray-400 text-xs">Website</Label>
+                        <Input value={form.website} onChange={(e) => updateForm('website', e.target.value)} placeholder="https://..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                    </div>
+                  )}
+
+                  {(activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-gray-400 text-xs">Team Size</Label>
+                        <Input type="number" value={form.teamSize} onChange={(e) => updateForm('teamSize', e.target.value)} placeholder="e.g. 4" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                      <div>
+                        <Label className="text-gray-400 text-xs">Roster Size</Label>
+                        <Input type="number" value={form.rosterSize} onChange={(e) => updateForm('rosterSize', e.target.value)} placeholder="e.g. 12" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <Label className="text-gray-400 text-xs">Tell us about your goals *</Label>
+                    <Textarea value={form.description} onChange={(e) => updateForm('description', e.target.value)} placeholder="Describe your catalog, team, workflow, and what you need from The Record Base..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm h-24 resize-none" />
+                  </div>
+
+                  <Button onClick={handleInquirySubmit} disabled={inquiryLoading} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="plan-inquiry-submit-btn">
+                    {inquiryLoading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Submitting...</> : inquiryMeta.submitLabel}
+                  </Button>
                 </div>
               )}
-
-              <p className="text-gray-400 text-sm">
-                Tell us about your music career. Partner plan gives you 95% royalties, priority delivery, and store profile mapping — all for free.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label className="text-gray-400 text-xs">Instagram</Label>
-                  <Input value={instagram} onChange={(e) => setInstagram(e.target.value)} placeholder="@username" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-instagram" />
-                </div>
-                <div>
-                  <Label className="text-gray-400 text-xs">Spotify Profile</Label>
-                  <Input value={spotify} onChange={(e) => setSpotify(e.target.value)} placeholder="spotify:artist:..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-spotify" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label className="text-gray-400 text-xs">YouTube Channel</Label>
-                  <Input value={youtube} onChange={(e) => setYoutube(e.target.value)} placeholder="Channel URL" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-youtube" />
-                </div>
-                <div>
-                  <Label className="text-gray-400 text-xs">Monthly Listeners</Label>
-                  <Input type="number" value={listeners} onChange={(e) => setListeners(e.target.value)} placeholder="e.g. 5000" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" data-testid="apply-listeners" />
-                </div>
-              </div>
-
-              <div>
-                <Label className="text-gray-400 text-xs">Tell us about yourself *</Label>
-                <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe your music career, releases, and goals..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm h-24 resize-none" data-testid="apply-description" />
-              </div>
-
-              <Button onClick={handleApply} disabled={applyLoading} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="apply-submit-btn">
-                {applyLoading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Submitting...</> : 'Submit Application'}
-              </Button>
-            </div>
+            </>
           )}
         </DialogContent>
       </Dialog>

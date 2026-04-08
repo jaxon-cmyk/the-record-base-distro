@@ -31,6 +31,24 @@ const plans = [
     price: '$10/year',
     description: 'Run your own label',
     features: ['100% royalties', 'Custom branding (℗ & ©)', 'Team management', 'Bank & withdrawals']
+  },
+  {
+    id: 'manager',
+    name: 'Manager',
+    icon: Users,
+    price: 'Custom',
+    description: 'For artist managers and collaborative teams',
+    features: ['Multi-artist oversight', 'Team collaboration', 'Priority support', 'Roster workflows'],
+    requiresApplication: true
+  },
+  {
+    id: 'enterprise',
+    name: 'Enterprise',
+    icon: Building2,
+    price: 'Custom',
+    description: 'For agencies and labels at scale',
+    features: ['Everything in Label', 'Large roster support', 'Custom onboarding', 'Dedicated help'],
+    requiresApplication: true
   }
 ];
 
@@ -106,7 +124,7 @@ export default function OnboardingPlan() {
             </div>
           )}
 
-          <div className="grid md:grid-cols-3 gap-6 mb-8">
+          <div className="grid md:grid-cols-2 xl:grid-cols-5 gap-6 mb-8">
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
@@ -155,7 +173,7 @@ export default function OnboardingPlan() {
 
                   {plan.requiresApplication && (
                     <div className="mt-4 p-2 rounded bg-amber-500/10 border border-amber-500/30">
-                      <p className="text-xs text-amber-400">Requires application — apply from the Pricing page after sign up</p>
+                      <p className="text-xs text-amber-400">Requires application or sales review — use the Pricing page to apply</p>
                     </div>
                   )}
                 </button>

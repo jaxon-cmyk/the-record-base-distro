@@ -17,7 +17,7 @@ export default function OnboardingProfile() {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
 
-  const canSetLabelBranding = user?.plan === 'label' || user?.plan === 'partner';
+  const canSetLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

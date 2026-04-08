@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
-import { 
-  Users, Loader2, CheckCircle2, XCircle, Instagram, 
-  Music2, Youtube, Calendar
+import {
+  Users, Loader2, CheckCircle2, XCircle, Instagram,
+  Music2, Youtube, Globe, Building2, Briefcase, Crown
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -34,6 +34,19 @@ function normalizeYouTubeUrl(value) {
   if (/^UC[\w-]+$/.test(trimmed)) return `https://www.youtube.com/channel/${trimmed}`;
   return `https://${trimmed}`;
 }
+
+function normalizeWebsiteUrl(value) {
+  const trimmed = value?.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+const planConfig = {
+  partner: { label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20', icon: Users },
+  manager: { label: 'Manager', color: 'text-cyan-400', bg: 'bg-cyan-500/20', icon: Briefcase },
+  enterprise: { label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20', icon: Crown },
+};
 
 export default function AdminPartners() {
   const [applications, setApplications] = useState([]);
@@ -85,18 +98,17 @@ export default function AdminPartners() {
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
         <div className="mb-8">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
-              <Users className="w-5 h-5 text-purple-400" />
+            <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+              <Building2 className="w-5 h-5 text-[#0070f3]" />
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-partners-title">
-                Partner Applications
+                Plan Applications
               </h1>
               <p className="text-gray-400 text-sm">
-                Review partner program applications
+                Review Partner, Manager, and Enterprise inquiries
               </p>
             </div>
           </div>
@@ -108,164 +120,163 @@ export default function AdminPartners() {
           </div>
         ) : pendingApps.length === 0 && processedApps.length === 0 ? (
           <div className="text-center py-20">
-            <Users className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+            <Building2 className="w-16 h-16 text-gray-600 mx-auto mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">No applications</h3>
             <p className="text-gray-400">
-              Partner applications will appear here
+              New plan inquiries will appear here
             </p>
           </div>
         ) : (
           <>
-            {/* Pending Applications */}
             {pendingApps.length > 0 && (
               <div className="mb-8">
                 <h2 className="font-semibold text-white mb-4">
                   Pending ({pendingApps.length})
                 </h2>
                 <div className="space-y-4">
-                  {pendingApps.map((app, i) => (
-                    (() => {
-                      const instagramUrl = normalizeInstagramUrl(app.instagram);
-                      const spotifyUrl = normalizeSpotifyUrl(app.spotify);
-                      const youtubeUrl = normalizeYouTubeUrl(app.youtube);
+                  {pendingApps.map((app, i) => {
+                    const instagramUrl = normalizeInstagramUrl(app.instagram);
+                    const spotifyUrl = normalizeSpotifyUrl(app.spotify);
+                    const youtubeUrl = normalizeYouTubeUrl(app.youtube);
+                    const websiteUrl = normalizeWebsiteUrl(app.website);
+                    const planMeta = planConfig[app.plan_type || 'partner'] || planConfig.partner;
+                    const Icon = planMeta.icon;
 
-                      return (
-                    <motion.div
-                      key={app.id || i}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: i * 0.05 }}
-                      className="p-6 rounded-lg bg-surface border border-white/10"
-                      data-testid={`partner-app-${app.id}`}
-                    >
-                      <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-3 mb-3">
-                            <div className="w-10 h-10 rounded-full bg-[#0070f3]/20 flex items-center justify-center">
-                              <span className="text-[#0070f3] font-semibold">
-                                {app.user_name?.charAt(0)?.toUpperCase() || 'U'}
-                              </span>
+                    return (
+                      <motion.div
+                        key={app.id || i}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: i * 0.05 }}
+                        className="p-6 rounded-lg bg-surface border border-white/10"
+                        data-testid={`partner-app-${app.id}`}
+                      >
+                        <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
+                          <div className="flex-1">
+                            <div className="flex items-center gap-3 mb-3">
+                              <div className="w-10 h-10 rounded-full bg-[#0070f3]/20 flex items-center justify-center">
+                                <span className="text-[#0070f3] font-semibold">
+                                  {app.user_name?.charAt(0)?.toUpperCase() || 'U'}
+                                </span>
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h3 className="font-semibold text-white">{app.user_name}</h3>
+                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${planMeta.bg} ${planMeta.color}`}>
+                                    <Icon className="w-3 h-3" />
+                                    {planMeta.label}
+                                  </span>
+                                </div>
+                                <p className="text-sm text-gray-400">{app.user_email}</p>
+                              </div>
                             </div>
-                            <div>
-                              <h3 className="font-semibold text-white">{app.user_name}</h3>
-                              <p className="text-sm text-gray-400">{app.user_email}</p>
+
+                            <p className="text-gray-300 mb-4">{app.description}</p>
+
+                            <div className="flex flex-wrap gap-4 text-sm mb-3">
+                              {instagramUrl && (
+                                <a href={instagramUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-[#0070f3] hover:underline">
+                                  <Instagram className="w-4 h-4" />
+                                  Instagram
+                                </a>
+                              )}
+                              {spotifyUrl && (
+                                <a href={spotifyUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-emerald-400 hover:underline">
+                                  <Music2 className="w-4 h-4" />
+                                  Spotify
+                                </a>
+                              )}
+                              {youtubeUrl && (
+                                <a href={youtubeUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-red-400 hover:underline">
+                                  <Youtube className="w-4 h-4" />
+                                  YouTube
+                                </a>
+                              )}
+                              {websiteUrl && (
+                                <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-cyan-400 hover:underline">
+                                  <Globe className="w-4 h-4" />
+                                  Website
+                                </a>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap gap-3 text-xs text-gray-400">
+                              {app.company_name && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Company: {app.company_name}</span>}
+                              {app.monthly_listeners ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Listeners: {app.monthly_listeners.toLocaleString()}</span> : null}
+                              {app.team_size ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Team: {app.team_size}</span> : null}
+                              {app.roster_size ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Roster: {app.roster_size}</span> : null}
                             </div>
                           </div>
 
-                          <p className="text-gray-300 mb-4">{app.description}</p>
-
-                          <div className="flex flex-wrap gap-4 text-sm">
-                            {instagramUrl && (
-                              <a
-                                href={instagramUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-1 text-[#0070f3] hover:underline"
-                              >
-                                <Instagram className="w-4 h-4" />
-                                Instagram
-                              </a>
-                            )}
-                            {spotifyUrl && (
-                              <a
-                                href={spotifyUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-1 text-emerald-400 hover:underline"
-                              >
-                                <Music2 className="w-4 h-4" />
-                                Spotify
-                              </a>
-                            )}
-                            {youtubeUrl && (
-                              <a
-                                href={youtubeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-1 text-red-400 hover:underline"
-                              >
-                                <Youtube className="w-4 h-4" />
-                                YouTube
-                              </a>
-                            )}
-                            {app.monthly_listeners && (
-                              <span className="text-gray-400">
-                                {app.monthly_listeners.toLocaleString()} monthly listeners
-                              </span>
-                            )}
+                          <div className="flex gap-3">
+                            <Button
+                              onClick={() => handleApprove(app.id)}
+                              disabled={actionLoading === app.id}
+                              className="bg-emerald-500 hover:bg-emerald-600 text-white"
+                              data-testid={`approve-partner-${app.id}`}
+                            >
+                              {actionLoading === app.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <>
+                                  <CheckCircle2 className="w-4 h-4 mr-2" />
+                                  Approve
+                                </>
+                              )}
+                            </Button>
+                            <Button
+                              onClick={() => handleReject(app.id)}
+                              disabled={actionLoading === app.id}
+                              variant="outline"
+                              className="border-red-500/50 text-red-400 hover:bg-red-500/10"
+                              data-testid={`reject-partner-${app.id}`}
+                            >
+                              <XCircle className="w-4 h-4 mr-2" />
+                              Reject
+                            </Button>
                           </div>
                         </div>
-
-                        <div className="flex gap-3">
-                          <Button
-                            onClick={() => handleApprove(app.id)}
-                            disabled={actionLoading === app.id}
-                            className="bg-emerald-500 hover:bg-emerald-600 text-white"
-                            data-testid={`approve-partner-${app.id}`}
-                          >
-                            {actionLoading === app.id ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <>
-                                <CheckCircle2 className="w-4 h-4 mr-2" />
-                                Approve
-                              </>
-                            )}
-                          </Button>
-                          <Button
-                            onClick={() => handleReject(app.id)}
-                            disabled={actionLoading === app.id}
-                            variant="outline"
-                            className="border-red-500/50 text-red-400 hover:bg-red-500/10"
-                            data-testid={`reject-partner-${app.id}`}
-                          >
-                            <XCircle className="w-4 h-4 mr-2" />
-                            Reject
-                          </Button>
-                        </div>
-                      </div>
-                    </motion.div>
-                      );
-                    })()
-                  ))}
+                      </motion.div>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* Processed Applications */}
             {processedApps.length > 0 && (
               <div>
                 <h2 className="font-semibold text-white mb-4">
                   Processed ({processedApps.length})
                 </h2>
                 <div className="space-y-4">
-                  {processedApps.map((app, i) => (
-                    <div
-                      key={app.id || i}
-                      className="p-4 rounded-lg bg-surface border border-white/10 opacity-60"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
-                            <span className="text-gray-400 text-sm">
-                              {app.user_name?.charAt(0)?.toUpperCase() || 'U'}
-                            </span>
-                          </div>
-                          <div>
-                            <p className="text-white">{app.user_name}</p>
+                  {processedApps.map((app, i) => {
+                    const planMeta = planConfig[app.plan_type || 'partner'] || planConfig.partner;
+                    return (
+                      <div
+                        key={app.id || i}
+                        className="p-4 rounded-lg bg-surface border border-white/10 opacity-60"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-white">{app.user_name}</p>
+                              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${planMeta.bg} ${planMeta.color}`}>
+                                {planMeta.label}
+                              </span>
+                            </div>
                             <p className="text-xs text-gray-400">{app.user_email}</p>
                           </div>
+                          <span className={`px-3 py-1 rounded-full text-xs ${
+                            app.status === 'approved'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'bg-red-500/20 text-red-400'
+                          }`}>
+                            {app.status}
+                          </span>
                         </div>
-                        <span className={`px-3 py-1 rounded-full text-xs ${
-                          app.status === 'approved' 
-                            ? 'bg-emerald-500/20 text-emerald-400' 
-                            : 'bg-red-500/20 text-red-400'
-                        }`}>
-                          {app.status}
-                        </span>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

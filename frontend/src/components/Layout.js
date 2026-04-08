@@ -26,7 +26,7 @@ const adminNavItems = [
   { path: '/admin/queue', label: 'Queue' },
   { path: '/admin/bank', label: 'Bank' },
   { path: '/admin/takedowns', label: 'Takedowns' },
-  { path: '/admin/partners', label: 'Partners' },
+  { path: '/admin/partners', label: 'Plans' },
   { path: '/admin/tickets', label: 'Tickets' },
   { path: '/admin/export', label: 'Export' },
   { path: '/admin/special-access', label: 'Special Access' },
@@ -44,7 +44,7 @@ export function Layout({ children }) {
   const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const isLabelPlan = user?.plan === 'label' || isAdmin || !!user?.team_id;
+  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || isAdmin || !!user?.team_id;
 
   useEffect(() => {
     if (!isAdmin) {
@@ -201,7 +201,7 @@ export function Layout({ children }) {
                     <p className="text-sm text-white font-medium">{user?.name}</p>
                     <p className="text-xs text-gray-400">{user?.email}</p>
                     <p className="text-xs text-[#0070f3] mt-1 capitalize">{user?.plan || user?.role?.replace('_', ' ')} Plan</p>
-                    {user?.plan === 'label' && user?.label_name && (
+                    {['label', 'enterprise'].includes(user?.plan) && user?.label_name && (
                       <p className="text-xs text-gray-300 mt-1">Label: {user.label_name}</p>
                     )}
                   </div>
@@ -311,7 +311,7 @@ export function Layout({ children }) {
           </DialogHeader>
           <div className="text-center py-4">
             <p className="text-gray-400 mb-6">
-              Collaborate with your crew. Invite Managers and Artists to your roster for just <span className="text-[#0070f3] font-semibold">$10/year</span> on the Label Plan.
+              Collaborate with your crew. Invite Managers and Artists to your roster with <span className="text-[#0070f3] font-semibold">Label, Manager, or Enterprise</span> access.
             </p>
             <div className="space-y-3">
               <div className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-elevated border border-white/5">

@@ -147,7 +147,7 @@ export default function Upload() {
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
-  const isLabelPlan = user?.plan === 'label';
+  const isLabelPlan = ['label', 'enterprise'].includes(user?.plan);
   const activeBrandName = isLabelPlan && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);

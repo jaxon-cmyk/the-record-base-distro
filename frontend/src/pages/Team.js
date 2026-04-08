@@ -39,7 +39,7 @@ export default function Team() {
 
   const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const isLabelPlan = user?.plan === 'label' || isAdmin || !!user?.team_id;
+  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || isAdmin || !!user?.team_id;
 
   useEffect(() => {
     if (isLabelPlan) {
@@ -100,8 +100,8 @@ export default function Team() {
               Unlock Team Management
             </h1>
             <p className="text-gray-400 mb-8">
-              Collaborative features, staff roles, and artist invites are exclusive to 
-              <span className="text-[#0070f3] font-semibold"> The Record Base Label Plan</span>.
+              Collaborative features, staff roles, and artist invites are available on
+              <span className="text-[#0070f3] font-semibold"> Manager, Label, and Enterprise plans</span>.
             </p>
             
             <div className="space-y-3 mb-8">
@@ -139,7 +139,7 @@ export default function Team() {
               className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8"
               data-testid="upgrade-now-btn"
             >
-              Upgrade to Label Plan
+              Explore Team Plans
             </Button>
           </div>
         ) : (

@@ -53,6 +53,10 @@ export const partnerAPI = {
   apply: (data) => api.post('/partner/apply', data),
 };
 
+export const planInquiryAPI = {
+  create: (data) => api.post('/plans/inquiries', data),
+};
+
 export const publicAPI = {
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),

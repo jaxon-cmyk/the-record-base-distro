@@ -23,7 +23,7 @@ export default function Dashboard() {
   const [labelSaving, setLabelSaving] = useState(false);
   const [labelFeedback, setLabelFeedback] = useState('');
 
-  const canManageLabelBranding = user?.plan === 'label' || user?.plan === 'partner';
+  const canManageLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan);
 
   useEffect(() => {
     loadStats();
