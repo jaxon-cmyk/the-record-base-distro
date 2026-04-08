@@ -23,7 +23,7 @@ export default function Dashboard() {
   const [labelSaving, setLabelSaving] = useState(false);
   const [labelFeedback, setLabelFeedback] = useState('');
 
-  const isLabelPlan = user?.plan === 'label';
+  const canManageLabelBranding = user?.plan === 'label' || user?.plan === 'partner';
 
   useEffect(() => {
     loadStats();
@@ -119,7 +119,7 @@ export default function Dashboard() {
           </div>
         ) : (
           <>
-            {isLabelPlan && (
+            {canManageLabelBranding && (
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}

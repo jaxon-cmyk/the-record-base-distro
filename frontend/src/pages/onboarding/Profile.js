@@ -17,7 +17,7 @@ export default function OnboardingProfile() {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
 
-  const isLabelPlan = user?.plan === 'label';
+  const canSetLabelBranding = user?.plan === 'label' || user?.plan === 'partner';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -28,7 +28,7 @@ export default function OnboardingProfile() {
       await onboardingAPI.setProfile({
         legal_name: legalName,
         artist_name: artistName,
-        label_name: isLabelPlan ? labelName : artistName
+        label_name: canSetLabelBranding ? labelName : artistName
       });
       await refreshUser();
       navigate('/dashboard');
@@ -113,7 +113,7 @@ export default function OnboardingProfile() {
               <p className="text-xs text-gray-500 mt-1">This will appear on streaming platforms</p>
             </div>
 
-            {isLabelPlan && (
+            {canSetLabelBranding && (
               <div>
                 <Label htmlFor="labelName" className="text-gray-300">Label Name</Label>
                 <Input

@@ -73,7 +73,7 @@ def ensure_upload_dirs() -> None:
 
 
 def get_release_brand_name(user: dict) -> str:
-    if user.get("plan") == "label" and user.get("label_name"):
+    if user.get("plan") in {"label", "partner"} and user.get("label_name"):
         return user["label_name"]
     return "The Record Base"
 
@@ -1482,10 +1482,10 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
     if not update_data:
         raise HTTPException(status_code=400, detail="No profile fields provided")
 
-    if "label_name" in update_data and user.get("plan") != "label":
-        raise HTTPException(status_code=403, detail="Only label plan users can set a custom label name")
+    if "label_name" in update_data and user.get("plan") not in {"label", "partner"}:
+        raise HTTPException(status_code=403, detail="Only label and partner plan users can set a custom label name")
 
-    if "artist_name" in update_data and user.get("plan") != "label" and "label_name" not in update_data:
+    if "artist_name" in update_data and user.get("plan") not in {"label", "partner"} and "label_name" not in update_data:
         update_data["label_name"] = update_data["artist_name"]
 
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})

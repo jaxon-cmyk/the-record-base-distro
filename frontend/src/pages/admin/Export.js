@@ -23,8 +23,6 @@ import {
 } from '../../components/ui/dialog';
 import { Checkbox } from '../../components/ui/checkbox';
 
-const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
-
 function sanitizeDisplayCode(value) {
   if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
   return value;
@@ -115,13 +113,11 @@ export default function AdminExport() {
   const selectedForm = selectedRelease ? formState[selectedRelease.id] || { upc: '', isrc: '' } : { upc: '', isrc: '' };
 
   const buildUploadUrl = (release, type) => {
-    if (!backendBaseUrl || !release?.id) return '';
+    if (!release) return '';
     if (type === 'audio') {
-      const ext = release?.audio_path?.split('.').pop() || 'wav';
-      return `${backendBaseUrl}/uploads/audio/${release.id}_audio.${ext}`;
+      return release.audio_url || '';
     }
-    const ext = release?.artwork_path?.split('.').pop() || 'jpg';
-    return `${backendBaseUrl}/uploads/artwork/${release.id}_artwork.${ext}`;
+    return release.artwork_url || '';
   };
 
   const buildCombinedSocials = (release) => {

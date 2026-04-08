@@ -8,6 +8,33 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
+function normalizeInstagramUrl(value) {
+  const trimmed = value?.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://instagram.com/${trimmed.replace(/^@+/, '')}`;
+}
+
+function normalizeSpotifyUrl(value) {
+  const trimmed = value?.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('spotify:artist:')) {
+    const artistId = trimmed.split(':')[2];
+    return artistId ? `https://open.spotify.com/artist/${artistId}` : '';
+  }
+  return trimmed;
+}
+
+function normalizeYouTubeUrl(value) {
+  const trimmed = value?.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('@')) return `https://youtube.com/${trimmed}`;
+  if (/^UC[\w-]+$/.test(trimmed)) return `https://www.youtube.com/channel/${trimmed}`;
+  return `https://${trimmed}`;
+}
+
 export default function AdminPartners() {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -97,6 +124,12 @@ export default function AdminPartners() {
                 </h2>
                 <div className="space-y-4">
                   {pendingApps.map((app, i) => (
+                    (() => {
+                      const instagramUrl = normalizeInstagramUrl(app.instagram);
+                      const spotifyUrl = normalizeSpotifyUrl(app.spotify);
+                      const youtubeUrl = normalizeYouTubeUrl(app.youtube);
+
+                      return (
                     <motion.div
                       key={app.id || i}
                       initial={{ opacity: 0, y: 10 }}
@@ -122,10 +155,10 @@ export default function AdminPartners() {
                           <p className="text-gray-300 mb-4">{app.description}</p>
 
                           <div className="flex flex-wrap gap-4 text-sm">
-                            {app.instagram && (
-                              <a 
-                                href={app.instagram} 
-                                target="_blank" 
+                            {instagramUrl && (
+                              <a
+                                href={instagramUrl}
+                                target="_blank"
                                 rel="noopener noreferrer"
                                 className="flex items-center gap-1 text-[#0070f3] hover:underline"
                               >
@@ -133,10 +166,10 @@ export default function AdminPartners() {
                                 Instagram
                               </a>
                             )}
-                            {app.spotify && (
-                              <a 
-                                href={app.spotify} 
-                                target="_blank" 
+                            {spotifyUrl && (
+                              <a
+                                href={spotifyUrl}
+                                target="_blank"
                                 rel="noopener noreferrer"
                                 className="flex items-center gap-1 text-emerald-400 hover:underline"
                               >
@@ -144,10 +177,10 @@ export default function AdminPartners() {
                                 Spotify
                               </a>
                             )}
-                            {app.youtube && (
-                              <a 
-                                href={app.youtube} 
-                                target="_blank" 
+                            {youtubeUrl && (
+                              <a
+                                href={youtubeUrl}
+                                target="_blank"
                                 rel="noopener noreferrer"
                                 className="flex items-center gap-1 text-red-400 hover:underline"
                               >
@@ -192,6 +225,8 @@ export default function AdminPartners() {
                         </div>
                       </div>
                     </motion.div>
+                      );
+                    })()
                   ))}
                 </div>
               </div>
