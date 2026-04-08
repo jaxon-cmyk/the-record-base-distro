@@ -19,17 +19,26 @@ function resolveFpcalcPath() {
   if (envPath) return envPath;
 
   const exe = process.platform === 'win32' ? 'fpcalc.exe' : 'fpcalc';
-  return path.resolve(__dirname, 'bin', exe);
+  const repoLocalPath = path.resolve(__dirname, 'bin', exe);
+  if (fs.existsSync(repoLocalPath)) return repoLocalPath;
+
+  const commonPaths = process.platform === 'win32'
+    ? [path.resolve(process.env.ProgramFiles || 'C:\\Program Files', 'Chromaprint', exe)]
+    : ['/usr/bin/fpcalc', '/usr/local/bin/fpcalc'];
+
+  const discoveredPath = commonPaths.find((candidate) => fs.existsSync(candidate));
+  return discoveredPath || repoLocalPath;
 }
 
 function resolveFfmpegPath() {
   const envPath = process.env.FFMPEG_BINARY_PATH;
   if (envPath) return envPath;
 
-  if (process.platform === 'win32') {
-    return 'ffmpeg.exe';
-  }
-  return 'ffmpeg';
+  const commonPaths = process.platform === 'win32'
+    ? ['ffmpeg.exe']
+    : ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'];
+
+  return commonPaths.find((candidate) => candidate.includes(path.sep) ? fs.existsSync(candidate) : true) || 'ffmpeg';
 }
 
 function ensureLocalBinary(filePath, label) {
