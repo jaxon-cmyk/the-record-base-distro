@@ -14,6 +14,8 @@ import ResetPassword from "./pages/ResetPassword";
 import PaymentSuccess from "./pages/PaymentSuccess";
 import InvitePage from "./pages/Invite";
 import TakedownPage from "./pages/Takedown";
+import SmartLinkPage from "./pages/SmartLink";
+import PreSavePage from "./pages/PreSave";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -55,6 +57,8 @@ function App() {
           <Route path="/invite/:inviteId" element={<InvitePage />} />
           <Route path="/accept-invite" element={<InvitePage />} />
           <Route path="/takedown" element={<TakedownPage />} />
+          <Route path="/s/:releaseId" element={<SmartLinkPage />} />
+          <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
 
           {/* Onboarding Routes */}
           <Route path="/onboarding/plan" element={

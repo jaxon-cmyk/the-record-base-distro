@@ -1,0 +1,111 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Button } from '../components/ui/button';
+import { releasesAPI } from '../lib/api';
+import { Loader2, Music, Play } from 'lucide-react';
+
+function upsertMeta(property, content, isName = false) {
+  const selector = isName ? `meta[name="${property}"]` : `meta[property="${property}"]`;
+  let tag = document.head.querySelector(selector);
+  if (!tag) {
+    tag = document.createElement('meta');
+    if (isName) {
+      tag.setAttribute('name', property);
+    } else {
+      tag.setAttribute('property', property);
+    }
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content || '');
+}
+
+export default function SmartLinkPage() {
+  const { releaseId } = useParams();
+  const [release, setRelease] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const loadRelease = async () => {
+      setLoading(true);
+      try {
+        const { data } = await releasesAPI.getPublicOne(releaseId);
+        setRelease(data);
+      } catch (err) {
+        setError(err.response?.data?.detail || 'Release not found');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadRelease();
+  }, [releaseId]);
+
+  useEffect(() => {
+    if (!release) return;
+    const artistText = release.primary_artists?.join(', ') || 'The Record Base';
+    const title = `${release.title} by ${artistText} | The Record Base`;
+    const description = `Listen to ${release.title} by ${artistText}.`;
+    document.title = title;
+    upsertMeta('og:title', title);
+    upsertMeta('og:description', description);
+    upsertMeta('og:image', release.artwork_url || '');
+    upsertMeta('og:type', 'music.song');
+    upsertMeta('twitter:card', 'summary_large_image', true);
+    upsertMeta('twitter:title', title, true);
+    upsertMeta('twitter:description', description, true);
+    upsertMeta('twitter:image', release.artwork_url || '', true);
+  }, [release]);
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4 py-12">
+      {loading ? (
+        <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
+      ) : error ? (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-red-300">{error}</div>
+      ) : (
+        <div className="w-full max-w-xl rounded-3xl border border-white/10 bg-surface p-8 text-center shadow-2xl shadow-black/30">
+          <Link to="/" className="inline-flex items-center gap-2 mb-6">
+            <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
+              <Music className="w-5 h-5 text-white" />
+            </div>
+            <span className="font-unbounded font-bold text-white">The Record Base</span>
+          </Link>
+
+          {release.artwork_url ? (
+            <img src={release.artwork_url} alt={release.title} className="w-64 h-64 rounded-2xl object-cover mx-auto mb-6 shadow-lg" />
+          ) : (
+            <div className="w-64 h-64 rounded-2xl bg-surface-elevated flex items-center justify-center mx-auto mb-6">
+              <Music className="w-12 h-12 text-gray-500" />
+            </div>
+          )}
+
+          <h1 className="font-unbounded text-3xl text-white mb-3">{release.title}</h1>
+          <p className="text-[#66a8ff] text-lg mb-2">{release.primary_artists?.join(', ')}</p>
+          <p className="text-gray-400 mb-8">Released via {release.label_name || 'The Record Base'}</p>
+
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            {release.audio_url && (
+              <a href={release.audio_url} target="_blank" rel="noreferrer">
+                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                  <Play className="w-4 h-4 mr-2" />
+                  Listen Now
+                </Button>
+              </a>
+            )}
+            {release.spotify_uri && (
+              <a href={release.spotify_uri.replace('spotify:artist:', 'https://open.spotify.com/artist/')} target="_blank" rel="noreferrer">
+                <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Spotify</Button>
+              </a>
+            )}
+            {release.apple_uri && (
+              <a href={`https://music.apple.com/us/artist/${release.apple_uri}`} target="_blank" rel="noreferrer">
+                <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Apple Music</Button>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

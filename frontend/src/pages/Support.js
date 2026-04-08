@@ -1,19 +1,20 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
 import { ticketsAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
-import { 
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '../components/ui/select';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger
 } from '../components/ui/dialog';
-import { 
-  HelpCircle, Plus, Loader2, MessageSquare, 
-  Clock, CheckCircle2, AlertCircle
+import {
+  HelpCircle, Plus, Loader2, MessageSquare,
+  Clock, CheckCircle2, AlertCircle, Send
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -27,19 +28,24 @@ const categories = [
 
 const statusConfig = {
   open: { label: 'Open', color: 'text-[#0070f3]', icon: MessageSquare },
-  in_progress: { label: 'In Progress', color: 'text-amber-400', icon: Clock },
+  waiting_on_admin: { label: 'Waiting on Admin', color: 'text-red-400', icon: AlertCircle },
+  waiting_on_user: { label: 'Waiting on You', color: 'text-amber-400', icon: Clock },
   resolved: { label: 'Resolved', color: 'text-emerald-400', icon: CheckCircle2 },
-  closed: { label: 'Closed', color: 'text-gray-400', icon: AlertCircle }
 };
 
 export default function Support() {
+  const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [threadOpen, setThreadOpen] = useState(false);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [category, setCategory] = useState('');
+  const [replyMessage, setReplyMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [replying, setReplying] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -50,6 +56,10 @@ export default function Support() {
     try {
       const { data } = await ticketsAPI.getAll();
       setTickets(data);
+      if (selectedTicket) {
+        const refreshed = data.find((ticket) => ticket.id === selectedTicket.id);
+        if (refreshed) setSelectedTicket(refreshed);
+      }
     } catch (err) {
       console.error('Failed to load tickets:', err);
     } finally {
@@ -57,9 +67,20 @@ export default function Support() {
     }
   };
 
+  const openTicket = async (ticketId) => {
+    try {
+      const { data } = await ticketsAPI.getOne(ticketId);
+      setSelectedTicket(data);
+      setReplyMessage('');
+      setThreadOpen(true);
+    } catch (err) {
+      console.error('Failed to open ticket:', err);
+    }
+  };
+
   const handleCreate = async () => {
     setError('');
-    
+
     if (!subject.trim() || !message.trim() || !category) {
       setError('All fields are required');
       return;
@@ -76,7 +97,7 @@ export default function Support() {
       setSubject('');
       setMessage('');
       setCategory('');
-      loadTickets();
+      await loadTickets();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to create ticket');
     } finally {
@@ -84,10 +105,24 @@ export default function Support() {
     }
   };
 
+  const handleReply = async () => {
+    if (!selectedTicket || !replyMessage.trim()) return;
+    setReplying(true);
+    try {
+      const { data } = await ticketsAPI.reply(selectedTicket.id, { message: replyMessage.trim() });
+      setSelectedTicket(data);
+      setReplyMessage('');
+      await loadTickets();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to send reply');
+    } finally {
+      setReplying(false);
+    }
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="support-title">
@@ -97,7 +132,7 @@ export default function Support() {
               Get help with your account or releases
             </p>
           </div>
-          
+
           <Dialog open={createOpen} onOpenChange={setCreateOpen}>
             <DialogTrigger asChild>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-ticket-btn">
@@ -119,7 +154,7 @@ export default function Support() {
                 <div>
                   <Label className="text-gray-300">Category</Label>
                   <Select value={category} onValueChange={setCategory}>
-                    <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="ticket-category">
+                    <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
                       <SelectValue placeholder="Select category" />
                     </SelectTrigger>
                     <SelectContent className="bg-surface border-white/10">
@@ -139,7 +174,6 @@ export default function Support() {
                     onChange={(e) => setSubject(e.target.value)}
                     placeholder="Brief description of your issue"
                     className="mt-1 bg-surface-elevated border-white/10 text-white"
-                    data-testid="ticket-subject"
                   />
                 </div>
 
@@ -151,7 +185,6 @@ export default function Support() {
                     placeholder="Describe your issue in detail..."
                     rows={5}
                     className="mt-1 bg-surface-elevated border-white/10 text-white resize-none"
-                    data-testid="ticket-message"
                   />
                 </div>
 
@@ -159,7 +192,6 @@ export default function Support() {
                   onClick={handleCreate}
                   disabled={submitting}
                   className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                  data-testid="submit-ticket"
                 >
                   {submitting ? (
                     <>
@@ -186,10 +218,7 @@ export default function Support() {
             <p className="text-gray-400 mb-6">
               Create a ticket if you need help with your account or releases
             </p>
-            <Button
-              onClick={() => setCreateOpen(true)}
-              className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-            >
+            <Button onClick={() => setCreateOpen(true)} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
               <Plus className="w-4 h-4 mr-2" />
               Create Your First Ticket
             </Button>
@@ -202,13 +231,14 @@ export default function Support() {
               const categoryLabel = categories.find(c => c.value === ticket.category)?.label || ticket.category;
 
               return (
-                <motion.div
+                <motion.button
                   key={ticket.id}
+                  type="button"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.05 }}
-                  className="p-4 rounded-lg bg-surface border border-white/10"
-                  data-testid={`ticket-${ticket.id}`}
+                  onClick={() => openTicket(ticket.id)}
+                  className="w-full p-4 rounded-lg bg-surface border border-white/10 text-left hover:border-[#0070f3]/40 transition-colors"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                     <div className="flex-1">
@@ -222,35 +252,74 @@ export default function Support() {
                         </span>
                       </div>
                       <h3 className="font-semibold text-white mb-1">{ticket.subject}</h3>
-                      <p className="text-sm text-gray-400 line-clamp-2">{ticket.message}</p>
+                      <p className="text-sm text-gray-400 line-clamp-2">{ticket.last_message || ticket.message}</p>
                     </div>
                     <div className="text-right text-xs text-gray-500">
-                      {new Date(ticket.created_at).toLocaleDateString()}
+                      {new Date(ticket.last_message_at || ticket.created_at).toLocaleString()}
                     </div>
                   </div>
-                </motion.div>
+                </motion.button>
               );
             })}
           </div>
         )}
 
-        {/* FAQ Section */}
-        <div className="mt-12">
-          <h2 className="font-unbounded font-semibold text-white mb-6">Frequently Asked Questions</h2>
-          <div className="grid md:grid-cols-2 gap-4">
-            {[
-              { q: 'How long does distribution take?', a: 'Most releases go live within 24-48 hours on major platforms.' },
-              { q: 'When do I get paid?', a: 'Royalties are paid monthly, typically 2-3 months after streams.' },
-              { q: 'Can I update my release after submission?', a: 'Use the Fixer Tool for corrections after approval.' },
-              { q: 'How do I claim my Spotify for Artists?', a: 'Submit an OAC request in the Tools section.' }
-            ].map((faq, i) => (
-              <div key={i} className="p-4 rounded-lg bg-surface border border-white/10">
-                <h4 className="font-medium text-white mb-2">{faq.q}</h4>
-                <p className="text-sm text-gray-400">{faq.a}</p>
+        <Dialog open={threadOpen} onOpenChange={setThreadOpen}>
+          <DialogContent className="bg-surface border-white/10 max-w-3xl">
+            <DialogHeader>
+              <DialogTitle className="text-white">
+                {selectedTicket?.subject || 'Ticket Thread'}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 mt-4">
+              <div className="max-h-[420px] overflow-y-auto space-y-4 rounded-lg border border-white/10 bg-surface-elevated p-4">
+                {(selectedTicket?.messages || []).map((entry) => {
+                  const isUser = entry.sender_id === user?.id && !entry.is_admin_reply;
+                  return (
+                    <div key={entry.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
+                      <div className={`max-w-[80%] rounded-2xl px-4 py-3 ${isUser ? 'bg-[#0070f3] text-white' : 'bg-white/5 text-gray-100 border border-white/10'}`}>
+                        <p className="text-sm whitespace-pre-wrap">{entry.message}</p>
+                        <p className={`text-[11px] mt-2 ${isUser ? 'text-white/70' : 'text-gray-500'}`}>
+                          {entry.is_admin_reply ? 'Admin' : 'You'} • {new Date(entry.created_at).toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        </div>
+
+              {selectedTicket?.status !== 'resolved' && (
+                <div className="space-y-3">
+                  <Textarea
+                    value={replyMessage}
+                    onChange={(e) => setReplyMessage(e.target.value)}
+                    rows={4}
+                    placeholder="Send a reply..."
+                    className="bg-surface-elevated border-white/10 text-white resize-none"
+                  />
+                  <Button
+                    type="button"
+                    onClick={handleReply}
+                    disabled={replying || !replyMessage.trim()}
+                    className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                  >
+                    {replying ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Sending...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4 mr-2" />
+                        Send Reply
+                      </>
+                    )}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </Layout>
   );

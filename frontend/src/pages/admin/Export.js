@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
+import { Checkbox } from '../../components/ui/checkbox';
 
 const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
 
@@ -64,6 +65,7 @@ export default function AdminExport() {
   const [actionLoading, setActionLoading] = useState('');
   const [copiedField, setCopiedField] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [selectedIds, setSelectedIds] = useState([]);
 
   const loadPageData = async () => {
     setLoading(true);
@@ -74,6 +76,7 @@ export default function AdminExport() {
       ]);
       setPendingCount(countData.pending_count);
       setReleases(releasesData);
+      setSelectedIds((current) => current.filter((id) => releasesData.some((release) => release.id === id)));
       setFormState(
         Object.fromEntries(
           releasesData.map((release) => [
@@ -179,6 +182,38 @@ export default function AdminExport() {
     }
   };
 
+  const toggleSelected = (releaseId, checked) => {
+    setSelectedIds((current) => (
+      checked ? [...new Set([...current, releaseId])] : current.filter((id) => id !== releaseId)
+    ));
+  };
+
+  const toggleAll = (checked) => {
+    setSelectedIds(checked ? releases.map((release) => release.id) : []);
+  };
+
+  const handleBulkMarkDistributed = async () => {
+    if (selectedIds.length === 0) return;
+    const eligibleReleaseIds = releases
+      .filter((release) => selectedIds.includes(release.id) && release.moderation_status === 'CLEARED')
+      .map((release) => release.id);
+    if (eligibleReleaseIds.length === 0) return;
+    setActionLoading('bulk');
+    try {
+      await Promise.all(
+        eligibleReleaseIds.map((releaseId) => adminAPI.markDistributed(releaseId, formState[releaseId] || { upc: '', isrc: '' }))
+      );
+      setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length !== 1 ? 's' : ''} marked as distributed.`);
+      setSelectedIds([]);
+      await loadPageData();
+      window.setTimeout(() => setSuccessMessage(''), 2500);
+    } catch (err) {
+      console.error('Failed to bulk mark distributed:', err);
+    } finally {
+      setActionLoading('');
+    }
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -232,12 +267,40 @@ export default function AdminExport() {
           </div>
         )}
 
+        {releases.length > 0 && (
+          <div className="mb-4 flex items-center justify-between gap-4">
+            <p className="text-sm text-gray-400">
+              {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
+            </p>
+            <Button
+              type="button"
+              onClick={handleBulkMarkDistributed}
+              disabled={selectedIds.length === 0 || actionLoading === 'bulk'}
+              className="bg-emerald-500 hover:bg-emerald-600 text-white"
+            >
+              {actionLoading === 'bulk' ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4 mr-2" />
+              )}
+              Bulk Mark as Distributed
+            </Button>
+          </div>
+        )}
+
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           className="rounded-xl border border-white/10 bg-surface overflow-hidden"
         >
-          <div className="grid grid-cols-[1.6fr_1.2fr_0.9fr_1fr_1.1fr_1.1fr_0.9fr] gap-4 px-6 py-4 border-b border-white/10 text-xs uppercase tracking-[0.2em] text-gray-500">
+          <div className="grid grid-cols-[0.45fr_1.6fr_1.2fr_0.9fr_1fr_1.1fr_1.1fr_0.9fr] gap-4 px-6 py-4 border-b border-white/10 text-xs uppercase tracking-[0.2em] text-gray-500 items-center">
+            <span>
+              <Checkbox
+                checked={releases.length > 0 && selectedIds.length === releases.length}
+                onCheckedChange={(checked) => toggleAll(Boolean(checked))}
+                aria-label="Select all submissions"
+              />
+            </span>
             <span>Title</span>
             <span>Artist</span>
             <span>Moderation</span>
@@ -264,9 +327,16 @@ export default function AdminExport() {
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: index * 0.03 }}
-                className="grid grid-cols-[1.6fr_1.2fr_0.9fr_1fr_1.1fr_1.1fr_0.9fr] gap-4 px-6 py-5 border-b border-white/5 last:border-b-0 items-center"
+                className="grid grid-cols-[0.45fr_1.6fr_1.2fr_0.9fr_1fr_1.1fr_1.1fr_0.9fr] gap-4 px-6 py-5 border-b border-white/5 last:border-b-0 items-center"
                 data-testid={`pending-submission-${release.id}`}
               >
+                <div>
+                  <Checkbox
+                    checked={selectedIds.includes(release.id)}
+                    onCheckedChange={(checked) => toggleSelected(release.id, Boolean(checked))}
+                    aria-label={`Select ${release.title}`}
+                  />
+                </div>
                 <div className="min-w-0">
                   <p className="text-white font-medium truncate">{release.title}</p>
                   <p className="text-xs text-gray-500 truncate">{release.release_date}</p>

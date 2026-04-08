@@ -54,6 +54,7 @@ export const partnerAPI = {
 
 export const publicAPI = {
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
+  preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
 };
 
 export const paymentsAPI = {
@@ -66,6 +67,7 @@ export const releasesAPI = {
   create: (data) => api.post('/releases', data),
   getAll: (status, ownedOnly = true) => api.get('/releases', { params: { status, owned_only: ownedOnly } }),
   getOne: (id) => api.get(`/releases/${id}`),
+  getPublicOne: (id) => api.get(`/public/releases/${id}`),
   getArtistLibrary: () => api.get('/artists/library'),
   getVerificationRequest: (id) => api.get(`/releases/${id}/verification-request`),
   submitVerificationResponse: (id, data) => api.post(`/releases/${id}/verification-response`, data),
@@ -114,6 +116,8 @@ export const teamAPI = {
 export const ticketsAPI = {
   create: (data) => api.post('/tickets', data),
   getAll: () => api.get('/tickets'),
+  getOne: (id) => api.get(`/tickets/${id}`),
+  reply: (id, data) => api.post(`/tickets/${id}/reply`, data),
 };
 
 // Tools
@@ -143,6 +147,7 @@ export const adminAPI = {
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
   getTickets: () => api.get('/admin/tickets'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
+  replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
   exportPendingCount: () => api.get('/admin/export/pending-count'),
   getPendingSubmissions: () => api.get('/admin/export/pending'),
   markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),

@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { publicAPI, releasesAPI } from '../lib/api';
+import { CalendarClock, Loader2, Mail, Music } from 'lucide-react';
+
+export default function PreSavePage() {
+  const { releaseId } = useParams();
+  const [release, setRelease] = useState(null);
+  const [email, setEmail] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  useEffect(() => {
+    const loadRelease = async () => {
+      setLoading(true);
+      try {
+        const { data } = await releasesAPI.getPublicOne(releaseId);
+        setRelease(data);
+      } catch (err) {
+        setError(err.response?.data?.detail || 'Release not found');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadRelease();
+  }, [releaseId]);
+
+  const handleSubmit = async () => {
+    setError('');
+    setSuccess('');
+    if (!email.trim()) {
+      setError('Email is required to join the pre-save list.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { data } = await publicAPI.preSave(releaseId, { email: email.trim() });
+      setSuccess(data.message || 'You are on the pre-save list.');
+      setEmail('');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to save your email.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4 py-12">
+      {loading ? (
+        <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
+      ) : error && !release ? (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-red-300">{error}</div>
+      ) : (
+        <div className="w-full max-w-xl rounded-3xl border border-white/10 bg-surface p-8 shadow-2xl shadow-black/30">
+          <Link to="/" className="inline-flex items-center gap-2 mb-6">
+            <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
+              <Music className="w-5 h-5 text-white" />
+            </div>
+            <span className="font-unbounded font-bold text-white">The Record Base</span>
+          </Link>
+
+          <div className="flex flex-col items-center text-center">
+            {release?.artwork_url ? (
+              <img src={release.artwork_url} alt={release.title} className="w-56 h-56 rounded-2xl object-cover mb-6 shadow-lg" />
+            ) : (
+              <div className="w-56 h-56 rounded-2xl bg-surface-elevated flex items-center justify-center mb-6">
+                <Music className="w-10 h-10 text-gray-500" />
+              </div>
+            )}
+
+            <p className="inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/10 px-3 py-1 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">
+              <CalendarClock className="w-3 h-3" />
+              Upcoming Release
+            </p>
+            <h1 className="font-unbounded text-3xl text-white mt-5 mb-3">{release?.title}</h1>
+            <p className="text-[#66a8ff] text-lg mb-2">{release?.primary_artists?.join(', ')}</p>
+            <p className="text-gray-400 mb-8">
+              Release date: {release?.release_date || 'TBA'}
+            </p>
+          </div>
+
+          {!release?.pre_save_eligible ? (
+            <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5 text-center text-gray-300">
+              Pre-save is only available for approved releases that have not gone live yet.
+            </div>
+          ) : (
+            <div className="space-y-4 rounded-2xl border border-white/10 bg-surface-elevated p-5">
+              <div>
+                <h2 className="font-unbounded text-xl text-white mb-2">Pre-save on Spotify</h2>
+                <p className="text-sm text-gray-400">
+                  Join the mailing list for this release. We will keep your contact saved for the artist&apos;s pre-save campaign.
+                </p>
+              </div>
+
+              {error && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {error}
+                </div>
+              )}
+              {success && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+                  {success}
+                </div>
+              )}
+
+              <div>
+                <label className="text-sm text-gray-300 flex items-center gap-2 mb-2">
+                  <Mail className="w-4 h-4" />
+                  Email
+                </label>
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                  className="bg-surface border-white/10 text-white"
+                />
+              </div>
+
+              <Button
+                type="button"
+                onClick={handleSubmit}
+                disabled={submitting}
+                className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Saving your pre-save...
+                  </>
+                ) : (
+                  'Pre-save on Spotify'
+                )}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

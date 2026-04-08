@@ -8,6 +8,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
+import { Checkbox } from '../components/ui/checkbox';
 import { Progress } from '../components/ui/progress';
 import { Calendar } from '../components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
@@ -47,8 +48,9 @@ const steps = [
   { id: 1, name: 'Metadata', description: 'Basic release info' },
   { id: 2, name: 'Artists', description: 'Credits & store profiles' },
   { id: 3, name: 'Codes', description: 'UPC & ISRC' },
-  { id: 4, name: 'Assets', description: 'Artwork & audio' },
-  { id: 5, name: 'Credits', description: 'Final details' }
+  { id: 4, name: 'Splits', description: 'Collaborator revenue splits' },
+  { id: 5, name: 'Assets', description: 'Artwork & audio' },
+  { id: 6, name: 'Credits', description: 'Final details' }
 ];
 
 export default function Upload() {
@@ -69,6 +71,10 @@ export default function Upload() {
   const [releaseTime, setReleaseTime] = useState('00:00');
   const [explicit, setExplicit] = useState(false);
   const [sublabelName, setSublabelName] = useState('');
+  const [isTransfer, setIsTransfer] = useState(false);
+  const [originalReleaseDate, setOriginalReleaseDate] = useState('');
+  const [originalUpc, setOriginalUpc] = useState('');
+  const [originalIsrc, setOriginalIsrc] = useState('');
   
   // Step 2: Artists (per-artist socials)
   const [primaryArtists, setPrimaryArtists] = useState([{ 
@@ -93,11 +99,13 @@ export default function Upload() {
   // Upload progress
   const [artworkFile, setArtworkFile] = useState(null);
   const [artworkPreview, setArtworkPreview] = useState(null);
+  const [artworkDetails, setArtworkDetails] = useState(null);
   const [audioFile, setAudioFile] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadPhase, setUploadPhase] = useState('');
   const artworkRef = useRef(null);
   const audioRef = useRef(null);
+  const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   // Step 5: Credits
   const [credits, setCredits] = useState([]);
@@ -107,6 +115,28 @@ export default function Upload() {
   const activeBrandName = isLabelPlan && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
+  const [rightsCertified, setRightsCertified] = useState(false);
+
+  const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
+  const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
+  const ownerShare = Math.max(0, 100 - collaboratorTotal);
+
+  const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
+  const hasInvalidAllCaps = (value) => {
+    const letters = (value.match(/[A-Za-z]/g) || []).join('');
+    if (letters.length < 5) return false;
+    return letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+  };
+  const getMetadataValidationError = (label, value) => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) return '';
+    if (containsEmoji(trimmed)) return `${label} cannot contain emojis`;
+    if (hasInvalidAllCaps(trimmed)) return `${label} cannot be written in all caps`;
+    if (forbiddenTitlePhrases.some((phrase) => trimmed.toLowerCase().includes(phrase))) {
+      return `${label} cannot contain words like "Exclusive," "New," or "Produced by"`;
+    }
+    return '';
+  };
 
   useEffect(() => {
     const loadArtistLibrary = async () => {
@@ -121,13 +151,49 @@ export default function Upload() {
     loadArtistLibrary();
   }, []);
 
-  const handleArtworkChange = (e) => {
+  const loadImageMetadata = (file) => new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const image = new window.Image();
+    image.onload = () => {
+      resolve({
+        width: image.width,
+        height: image.height,
+        objectUrl,
+      });
+    };
+    image.onerror = () => reject(new Error('Unable to read artwork dimensions.'));
+    image.src = objectUrl;
+  });
+
+  const handleArtworkChange = async (e) => {
     const file = e.target.files[0];
-    if (file) {
+    if (!file) return;
+
+    try {
+      setError('');
+      const extension = file.name.split('.').pop()?.toLowerCase() || '';
+      if (file.type === 'image/png' || extension === 'png') {
+        throw new Error('PNG artwork is not store-compliant here. Please upload a high-quality JPG at 3000x3000.');
+      }
+
+      const metadata = await loadImageMetadata(file);
+      if (metadata.width !== metadata.height) {
+        URL.revokeObjectURL(metadata.objectUrl);
+        throw new Error('Artwork must be perfectly square (1:1 aspect ratio).');
+      }
+      if (metadata.width < 3000 || metadata.height < 3000) {
+        URL.revokeObjectURL(metadata.objectUrl);
+        throw new Error('Artwork must be at least 3000x3000 pixels.');
+      }
+
       setArtworkFile(file);
-      const reader = new FileReader();
-      reader.onload = (e) => setArtworkPreview(e.target.result);
-      reader.readAsDataURL(file);
+      setArtworkPreview(metadata.objectUrl);
+      setArtworkDetails({ width: metadata.width, height: metadata.height });
+    } catch (err) {
+      setArtworkFile(null);
+      setArtworkPreview(null);
+      setArtworkDetails(null);
+      setError(err.message || 'Invalid artwork file.');
     }
   };
 
@@ -229,6 +295,20 @@ export default function Upload() {
     setSongwriterNames([...songwriterNames, '']);
   };
 
+  const addCollaboratorSplit = () => {
+    setCollaboratorSplits([...collaboratorSplits, { email: '', sharePercent: '' }]);
+  };
+
+  const updateCollaboratorSplit = (index, field, value) => {
+    const updated = [...collaboratorSplits];
+    updated[index] = { ...updated[index], [field]: value };
+    setCollaboratorSplits(updated);
+  };
+
+  const removeCollaboratorSplit = (index) => {
+    setCollaboratorSplits(collaboratorSplits.filter((_, i) => i !== index));
+  };
+
   const verifySpotifyUri = (uri) => {
     if (!uri) return;
     const artistId = uri.replace('spotify:artist:', '');
@@ -243,11 +323,27 @@ export default function Upload() {
         if (!title.trim()) { setError('Title is required'); return false; }
         if (!genre) { setError('Genre is required'); return false; }
         if (!releaseDate) { setError('Release date is required'); return false; }
+        {
+          const titleError = getMetadataValidationError('Song title', title);
+          if (titleError) { setError(titleError); return false; }
+        }
+        if (isTransfer) {
+          if (!originalReleaseDate) { setError('Original release date is required for transfers'); return false; }
+          if (!originalUpc.trim()) { setError('Original UPC is required for transfers'); return false; }
+          if (!originalIsrc.trim()) { setError('Original ISRC is required for transfers'); return false; }
+        }
         break;
       case 2:
         if (primaryArtists.filter(a => a.name.trim()).length === 0) {
           setError('At least one primary artist is required');
           return false;
+        }
+        for (const artist of primaryArtists) {
+          const artistError = getMetadataValidationError('Artist name', artist.name);
+          if (artistError) {
+            setError(artistError);
+            return false;
+          }
         }
         // Validate that existing artists have at least one URI
         for (const artist of primaryArtists) {
@@ -258,11 +354,31 @@ export default function Upload() {
         }
         break;
       case 4:
+        if (collaboratorTotal > 100) {
+          setError('Collaborator split percentages cannot exceed 100%');
+          return false;
+        }
+        for (const split of collaboratorSplits) {
+          if (!split.email.trim()) {
+            setError('Each collaborator split needs an email address');
+            return false;
+          }
+          if (!split.sharePercent || Number(split.sharePercent) <= 0) {
+            setError('Each collaborator split needs a valid percentage');
+            return false;
+          }
+        }
+        break;
+      case 5:
         if (!artworkFile) { setError('Artwork is required'); return false; }
         if (!audioFile) { setError('Audio file is required'); return false; }
         break;
       default:
         break;
+    }
+    if (currentStep === 6 && !rightsCertified) {
+      setError('You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
+      return false;
     }
     return true;
   };
@@ -270,7 +386,7 @@ export default function Upload() {
   const handleNext = async () => {
     if (!validateStep()) return;
     
-    if (currentStep === 5) {
+    if (currentStep === 6) {
       await handleSubmit();
     } else {
       setCurrentStep(currentStep + 1);
@@ -313,6 +429,11 @@ export default function Upload() {
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
         sublabel_name: isLabelPlan ? (sublabelName.trim() || null) : null,
+        is_transfer: isTransfer,
+        original_release_date: isTransfer ? originalReleaseDate : null,
+        original_upc: isTransfer ? (originalUpc.trim() || null) : null,
+        original_isrc: isTransfer ? (originalIsrc.trim() || null) : null,
+        rights_certified: rightsCertified,
         primary_artists: primaryData,
         featured_artists: featuredData,
         producers: producers.filter(a => a.trim()),
@@ -322,6 +443,12 @@ export default function Upload() {
         upc: upc || null,
         isrc: isrc || null,
         generate_codes: false,
+        collaborator_splits: collaboratorSplits
+          .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
+          .map((split) => ({
+            email: split.email.trim().toLowerCase(),
+            share_percent: Number(split.sharePercent),
+          })),
         credits: credits.filter(c => c.name && c.role),
         songwriter_names: songwriterNames.filter(s => s.trim()),
         is_new_artist: hasNewArtist,
@@ -492,6 +619,72 @@ export default function Upload() {
                   <p className="text-xs text-red-400">
                     This release will be marked with a Parental Advisory label on all streaming platforms.
                   </p>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 rounded-lg bg-surface-elevated border border-white/10">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-medium text-white">Transferring from another Distributor?</h3>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger>
+                          <Info className="w-4 h-4 text-gray-500" />
+                        </TooltipTrigger>
+                        <TooltipContent className="bg-surface border-white/10 max-w-xs">
+                          <p className="text-sm">Ensure these match your previous distributor exactly to preserve play counts.</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+                  <p className="text-gray-500 text-sm mt-1">
+                    Turn this on if you are migrating an existing release and need to preserve historical identifiers.
+                  </p>
+                </div>
+                <Switch
+                  checked={isTransfer}
+                  onCheckedChange={setIsTransfer}
+                  data-testid="transfer-toggle"
+                />
+              </div>
+
+              {isTransfer && (
+                <div className="grid sm:grid-cols-3 gap-4 mt-4 pt-4 border-t border-white/10">
+                  <div>
+                    <Label htmlFor="originalReleaseDate" className="text-gray-300">Original Release Date *</Label>
+                    <Input
+                      id="originalReleaseDate"
+                      type="date"
+                      value={originalReleaseDate}
+                      onChange={(e) => setOriginalReleaseDate(e.target.value)}
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="original-release-date"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="originalUpc" className="text-gray-300">Original UPC *</Label>
+                    <Input
+                      id="originalUpc"
+                      value={originalUpc}
+                      onChange={(e) => setOriginalUpc(e.target.value)}
+                      placeholder="Match prior distributor UPC"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="original-upc"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="originalIsrc" className="text-gray-300">Original ISRC *</Label>
+                    <Input
+                      id="originalIsrc"
+                      value={originalIsrc}
+                      onChange={(e) => setOriginalIsrc(e.target.value)}
+                      placeholder="Match prior distributor ISRC"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="original-isrc"
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -876,11 +1069,94 @@ export default function Upload() {
       case 4:
         return (
           <div className="space-y-6">
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-semibold text-white">Collaborator Splits</h3>
+                  <p className="text-sm text-gray-400 mt-1">
+                    Add collaborators by email and assign their royalty percentage. Your owner share updates automatically.
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Owner Share</p>
+                  <p className="font-unbounded text-2xl text-white">{ownerShare.toFixed(2)}%</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {collaboratorSplits.map((split, index) => (
+                <div key={index} className="grid sm:grid-cols-[1fr_180px_auto] gap-3 items-end">
+                  <div>
+                    <Label className="text-gray-300">Collaborator Email</Label>
+                    <Input
+                      type="email"
+                      value={split.email}
+                      onChange={(e) => updateCollaboratorSplit(index, 'email', e.target.value)}
+                      placeholder="collaborator@example.com"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-gray-300">Share %</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      value={split.sharePercent}
+                      onChange={(e) => updateCollaboratorSplit(index, 'sharePercent', e.target.value)}
+                      placeholder="25"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => removeCollaboratorSplit(index)}
+                    className="text-gray-400 hover:text-red-400"
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={addCollaboratorSplit}
+              className="text-[#0070f3]"
+            >
+              <Plus className="w-4 h-4 mr-1" /> Add Collaborator Split
+            </Button>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-3">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-gray-400">Collaborator Total</span>
+                <span className={`${collaboratorTotal > 100 ? 'text-red-400' : 'text-white'}`}>{collaboratorTotal.toFixed(2)}%</span>
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-gray-400">Your Net Share</span>
+                <span className="text-emerald-400">{ownerShare.toFixed(2)}%</span>
+              </div>
+              <p className="text-xs text-gray-500">
+                Royalties imported later will use these splits to calculate each user&apos;s net income in the Bank tab.
+              </p>
+            </div>
+          </div>
+        );
+
+      case 5:
+        return (
+          <div className="space-y-6">
             {/* Artwork */}
             <div>
               <Label className="text-gray-300">Album Artwork *</Label>
               <p className="text-xs text-gray-500 mt-1 mb-3">
-                3000x3000px JPG recommended
+                Exactly square, at least 3000x3000px, JPG only
               </p>
               <div 
                 onClick={() => artworkRef.current?.click()}
@@ -894,7 +1170,7 @@ export default function Upload() {
                 <input
                   ref={artworkRef}
                   type="file"
-                  accept="image/jpeg,image/jpg,image/png"
+                  accept="image/jpeg,image/jpg"
                   onChange={handleArtworkChange}
                   className="hidden"
                 />
@@ -907,14 +1183,16 @@ export default function Upload() {
                     />
                     <div>
                       <p className="text-white font-medium">{artworkFile?.name}</p>
-                      <p className="text-sm text-gray-400">Click to change</p>
+                      <p className="text-sm text-gray-400">
+                        {artworkDetails ? `${artworkDetails.width}x${artworkDetails.height}px` : 'Click to change'}
+                      </p>
                     </div>
                   </div>
                 ) : (
                   <div className="text-center">
                     <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
                     <p className="text-gray-300">Click to upload artwork</p>
-                    <p className="text-xs text-gray-500 mt-1">JPG or PNG, max 10MB</p>
+                    <p className="text-xs text-gray-500 mt-1">High-quality JPG only, minimum 3000x3000</p>
                   </div>
                 )}
               </div>
@@ -971,7 +1249,7 @@ export default function Upload() {
           </div>
         );
 
-      case 5:
+      case 6:
         return (
           <div className="space-y-6">
             {/* Credits */}
@@ -1088,6 +1366,25 @@ export default function Upload() {
                 </p>
               </div>
             </div>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-start gap-3">
+                <Checkbox
+                  checked={rightsCertified}
+                  onCheckedChange={(checked) => setRightsCertified(Boolean(checked))}
+                  className="mt-1"
+                  data-testid="rights-certification-checkbox"
+                />
+                <div>
+                  <p className="text-white font-medium">
+                    I certify that I own all rights to this audio and artwork and agree to the Distribution Terms.
+                  </p>
+                  <p className="text-sm text-gray-500 mt-2">
+                    This agreement is stored with the release submission for compliance and audit history.
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         );
 
@@ -1190,12 +1487,12 @@ export default function Upload() {
               className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
               data-testid="upload-next"
             >
-              {loading ? (
+                  {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  {currentStep === 5 ? (uploadPhase || 'Creating...') : 'Processing...'}
+                  {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}
                 </>
-              ) : currentStep === 5 ? (
+              ) : currentStep === 6 ? (
                 <>
                   Create Release
                   <Check className="w-4 h-4 ml-2" />

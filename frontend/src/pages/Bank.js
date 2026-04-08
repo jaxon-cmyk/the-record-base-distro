@@ -257,15 +257,40 @@ export default function Bank() {
                   <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
                     <PiggyBank className="w-5 h-5 text-emerald-400" />
                   </div>
-                  <span className="text-gray-400">Total Earned</span>
+                  <span className="text-gray-400">Net Income</span>
                 </div>
                 <p className="font-unbounded text-3xl font-bold text-white">
-                  ${((summary?.wallet_balance || 0) + (summary?.pending_withdrawals || 0)).toFixed(2)}
+                  ${(summary?.net_income || 0).toFixed(2)}
                 </p>
               </motion.div>
             </div>
 
             {/* Withdrawal History */}
+            <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
+              <h2 className="font-unbounded font-semibold text-white mb-6">Transaction History</h2>
+
+              {(summary?.transaction_history || []).length === 0 ? (
+                <div className="text-center py-12">
+                  <DollarSign className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400">No royalty transactions yet</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {summary.transaction_history.map((entry) => (
+                    <div key={entry.id} className="flex items-center justify-between rounded-lg border border-white/5 bg-surface-elevated px-4 py-4">
+                      <div>
+                        <p className="text-white font-medium">{entry.description}</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                          {new Date(entry.created_at).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <p className="font-semibold text-emerald-400">${Number(entry.amount || 0).toFixed(2)}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="rounded-lg bg-surface border border-white/10 p-6">
               <h2 className="font-unbounded font-semibold text-white mb-6">Withdrawal History</h2>
               

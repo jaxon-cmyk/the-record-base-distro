@@ -135,6 +135,105 @@ def get_release_display_label(release: dict) -> str:
     )
 
 
+def get_csv_value(row: dict, *names: str) -> str:
+    lowered = {str(key).strip().lower(): value for key, value in row.items()}
+    for name in names:
+        if name.lower() in lowered and lowered[name.lower()] is not None:
+            return str(lowered[name.lower()]).strip()
+    return ""
+
+
+def normalize_split_email(value: Optional[str]) -> str:
+    return (value or "").strip().lower()
+
+
+def parse_collaborator_splits(raw_splits: Optional[List[dict]]) -> List[dict]:
+    parsed_splits = []
+    for split in raw_splits or []:
+        email = normalize_split_email(split.get("email") if isinstance(split, dict) else None)
+        if not email:
+            continue
+        try:
+            percent = round(float(split.get("share_percent", 0)), 4)
+        except (TypeError, ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail=f"Invalid share percentage for {email}")
+        if percent <= 0 or percent > 100:
+            raise HTTPException(status_code=400, detail=f"Share percentage for {email} must be between 0 and 100")
+        parsed_splits.append({
+            "email": email,
+            "share_percent": percent,
+        })
+
+    deduped = {}
+    for split in parsed_splits:
+        if split["email"] in deduped:
+            raise HTTPException(status_code=400, detail=f"Duplicate collaborator split for {split['email']}")
+        deduped[split["email"]] = split
+
+    total_percent = round(sum(split["share_percent"] for split in deduped.values()), 4)
+    if total_percent > 100:
+        raise HTTPException(status_code=400, detail="Collaborator split percentages cannot exceed 100%")
+
+    return list(deduped.values())
+
+
+def get_owner_split_percent(release: dict) -> float:
+    collaborator_total = round(sum(float(split.get("share_percent", 0) or 0) for split in release.get("collaborator_splits", [])), 4)
+    return max(0.0, round(100.0 - collaborator_total, 4))
+
+
+async def sync_release_split_records(release: dict) -> None:
+    await db.royalty_splits.delete_many({"release_id": release["id"]})
+
+    split_docs = []
+    owner_percent = get_owner_split_percent(release)
+    split_docs.append({
+        "id": str(uuid.uuid4()),
+        "release_id": release["id"],
+        "owner_id": release["user_id"],
+        "recipient_email": None,
+        "role": "owner",
+        "share_percent": owner_percent,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    for split in release.get("collaborator_splits", []):
+        split_docs.append({
+            "id": str(uuid.uuid4()),
+            "release_id": release["id"],
+            "owner_id": release["user_id"],
+            "recipient_email": split.get("email"),
+            "role": "collaborator",
+            "share_percent": float(split.get("share_percent", 0) or 0),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    if split_docs:
+        await db.royalty_splits.insert_many(split_docs)
+
+
+async def send_takedown_requested_email(release: dict) -> None:
+    admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL") or SENDER_EMAIL
+    release_title = release.get("title", "Untitled Release")
+    artist_names = ", ".join(extract_artist_names(release)) or "Unknown Artist"
+    subject = f"Takedown Requested: {release_title} by {artist_names}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 20px;">Takedown Requested</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            {release_title} by {artist_names} has a new takedown request. Please review it in the Admin Queue.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{release_title}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Artist</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{artist_names}</p>
+        </div>
+    </div>
+    """
+    await send_notification_email(admin_email, subject, html)
+
+
 def remove_file_if_exists(file_path: Path) -> None:
     if os.path.exists(file_path):
         os.remove(file_path)
@@ -553,6 +652,64 @@ async def send_public_takedown_email(name: str, email: str, infringing_link: str
     """
     return await send_notification_email(admin_email, subject, html)
 
+
+async def get_ticket_thread(ticket: dict) -> List[dict]:
+    messages = await db.ticket_messages.find({"ticket_id": ticket["id"]}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    if messages:
+        return messages
+
+    fallback_message = (ticket.get("message") or "").strip()
+    if not fallback_message:
+        return []
+
+    return [{
+        "id": f"{ticket['id']}-initial",
+        "ticket_id": ticket["id"],
+        "sender_id": ticket.get("user_id"),
+        "message": fallback_message,
+        "created_at": ticket.get("created_at"),
+        "is_admin_reply": False,
+    }]
+
+
+def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dict:
+    serialized = dict(ticket)
+    if "_id" in serialized:
+        serialized.pop("_id", None)
+    thread = messages or []
+    serialized["messages"] = thread
+    serialized["message_count"] = len(thread)
+    if thread:
+        serialized["last_message_at"] = thread[-1].get("created_at") or serialized.get("created_at")
+        serialized["last_message"] = thread[-1].get("message")
+    else:
+        serialized["last_message_at"] = serialized.get("created_at")
+        serialized["last_message"] = serialized.get("message")
+    return serialized
+
+
+async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_recipient: bool = False) -> None:
+    ticket_link = f"{FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support"
+    subject = f"New reply on your ticket #{ticket.get('id')}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">New Ticket Reply</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            There is a new reply on ticket <strong>#{ticket.get("id")}</strong>.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Subject</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{ticket.get("subject", "Support Ticket")}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{ticket_link}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                View Ticket
+            </a>
+        </p>
+    </div>
+    """
+    await send_notification_email(recipient_email, subject, html)
+
 # Password helpers
 def hash_password(password: str) -> str:
     salt = bcrypt.gensalt()
@@ -652,9 +809,14 @@ class ReleaseCreate(BaseModel):
     spotify_uri: Optional[str] = None
     apple_uri: Optional[str] = None
     sublabel_name: Optional[str] = None
+    is_transfer: Optional[bool] = False
+    original_release_date: Optional[str] = None
+    original_upc: Optional[str] = None
+    original_isrc: Optional[str] = None
     upc: Optional[str] = None
     isrc: Optional[str] = None
     generate_codes: bool = False
+    collaborator_splits: Optional[List[dict]] = []
     credits: Optional[List[dict]] = []
     songwriter_names: Optional[List[str]] = []
     is_new_artist: Optional[bool] = False
@@ -662,6 +824,7 @@ class ReleaseCreate(BaseModel):
     tiktok_handle: Optional[str] = None
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
+    rights_certified: bool = False
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
@@ -670,11 +833,32 @@ class ReleaseUpdate(BaseModel):
     language: Optional[str] = None
     release_date: Optional[str] = None
     sublabel_name: Optional[str] = None
+    is_transfer: Optional[bool] = None
+    original_release_date: Optional[str] = None
+    original_upc: Optional[str] = None
+    original_isrc: Optional[str] = None
 
 
 class MarkDistributedRequest(BaseModel):
     upc: Optional[str] = None
     isrc: Optional[str] = None
+
+
+class PreSaveSignupCreate(BaseModel):
+    email: EmailStr
+
+
+class PublicReleaseLinkResponse(BaseModel):
+    id: str
+    title: str
+    primary_artists: List[str]
+    artwork_url: Optional[str] = None
+    audio_url: Optional[str] = None
+    spotify_uri: Optional[str] = None
+    apple_uri: Optional[str] = None
+    label_name: Optional[str] = None
+    release_date: Optional[str] = None
+    pre_save_eligible: bool = False
 
 
 def serialize_release(release: dict) -> dict:
@@ -702,6 +886,10 @@ class TicketCreate(BaseModel):
     subject: str
     message: str
     category: str = "general"
+
+
+class TicketReplyCreate(BaseModel):
+    message: str
 
 
 class VerificationResponseCreate(BaseModel):
@@ -1186,6 +1374,16 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     
     upc = (release_data.upc or "").strip() or None
     isrc = (release_data.isrc or "").strip() or None
+    original_release_date = (release_data.original_release_date or "").strip() or None
+    original_upc = (release_data.original_upc or "").strip() or None
+    original_isrc = (release_data.original_isrc or "").strip() or None
+    is_transfer = bool(release_data.is_transfer)
+    collaborator_splits = parse_collaborator_splits(release_data.collaborator_splits)
+
+    if is_transfer and not (original_release_date and original_upc and original_isrc):
+        raise HTTPException(status_code=400, detail="Original release date, original UPC, and original ISRC are required for transfers")
+    if not release_data.rights_certified:
+        raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
     
     # Normalize artists - accept both dicts and plain strings for backward compatibility
     primary_artists = []
@@ -1233,8 +1431,14 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "remixers": release_data.remixers,
         "spotify_uri": spotify_uri,
         "apple_uri": apple_uri,
+        "is_transfer": is_transfer,
+        "original_release_date": original_release_date,
+        "original_upc": original_upc,
+        "original_isrc": original_isrc,
         "upc": upc,
         "isrc": isrc,
+        "collaborator_splits": collaborator_splits,
+        "owner_split_percent": max(0.0, round(100.0 - sum(split["share_percent"] for split in collaborator_splits), 4)),
         "credits": release_data.credits,
         "songwriter_names": release_data.songwriter_names,
         "is_new_artist": has_new_artist,
@@ -1242,6 +1446,9 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "tiktok_handle": release_data.tiktok_handle,
         "explicit": explicit_value,
         "is_explicit": explicit_value,
+        "rights_certified": True,
+        "rights_certified_at": datetime.now(timezone.utc).isoformat(),
+        "rights_certified_ip": request.client.host if request.client else None,
         "artwork_path": None,
         "audio_path": None,
         "status": "draft",
@@ -1265,6 +1472,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
     await db.releases.insert_one(release_doc)
+    await sync_release_split_records(release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
 
 @api_router.get("/releases")
@@ -1297,6 +1505,71 @@ async def get_release(release_id: str, request: Request):
             raise HTTPException(status_code=403, detail="Access denied")
     
     return release
+
+
+@api_router.get("/public/releases/{release_id}")
+async def get_public_release_link(release_id: str):
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if release.get("status") not in {"approved", "distributed", "takedown_requested"}:
+        raise HTTPException(status_code=404, detail="Release not available")
+
+    release_date = release.get("release_date")
+    pre_save_eligible = False
+    if release.get("status") == "approved" and release_date:
+        try:
+            pre_save_eligible = datetime.fromisoformat(release_date).date() > datetime.now(timezone.utc).date()
+        except ValueError:
+            pre_save_eligible = False
+
+    return {
+        "id": release["id"],
+        "title": release.get("title", "Untitled Release"),
+        "primary_artists": release.get("primary_artists", []),
+        "artwork_url": build_public_upload_url(release.get("artwork_path")),
+        "audio_url": build_public_upload_url(release.get("audio_path")),
+        "spotify_uri": release.get("spotify_uri"),
+        "apple_uri": release.get("apple_uri"),
+        "label_name": get_release_display_label(release),
+        "release_date": release_date,
+        "pre_save_eligible": pre_save_eligible,
+    }
+
+
+@api_router.post("/public/releases/{release_id}/pre-save")
+async def create_pre_save_signup(release_id: str, payload: PreSaveSignupCreate):
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if release.get("status") != "approved":
+        raise HTTPException(status_code=400, detail="Pre-save is only available for approved upcoming releases")
+
+    release_date = release.get("release_date")
+    if not release_date:
+        raise HTTPException(status_code=400, detail="Release date is required for pre-save")
+
+    try:
+        if datetime.fromisoformat(release_date).date() <= datetime.now(timezone.utc).date():
+            raise HTTPException(status_code=400, detail="Pre-save is only available before release day")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid release date")
+
+    normalized_email = payload.email.strip().lower()
+    existing = await db.pre_save_signups.find_one({"release_id": release_id, "email": normalized_email})
+    if existing:
+        return {"message": "You are already on the pre-save list"}
+
+    signup_doc = {
+        "id": str(uuid.uuid4()),
+        "release_id": release_id,
+        "email": normalized_email,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.pre_save_signups.insert_one(signup_doc)
+    return {"message": "Pre-save request captured"}
 
 
 @api_router.get("/releases/{release_id}/verification-request")
@@ -1510,6 +1783,7 @@ async def delete_release(release_id: str, request: Request):
             "updated_at": request_date
         }}
     )
+    await send_takedown_requested_email(release)
     return {"message": "Takedown requested", "status": "takedown_requested", "takedown_date": request_date}
 
 
@@ -1537,6 +1811,7 @@ async def request_takedown(release_id: str, request: Request):
             "updated_at": request_date
         }}
     )
+    await send_takedown_requested_email(release)
     return {"message": "Takedown requested", "status": "takedown_requested", "takedown_date": request_date}
 
 # File upload routes
@@ -1625,24 +1900,35 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     result = await db.releases.aggregate(pipeline).to_list(1)
     totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
     
-    # Get streaming data from stream_reports collection (reported streams)
-    streaming_data = []
-    stream_reports = await db.stream_reports.find(
+    # Build earnings chart data from royalty transaction history
+    transaction_history = await db.transaction_history.find(
         {"user_id": user["_id"]},
-        {"_id": 0, "date": 1, "streams": 1}
-    ).sort("date", 1).to_list(30)
-    
-    if stream_reports:
-        streaming_data = [{"date": r["date"], "streams": r["streams"]} for r in stream_reports]
-    
+        {"_id": 0, "created_at": 1, "amount": 1}
+    ).sort("created_at", 1).to_list(250)
+
+    earnings_by_month = {}
+    total_earnings = 0.0
+    for entry in transaction_history:
+        amount = float(entry.get("amount", 0) or 0)
+        total_earnings += amount
+        created_at = entry.get("created_at")
+        try:
+            label = datetime.fromisoformat(created_at).strftime("%b %Y")
+        except Exception:
+            label = "Unknown"
+        earnings_by_month[label] = round(earnings_by_month.get(label, 0.0) + amount, 2)
+
+    earnings_data = [{"label": label, "earnings": amount} for label, amount in earnings_by_month.items()]
+
     return {
         "total_releases": total_releases,
         "approved_releases": approved_releases,
         "pending_releases": pending_releases,
         "total_streams": totals.get("total_streams", 0),
-        "total_revenue": totals.get("total_revenue", 0),
+        "total_revenue": round(total_earnings or totals.get("total_revenue", 0), 2),
+        "total_earnings": round(total_earnings, 2),
         "wallet_balance": user.get("wallet_balance", 0),
-        "streaming_data": streaming_data
+        "earnings_data": earnings_data,
     }
 
 # Bank/Wallet routes
@@ -1654,12 +1940,16 @@ async def get_bank_summary(request: Request):
     
     withdrawals = await db.withdrawals.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(20)
     splits = await db.royalty_splits.find({"owner_id": user["_id"]}, {"_id": 0}).to_list(50)
+    transaction_history = await db.transaction_history.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    net_income = round(sum(float(entry.get("amount", 0) or 0) for entry in transaction_history), 2)
     
     return {
         "wallet_balance": user.get("wallet_balance", 0),
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
-        "splits": splits
+        "splits": splits,
+        "transaction_history": transaction_history,
+        "net_income": net_income,
     }
 
 @api_router.post("/bank/withdraw")
@@ -1815,6 +2105,7 @@ async def accept_team_invite(invite_id: str, request: Request):
 @api_router.post("/tickets")
 async def create_ticket(ticket_data: TicketCreate, request: Request):
     user = await get_current_user(request)
+    created_at = datetime.now(timezone.utc).isoformat()
     ticket_doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
@@ -1823,10 +2114,19 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "subject": ticket_data.subject,
         "message": ticket_data.message,
         "category": ticket_data.category,
-        "status": "open",
-        "created_at": datetime.now(timezone.utc).isoformat()
+        "status": "waiting_on_admin",
+        "created_at": created_at,
+        "updated_at": created_at,
     }
     await db.tickets.insert_one(ticket_doc)
+    await db.ticket_messages.insert_one({
+        "id": str(uuid.uuid4()),
+        "ticket_id": ticket_doc["id"],
+        "sender_id": user["_id"],
+        "message": ticket_data.message.strip(),
+        "created_at": created_at,
+        "is_admin_reply": False,
+    })
     return {"message": "Ticket created", "id": ticket_doc["id"]}
 
 
@@ -1854,10 +2154,79 @@ async def create_public_takedown_request(payload: PublicTakedownRequestCreate):
 async def get_tickets(request: Request):
     user = await get_current_user(request)
     if user["role"] in INTERNAL_ROLES:
-        tickets = await db.tickets.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+        tickets = await db.tickets.find({}, {"_id": 0}).sort("updated_at", -1).to_list(100)
     else:
-        tickets = await db.tickets.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
-    return tickets
+        tickets = await db.tickets.find({"user_id": user["_id"]}, {"_id": 0}).sort("updated_at", -1).to_list(50)
+    serialized = []
+    for ticket in tickets:
+        messages = await get_ticket_thread(ticket)
+        serialized.append(serialize_ticket(ticket, messages))
+    return serialized
+
+
+@api_router.get("/tickets/{ticket_id}")
+async def get_ticket(ticket_id: str, request: Request):
+    user = await get_current_user(request)
+    ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    if user["role"] not in INTERNAL_ROLES and ticket.get("user_id") != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    messages = await get_ticket_thread(ticket)
+    return serialize_ticket(ticket, messages)
+
+
+@api_router.post("/tickets/{ticket_id}/reply")
+async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: Request):
+    user = await get_current_user(request)
+    ticket = await db.tickets.find_one({"id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    is_admin_reply = user["role"] in INTERNAL_ROLES
+    if not is_admin_reply and ticket.get("user_id") != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Reply message is required")
+
+    created_at = datetime.now(timezone.utc).isoformat()
+    next_status = "waiting_on_user" if is_admin_reply else "waiting_on_admin"
+    message_doc = {
+        "id": str(uuid.uuid4()),
+        "ticket_id": ticket_id,
+        "sender_id": user["_id"],
+        "message": message,
+        "created_at": created_at,
+        "is_admin_reply": is_admin_reply,
+    }
+    await db.ticket_messages.insert_one(message_doc)
+    await db.tickets.update_one(
+        {"id": ticket_id},
+        {"$set": {
+            "status": next_status,
+            "updated_at": created_at,
+            "handled_by": user["_id"] if is_admin_reply else ticket.get("handled_by"),
+            "last_message_at": created_at,
+        }}
+    )
+
+    recipient_email = None
+    if is_admin_reply:
+        recipient_email = ticket.get("user_email")
+    else:
+        admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL")
+        recipient_email = admin_email or None
+
+    if recipient_email:
+        await send_ticket_reply_email(ticket, recipient_email, is_admin_recipient=not is_admin_reply)
+
+    updated_ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    messages = await get_ticket_thread(updated_ticket)
+    return serialize_ticket(updated_ticket, messages)
 
 # Tools routes
 class YoutubeOacRequest(BaseModel):
@@ -2306,16 +2675,27 @@ async def get_admin_tickets(request: Request):
     if user["role"] not in INTERNAL_ROLES:
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    tickets = await db.tickets.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
-    return tickets
+    tickets = await db.tickets.find({}, {"_id": 0}).sort("updated_at", -1).to_list(100)
+    serialized = []
+    for ticket in tickets:
+        messages = await get_ticket_thread(ticket)
+        serialized.append(serialize_ticket(ticket, messages))
+    return serialized
 
 @api_router.patch("/admin/tickets/{ticket_id}")
 async def update_ticket(ticket_id: str, request: Request, status: str = Query(...)):
     user = await get_current_user(request)
     if user["role"] not in INTERNAL_ROLES:
         raise HTTPException(status_code=403, detail="Admin access required")
-    
-    await db.tickets.update_one({"id": ticket_id}, {"$set": {"status": status, "handled_by": user["_id"]}})
+
+    allowed_statuses = {"open", "waiting_on_user", "waiting_on_admin", "resolved"}
+    if status not in allowed_statuses:
+        raise HTTPException(status_code=400, detail="Invalid ticket status")
+
+    await db.tickets.update_one(
+        {"id": ticket_id},
+        {"$set": {"status": status, "handled_by": user["_id"], "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
     return {"message": "Ticket updated"}
 
 # Admin Users Management
@@ -2419,6 +2799,116 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     return {"message": "Release marked as distributed", "exported_at": distributed_at}
+
+
+@api_router.post("/admin/import-royalties")
+async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    content = await file.read()
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = content.decode("latin-1")
+
+    reader = csv.DictReader(io.StringIO(decoded))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file is missing headers")
+
+    imported_rows = 0
+    matched_rows = 0
+    total_amount = 0.0
+
+    for row in reader:
+        imported_rows += 1
+        amount_raw = get_csv_value(row, "amount", "royalty_amount", "net_amount", "earnings")
+        try:
+            amount = float(amount_raw)
+        except (TypeError, ValueError):
+            continue
+
+        isrc = sanitize_export_code(get_csv_value(row, "isrc", "track_isrc"))
+        upc = sanitize_export_code(get_csv_value(row, "upc", "release_upc"))
+        period = get_csv_value(row, "period", "statement_period", "month") or "Royalty Import"
+        description = get_csv_value(row, "description", "memo") or f"{period} Royalties"
+
+        release_query = {}
+        if isrc:
+            release_query["isrc"] = isrc
+        elif upc:
+            release_query["upc"] = upc
+        else:
+            continue
+
+        release = await db.releases.find_one(release_query)
+        if not release:
+            continue
+
+        matched_rows += 1
+        total_amount += amount
+        created_at = datetime.now(timezone.utc).isoformat()
+        collaborator_splits = release.get("collaborator_splits", [])
+        owner_amount = round(amount * (get_owner_split_percent(release) / 100.0), 2)
+        distributed_total = owner_amount
+
+        if owner_amount:
+            await db.users.update_one(
+                {"_id": ObjectId(release["user_id"])},
+                {"$inc": {"wallet_balance": owner_amount}}
+            )
+            await db.transaction_history.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": release["user_id"],
+                "release_id": release["id"],
+                "amount": owner_amount,
+                "gross_amount": amount,
+                "description": description,
+                "period": period,
+                "upc": upc or None,
+                "isrc": isrc or None,
+                "split_role": "owner",
+                "created_at": created_at,
+            })
+
+        for index, split in enumerate(collaborator_splits):
+            collaborator_amount = round(amount * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
+            if index == len(collaborator_splits) - 1:
+                collaborator_amount = round(amount - distributed_total, 2)
+            distributed_total = round(distributed_total + collaborator_amount, 2)
+            if collaborator_amount <= 0:
+                continue
+
+            collaborator_user = await db.users.find_one({"email": normalize_split_email(split.get("email"))})
+            if not collaborator_user:
+                continue
+
+            await db.users.update_one(
+                {"_id": collaborator_user["_id"]},
+                {"$inc": {"wallet_balance": collaborator_amount}}
+            )
+            await db.transaction_history.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": collaborator_user["_id"],
+                "release_id": release["id"],
+                "amount": collaborator_amount,
+                "gross_amount": amount,
+                "description": f"{description} (Split from {', '.join(extract_artist_names(release)) or release.get('title', 'release')})",
+                "period": period,
+                "upc": upc or None,
+                "isrc": isrc or None,
+                "split_role": "collaborator",
+                "split_email": normalize_split_email(split.get("email")),
+                "created_at": created_at,
+            })
+
+    return {
+        "message": "Royalty import completed",
+        "imported_rows": imported_rows,
+        "matched_rows": matched_rows,
+        "total_amount": round(total_amount, 2),
+    }
 
 @api_router.get("/admin/export/csv")
 async def export_csv(request: Request):

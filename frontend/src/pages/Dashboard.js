@@ -12,8 +12,17 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
-} from 'recharts';
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  Tooltip as ChartTooltip,
+  Filler,
+} from 'chart.js';
+import { Line } from 'react-chartjs-2';
+
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ChartTooltip, Filler);
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -77,8 +86,8 @@ export default function Dashboard() {
       bgColor: 'bg-emerald-500/20'
     },
     {
-      label: 'Total Revenue',
-      value: `$${(stats?.total_revenue || 0).toFixed(2)}`,
+      label: 'Total Earnings',
+      value: `$${(stats?.total_earnings || stats?.total_revenue || 0).toFixed(2)}`,
       icon: DollarSign,
       color: 'text-amber-400',
       bgColor: 'bg-amber-500/20'
@@ -91,6 +100,55 @@ export default function Dashboard() {
       bgColor: 'bg-purple-500/20'
     }
   ];
+
+  const earningsChartData = {
+    labels: (stats?.earnings_data || []).map((point) => point.label),
+    datasets: [
+      {
+        label: 'Earnings',
+        data: (stats?.earnings_data || []).map((point) => point.earnings),
+        borderColor: '#0070f3',
+        backgroundColor: 'rgba(0, 112, 243, 0.18)',
+        fill: true,
+        tension: 0.35,
+        pointRadius: 3,
+        pointHoverRadius: 5,
+      },
+    ],
+  };
+
+  const earningsChartOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: '#1a1d24',
+        titleColor: '#ffffff',
+        bodyColor: '#ffffff',
+        borderColor: 'rgba(255,255,255,0.1)',
+        borderWidth: 1,
+        callbacks: {
+          label: (context) => `$${Number(context.parsed.y || 0).toFixed(2)}`,
+        },
+      },
+    },
+    scales: {
+      x: {
+        ticks: { color: '#666' },
+        grid: { display: false },
+        border: { color: '#222' },
+      },
+      y: {
+        ticks: {
+          color: '#666',
+          callback: (value) => `$${value}`,
+        },
+        grid: { color: '#222' },
+        border: { display: false },
+      },
+    },
+  };
 
   return (
     <Layout>
@@ -222,67 +280,23 @@ export default function Dashboard() {
                 data-testid="streaming-chart"
               >
                 <div className="flex items-center justify-between mb-6">
-                  <h2 className="font-unbounded font-semibold text-white">Streaming Activity</h2>
-                  <span className="text-xs text-gray-400">Reported streams</span>
+                  <h2 className="font-unbounded font-semibold text-white">Royalty Activity</h2>
+                  <span className="text-xs text-gray-400">Transaction history</span>
                 </div>
                 
-                {(stats?.total_streams || 0) === 0 ? (
+                {(stats?.earnings_data || []).length === 0 ? (
                   <div className="h-64 flex flex-col items-center justify-center">
                     <div className="w-16 h-16 rounded-full bg-[#0070f3]/10 flex items-center justify-center mb-4">
                       <BarChart3 className="w-8 h-8 text-[#0070f3]/50" />
                     </div>
-                    <p className="text-gray-400 text-center mb-2">No streams reported yet</p>
+                    <p className="text-gray-400 text-center mb-2">No royalties reported yet</p>
                     <p className="text-gray-500 text-sm text-center max-w-xs">
-                      Stream data will appear here once your approved releases start getting plays on platforms.
+                      Royalty activity will appear here after statements are imported into your account.
                     </p>
                   </div>
                 ) : (
                   <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={stats?.streaming_data || []}>
-                        <defs>
-                          <linearGradient id="streamGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#0070f3" stopOpacity={0.3}/>
-                            <stop offset="95%" stopColor="#0070f3" stopOpacity={0}/>
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
-                        <XAxis 
-                          dataKey="date" 
-                          stroke="#555" 
-                          fontSize={11}
-                          tickLine={false}
-                          axisLine={{ stroke: '#333' }}
-                        />
-                        <YAxis 
-                          stroke="#555" 
-                          fontSize={11}
-                          tickLine={false}
-                          axisLine={false}
-                          tickFormatter={(value) => value.toLocaleString()}
-                        />
-                        <Tooltip 
-                          contentStyle={{ 
-                            backgroundColor: '#1a1d24', 
-                            border: '1px solid rgba(255,255,255,0.1)',
-                            borderRadius: '8px',
-                            boxShadow: '0 4px 20px rgba(0,0,0,0.5)'
-                          }}
-                          labelStyle={{ color: '#fff', fontWeight: 600, marginBottom: 4 }}
-                          itemStyle={{ color: '#0070f3' }}
-                          formatter={(value) => [value.toLocaleString(), 'Streams']}
-                        />
-                        <Area 
-                          type="monotone" 
-                          dataKey="streams" 
-                          stroke="#0070f3" 
-                          strokeWidth={2}
-                          fill="url(#streamGradient)"
-                          dot={{ fill: '#0070f3', strokeWidth: 0, r: 3 }}
-                          activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
+                    <Line data={earningsChartData} options={earningsChartOptions} />
                   </div>
                 )}
               </motion.div>
