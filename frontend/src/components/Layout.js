@@ -79,7 +79,7 @@ export function Layout({ children }) {
       { path: '/bank', label: 'Bank', icon: Wallet },
       { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
-      ...(hasArtistRosterAccess ? [{ path: '/enterprise/artists', label: 'Artists', icon: Users }] : []),
+      { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle },
     ];
     return baseItems;
@@ -94,6 +94,11 @@ export function Layout({ children }) {
 
   const handleNavClick = (item, e) => {
     if (item.requiresLabel && !isLabelPlan) {
+      e.preventDefault();
+      setUpgradeModalOpen(true);
+      return false;
+    }
+    if (item.requiresRoster && !hasArtistRosterAccess) {
       e.preventDefault();
       setUpgradeModalOpen(true);
       return false;
@@ -122,7 +127,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = item.requiresLabel && !isLabelPlan;
+                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess);
                 
                 return (
                   <Link
@@ -238,7 +243,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = item.requiresLabel && !isLabelPlan;
+                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess);
                 
                 return (
                   <Link
