@@ -124,16 +124,31 @@ function acoustidLookup({ duration, fingerprint }) {
     throw new Error('Missing ACOUSTID_API_KEY');
   }
 
+  const normalizedDuration = Number(duration);
+  if (!Number.isFinite(normalizedDuration) || normalizedDuration <= 0) {
+    throw new Error(`Invalid AcoustID duration: ${duration}`);
+  }
+  if (!fingerprint || typeof fingerprint !== 'string') {
+    throw new Error('Invalid AcoustID fingerprint');
+  }
+
   const params = new URLSearchParams({
     client: ACOUSTID_API_KEY,
-    duration: String(duration),
+    duration: String(Math.round(normalizedDuration)),
     fingerprint,
     meta: 'recordings releases tracks',
     format: 'json',
   });
 
   return new Promise((resolve, reject) => {
-    const req = https.get(`https://api.acoustid.org/v2/lookup?${params.toString()}`, (res) => {
+    const body = params.toString();
+    const req = https.request('https://api.acoustid.org/v2/lookup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    }, (res) => {
       let body = '';
       res.on('data', (chunk) => {
         body += chunk.toString();
@@ -153,6 +168,8 @@ function acoustidLookup({ duration, fingerprint }) {
     });
 
     req.on('error', reject);
+    req.write(body);
+    req.end();
   });
 }
 
