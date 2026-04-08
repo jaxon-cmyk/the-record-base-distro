@@ -4,7 +4,7 @@ import { authAPI, dashboardAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
-  Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2
+  Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -24,6 +24,13 @@ export default function Dashboard() {
   const [labelFeedback, setLabelFeedback] = useState('');
 
   const canManageLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan);
+  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan);
+  const nextUnlocks = {
+    artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
+    partner: ['Paid team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
+    manager: ['Custom label branding with Label', 'Bank withdrawals', 'Enterprise onboarding support'],
+    label: ['Enterprise onboarding support', 'Priority release operations', 'Larger roster support'],
+  };
 
   useEffect(() => {
     loadStats();
@@ -89,7 +96,21 @@ export default function Dashboard() {
       icon: Clock,
       color: 'text-purple-400',
       bgColor: 'bg-purple-500/20'
-    }
+    },
+    ...(hasArtistRosterAccess ? [{
+      label: 'Roster Artists',
+      value: stats?.roster_total || 0,
+      icon: Users,
+      color: 'text-cyan-300',
+      bgColor: 'bg-cyan-500/20'
+    }] : []),
+    ...((user?.plan === 'manager' || user?.plan === 'label' || user?.plan === 'enterprise') ? [{
+      label: 'Owner Review',
+      value: stats?.owner_review_releases || 0,
+      icon: ShieldCheck,
+      color: 'text-orange-300',
+      bgColor: 'bg-orange-500/20'
+    }] : []),
   ];
 
   return (
@@ -186,7 +207,7 @@ export default function Dashboard() {
             )}
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <div className={`grid grid-cols-2 ${statCards.length > 4 ? 'xl:grid-cols-6 lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4 mb-8`}>
               {statCards.map((stat, i) => {
                 const Icon = stat.icon;
                 return (
@@ -209,6 +230,106 @@ export default function Dashboard() {
                   </motion.div>
                 );
               })}
+            </div>
+
+            <div className="grid lg:grid-cols-3 gap-6 mb-6">
+              {hasArtistRosterAccess && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, delay: 0.18 }}
+                  className="p-6 rounded-lg bg-surface border border-white/10"
+                >
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-lg bg-cyan-500/15 flex items-center justify-center">
+                      <Users className="w-5 h-5 text-cyan-300" />
+                    </div>
+                    <div>
+                      <h2 className="font-unbounded font-semibold text-white">Artist Roster</h2>
+                      <p className="text-xs text-gray-500">Track readiness before uploads start</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 mb-4">
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-3 text-center">
+                      <p className="text-xs text-gray-500">Total</p>
+                      <p className="text-xl font-semibold text-white">{stats?.roster_total || 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-3 text-center">
+                      <p className="text-xs text-gray-500">Ready</p>
+                      <p className="text-xl font-semibold text-blue-200">{stats?.roster_ready || 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-3 text-center">
+                      <p className="text-xs text-gray-500">Active</p>
+                      <p className="text-xl font-semibold text-emerald-300">{stats?.roster_active || 0}</p>
+                    </div>
+                  </div>
+                  <Link to="/enterprise/artists">
+                    <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5">
+                      Open Artist Roster
+                      <ArrowUpRight className="w-4 h-4 ml-2" />
+                    </Button>
+                  </Link>
+                </motion.div>
+              )}
+
+              {(stats?.assigned_artists || []).length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, delay: 0.22 }}
+                  className="p-6 rounded-lg bg-surface border border-white/10"
+                >
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                      <Music className="w-5 h-5 text-[#0070f3]" />
+                    </div>
+                    <div>
+                      <h2 className="font-unbounded font-semibold text-white">Roster Workload</h2>
+                      <p className="text-xs text-gray-500">Top assigned artists in your release queue</p>
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    {stats.assigned_artists.map((artist) => (
+                      <div key={artist.name} className="flex items-center justify-between rounded-lg border border-white/10 bg-surface-elevated px-3 py-2">
+                        <span className="text-sm text-white truncate">{artist.name}</span>
+                        <span className="text-xs text-gray-400">{artist.count} release{artist.count === 1 ? '' : 's'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+
+              {nextUnlocks[user?.plan] && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, delay: 0.26 }}
+                  className="p-6 rounded-lg bg-surface border border-white/10"
+                >
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-lg bg-white/10 flex items-center justify-center">
+                      <Sparkles className="w-5 h-5 text-white" />
+                    </div>
+                    <div>
+                      <h2 className="font-unbounded font-semibold text-white">Next Unlocks</h2>
+                      <p className="text-xs text-gray-500">Plan upgrades that add the most value next</p>
+                    </div>
+                  </div>
+                  <div className="space-y-3 mb-4">
+                    {nextUnlocks[user?.plan].map((item) => (
+                      <div key={item} className="rounded-lg border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-gray-300">
+                        {item}
+                      </div>
+                    ))}
+                  </div>
+                  <Link to="/pricing">
+                    <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5">
+                      View Plans
+                      <ArrowUpRight className="w-4 h-4 ml-2" />
+                    </Button>
+                  </Link>
+                </motion.div>
+              )}
             </div>
 
             {/* Main Content Grid */}

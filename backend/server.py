@@ -101,6 +101,31 @@ def get_release_brand_name(user: dict) -> str:
     return "The Record Base"
 
 
+ARTIST_ROSTER_STATUSES = {"needs_links", "ready", "active"}
+
+
+def normalize_roster_status(value: Optional[str]) -> str:
+    normalized = (value or "needs_links").strip().lower().replace(" ", "_")
+    if normalized not in ARTIST_ROSTER_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid artist roster status")
+    return normalized
+
+
+def normalize_roster_tags(tags: Optional[List[str]]) -> List[str]:
+    cleaned = []
+    seen = set()
+    for raw_tag in tags or []:
+        tag = (raw_tag or "").strip()
+        if not tag:
+            continue
+        key = tag.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(tag[:40])
+    return cleaned[:8]
+
+
 def normalize_plan_type(plan_type: Optional[str]) -> str:
     normalized = (plan_type or "").strip().lower()
     if normalized not in {"partner", "manager", "enterprise"}:
@@ -144,8 +169,24 @@ def has_team_access(user: dict) -> bool:
     )
 
 
-def has_enterprise_artist_access(user: dict) -> bool:
-    return bool(user.get("plan") == "enterprise" or user.get("role") in INTERNAL_ROLES)
+def has_artist_roster_access(user: dict) -> bool:
+    return bool(user.get("plan") in {"manager", "label", "enterprise"} or user.get("role") in INTERNAL_ROLES)
+
+
+def get_release_scope_query(user: dict) -> dict:
+    if user.get("role") in INTERNAL_ROLES:
+        return {"user_id": user["_id"]}
+    if user.get("team_id"):
+        return {"team_id": user["team_id"]}
+    return {"user_id": user["_id"]}
+
+
+def can_access_release(user: dict, release: dict) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if release.get("user_id") == user.get("_id"):
+        return True
+    return bool(user.get("team_id") and release.get("team_id") and user.get("team_id") == release.get("team_id"))
 
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
@@ -1057,6 +1098,9 @@ class ReleaseCreate(BaseModel):
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     rights_certified: bool = False
+    assigned_artist_key: Optional[str] = None
+    assigned_artist_name: Optional[str] = None
+    internal_notes: Optional[str] = None
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
@@ -1069,6 +1113,9 @@ class ReleaseUpdate(BaseModel):
     original_release_date: Optional[str] = None
     original_upc: Optional[str] = None
     original_isrc: Optional[str] = None
+    assigned_artist_key: Optional[str] = None
+    assigned_artist_name: Optional[str] = None
+    internal_notes: Optional[str] = None
 
 
 class MarkDistributedRequest(BaseModel):
@@ -1109,7 +1156,16 @@ def serialize_release(release: dict) -> dict:
         for track in (serialized.get("tracks") or [])
     ]
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
+    serialized["workflow_status"] = normalize_release_workflow_status(serialized)
     return serialized
+
+
+def normalize_release_workflow_status(release: dict) -> str:
+    if release.get("status") == "owner_review":
+        return "owner_review"
+    if release.get("status") == "pending":
+        return "team_review" if release.get("owner_approval_required") else "pending"
+    return release.get("status", "draft")
 
 class TeamMemberInvite(BaseModel):
     email: EmailStr
@@ -1168,7 +1224,23 @@ class ArtistProfileCreate(BaseModel):
     youtube: Optional[str] = None
     website: Optional[str] = None
     notes: Optional[str] = None
+    status: Optional[str] = "needs_links"
+    tags: Optional[List[str]] = []
     is_new_artist: bool = False
+
+
+class ArtistProfileUpdate(BaseModel):
+    name: Optional[str] = None
+    spotify_uri: Optional[str] = None
+    apple_id: Optional[str] = None
+    instagram: Optional[str] = None
+    tiktok: Optional[str] = None
+    youtube: Optional[str] = None
+    website: Optional[str] = None
+    notes: Optional[str] = None
+    status: Optional[str] = None
+    tags: Optional[List[str]] = None
+    is_new_artist: Optional[bool] = None
 
 
 class PublicTakedownRequestCreate(BaseModel):
@@ -1558,9 +1630,9 @@ async def stripe_webhook(request: Request):
 @api_router.post("/onboarding/plan")
 async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
-    # Partner, Manager, and Enterprise require approval. Label is paid self-serve.
+    # Artist and Label can be selected during onboarding. Other plans flow through pricing.
     if plan_data.plan not in ["artist", "label"]:
-        raise HTTPException(status_code=400, detail="Invalid plan. Partner, Manager, and Enterprise require application or sales approval.")
+        raise HTTPException(status_code=400, detail="Invalid onboarding plan. Use the pricing page for Partner, Manager, or Enterprise.")
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": plan_data.plan}})
     return {"message": "Plan selected", "plan": plan_data.plan}
 
@@ -1727,6 +1799,10 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "explicit": explicit_value,
         "is_explicit": explicit_value,
         "rights_certified": True,
+        "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
+        "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
+        "internal_notes": (release_data.internal_notes or "").strip() or None,
+        "owner_approval_required": bool(user.get("team_id") and user.get("role") in {"label_manager", "artist"}),
         "rights_certified_at": datetime.now(timezone.utc).isoformat(),
         "rights_certified_ip": request.client.host if request.client else None,
         "artwork_path": None,
@@ -1766,12 +1842,12 @@ async def get_releases(request: Request, status: Optional[str] = None, owned_onl
         if status:
             query["status"] = status
     else:
-        query["user_id"] = user["_id"]
+        query.update(get_release_scope_query(user))
         if status:
             query["status"] = status
     
     releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
-    return releases
+    return [serialize_release(release) for release in releases]
 
 @api_router.get("/releases/{release_id}")
 async def get_release(release_id: str, request: Request):
@@ -1780,11 +1856,10 @@ async def get_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     
-    if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"]:
-            raise HTTPException(status_code=403, detail="Access denied")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
 
-    return release
+    return serialize_release(release)
 
 
 @api_router.get("/public/releases/{release_id}")
@@ -1859,7 +1934,7 @@ async def get_release_verification_request(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if user["role"] not in INTERNAL_ROLES and release["user_id"] != user["_id"]:
+    if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
     if not release.get("verification_status"):
@@ -1884,7 +1959,7 @@ async def submit_release_verification_response(release_id: str, payload: Verific
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if release["user_id"] != user["_id"] and user["role"] not in INTERNAL_ROLES:
+    if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
     if release.get("verification_status") not in {"requested", "responded"}:
@@ -1936,7 +2011,7 @@ async def get_artist_library(request: Request):
     user = await get_current_user(request)
 
     releases = await db.releases.find(
-        {"user_id": user["_id"]},
+        get_release_scope_query(user),
         {"_id": 0, "primary_artists_full": 1, "featured_artists_full": 1}
     ).to_list(500)
 
@@ -1955,12 +2030,15 @@ async def get_artist_library(request: Request):
         if not existing:
             existing = {
                 "key": key,
+                "id": artist.get("id"),
                 "name": name,
                 "isNewArtist": bool(artist.get("isNewArtist", False)),
                 "spotifyUri": artist.get("spotifyUri") or "",
                 "appleId": artist.get("appleId") or "",
                 "instagram": artist.get("instagram") or "",
                 "tiktok": artist.get("tiktok") or "",
+                "status": artist.get("status") or "needs_links",
+                "tags": artist.get("tags") or [],
                 "showSocials": bool(artist.get("instagram") or artist.get("tiktok")),
                 "types": set([artist_type]),
                 "usage_count": 1,
@@ -1978,6 +2056,12 @@ async def get_artist_library(request: Request):
             existing["instagram"] = artist["instagram"]
         if not existing["tiktok"] and artist.get("tiktok"):
             existing["tiktok"] = artist["tiktok"]
+        if not existing.get("id") and artist.get("id"):
+            existing["id"] = artist.get("id")
+        if existing.get("status") == "needs_links" and artist.get("status"):
+            existing["status"] = artist.get("status")
+        if artist.get("tags"):
+            existing["tags"] = normalize_roster_tags([*(existing.get("tags") or []), *artist.get("tags")])
         existing["showSocials"] = bool(existing["instagram"] or existing["tiktok"])
         existing["isNewArtist"] = existing["isNewArtist"] and bool(artist.get("isNewArtist", False))
 
@@ -1989,19 +2073,22 @@ async def get_artist_library(request: Request):
             if isinstance(artist, dict):
                 merge_artist(artist, "featured")
 
-    if has_enterprise_artist_access(user):
+    if has_artist_roster_access(user):
         artist_profiles = await db.artist_profiles.find(
             {"owner_user_id": user["_id"]},
-            {"_id": 0, "name": 1, "spotify_uri": 1, "apple_id": 1, "instagram": 1, "tiktok": 1, "is_new_artist": 1}
+            {"_id": 0, "id": 1, "name": 1, "spotify_uri": 1, "apple_id": 1, "instagram": 1, "tiktok": 1, "is_new_artist": 1, "status": 1, "tags": 1}
         ).sort("name", 1).to_list(500)
         for profile in artist_profiles:
             merge_artist({
+                "id": profile.get("id"),
                 "name": profile.get("name"),
                 "isNewArtist": bool(profile.get("is_new_artist", False)),
                 "spotifyUri": profile.get("spotify_uri") or "",
                 "appleId": profile.get("apple_id") or "",
                 "instagram": profile.get("instagram") or "",
                 "tiktok": profile.get("tiktok") or "",
+                "status": profile.get("status") or "needs_links",
+                "tags": profile.get("tags") or [],
             }, "saved")
 
     artists = []
@@ -2016,8 +2103,8 @@ async def get_artist_library(request: Request):
 @api_router.get("/enterprise/artists")
 async def get_enterprise_artists(request: Request):
     user = await get_current_user(request)
-    if not has_enterprise_artist_access(user):
-        raise HTTPException(status_code=403, detail="Enterprise artist management is only available on the Enterprise plan")
+    if not has_artist_roster_access(user):
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
 
     artists = await db.artist_profiles.find(
         {"owner_user_id": user["_id"]},
@@ -2029,8 +2116,8 @@ async def get_enterprise_artists(request: Request):
 @api_router.post("/enterprise/artists")
 async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Request):
     user = await get_current_user(request)
-    if not has_enterprise_artist_access(user):
-        raise HTTPException(status_code=403, detail="Enterprise artist management is only available on the Enterprise plan")
+    if not has_artist_roster_access(user):
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
 
     name = artist_data.name.strip()
     if not name:
@@ -2051,6 +2138,8 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         "youtube": (artist_data.youtube or "").strip() or None,
         "website": (artist_data.website or "").strip() or None,
         "notes": (artist_data.notes or "").strip() or None,
+        "status": normalize_roster_status(artist_data.status),
+        "tags": normalize_roster_tags(artist_data.tags),
         "is_new_artist": bool(artist_data.is_new_artist),
         "created_at": now,
         "updated_at": now,
@@ -2060,11 +2149,121 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
     return artist_doc
 
 
+@api_router.patch("/enterprise/artists/{artist_id}")
+async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpdate, request: Request):
+    user = await get_current_user(request)
+    if not has_artist_roster_access(user):
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+
+    existing = await db.artist_profiles.find_one({"id": artist_id, "owner_user_id": user["_id"]})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Artist profile not found")
+
+    update_doc = {}
+    if artist_data.name is not None:
+        name = artist_data.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Artist name is required")
+        update_doc["name"] = name
+        update_doc["key"] = normalize_artist_library_key(name)
+    if artist_data.spotify_uri is not None:
+        update_doc["spotify_uri"] = artist_data.spotify_uri.strip() or None
+    if artist_data.apple_id is not None:
+        update_doc["apple_id"] = artist_data.apple_id.strip() or None
+    if artist_data.instagram is not None:
+        update_doc["instagram"] = artist_data.instagram.strip() or None
+    if artist_data.tiktok is not None:
+        update_doc["tiktok"] = artist_data.tiktok.strip() or None
+    if artist_data.youtube is not None:
+        update_doc["youtube"] = artist_data.youtube.strip() or None
+    if artist_data.website is not None:
+        update_doc["website"] = artist_data.website.strip() or None
+    if artist_data.notes is not None:
+        update_doc["notes"] = artist_data.notes.strip() or None
+    if artist_data.status is not None:
+        update_doc["status"] = normalize_roster_status(artist_data.status)
+    if artist_data.tags is not None:
+        update_doc["tags"] = normalize_roster_tags(artist_data.tags)
+    if artist_data.is_new_artist is not None:
+        update_doc["is_new_artist"] = bool(artist_data.is_new_artist)
+
+    update_doc["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.artist_profiles.update_one({"id": artist_id, "owner_user_id": user["_id"]}, {"$set": update_doc})
+    updated = await db.artist_profiles.find_one({"id": artist_id, "owner_user_id": user["_id"]}, {"_id": 0})
+    return updated
+
+
+@api_router.post("/enterprise/artists/import")
+async def import_enterprise_artists(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if not has_artist_roster_access(user):
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+
+    filename = (file.filename or "").lower()
+    if not filename.endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Please upload a CSV file")
+
+    raw_bytes = await file.read()
+    try:
+        decoded = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="CSV must be UTF-8 encoded")
+
+    reader = csv.DictReader(io.StringIO(decoded))
+    created = 0
+    updated = 0
+    skipped = 0
+    now = datetime.now(timezone.utc).isoformat()
+
+    for row in reader:
+        name = (row.get("name") or row.get("artist_name") or "").strip()
+        if not name:
+            skipped += 1
+            continue
+
+        key = normalize_artist_library_key(name)
+        doc = {
+            "name": name,
+            "key": key,
+            "spotify_uri": (row.get("spotify_uri") or row.get("spotify") or "").strip() or None,
+            "apple_id": (row.get("apple_id") or row.get("apple") or "").strip() or None,
+            "instagram": (row.get("instagram") or "").strip() or None,
+            "tiktok": (row.get("tiktok") or "").strip() or None,
+            "youtube": (row.get("youtube") or "").strip() or None,
+            "website": (row.get("website") or "").strip() or None,
+            "notes": (row.get("notes") or "").strip() or None,
+            "status": normalize_roster_status(row.get("status") or "needs_links"),
+            "tags": normalize_roster_tags((row.get("tags") or "").split(",")),
+            "is_new_artist": str(row.get("is_new_artist") or "").strip().lower() in {"1", "true", "yes", "y"},
+            "updated_at": now,
+        }
+        existing = await db.artist_profiles.find_one({"owner_user_id": user["_id"], "key": key})
+        if existing:
+            await db.artist_profiles.update_one({"id": existing["id"]}, {"$set": doc})
+            updated += 1
+        else:
+            doc.update({
+                "id": str(uuid.uuid4()),
+                "owner_user_id": user["_id"],
+                "created_at": now,
+            })
+            await db.artist_profiles.insert_one(doc)
+            created += 1
+
+    artists = await db.artist_profiles.find({"owner_user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return {
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "artists": artists,
+    }
+
+
 @api_router.delete("/enterprise/artists/{artist_id}")
 async def delete_enterprise_artist(artist_id: str, request: Request):
     user = await get_current_user(request)
-    if not has_enterprise_artist_access(user):
-        raise HTTPException(status_code=403, detail="Enterprise artist management is only available on the Enterprise plan")
+    if not has_artist_roster_access(user):
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
 
     result = await db.artist_profiles.delete_one({"id": artist_id, "owner_user_id": user["_id"]})
     if result.deleted_count == 0:
@@ -2078,9 +2277,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     
-    if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"]:
-            raise HTTPException(status_code=403, detail="Access denied")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
     
     update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
     update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -2093,6 +2291,13 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["label_name"] = brand_name
         update_dict["p_line"] = f"℗ {datetime.now().year} {brand_name}"
         update_dict["c_line"] = f"© {datetime.now().year} {brand_name}"
+
+    if "assigned_artist_key" in update_dict:
+        update_dict["assigned_artist_key"] = (update_dict.get("assigned_artist_key") or "").strip() or None
+    if "assigned_artist_name" in update_dict:
+        update_dict["assigned_artist_name"] = (update_dict.get("assigned_artist_name") or "").strip() or None
+    if "internal_notes" in update_dict:
+        update_dict["internal_notes"] = (update_dict.get("internal_notes") or "").strip() or None
     
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
     return {"message": "Release updated"}
@@ -2104,18 +2309,44 @@ async def submit_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     
-    if release["user_id"] != user["_id"]:
+    if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
     tracks = release.get("tracks") or []
     if tracks and any(not track.get("audio_path") for track in tracks):
         raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
     
+    now = datetime.now(timezone.utc).isoformat()
+    next_status = "owner_review" if release.get("owner_approval_required") else "pending"
     await db.releases.update_one(
         {"id": release_id}, 
-        {"$set": {"status": "pending", "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {"status": next_status, "submitted_at": now, "updated_at": now}}
     )
+    if next_status == "owner_review":
+        return {"message": "Release submitted for owner review"}
     return {"message": "Release submitted for review"}
+
+
+@api_router.post("/releases/{release_id}/owner-approve")
+async def owner_approve_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if release.get("status") != "owner_review":
+        raise HTTPException(status_code=400, detail="This release is not awaiting owner review")
+
+    if user["role"] not in INTERNAL_ROLES:
+        if user.get("role") != "label_owner" or user.get("team_id") != release.get("team_id"):
+            raise HTTPException(status_code=403, detail="Only the team owner can approve this release")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {"status": "pending", "owner_reviewed_at": now, "owner_reviewed_by": user.get("_id"), "updated_at": now}}
+    )
+    return {"message": "Release approved for platform review"}
 
 @api_router.delete("/releases/{release_id}")
 async def delete_release(release_id: str, request: Request):
@@ -2124,9 +2355,8 @@ async def delete_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     
-    if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"]:
-            raise HTTPException(status_code=403, detail="Access denied")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
 
     if release.get("status") == "takedown_requested":
         return {"message": "Takedown already requested", "status": "takedown_requested", "takedown_date": release.get("takedown_date")}
@@ -2152,9 +2382,8 @@ async def request_takedown(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"]:
-            raise HTTPException(status_code=403, detail="Access denied")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
 
     if release.get("status") == "takedown_requested":
         return {"message": "Takedown already requested"}
@@ -2180,7 +2409,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
-        if release["user_id"] != user["_id"]:
+        if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
 
         content = await file.read()
@@ -2212,7 +2441,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
-        if release["user_id"] != user["_id"]:
+        if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
         tracks = release.get("tracks") or []
         if track_number < 1 or track_number > len(tracks):
@@ -2276,6 +2505,19 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     total_releases = await db.releases.count_documents(query)
     approved_releases = await db.releases.count_documents({**query, "status": "approved"})
     pending_releases = await db.releases.count_documents({**query, "status": "pending"})
+    owner_review_releases = await db.releases.count_documents({**query, "status": "owner_review"})
+    roster_query = {"owner_user_id": user["_id"]} if user["role"] not in INTERNAL_ROLES or owned_only else {}
+    roster_total = await db.artist_profiles.count_documents(roster_query)
+    roster_ready = await db.artist_profiles.count_documents({**roster_query, "status": "ready"})
+    roster_active = await db.artist_profiles.count_documents({**roster_query, "status": "active"})
+
+    assigned_pipeline = [
+        {"$match": {**query, "assigned_artist_name": {"$nin": [None, ""]}}},
+        {"$group": {"_id": "$assigned_artist_name", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1, "_id": 1}},
+        {"$limit": 5},
+    ]
+    assigned_artists = await db.releases.aggregate(assigned_pipeline).to_list(5)
     
     # Aggregate streams and revenue
     pipeline = [
@@ -2309,11 +2551,16 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "total_releases": total_releases,
         "approved_releases": approved_releases,
         "pending_releases": pending_releases,
+        "owner_review_releases": owner_review_releases,
         "total_streams": totals.get("total_streams", 0),
         "total_revenue": round(total_earnings or totals.get("total_revenue", 0), 2),
         "total_earnings": round(total_earnings, 2),
         "wallet_balance": user.get("wallet_balance", 0),
         "earnings_data": earnings_data,
+        "roster_total": roster_total,
+        "roster_ready": roster_ready,
+        "roster_active": roster_active,
+        "assigned_artists": [{"name": entry.get("_id"), "count": entry.get("count", 0)} for entry in assigned_artists],
     }
 
 # Bank/Wallet routes

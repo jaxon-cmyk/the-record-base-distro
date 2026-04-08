@@ -2,9 +2,13 @@ import { useState, useEffect } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '../../components/ui/select';
 import {
   Users, Loader2, CheckCircle2, XCircle, Instagram,
-  Music2, Youtube, Globe, Building2, Briefcase, Crown
+  Music2, Youtube, Globe, Building2, Briefcase, Crown, Search
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -52,6 +56,8 @@ export default function AdminPartners() {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(null);
+  const [planFilter, setPlanFilter] = useState('all');
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     loadApplications();
@@ -92,8 +98,15 @@ export default function AdminPartners() {
     }
   };
 
-  const pendingApps = applications.filter(a => a.status === 'pending');
-  const processedApps = applications.filter(a => a.status !== 'pending');
+  const visibleApplications = applications.filter((app) => {
+    const matchesPlan = planFilter === 'all' || (app.plan_type || 'partner') === planFilter;
+    const haystack = [app.user_name, app.user_email, app.company_name, app.description].filter(Boolean).join(' ').toLowerCase();
+    const matchesQuery = !query.trim() || haystack.includes(query.trim().toLowerCase());
+    return matchesPlan && matchesQuery;
+  });
+
+  const pendingApps = visibleApplications.filter(a => a.status === 'pending');
+  const processedApps = visibleApplications.filter(a => a.status !== 'pending');
 
   return (
     <Layout>
@@ -111,6 +124,28 @@ export default function AdminPartners() {
                 Review Partner, Manager, and Enterprise inquiries
               </p>
             </div>
+          </div>
+          <div className="mt-6 flex flex-col md:flex-row gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search inquiries..."
+                className="pl-10 bg-surface border-white/10 text-white"
+              />
+            </div>
+            <Select value={planFilter} onValueChange={setPlanFilter}>
+              <SelectTrigger className="w-full md:w-52 bg-surface border-white/10 text-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="bg-surface border-white/10">
+                <SelectItem value="all" className="text-white">All plans</SelectItem>
+                <SelectItem value="partner" className="text-white">Partner</SelectItem>
+                <SelectItem value="manager" className="text-white">Manager</SelectItem>
+                <SelectItem value="enterprise" className="text-white">Enterprise</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

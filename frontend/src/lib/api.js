@@ -78,6 +78,7 @@ export const releasesAPI = {
   submitVerificationResponse: (id, data) => api.post(`/releases/${id}/verification-response`, data),
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),
+  ownerApprove: (id) => api.post(`/releases/${id}/owner-approve`),
   delete: (id) => api.delete(`/releases/${id}`),
   requestTakedown: (id) => api.post(`/releases/${id}/request-takedown`),
   uploadArtwork: (id, file, onProgress) => {
@@ -128,7 +129,15 @@ export const teamAPI = {
 export const enterpriseArtistsAPI = {
   getAll: () => api.get('/enterprise/artists'),
   create: (data) => api.post('/enterprise/artists', data),
+  update: (id, data) => api.patch(`/enterprise/artists/${id}`, data),
   delete: (id) => api.delete(`/enterprise/artists/${id}`),
+  importCsv: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/enterprise/artists/import', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 // Tickets

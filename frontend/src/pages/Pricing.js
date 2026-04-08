@@ -393,6 +393,50 @@ export default function Pricing() {
         </div>
       </section>
 
+      <section className="pb-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-2xl border border-white/10 bg-surface overflow-hidden">
+            <div className="px-6 py-5 border-b border-white/10">
+              <h2 className="font-unbounded text-2xl font-bold text-white">Compare Plan Access</h2>
+              <p className="text-sm text-gray-400 mt-1">See exactly which workflow tools unlock at each stage.</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[880px]">
+                <thead className="bg-white/5">
+                  <tr className="text-left text-xs uppercase tracking-[0.18em] text-gray-500">
+                    <th className="px-6 py-4">Feature</th>
+                    {plans.map((plan) => (
+                      <th key={plan.id} className="px-4 py-4 text-center">{plan.name}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ['Unlimited releases', ['Included', 'Included', 'Included', 'Included', 'Included']],
+                    ['Royalties', ['90%', '95%', 'Managed workflows', '100%', 'Custom']],
+                    ['Team access', ['-', '-', 'Included', 'Included', 'Included']],
+                    ['Artist roster workspace', ['-', '-', 'Included', 'Included', 'Included']],
+                    ['Custom branding', ['-', 'Profile branding', '-', 'Included', 'Included']],
+                    ['Bank withdrawals', ['-', '-', '-', 'Included', 'Included']],
+                    ['Priority support', ['Email', 'Priority', 'Priority', 'Dedicated', 'White-glove']],
+                    ['Onboarding help', ['Self-serve', 'Application', 'Manager-first', 'Self-serve', 'Tailored']],
+                  ].map(([feature, values], index) => (
+                    <tr key={feature} className={index % 2 === 0 ? 'bg-transparent' : 'bg-white/[0.03]'}>
+                      <td className="px-6 py-4 text-sm text-white">{feature}</td>
+                      {values.map((value, valueIndex) => (
+                        <td key={`${feature}-${plans[valueIndex].id}`} className="px-4 py-4 text-center text-sm text-gray-300">
+                          {value}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="py-20 border-t border-white/10">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid md:grid-cols-3 gap-6">

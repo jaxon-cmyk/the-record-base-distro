@@ -4,6 +4,7 @@ import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { Textarea } from '../components/ui/textarea';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
@@ -148,10 +149,13 @@ export default function Upload() {
   
   const [artistLibrary, setArtistLibrary] = useState([]);
   const isLabelPlan = ['label', 'enterprise'].includes(user?.plan);
+  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan);
   const activeBrandName = isLabelPlan && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
   const [rightsCertified, setRightsCertified] = useState(false);
+  const [assignedArtistKey, setAssignedArtistKey] = useState('');
+  const [internalNotes, setInternalNotes] = useState('');
 
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
@@ -334,6 +338,7 @@ export default function Upload() {
 
   const primaryArtistLibrary = artistLibrary;
   const featuredArtistLibrary = artistLibrary;
+  const savedRosterArtists = artistLibrary.filter((artist) => (artist.types || []).includes('saved'));
 
   const applySavedPrimaryArtist = (index, artistKey) => {
     const savedArtist = primaryArtistLibrary.find((artist) => artist.key === artistKey);
@@ -558,7 +563,10 @@ export default function Upload() {
             share_percent: Number(split.sharePercent),
           })),
         is_new_artist: hasNewArtist,
-        explicit
+        explicit,
+        assigned_artist_key: assignedArtistKey || null,
+        assigned_artist_name: savedRosterArtists.find((artist) => artist.key === assignedArtistKey)?.name || null,
+        internal_notes: internalNotes.trim() || null,
       };
 
       const { data: release } = await releasesAPI.create(releaseData);
@@ -672,6 +680,40 @@ export default function Upload() {
                 <p className="text-xs text-gray-500 mt-1">
                   Optional. Use this if the release should go out under a sublabel instead of your main label.
                 </p>
+              </div>
+            )}
+
+            {hasArtistRosterAccess && (
+              <div className="grid sm:grid-cols-2 gap-6">
+                <div>
+                  <Label className="text-gray-300">Assigned Roster Artist</Label>
+                  <Select value={assignedArtistKey || 'none'} onValueChange={(value) => setAssignedArtistKey(value === 'none' ? '' : value)}>
+                    <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                      <SelectValue placeholder="Optional roster assignment" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      <SelectItem value="none" className="text-white">No roster assignment</SelectItem>
+                      {savedRosterArtists.map((artist) => (
+                        <SelectItem key={artist.key} value={artist.key} className="text-white">
+                          {artist.name}{artist.status ? ` • ${artist.status.replace('_', ' ')}` : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Link this release to a saved roster profile for manager and label workflow tracking.
+                  </p>
+                </div>
+                <div>
+                  <Label htmlFor="internalNotes" className="text-gray-300">Internal Notes</Label>
+                  <Textarea
+                    id="internalNotes"
+                    value={internalNotes}
+                    onChange={(e) => setInternalNotes(e.target.value)}
+                    placeholder="Optional launch notes, ownership context, or internal handoff details"
+                    className="mt-1 h-[104px] bg-surface border-white/10 text-white resize-none"
+                  />
+                </div>
               </div>
             )}
 

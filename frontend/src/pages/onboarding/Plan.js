@@ -22,7 +22,8 @@ const plans = [
     price: 'Free',
     description: 'For established artists',
     features: ['95% royalties', 'Priority store delivery', 'Spotify/Apple mapping', 'Priority support'],
-    requiresApplication: true
+    disabled: true,
+    disabledMessage: 'Apply from the Pricing page'
   },
   {
     id: 'label',
@@ -36,10 +37,11 @@ const plans = [
     id: 'manager',
     name: 'Manager',
     icon: Users,
-    price: 'Custom',
+    price: '$5/year',
     description: 'For artist managers and collaborative teams',
     features: ['Multi-artist oversight', 'Team collaboration', 'Priority support', 'Roster workflows'],
-    requiresApplication: true
+    disabled: true,
+    disabledMessage: 'Buy from the Pricing page'
   },
   {
     id: 'enterprise',
@@ -48,7 +50,8 @@ const plans = [
     price: 'Custom',
     description: 'For agencies and labels at scale',
     features: ['Everything in Label', 'Large roster support', 'Custom onboarding', 'Dedicated help'],
-    requiresApplication: true
+    disabled: true,
+    disabledMessage: 'Contact sales from the Pricing page'
   }
 ];
 
@@ -128,15 +131,15 @@ export default function OnboardingPlan() {
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
-              const isPartner = plan.requiresApplication;
+              const isDisabled = !!plan.disabled;
               
               return (
                 <button
                   key={plan.id}
-                  onClick={() => !isPartner && setSelectedPlan(plan.id)}
-                  disabled={isPartner}
+                  onClick={() => !isDisabled && setSelectedPlan(plan.id)}
+                  disabled={isDisabled}
                   className={`relative p-6 rounded-lg border text-left transition-all ${
-                    isPartner
+                    isDisabled
                       ? 'border-white/5 bg-surface opacity-60 cursor-not-allowed'
                       : isSelected
                       ? 'border-[#0070f3] bg-[#0070f3]/10'
@@ -144,7 +147,7 @@ export default function OnboardingPlan() {
                   }`}
                   data-testid={`plan-option-${plan.id}`}
                 >
-                  {isSelected && !isPartner && (
+                  {isSelected && !isDisabled && (
                     <div className="absolute top-4 right-4">
                       <div className="w-6 h-6 rounded-full bg-[#0070f3] flex items-center justify-center">
                         <Check className="w-4 h-4 text-white" />
@@ -171,9 +174,9 @@ export default function OnboardingPlan() {
                     ))}
                   </ul>
 
-                  {plan.requiresApplication && (
+                  {isDisabled && (
                     <div className="mt-4 p-2 rounded bg-amber-500/10 border border-amber-500/30">
-                      <p className="text-xs text-amber-400">Requires application or sales review — use the Pricing page to apply</p>
+                      <p className="text-xs text-amber-400">{plan.disabledMessage}</p>
                     </div>
                   )}
                 </button>

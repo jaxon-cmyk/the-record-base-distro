@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { enterpriseArtistsAPI } from '../lib/api';
@@ -8,7 +8,12 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Switch } from '../components/ui/switch';
-import { Loader2, Plus, Trash2, Users, Link2, Music } from 'lucide-react';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '../components/ui/select';
+import {
+  Loader2, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw,
+} from 'lucide-react';
 import { motion } from 'framer-motion';
 
 const initialForm = {
@@ -20,26 +25,55 @@ const initialForm = {
   youtube: '',
   website: '',
   notes: '',
+  status: 'needs_links',
+  tags: '',
   is_new_artist: false,
 };
+
+const rosterStatusOptions = [
+  { value: 'needs_links', label: 'Needs Links', tone: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  { value: 'ready', label: 'Ready', tone: 'bg-[#0070f3]/15 text-blue-200 border-[#0070f3]/30' },
+  { value: 'active', label: 'Active', tone: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+];
+
+const parseTags = (value) => value
+  .split(',')
+  .map((tag) => tag.trim())
+  .filter(Boolean);
 
 export default function EnterpriseArtists() {
   const { user } = useAuth();
   const [artists, setArtists] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [deletingId, setDeletingId] = useState('');
+  const [editingId, setEditingId] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [form, setForm] = useState(initialForm);
+  const fileInputRef = useRef(null);
 
-  const isEnterprise = user?.plan === 'enterprise' || ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
+  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan) || ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
 
   useEffect(() => {
-    if (isEnterprise) {
+    if (hasArtistRosterAccess) {
       loadArtists();
     }
-  }, [isEnterprise]);
+  }, [hasArtistRosterAccess]);
+
+  const filteredArtists = useMemo(() => artists.filter((artist) => {
+    const haystack = [
+      artist.name,
+      artist.notes,
+      ...(artist.tags || []),
+    ].filter(Boolean).join(' ').toLowerCase();
+    const matchesQuery = !query.trim() || haystack.includes(query.trim().toLowerCase());
+    const matchesStatus = statusFilter === 'all' || artist.status === statusFilter;
+    return matchesQuery && matchesStatus;
+  }), [artists, query, statusFilter]);
 
   const loadArtists = async () => {
     setLoading(true);
@@ -47,7 +81,7 @@ export default function EnterpriseArtists() {
       const { data } = await enterpriseArtistsAPI.getAll();
       setArtists(data);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load enterprise artists.');
+      setError(err.response?.data?.detail || 'Failed to load artist roster.');
     } finally {
       setLoading(false);
     }
@@ -57,7 +91,12 @@ export default function EnterpriseArtists() {
     setForm((current) => ({ ...current, [field]: value }));
   };
 
-  const handleCreate = async (e) => {
+  const resetForm = () => {
+    setEditingId('');
+    setForm(initialForm);
+  };
+
+  const handleCreateOrUpdate = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
@@ -66,17 +105,47 @@ export default function EnterpriseArtists() {
       return;
     }
 
+    const payload = {
+      ...form,
+      tags: parseTags(form.tags),
+    };
+
     setSaving(true);
     try {
-      const { data } = await enterpriseArtistsAPI.create(form);
-      setArtists((current) => [data, ...current]);
-      setForm(initialForm);
-      setSuccess('Artist profile saved.');
+      if (editingId) {
+        const { data } = await enterpriseArtistsAPI.update(editingId, payload);
+        setArtists((current) => current.map((artist) => (artist.id === editingId ? data : artist)));
+        setSuccess('Artist profile updated.');
+      } else {
+        const { data } = await enterpriseArtistsAPI.create(payload);
+        setArtists((current) => [data, ...current]);
+        setSuccess('Artist profile saved.');
+      }
+      resetForm();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to save artist profile.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleEdit = (artist) => {
+    setEditingId(artist.id);
+    setForm({
+      name: artist.name || '',
+      spotify_uri: artist.spotify_uri || '',
+      apple_id: artist.apple_id || '',
+      instagram: artist.instagram || '',
+      tiktok: artist.tiktok || '',
+      youtube: artist.youtube || '',
+      website: artist.website || '',
+      notes: artist.notes || '',
+      status: artist.status || 'needs_links',
+      tags: (artist.tags || []).join(', '),
+      is_new_artist: !!artist.is_new_artist,
+    });
+    setSuccess('');
+    setError('');
   };
 
   const handleDelete = async (artistId) => {
@@ -86,6 +155,9 @@ export default function EnterpriseArtists() {
     try {
       await enterpriseArtistsAPI.delete(artistId);
       setArtists((current) => current.filter((artist) => artist.id !== artistId));
+      if (editingId === artistId) {
+        resetForm();
+      }
       setSuccess('Artist profile removed.');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to delete artist profile.');
@@ -94,7 +166,28 @@ export default function EnterpriseArtists() {
     }
   };
 
-  if (!isEnterprise) {
+  const handleImport = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setImporting(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await enterpriseArtistsAPI.importCsv(file);
+      setArtists(data.artists || []);
+      setSuccess(`CSV imported. ${data.created} created, ${data.updated} updated, ${data.skipped} skipped.`);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to import roster CSV.');
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  if (!hasArtistRosterAccess) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -104,16 +197,32 @@ export default function EnterpriseArtists() {
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
-              Enterprise Artists
+              Artist Roster
             </h1>
             <p className="text-gray-400 mt-1 max-w-2xl">
-              Build a ready-to-release artist roster with profile links and notes so your team can move faster when it is time to upload.
+              Build a ready-to-release roster with artist links, statuses, notes, and tags so your team can move faster when it is time to upload.
             </p>
           </div>
-          <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3">
+          <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 space-y-3">
             <p className="text-sm text-blue-100">
-              Saved artist profiles flow into the upload artist library for Enterprise accounts.
+              Saved artist profiles flow into the upload artist library for Manager, Label, and Enterprise accounts.
             </p>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleImport} />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importing}
+                className="border-[#0070f3]/40 text-white hover:bg-[#0070f3]/10"
+              >
+                {importing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <UploadCloud className="w-4 h-4 mr-2" />}
+                Import CSV
+              </Button>
+              <p className="text-xs text-gray-400 self-center">
+                Columns: `name`, `spotify_uri`, `apple_id`, `status`, `tags`, `notes`
+              </p>
+            </div>
           </div>
         </div>
 
@@ -128,26 +237,56 @@ export default function EnterpriseArtists() {
           </div>
         )}
 
-        <div className="grid xl:grid-cols-[420px_minmax(0,1fr)] gap-8">
+        <div className="grid xl:grid-cols-[430px_minmax(0,1fr)] gap-8">
           <motion.form
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
-            onSubmit={handleCreate}
+            onSubmit={handleCreateOrUpdate}
             className="rounded-lg border border-white/10 bg-surface p-6 space-y-4"
           >
-            <div className="flex items-center gap-3 mb-2">
-              <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
-                <Plus className="w-5 h-5 text-[#0070f3]" />
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                  {editingId ? <PencilLine className="w-5 h-5 text-[#0070f3]" /> : <Plus className="w-5 h-5 text-[#0070f3]" />}
+                </div>
+                <div>
+                  <h2 className="text-white font-semibold">{editingId ? 'Edit Artist Profile' : 'Add Artist Profile'}</h2>
+                  <p className="text-xs text-gray-500">Store links, socials, statuses, and notes before release setup.</p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-white font-semibold">Add Artist Profile</h2>
-                <p className="text-xs text-gray-500">Store links, socials, and notes before release setup.</p>
-              </div>
+              {editingId && (
+                <Button type="button" variant="ghost" onClick={resetForm} className="text-gray-300 hover:text-white">
+                  <RotateCcw className="w-4 h-4 mr-2" />
+                  Reset
+                </Button>
+              )}
             </div>
 
             <div>
               <Label className="text-gray-300">Artist Name *</Label>
               <Input value={form.name} onChange={(e) => updateForm('name', e.target.value)} placeholder="Artist or act name" className="mt-1 bg-surface-elevated border-white/10 text-white" />
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-gray-300">Roster Status</Label>
+                <Select value={form.status} onValueChange={(value) => updateForm('status', value)}>
+                  <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-surface border-white/10">
+                    {rosterStatusOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="text-white">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-gray-300">Tags</Label>
+                <Input value={form.tags} onChange={(e) => updateForm('tags', e.target.value)} placeholder="priority, onboarding, launch" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+              </div>
             </div>
 
             <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
@@ -193,22 +332,43 @@ export default function EnterpriseArtists() {
 
             <div>
               <Label className="text-gray-300">Notes</Label>
-              <Textarea value={form.notes} onChange={(e) => updateForm('notes', e.target.value)} placeholder="Campaign notes, roster notes, preferred naming, or profile reminders..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm h-28 resize-none" />
+              <Textarea value={form.notes} onChange={(e) => updateForm('notes', e.target.value)} placeholder="Campaign notes, roster notes, preferred naming, launch timing, or profile reminders..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm h-28 resize-none" />
             </div>
 
             <Button type="submit" disabled={saving} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white">
-              {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Plus className="w-4 h-4 mr-2" /> Save Artist</>}
+              {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <>{editingId ? <PencilLine className="w-4 h-4 mr-2" /> : <Plus className="w-4 h-4 mr-2" />}{editingId ? 'Update Artist' : 'Save Artist'}</>}
             </Button>
           </motion.form>
 
           <div className="rounded-lg border border-white/10 bg-surface p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
-                <Users className="w-5 h-5 text-[#0070f3]" />
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                  <Users className="w-5 h-5 text-[#0070f3]" />
+                </div>
+                <div>
+                  <h2 className="text-white font-semibold">Saved Artist Roster</h2>
+                  <p className="text-xs text-gray-500">Reusable artist metadata for roster-based release prep.</p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-white font-semibold">Saved Artist Roster</h2>
-                <p className="text-xs text-gray-500">Reusable artist metadata for Enterprise release prep.</p>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative min-w-[220px]">
+                  <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search roster..." className="pl-10 bg-surface-elevated border-white/10 text-white" />
+                </div>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="w-full sm:w-[180px] bg-surface-elevated border-white/10 text-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-surface border-white/10">
+                    <SelectItem value="all" className="text-white">All statuses</SelectItem>
+                    {rosterStatusOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="text-white">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -216,7 +376,7 @@ export default function EnterpriseArtists() {
               <div className="flex items-center justify-center py-20">
                 <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
               </div>
-            ) : artists.length === 0 ? (
+            ) : filteredArtists.length === 0 ? (
               <div className="text-center py-16">
                 <Music className="w-12 h-12 text-gray-600 mx-auto mb-4" />
                 <h3 className="text-white font-semibold mb-2">No artist profiles yet</h3>
@@ -224,52 +384,78 @@ export default function EnterpriseArtists() {
               </div>
             ) : (
               <div className="space-y-4">
-                {artists.map((artist, index) => (
-                  <motion.div
-                    key={artist.id}
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                    className="rounded-lg border border-white/10 bg-surface-elevated p-5"
-                  >
-                    <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-2">
-                          <h3 className="text-white font-semibold">{artist.name}</h3>
-                          {artist.is_new_artist && (
-                            <span className="px-2 py-0.5 rounded-full text-xs bg-[#0070f3]/15 text-[#66a8ff]">New Artist</span>
+                {filteredArtists.map((artist, index) => {
+                  const statusMeta = rosterStatusOptions.find((option) => option.value === artist.status) || rosterStatusOptions[0];
+                  return (
+                    <motion.div
+                      key={artist.id}
+                      initial={{ opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: index * 0.03 }}
+                      className="rounded-lg border border-white/10 bg-surface-elevated p-5"
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap mb-2">
+                            <h3 className="text-white font-semibold">{artist.name}</h3>
+                            <span className={`px-2 py-0.5 rounded-full text-xs border ${statusMeta.tone}`}>{statusMeta.label}</span>
+                            {artist.is_new_artist && (
+                              <span className="px-2 py-0.5 rounded-full text-xs bg-[#0070f3]/15 text-[#66a8ff]">New Artist</span>
+                            )}
+                          </div>
+
+                          {(artist.tags || []).length > 0 && (
+                            <div className="flex flex-wrap gap-2 mb-3">
+                              {artist.tags.map((tag) => (
+                                <span key={tag} className="px-2 py-0.5 rounded-full text-[11px] bg-white/5 border border-white/10 text-gray-300">
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap gap-3 text-xs text-gray-400 mb-3">
+                            {artist.spotify_uri && <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/5 border border-white/10"><Link2 className="w-3 h-3" /> Spotify linked</span>}
+                            {artist.apple_id && <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/5 border border-white/10"><Link2 className="w-3 h-3" /> Apple linked</span>}
+                            {artist.instagram && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Instagram</span>}
+                            {artist.tiktok && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">TikTok</span>}
+                            {artist.youtube && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">YouTube</span>}
+                            {artist.website && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Website</span>}
+                          </div>
+
+                          {(artist.spotify_uri || artist.apple_id || artist.notes) && (
+                            <div className="space-y-2 text-sm">
+                              {artist.spotify_uri && <p className="text-gray-400"><span className="text-gray-500">Spotify:</span> {artist.spotify_uri}</p>}
+                              {artist.apple_id && <p className="text-gray-400"><span className="text-gray-500">Apple:</span> {artist.apple_id}</p>}
+                              {artist.notes && <p className="text-gray-400"><span className="text-gray-500">Notes:</span> {artist.notes}</p>}
+                            </div>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap gap-3 text-xs text-gray-400 mb-3">
-                          {artist.spotify_uri && <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/5 border border-white/10"><Link2 className="w-3 h-3" /> Spotify linked</span>}
-                          {artist.apple_id && <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/5 border border-white/10"><Link2 className="w-3 h-3" /> Apple linked</span>}
-                          {artist.instagram && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Instagram</span>}
-                          {artist.tiktok && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">TikTok</span>}
-                          {artist.youtube && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">YouTube</span>}
-                          {artist.website && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Website</span>}
+                        <div className="flex gap-2 shrink-0">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => handleEdit(artist)}
+                            className="border-white/10 text-white hover:bg-white/5"
+                          >
+                            <PencilLine className="w-4 h-4 mr-2" />
+                            Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => handleDelete(artist.id)}
+                            disabled={deletingId === artist.id}
+                            className="border-red-500/40 text-red-300 hover:bg-red-500/10"
+                          >
+                            {deletingId === artist.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Trash2 className="w-4 h-4 mr-2" /> Delete</>}
+                          </Button>
                         </div>
-
-                        {(artist.spotify_uri || artist.apple_id || artist.notes) && (
-                          <div className="space-y-2 text-sm">
-                            {artist.spotify_uri && <p className="text-gray-400"><span className="text-gray-500">Spotify:</span> {artist.spotify_uri}</p>}
-                            {artist.apple_id && <p className="text-gray-400"><span className="text-gray-500">Apple:</span> {artist.apple_id}</p>}
-                            {artist.notes && <p className="text-gray-400"><span className="text-gray-500">Notes:</span> {artist.notes}</p>}
-                          </div>
-                        )}
                       </div>
-
-                      <Button
-                        variant="outline"
-                        onClick={() => handleDelete(artist.id)}
-                        disabled={deletingId === artist.id}
-                        className="border-red-500/40 text-red-300 hover:bg-red-500/10 shrink-0"
-                      >
-                        {deletingId === artist.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Trash2 className="w-4 h-4 mr-2" /> Delete</>}
-                      </Button>
-                    </div>
-                  </motion.div>
-                ))}
+                    </motion.div>
+                  );
+                })}
               </div>
             )}
           </div>

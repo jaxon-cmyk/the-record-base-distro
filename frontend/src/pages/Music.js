@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { 
@@ -16,6 +17,7 @@ import { Link } from 'react-router-dom';
 
 const statusConfig = {
   draft: { label: 'Draft', color: 'badge-draft', icon: FileText },
+  owner_review: { label: 'Owner Review', color: 'badge-pending', icon: Clock },
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
   distributed: { label: 'Distributed', color: 'badge-approved', icon: CheckCircle2 },
@@ -25,6 +27,7 @@ const statusConfig = {
 };
 
 export default function MusicCatalog() {
+  const { user } = useAuth();
   const location = useLocation();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -75,12 +78,27 @@ export default function MusicCatalog() {
     setErrorMessage('');
     setSuccessMessage('');
     try {
-      await releasesAPI.submit(releaseId);
-      setSuccessMessage('Release submitted for review.');
+      const { data } = await releasesAPI.submit(releaseId);
+      setSuccessMessage(data?.message || 'Release submitted for review.');
       await loadReleases();
     } catch (err) {
       console.error('Failed to submit release:', err);
       setErrorMessage(err.response?.data?.detail || err.response?.data?.message || 'Unable to submit this draft right now.');
+    } finally {
+      setSubmittingReleaseId('');
+    }
+  };
+
+  const handleOwnerApprove = async (releaseId) => {
+    setSubmittingReleaseId(releaseId);
+    setErrorMessage('');
+    setSuccessMessage('');
+    try {
+      const { data } = await releasesAPI.ownerApprove(releaseId);
+      setSuccessMessage(data?.message || 'Release approved for platform review.');
+      await loadReleases();
+    } catch (err) {
+      setErrorMessage(err.response?.data?.detail || 'Unable to move this release into platform review.');
     } finally {
       setSubmittingReleaseId('');
     }
@@ -167,6 +185,7 @@ export default function MusicCatalog() {
             <SelectContent className="bg-surface border-white/10">
               <SelectItem value="all" className="text-white">All Status</SelectItem>
               <SelectItem value="draft" className="text-white">Draft</SelectItem>
+              <SelectItem value="owner_review" className="text-white">Owner Review</SelectItem>
               <SelectItem value="pending" className="text-white">Pending</SelectItem>
               <SelectItem value="approved" className="text-white">Approved</SelectItem>
               <SelectItem value="distributed" className="text-white">Distributed</SelectItem>
@@ -199,6 +218,7 @@ export default function MusicCatalog() {
             {filteredReleases.map((release, i) => {
               const status = statusConfig[release.status] || statusConfig.draft;
               const StatusIcon = status.icon;
+              const canOwnerApprove = release.status === 'owner_review' && (user?.role === 'label_owner' || ['owner', 'admin', 'qc_officer'].includes(user?.role));
 
               return (
                 <motion.div
@@ -231,6 +251,7 @@ export default function MusicCatalog() {
                           {release.release_date}
                         </span>
                         <span>{release.genre}</span>
+                        {release.assigned_artist_name && <span>Artist: {release.assigned_artist_name}</span>}
                         {release.upc && !String(release.upc).startsWith('TRB') && (
                           <span className="font-mono">UPC: {release.upc}</span>
                         )}
@@ -263,6 +284,24 @@ export default function MusicCatalog() {
                         </Button>
                       )}
 
+                      {canOwnerApprove && (
+                        <Button
+                          size="sm"
+                          onClick={() => handleOwnerApprove(release.id)}
+                          disabled={submittingReleaseId === release.id}
+                          className="bg-white/10 hover:bg-white/20 text-white border border-white/10"
+                        >
+                          {submittingReleaseId === release.id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Sending...
+                            </>
+                          ) : (
+                            'Approve For Review'
+                          )}
+                        </Button>
+                      )}
+
                       {release.status !== 'takedown_requested' && (
                         <Button
                           size="sm"
@@ -282,6 +321,21 @@ export default function MusicCatalog() {
                       <p className="text-sm text-amber-300">
                         Takedown requested. Store removals usually complete within 2-5 business days.
                       </p>
+                    </div>
+                  )}
+
+                  {(release.internal_notes || release.status === 'owner_review') && (
+                    <div className="mt-3 p-3 rounded bg-white/5 border border-white/10 space-y-2">
+                      {release.status === 'owner_review' && (
+                        <p className="text-sm text-amber-200">
+                          This release is waiting on a label owner before it enters platform review.
+                        </p>
+                      )}
+                      {release.internal_notes && (
+                        <p className="text-sm text-gray-300">
+                          <strong className="text-white">Internal Notes:</strong> {release.internal_notes}
+                        </p>
+                      )}
                     </div>
                   )}
 
