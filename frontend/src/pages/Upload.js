@@ -492,6 +492,7 @@ export default function Upload() {
     setLoading(true);
     setError('');
     setSuccessMessage('');
+    let createdReleaseId = null;
     
     try {
       // Prepare per-artist data
@@ -557,6 +558,7 @@ export default function Upload() {
       };
 
       const { data: release } = await releasesAPI.create(releaseData);
+      createdReleaseId = release.id;
       setReleaseId(release.id);
 
       // Upload artwork
@@ -590,7 +592,12 @@ export default function Upload() {
         });
       }, 1200);
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Failed to create release'));
+      const fallbackMessage = createdReleaseId
+        ? 'Your release draft was created, but the upload did not finish. Please check the saved draft in Music and try the remaining upload step again.'
+        : 'Failed to create release';
+      const apiMessage = getApiErrorMessage(err, fallbackMessage);
+      const phasePrefix = uploadPhase ? `${uploadPhase} failed.` : '';
+      setError([phasePrefix, apiMessage].filter(Boolean).join(' '));
     } finally {
       setLoading(false);
     }
@@ -791,6 +798,67 @@ export default function Upload() {
                   </div>
                 </div>
               )}
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-center justify-between gap-4 mb-4">
+                <div>
+                  <Label className="text-gray-300 text-base font-semibold">Track Metadata *</Label>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Add every track here first. You&apos;ll upload artwork and audio files in the Tracks step.
+                  </p>
+                </div>
+                <Button type="button" variant="ghost" size="sm" onClick={addTrack} className="text-[#0070f3]">
+                  <Plus className="w-4 h-4 mr-1" /> Add Track
+                </Button>
+              </div>
+
+              <div className="space-y-3">
+                {tracks.map((track, trackIndex) => (
+                  <div key={`metadata-track-${trackIndex}`} className="rounded-lg border border-white/10 bg-surface px-4 py-4">
+                    <div className="flex items-start justify-between gap-3 mb-4">
+                      <div>
+                        <p className="text-white font-semibold">Track {trackIndex + 1}</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                          This title will carry into the track upload step and final review.
+                        </p>
+                      </div>
+                      {tracks.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => removeTrack(trackIndex)}
+                          className="text-gray-400 hover:text-red-400"
+                        >
+                          <X className="w-4 h-4" />
+                        </Button>
+                      )}
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div>
+                        <Label className="text-gray-300">Track Title *</Label>
+                        <Input
+                          value={track.title}
+                          onChange={(e) => updateTrack(trackIndex, 'title', e.target.value)}
+                          placeholder={`Track ${trackIndex + 1} title`}
+                          className="mt-1 bg-surface-elevated border-white/10 text-white"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-gray-300">Track ISRC</Label>
+                        <Input
+                          value={track.isrc}
+                          onChange={(e) => updateTrack(trackIndex, 'isrc', e.target.value)}
+                          placeholder="Optional custom ISRC"
+                          className="mt-1 bg-surface-elevated border-white/10 text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         );
@@ -1249,7 +1317,7 @@ export default function Upload() {
             <div>
               <Label className="text-gray-300">Album Artwork *</Label>
               <p className="text-xs text-gray-500 mt-1 mb-3">
-                Exactly square, at least 3000x3000px, JPG only
+                Upload the release cover here. Exactly square, at least 3000x3000px, JPG only.
               </p>
               <div 
                 onClick={() => artworkRef.current?.click()}
@@ -1294,14 +1362,11 @@ export default function Upload() {
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <Label className="text-gray-300">Tracklist *</Label>
+                  <Label className="text-gray-300">Track Uploads *</Label>
                   <p className="text-xs text-gray-500 mt-1">
-                    Add each song with its own title, audio file, ISRC, and credits.
+                    Track titles come from the Metadata step. Upload audio and finish credits here.
                   </p>
                 </div>
-                <Button type="button" variant="ghost" size="sm" onClick={addTrack} className="text-[#0070f3]">
-                  <Plus className="w-4 h-4 mr-1" /> Add Track
-                </Button>
               </div>
 
               {tracks.map((track, trackIndex) => (
