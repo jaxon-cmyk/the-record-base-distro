@@ -65,6 +65,35 @@ const createEmptyTrack = (trackNumber = 1) => ({
   trackNumber,
 });
 
+const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
+
+const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
+  const data = err?.response?.data;
+
+  if (typeof data?.detail === 'string' && data.detail.trim()) {
+    return data.detail;
+  }
+
+  if (Array.isArray(data?.detail) && data.detail.length > 0) {
+    return data.detail.map((item) => {
+      if (typeof item === 'string') return item;
+      const location = Array.isArray(item?.loc) ? item.loc.join(' > ') : '';
+      const message = item?.msg || JSON.stringify(item);
+      return location ? `${location}: ${message}` : message;
+    }).join(' | ');
+  }
+
+  if (typeof data?.message === 'string' && data.message.trim()) {
+    return data.message;
+  }
+
+  if (typeof err?.message === 'string' && err.message.trim()) {
+    return err.message;
+  }
+
+  return fallback;
+};
+
 export default function Upload() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -561,7 +590,7 @@ export default function Upload() {
         });
       }, 1200);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to create release');
+      setError(getApiErrorMessage(err, 'Failed to create release'));
     } finally {
       setLoading(false);
     }
@@ -1426,6 +1455,76 @@ export default function Upload() {
                 <p className="text-gray-400">Tracks: <span className="text-white">{tracks.length}</span></p>
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="font-semibold text-white">Track Metadata</h3>
+                  <p className="text-sm text-gray-400">Review every track before submitting the release.</p>
+                </div>
+                <p className="text-sm text-gray-400">
+                  <span className="text-white font-medium">{tracks.length}</span> track{tracks.length === 1 ? '' : 's'}
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {tracks.map((track, trackIndex) => (
+                  <div
+                    key={`review-track-${trackIndex}`}
+                    className="rounded-lg border border-white/10 bg-surface px-4 py-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                      <div>
+                        <p className="text-white font-medium">
+                          {trackIndex + 1}. {getDisplayTrackTitle(track, trackIndex)}
+                        </p>
+                        <p className="text-xs text-gray-400 mt-1">
+                          {track.inheritedPrimaryArtists.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'} • {track.inheritedLanguage || language || 'Language'}
+                        </p>
+                      </div>
+                      <div className="text-sm text-gray-400 sm:text-right">
+                        <p>ISRC: <span className="text-white">{track.isrc?.trim() || 'Distributor generated'}</span></p>
+                        <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || 'Missing file'}</span></p>
+                      </div>
+                    </div>
+
+                    {(track.credits?.length > 0 || track.songwriterNames?.length > 0) && (
+                      <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm">
+                        <div>
+                          <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Credits</p>
+                          {track.credits?.length > 0 ? (
+                            <div className="space-y-1">
+                              {track.credits.map((credit, creditIndex) => (
+                                <p key={`review-credit-${trackIndex}-${creditIndex}`} className="text-gray-300">
+                                  <span className="text-white">{credit.name || 'Unnamed'}</span>
+                                  {credit.role ? ` • ${credit.role}` : ''}
+                                </p>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-gray-500">No credits added</p>
+                          )}
+                        </div>
+                        <div>
+                          <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Songwriters</p>
+                          {track.songwriterNames?.length > 0 ? (
+                            <div className="space-y-1">
+                              {track.songwriterNames.map((name, songwriterIndex) => (
+                                <p key={`review-songwriter-${trackIndex}-${songwriterIndex}`} className="text-gray-300">
+                                  <span className="text-white">{name || 'Unnamed'}</span>
+                                </p>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-gray-500">No songwriters added</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
 
