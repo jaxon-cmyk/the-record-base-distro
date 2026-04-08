@@ -138,7 +138,9 @@ export default function AdminQueue() {
 
     return (
       <div className="mb-4 rounded-lg border border-white/10 bg-surface-elevated p-3">
-        <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">AcoustID Insight</p>
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
+          {acoustIdInsight.source === 'pipeline' ? 'Moderation Insight' : 'AcoustID Insight'}
+        </p>
         {acoustIdInsight.status === 'matched' ? (
           <>
             <p className="text-sm text-white">
@@ -165,7 +167,11 @@ export default function AdminQueue() {
           </>
         ) : (
           <>
-            <p className="text-sm text-white">Probe failed before a match could be identified.</p>
+            <p className="text-sm text-white">
+              {acoustIdInsight.source === 'pipeline'
+                ? 'The moderation pipeline failed before it could finish.'
+                : 'Probe failed before a match could be identified.'}
+            </p>
             <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error}</p>
           </>
         )}

@@ -1,6 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || insight.source !== 'acoustid') {
+  if (!insight || !['acoustid', 'pipeline'].includes(insight.source)) {
     return null;
   }
   return insight;

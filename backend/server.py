@@ -479,6 +479,14 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "error": raw_error,
         }
 
+    pipeline_error = details.get("error")
+    if pipeline_error:
+        return {
+            "source": "pipeline",
+            "status": "pipeline_failed",
+            "error": pipeline_error,
+        }
+
     return None
 
 
