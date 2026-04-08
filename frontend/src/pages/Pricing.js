@@ -323,14 +323,14 @@ export default function Pricing() {
 
       <section className="pb-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid md:grid-cols-2 xl:grid-cols-5 gap-8">
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-8">
             {plans.map((plan, i) => (
               <motion.div
                 key={plan.name}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.4, delay: i * 0.08 }}
-                className={`relative rounded-lg border p-8 flex flex-col ${
+                className={`relative rounded-lg border p-8 pt-10 flex flex-col min-w-0 ${
                   plan.popular
                     ? 'border-[#0070f3] bg-surface-elevated'
                     : 'border-white/10 bg-surface'
@@ -339,23 +339,23 @@ export default function Pricing() {
               >
                 {plan.popular && (
                   <div className="absolute -top-3 left-1/2 -translate-x-1/2">
-                    <span className="bg-[#0070f3] text-white text-xs font-bold px-3 py-1 rounded-full">
+                    <span className="bg-[#0070f3] text-white text-[11px] font-bold px-3 py-1 rounded-full whitespace-nowrap shadow-[0_0_0_1px_rgba(10,10,10,0.5)]">
                       MOST POPULAR
                     </span>
                   </div>
                 )}
 
                 <div className="mb-6">
-                  <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <h3 className="font-unbounded text-xl font-bold text-white">
+                  <div className="flex items-start gap-2 mb-2 flex-wrap">
+                    <h3 className="font-unbounded text-xl font-bold text-white break-words">
                       {plan.name}
                     </h3>
-                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#0070f3]/15 text-[#0070f3]">
+                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#0070f3]/15 text-[#0070f3] whitespace-nowrap">
                       {plan.tag}
                     </span>
                   </div>
-                  <div className="flex items-baseline gap-1">
-                    <span className="font-unbounded text-4xl font-black text-white">
+                  <div className="flex items-baseline gap-1 flex-wrap">
+                    <span className="font-unbounded text-4xl font-black text-white break-words">
                       {plan.price}
                     </span>
                     {plan.period && <span className="text-gray-400">{plan.period}</span>}
