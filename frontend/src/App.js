@@ -26,6 +26,7 @@ import Bank from "./pages/Bank";
 import Tools from "./pages/Tools";
 import Team from "./pages/Team";
 import Support from "./pages/Support";
+import VerificationPortal from "./pages/VerificationPortal";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -98,6 +99,11 @@ function App() {
           <Route path="/support" element={
             <ProtectedRoute>
               <Support />
+            </ProtectedRoute>
+          } />
+          <Route path="/verification/:releaseId" element={
+            <ProtectedRoute>
+              <VerificationPortal />
             </ProtectedRoute>
           } />
 

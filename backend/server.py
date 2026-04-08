@@ -179,6 +179,29 @@ def extract_artist_names(release: dict) -> List[str]:
     return [name for name in release.get("primary_artists", []) if name]
 
 
+def normalize_artist_library_key(name: str) -> str:
+    return normalize_moderation_text(name or "")
+
+
+def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
+    release_title = release.get("title") or "This release"
+    base_reason = reason or "Moderation check failed."
+
+    if result and result.get("raw"):
+        raw = result["raw"]
+        best_result = next((entry for entry in raw.get("results", []) if float(entry.get("score", 0) or 0) > 0.8), None)
+        if best_result:
+            recording = (best_result.get("recordings") or [{}])[0]
+            matched_title = recording.get("title") or "Unknown track"
+            matched_artists = ", ".join(artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name"))
+            recording_id = recording.get("id")
+            link = f" https://musicbrainz.org/recording/{recording_id}" if recording_id else ""
+            artist_text = f" by {matched_artists}" if matched_artists else ""
+            return f'{release_title} failed moderation: matched "{matched_title}"{artist_text}.{link}'.strip()
+
+    return f"{release_title} failed moderation: {base_reason}"
+
+
 async def run_levenshtein_check(release: dict) -> dict:
     candidate_names = [name for name in extract_artist_names(release) if normalize_moderation_text(name)]
     if not candidate_names:
@@ -271,9 +294,13 @@ async def run_youtube_probe_check(audio_path: str) -> dict:
         return {"passed": False, "reason": "YouTube Content ID probe returned invalid data."}
 
     if payload.get("result") == "REJECTED":
-        return {"passed": False, "reason": payload.get("reason") or "Copyright Match (YouTube Content ID)"}
+        return {
+            "passed": False,
+            "reason": payload.get("reason") or "Copyright Match (YouTube Content ID)",
+            "raw": payload,
+        }
 
-    return {"passed": True, "reason": None}
+    return {"passed": True, "reason": None, "raw": payload}
 
 
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
@@ -311,7 +338,7 @@ async def run_release_moderation_pipeline(release_id: str):
             await set_release_moderation_state(
                 release_id,
                 "FLAGGED",
-                acoustid_result["reason"],
+                format_moderation_failure_reason(release, acoustid_result["reason"], acoustid_result),
                 {"levenshtein": levenshtein_result, "acoustid": acoustid_result},
             )
             return
@@ -321,7 +348,7 @@ async def run_release_moderation_pipeline(release_id: str):
             await set_release_moderation_state(
                 release_id,
                 "FLAGGED",
-                youtube_result["reason"],
+                format_moderation_failure_reason(release, youtube_result["reason"], youtube_result),
                 {
                     "levenshtein": levenshtein_result,
                     "acoustid": acoustid_result,
@@ -500,9 +527,10 @@ class ReleaseCreate(BaseModel):
     remixers: Optional[List[str]] = []
     spotify_uri: Optional[str] = None
     apple_uri: Optional[str] = None
+    sublabel_name: Optional[str] = None
     upc: Optional[str] = None
     isrc: Optional[str] = None
-    generate_codes: bool = True
+    generate_codes: bool = False
     credits: Optional[List[dict]] = []
     songwriter_names: Optional[List[str]] = []
     is_new_artist: Optional[bool] = False
@@ -517,6 +545,7 @@ class ReleaseUpdate(BaseModel):
     genre: Optional[str] = None
     language: Optional[str] = None
     release_date: Optional[str] = None
+    sublabel_name: Optional[str] = None
 
 
 class MarkDistributedRequest(BaseModel):
@@ -546,6 +575,11 @@ class TicketCreate(BaseModel):
     subject: str
     message: str
     category: str = "general"
+
+
+class VerificationResponseCreate(BaseModel):
+    message: str
+    evidence_link: Optional[str] = None
 
 class PartnerApplication(BaseModel):
     instagram: Optional[str] = None
@@ -1011,14 +1045,13 @@ async def apply_partner(application: PartnerApplication, request: Request):
 @api_router.post("/releases")
 async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
-    brand_name = get_release_brand_name(user)
+    parent_label_name = get_release_brand_name(user)
+    sublabel_name = (release_data.sublabel_name or "").strip() or None
+    brand_name = sublabel_name if user.get("plan") == "label" and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
     
-    upc = release_data.upc
-    isrc = release_data.isrc
-    if release_data.generate_codes:
-        upc = f"TRB{secrets.token_hex(6).upper()}"
-        isrc = f"TRBREC{datetime.now().year}{secrets.token_hex(3).upper()}"
+    upc = (release_data.upc or "").strip() or None
+    isrc = (release_data.isrc or "").strip() or None
     
     # Normalize artists - accept both dicts and plain strings for backward compatibility
     primary_artists = []
@@ -1050,6 +1083,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
         "team_id": user.get("team_id"),
+        "parent_label_name": parent_label_name,
+        "sublabel_name": sublabel_name,
         "label_name": brand_name,
         "title": release_data.title,
         "genre": release_data.genre,
@@ -1084,6 +1119,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "verification_status": None,
         "verification_requested_at": None,
         "verification_notes": None,
+        "verification_response_at": None,
+        "verification_response_message": None,
         "is_exported": False,
         "exported_at": None,
         "p_line": f"℗ {datetime.now().year} {brand_name}",
@@ -1127,6 +1164,152 @@ async def get_release(release_id: str, request: Request):
     
     return release
 
+
+@api_router.get("/releases/{release_id}/verification-request")
+async def get_release_verification_request(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if user["role"] not in INTERNAL_ROLES and release["user_id"] != user["_id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if not release.get("verification_status"):
+        raise HTTPException(status_code=404, detail="No verification request found for this release")
+
+    return {
+        "id": release["id"],
+        "title": release.get("title"),
+        "status": release.get("status"),
+        "moderation_status": release.get("moderation_status"),
+        "verification_status": release.get("verification_status"),
+        "verification_requested_at": release.get("verification_requested_at"),
+        "verification_notes": release.get("verification_notes"),
+        "moderation_reason": release.get("moderation_reason"),
+    }
+
+
+@api_router.post("/releases/{release_id}/verification-response")
+async def submit_release_verification_response(release_id: str, payload: VerificationResponseCreate, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if release["user_id"] != user["_id"] and user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if release.get("verification_status") not in {"requested", "responded"}:
+        raise HTTPException(status_code=400, detail="This release is not currently awaiting verification")
+
+    verification_message = payload.message.strip()
+    if not verification_message:
+        raise HTTPException(status_code=400, detail="Verification details are required")
+
+    submitted_at = datetime.now(timezone.utc).isoformat()
+    evidence_link = (payload.evidence_link or "").strip()
+    ticket_body = verification_message
+    if evidence_link:
+        ticket_body = f"{ticket_body}\n\nEvidence link: {evidence_link}"
+
+    ticket_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "user_name": user["name"],
+        "subject": f"Verification Response: {release.get('title', 'Untitled Release')}",
+        "message": ticket_body,
+        "category": "verification",
+        "status": "open",
+        "release_id": release_id,
+        "created_at": submitted_at
+    }
+    await db.tickets.insert_one(ticket_doc)
+
+    response_note = verification_message
+    if evidence_link:
+        response_note = f"{verification_message}\nEvidence link: {evidence_link}"
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "verification_status": "responded",
+            "verification_response_at": submitted_at,
+            "verification_response_message": response_note,
+            "updated_at": submitted_at,
+        }}
+    )
+
+    return {"message": "Verification response submitted", "ticket_id": ticket_doc["id"]}
+
+
+@api_router.get("/artists/library")
+async def get_artist_library(request: Request):
+    user = await get_current_user(request)
+
+    releases = await db.releases.find(
+        {"user_id": user["_id"]},
+        {"_id": 0, "primary_artists_full": 1, "featured_artists_full": 1}
+    ).to_list(500)
+
+    artist_map = {}
+
+    def merge_artist(artist: dict, artist_type: str):
+        name = (artist.get("name") or "").strip()
+        if not name:
+            return
+
+        key = normalize_artist_library_key(name)
+        if not key:
+            return
+
+        existing = artist_map.get(key)
+        if not existing:
+            existing = {
+                "key": key,
+                "name": name,
+                "isNewArtist": bool(artist.get("isNewArtist", False)),
+                "spotifyUri": artist.get("spotifyUri") or "",
+                "appleId": artist.get("appleId") or "",
+                "instagram": artist.get("instagram") or "",
+                "tiktok": artist.get("tiktok") or "",
+                "showSocials": bool(artist.get("instagram") or artist.get("tiktok")),
+                "types": set([artist_type]),
+                "usage_count": 1,
+            }
+            artist_map[key] = existing
+            return
+
+        existing["usage_count"] += 1
+        existing["types"].add(artist_type)
+        if not existing["spotifyUri"] and artist.get("spotifyUri"):
+            existing["spotifyUri"] = artist["spotifyUri"]
+        if not existing["appleId"] and artist.get("appleId"):
+            existing["appleId"] = artist["appleId"]
+        if not existing["instagram"] and artist.get("instagram"):
+            existing["instagram"] = artist["instagram"]
+        if not existing["tiktok"] and artist.get("tiktok"):
+            existing["tiktok"] = artist["tiktok"]
+        existing["showSocials"] = bool(existing["instagram"] or existing["tiktok"])
+        existing["isNewArtist"] = existing["isNewArtist"] and bool(artist.get("isNewArtist", False))
+
+    for release in releases:
+        for artist in release.get("primary_artists_full", []):
+            if isinstance(artist, dict):
+                merge_artist(artist, "primary")
+        for artist in release.get("featured_artists_full", []):
+            if isinstance(artist, dict):
+                merge_artist(artist, "featured")
+
+    artists = []
+    for artist in artist_map.values():
+        artist["types"] = sorted(list(artist["types"]))
+        artists.append(artist)
+
+    artists.sort(key=lambda artist: (-artist["usage_count"], artist["name"].lower()))
+    return artists
+
 @api_router.patch("/releases/{release_id}")
 async def update_release(release_id: str, update_data: ReleaseUpdate, request: Request):
     user = await get_current_user(request)
@@ -1140,6 +1323,15 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     
     update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
     update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    if "sublabel_name" in update_dict:
+        parent_label_name = release.get("parent_label_name") or get_release_brand_name(user)
+        sublabel_name = (update_dict.get("sublabel_name") or "").strip() or None
+        brand_name = sublabel_name if user.get("plan") == "label" and sublabel_name else parent_label_name
+        update_dict["sublabel_name"] = sublabel_name
+        update_dict["label_name"] = brand_name
+        update_dict["p_line"] = f"℗ {datetime.now().year} {brand_name}"
+        update_dict["c_line"] = f"© {datetime.now().year} {brand_name}"
     
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
     return {"message": "Release updated"}
@@ -1706,6 +1898,7 @@ async def request_release_verification(release_id: str, request: Request):
 
     verification_requested_at = datetime.now(timezone.utc).isoformat()
     verification_reason = release.get("moderation_reason") or "This release needs manual verification before approval."
+    verification_link = f"{FRONTEND_URL}/verification/{release_id}"
 
     await db.releases.update_one(
         {"id": release_id},
@@ -1713,6 +1906,8 @@ async def request_release_verification(release_id: str, request: Request):
             "verification_status": "requested",
             "verification_requested_at": verification_requested_at,
             "verification_notes": verification_reason,
+            "verification_response_at": None,
+            "verification_response_message": None,
             "updated_at": verification_requested_at,
         }}
     )
@@ -1735,8 +1930,13 @@ async def request_release_verification(release_id: str, request: Request):
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Verification note</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0;">{verification_reason}</p>
             </div>
+            <div style="text-align: center; margin-bottom: 24px;">
+                <a href="{verification_link}" style="display: inline-block; background: #0070f3; color: white; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 14px;">
+                    Open Verification Portal
+                </a>
+            </div>
             <p style="color: #9ca3af; text-align: center; font-size: 13px;">
-                Our team will review this and reach back out once verification is complete.
+                Use the verification portal to send the details or links we need for review.
             </p>
         </div>
         """

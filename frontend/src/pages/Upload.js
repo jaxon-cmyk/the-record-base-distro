@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
@@ -68,6 +68,7 @@ export default function Upload() {
   const [releaseDate, setReleaseDate] = useState(null);
   const [releaseTime, setReleaseTime] = useState('00:00');
   const [explicit, setExplicit] = useState(false);
+  const [sublabelName, setSublabelName] = useState('');
   
   // Step 2: Artists (per-artist socials)
   const [primaryArtists, setPrimaryArtists] = useState([{ 
@@ -77,14 +78,14 @@ export default function Upload() {
     appleId: '',
     showSocials: false,
     instagram: '',
-    tiktok: ''
+    tiktok: '',
+    libraryKey: ''
   }]);
   const [featuredArtists, setFeaturedArtists] = useState([]);
   const [producers, setProducers] = useState([]);
   const [remixers, setRemixers] = useState([]);
   
   // Step 3: Codes
-  const [generateCodes, setGenerateCodes] = useState(true);
   const [upc, setUpc] = useState('');
   const [isrc, setIsrc] = useState('');
   
@@ -101,6 +102,24 @@ export default function Upload() {
   // Step 5: Credits
   const [credits, setCredits] = useState([]);
   const [songwriterNames, setSongwriterNames] = useState([]);
+  const [artistLibrary, setArtistLibrary] = useState([]);
+  const isLabelPlan = user?.plan === 'label';
+  const activeBrandName = isLabelPlan && sublabelName.trim()
+    ? sublabelName.trim()
+    : (user?.label_name || user?.artist_name);
+
+  useEffect(() => {
+    const loadArtistLibrary = async () => {
+      try {
+        const { data } = await releasesAPI.getArtistLibrary();
+        setArtistLibrary(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Failed to load artist library:', err);
+      }
+    };
+
+    loadArtistLibrary();
+  }, []);
 
   const handleArtworkChange = (e) => {
     const file = e.target.files[0];
@@ -119,13 +138,53 @@ export default function Upload() {
     }
   };
 
+  const primaryArtistLibrary = artistLibrary;
+  const featuredArtistLibrary = artistLibrary;
+
+  const applySavedPrimaryArtist = (index, artistKey) => {
+    const savedArtist = primaryArtistLibrary.find((artist) => artist.key === artistKey);
+    if (!savedArtist) return;
+
+    const updated = [...primaryArtists];
+    updated[index] = {
+      ...updated[index],
+      name: savedArtist.name || '',
+      isNewArtist: !!savedArtist.isNewArtist,
+      spotifyUri: savedArtist.spotifyUri || '',
+      appleId: savedArtist.appleId || '',
+      showSocials: !!(savedArtist.instagram || savedArtist.tiktok),
+      instagram: savedArtist.instagram || '',
+      tiktok: savedArtist.tiktok || '',
+      libraryKey: savedArtist.key,
+    };
+    setPrimaryArtists(updated);
+  };
+
+  const applySavedFeaturedArtist = (index, artistKey) => {
+    const savedArtist = featuredArtistLibrary.find((artist) => artist.key === artistKey);
+    if (!savedArtist) return;
+
+    const updated = [...featuredArtists];
+    updated[index] = {
+      name: savedArtist.name || '',
+      showSocials: !!(savedArtist.instagram || savedArtist.tiktok),
+      instagram: savedArtist.instagram || '',
+      tiktok: savedArtist.tiktok || '',
+      libraryKey: savedArtist.key,
+    };
+    setFeaturedArtists(updated);
+  };
+
   const addPrimaryArtist = () => {
-    setPrimaryArtists([...primaryArtists, { name: '', isNewArtist: false, spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '' }]);
+    setPrimaryArtists([...primaryArtists, { name: '', isNewArtist: false, spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }]);
   };
 
   const updatePrimaryArtist = (index, field, value) => {
     const updated = [...primaryArtists];
     updated[index] = { ...updated[index], [field]: value };
+    if (field !== 'libraryKey') {
+      updated[index].libraryKey = '';
+    }
     // If switching to new artist, clear the URIs
     if (field === 'isNewArtist' && value === true) {
       updated[index].spotifyUri = '';
@@ -253,15 +312,16 @@ export default function Upload() {
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
+        sublabel_name: isLabelPlan ? (sublabelName.trim() || null) : null,
         primary_artists: primaryData,
         featured_artists: featuredData,
         producers: producers.filter(a => a.trim()),
         remixers: remixers.filter(a => a.trim()),
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
         apple_uri: hasNewArtist ? null : primaryAppleId,
-        upc: generateCodes ? null : upc,
-        isrc: generateCodes ? null : isrc,
-        generate_codes: generateCodes,
+        upc: upc || null,
+        isrc: isrc || null,
+        generate_codes: false,
         credits: credits.filter(c => c.name && c.role),
         songwriter_names: songwriterNames.filter(s => s.trim()),
         is_new_artist: hasNewArtist,
@@ -356,6 +416,23 @@ export default function Upload() {
               </div>
             </div>
 
+            {isLabelPlan && (
+              <div>
+                <Label htmlFor="sublabelName" className="text-gray-300">Sublabel / Imprint</Label>
+                <Input
+                  id="sublabelName"
+                  value={sublabelName}
+                  onChange={(e) => setSublabelName(e.target.value)}
+                  placeholder="Optional sublabel for this release"
+                  className="mt-1 bg-surface border-white/10 text-white"
+                  data-testid="upload-sublabel-name"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Optional. Use this if the release should go out under a sublabel instead of your main label.
+                </p>
+              </div>
+            )}
+
             <div className="grid sm:grid-cols-2 gap-6">
               <div>
                 <Label className="text-gray-300">Release Date *</Label>
@@ -433,6 +510,26 @@ export default function Upload() {
                 <div className="space-y-6">
                   {primaryArtists.map((artist, i) => (
                     <div key={i} className="p-4 rounded-lg bg-surface-elevated border border-white/5">
+                      {primaryArtistLibrary.length > 0 && (
+                        <div className="mb-4">
+                          <Label className="text-gray-400 text-xs">Use a used artist</Label>
+                          <Select
+                            value={artist.libraryKey || undefined}
+                            onValueChange={(value) => applySavedPrimaryArtist(i, value)}
+                          >
+                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-primary-artist-${i}`}>
+                              <SelectValue placeholder="Choose from previously used artists" />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              {primaryArtistLibrary.map((savedArtist) => (
+                                <SelectItem key={savedArtist.key} value={savedArtist.key} className="text-white">
+                                  {savedArtist.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
                       <div className="flex items-start gap-3 mb-4">
                         <Input
                           value={artist.name}
@@ -620,15 +717,35 @@ export default function Upload() {
                 <div className="space-y-3 mt-2">
                   {featuredArtists.map((artist, i) => (
                     <div key={i} className="p-3 rounded-lg bg-surface-elevated border border-white/5">
+                      {featuredArtistLibrary.length > 0 && (
+                        <div className="mb-3">
+                          <Label className="text-gray-400 text-xs">Use a used artist</Label>
+                          <Select
+                            value={typeof artist === 'object' ? artist.libraryKey || undefined : undefined}
+                            onValueChange={(value) => applySavedFeaturedArtist(i, value)}
+                          >
+                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-featured-artist-${i}`}>
+                              <SelectValue placeholder="Choose from previously used artists" />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              {featuredArtistLibrary.map((savedArtist) => (
+                                <SelectItem key={savedArtist.key} value={savedArtist.key} className="text-white">
+                                  {savedArtist.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
                       <div className="flex gap-2 mb-2">
                         <Input
                           value={typeof artist === 'string' ? artist : (artist.name || '')}
                           onChange={(e) => {
                             const updated = [...featuredArtists];
                             if (typeof updated[i] === 'string') {
-                              updated[i] = { name: e.target.value, showSocials: false, instagram: '', tiktok: '' };
+                              updated[i] = { name: e.target.value, showSocials: false, instagram: '', tiktok: '', libraryKey: '' };
                             } else {
-                              updated[i] = { ...updated[i], name: e.target.value };
+                              updated[i] = { ...updated[i], name: e.target.value, libraryKey: '' };
                             }
                             setFeaturedArtists(updated);
                           }}
@@ -658,9 +775,9 @@ export default function Upload() {
                               onCheckedChange={(v) => {
                                 const updated = [...featuredArtists];
                                 if (typeof updated[i] === 'string') {
-                                  updated[i] = { name: updated[i], showSocials: v, instagram: '', tiktok: '' };
+                                  updated[i] = { name: updated[i], showSocials: v, instagram: '', tiktok: '', libraryKey: '' };
                                 } else {
-                                  updated[i] = { ...updated[i], showSocials: v };
+                                  updated[i] = { ...updated[i], showSocials: v, libraryKey: '' };
                                 }
                                 setFeaturedArtists(updated);
                               }}
@@ -673,7 +790,7 @@ export default function Upload() {
                                 value={artist.instagram || ''}
                                 onChange={(e) => {
                                   const updated = [...featuredArtists];
-                                  updated[i] = { ...updated[i], instagram: e.target.value };
+                                  updated[i] = { ...updated[i], instagram: e.target.value, libraryKey: '' };
                                   setFeaturedArtists(updated);
                                 }}
                                 placeholder="@instagram"
@@ -684,7 +801,7 @@ export default function Upload() {
                                 value={artist.tiktok || ''}
                                 onChange={(e) => {
                                   const updated = [...featuredArtists];
-                                  updated[i] = { ...updated[i], tiktok: e.target.value };
+                                  updated[i] = { ...updated[i], tiktok: e.target.value, libraryKey: '' };
                                   setFeaturedArtists(updated);
                                 }}
                                 placeholder="@tiktok"
@@ -701,7 +818,7 @@ export default function Upload() {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setFeaturedArtists([...featuredArtists, { name: '', showSocials: false, instagram: '', tiktok: '' }])}
+                    onClick={() => setFeaturedArtists([...featuredArtists, { name: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }])}
                     className="text-[#0070f3]"
                   >
                     <Plus className="w-4 h-4 mr-1" /> Add Featured
@@ -716,50 +833,43 @@ export default function Upload() {
         return (
           <div className="space-y-6">
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
-              <div className="flex items-center justify-between">
+              <div>
                 <div>
-                  <h3 className="font-semibold text-white">Auto-generate UPC & ISRC</h3>
+                  <h3 className="font-semibold text-white">UPC & ISRC</h3>
                   <p className="text-gray-400 text-sm mt-1">
-                    We'll generate new codes for your release
+                    Leave these blank if your distributor will generate them for you.
                   </p>
                 </div>
-                <Switch
-                  checked={generateCodes}
-                  onCheckedChange={setGenerateCodes}
-                  data-testid="generate-codes-switch"
-                />
               </div>
             </div>
 
-            {!generateCodes && (
-              <div className="space-y-4">
-                <div>
-                  <Label htmlFor="upc" className="text-gray-300">UPC Code</Label>
-                  <Input
-                    id="upc"
-                    value={upc}
-                    onChange={(e) => setUpc(e.target.value)}
-                    placeholder="Enter existing UPC"
-                    className="mt-1 bg-surface border-white/10 text-white"
-                    data-testid="upload-upc"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="isrc" className="text-gray-300">ISRC Code</Label>
-                  <Input
-                    id="isrc"
-                    value={isrc}
-                    onChange={(e) => setIsrc(e.target.value)}
-                    placeholder="Enter existing ISRC"
-                    className="mt-1 bg-surface border-white/10 text-white"
-                    data-testid="upload-isrc"
-                  />
-                </div>
-                <p className="text-xs text-gray-500">
-                  Use your own codes if you're migrating from another distributor
-                </p>
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="upc" className="text-gray-300">UPC Code</Label>
+                <Input
+                  id="upc"
+                  value={upc}
+                  onChange={(e) => setUpc(e.target.value)}
+                  placeholder="Optional custom UPC"
+                  className="mt-1 bg-surface border-white/10 text-white"
+                  data-testid="upload-upc"
+                />
               </div>
-            )}
+              <div>
+                <Label htmlFor="isrc" className="text-gray-300">ISRC Code</Label>
+                <Input
+                  id="isrc"
+                  value={isrc}
+                  onChange={(e) => setIsrc(e.target.value)}
+                  placeholder="Optional custom ISRC"
+                  className="mt-1 bg-surface border-white/10 text-white"
+                  data-testid="upload-isrc"
+                />
+              </div>
+              <p className="text-xs text-gray-500">
+                Only enter these if you already have custom distributor-approved codes.
+              </p>
+            </div>
           </div>
         );
 
@@ -962,14 +1072,19 @@ export default function Upload() {
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
               <h3 className="font-semibold text-white mb-4">Branding Preview</h3>
               <div className="space-y-2 text-sm">
+                {isLabelPlan && sublabelName.trim() && (
+                  <p className="text-gray-500 text-xs mb-3">
+                    Parent label: <span className="text-white">{user?.label_name}</span>
+                  </p>
+                )}
                 <p className="text-gray-400">
-                  P-Line: <span className="text-white font-mono">℗ 2026 {user?.label_name || user?.artist_name}</span>
+                  P-Line: <span className="text-white font-mono">℗ 2026 {activeBrandName}</span>
                 </p>
                 <p className="text-gray-400">
-                  C-Line: <span className="text-white font-mono">© 2026 {user?.label_name || user?.artist_name}</span>
+                  C-Line: <span className="text-white font-mono">© 2026 {activeBrandName}</span>
                 </p>
                 <p className="text-gray-400 mt-4 text-xs">
-                  Your releases will show "Provided to YouTube by {user?.label_name || user?.artist_name}"
+                  Your releases will show "Provided to YouTube by {activeBrandName}"
                 </p>
               </div>
             </div>

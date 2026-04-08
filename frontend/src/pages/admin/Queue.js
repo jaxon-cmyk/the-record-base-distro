@@ -179,6 +179,9 @@ export default function AdminQueue() {
                     {release.verification_status === 'requested' && (
                       <span className="text-xs text-amber-300">Verification required email sent</span>
                     )}
+                    {release.verification_status === 'responded' && (
+                      <span className="text-xs text-emerald-300">Verification response received</span>
+                    )}
                   </div>
                 )}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-6">
@@ -243,7 +246,7 @@ export default function AdminQueue() {
                       Approve
                     </Button>
                     {release.moderation_status === 'FLAGGED' ? (
-                      release.verification_status === 'requested' ? (
+                      ['requested', 'responded'].includes(release.verification_status) ? (
                         <Button
                           onClick={() => handleAcceptVerification(release.id)}
                           disabled={actionLoading}

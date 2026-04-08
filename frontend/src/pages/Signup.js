@@ -12,6 +12,7 @@ export default function Signup() {
   const searchParams = new URLSearchParams(location.search);
   const inviteId = searchParams.get('invite');
   const initialPlan = location.state?.plan || '';
+  const redirectPath = location.state?.from?.pathname;
   
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -37,6 +38,8 @@ export default function Signup() {
       await register(email, password, name);
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
+      } else if (redirectPath) {
+        navigate(redirectPath);
       } else {
         navigate('/onboarding/plan', { state: { selectedPlan: initialPlan } });
       }

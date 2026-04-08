@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -8,8 +8,10 @@ import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 
 export default function Login() {
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const inviteId = searchParams.get('invite');
+  const redirectPath = location.state?.from?.pathname;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -27,6 +29,8 @@ export default function Login() {
       const user = await login(email, password);
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
+      } else if (redirectPath) {
+        navigate(redirectPath);
       } else if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer' || user.role === 'support_agent') {
         navigate('/admin/queue');
       } else if (!user.onboarding_complete) {
