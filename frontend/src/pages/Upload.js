@@ -20,9 +20,9 @@ import {
 } from '../components/ui/tooltip';
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import { 
-  Music, ArrowRight, ArrowLeft, Check, Upload as UploadIcon, 
+  Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Search, Instagram
+  ExternalLink, Instagram
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
@@ -47,11 +47,23 @@ const creditRoles = [
 const steps = [
   { id: 1, name: 'Metadata', description: 'Basic release info' },
   { id: 2, name: 'Artists', description: 'Credits & store profiles' },
-  { id: 3, name: 'Codes', description: 'UPC & ISRC' },
+  { id: 3, name: 'Codes', description: 'Album UPC' },
   { id: 4, name: 'Splits', description: 'Collaborator revenue splits' },
-  { id: 5, name: 'Assets', description: 'Artwork & audio' },
-  { id: 6, name: 'Credits', description: 'Final details' }
+  { id: 5, name: 'Tracks', description: 'Tracklist & audio uploads' },
+  { id: 6, name: 'Review', description: 'Final details' }
 ];
+
+const createEmptyTrack = (trackNumber = 1) => ({
+  title: '',
+  isrc: '',
+  audioFile: null,
+  credits: [],
+  songwriterNames: [],
+  inheritedGenre: '',
+  inheritedLanguage: '',
+  inheritedPrimaryArtists: [],
+  trackNumber,
+});
 
 export default function Upload() {
   const { user } = useAuth();
@@ -61,7 +73,7 @@ export default function Upload() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
-  const [releaseId, setReleaseId] = useState(null);
+  const [, setReleaseId] = useState(null);
   
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -88,28 +100,23 @@ export default function Upload() {
     libraryKey: ''
   }]);
   const [featuredArtists, setFeaturedArtists] = useState([]);
-  const [producers, setProducers] = useState([]);
-  const [remixers, setRemixers] = useState([]);
+  const [producers] = useState([]);
+  const [remixers] = useState([]);
   
   // Step 3: Codes
   const [upc, setUpc] = useState('');
-  const [isrc, setIsrc] = useState('');
   
-  // Step 4: Assets
+  // Step 5: Tracks / assets
   // Upload progress
   const [artworkFile, setArtworkFile] = useState(null);
   const [artworkPreview, setArtworkPreview] = useState(null);
   const [artworkDetails, setArtworkDetails] = useState(null);
-  const [audioFile, setAudioFile] = useState(null);
+  const [tracks, setTracks] = useState([createEmptyTrack(1)]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadPhase, setUploadPhase] = useState('');
   const artworkRef = useRef(null);
-  const audioRef = useRef(null);
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
-  // Step 5: Credits
-  const [credits, setCredits] = useState([]);
-  const [songwriterNames, setSongwriterNames] = useState([]);
   const [artistLibrary, setArtistLibrary] = useState([]);
   const isLabelPlan = user?.plan === 'label';
   const activeBrandName = isLabelPlan && sublabelName.trim()
@@ -150,6 +157,16 @@ export default function Upload() {
 
     loadArtistLibrary();
   }, []);
+
+  useEffect(() => {
+    const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
+    setTracks((current) => current.map((track) => ({
+      ...track,
+      inheritedGenre: genre,
+      inheritedLanguage: language,
+      inheritedPrimaryArtists: primaryNames,
+    })));
+  }, [genre, language, primaryArtists]);
 
   const loadImageMetadata = (file) => new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -197,11 +214,89 @@ export default function Upload() {
     }
   };
 
-  const handleAudioChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setAudioFile(file);
-    }
+  const handleTrackAudioChange = (index, file) => {
+    if (!file) return;
+    const updatedTracks = [...tracks];
+    updatedTracks[index] = { ...updatedTracks[index], audioFile: file };
+    setTracks(updatedTracks);
+  };
+
+  const addTrack = () => {
+    const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
+    setTracks((current) => [
+      ...current,
+      {
+        ...createEmptyTrack(current.length + 1),
+        inheritedGenre: genre,
+        inheritedLanguage: language,
+        inheritedPrimaryArtists: primaryNames,
+      },
+    ]);
+  };
+
+  const updateTrack = (index, field, value) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[index] = { ...updatedTracks[index], [field]: value };
+    setTracks(updatedTracks);
+  };
+
+  const removeTrack = (index) => {
+    if (tracks.length === 1) return;
+    setTracks(tracks.filter((_, trackIndex) => trackIndex !== index).map((track, trackIndex) => ({
+      ...track,
+      trackNumber: trackIndex + 1,
+    })));
+  };
+
+  const addTrackCredit = (trackIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].credits = [...(updatedTracks[trackIndex].credits || []), { name: '', role: '' }];
+    setTracks(updatedTracks);
+  };
+
+  const updateTrackCredit = (trackIndex, creditIndex, field, value) => {
+    const updatedTracks = [...tracks];
+    const updatedCredits = [...(updatedTracks[trackIndex].credits || [])];
+    updatedCredits[creditIndex] = { ...updatedCredits[creditIndex], [field]: value };
+    updatedTracks[trackIndex].credits = updatedCredits;
+    setTracks(updatedTracks);
+  };
+
+  const removeTrackCredit = (trackIndex, creditIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].credits = (updatedTracks[trackIndex].credits || []).filter((_, idx) => idx !== creditIndex);
+    setTracks(updatedTracks);
+  };
+
+  const addTrackSongwriter = (trackIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].songwriterNames = [...(updatedTracks[trackIndex].songwriterNames || []), ''];
+    setTracks(updatedTracks);
+  };
+
+  const updateTrackSongwriter = (trackIndex, songwriterIndex, value) => {
+    const updatedTracks = [...tracks];
+    const names = [...(updatedTracks[trackIndex].songwriterNames || [])];
+    names[songwriterIndex] = value;
+    updatedTracks[trackIndex].songwriterNames = names;
+    setTracks(updatedTracks);
+  };
+
+  const removeTrackSongwriter = (trackIndex, songwriterIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].songwriterNames = (updatedTracks[trackIndex].songwriterNames || []).filter((_, idx) => idx !== songwriterIndex);
+    setTracks(updatedTracks);
+  };
+
+  const copyCreditsFromTrackOne = (trackIndex) => {
+    if (trackIndex === 0 || !tracks[0]) return;
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex] = {
+      ...updatedTracks[trackIndex],
+      credits: (tracks[0].credits || []).map((credit) => ({ ...credit })),
+      songwriterNames: [...(tracks[0].songwriterNames || [])],
+    };
+    setTracks(updatedTracks);
   };
 
   const primaryArtistLibrary = artistLibrary;
@@ -261,38 +356,6 @@ export default function Upload() {
 
   const removePrimaryArtist = (index) => {
     setPrimaryArtists(primaryArtists.filter((_, i) => i !== index));
-  };
-
-  const addSimpleArtist = (setter, current) => {
-    setter([...current, '']);
-  };
-
-  const updateSimpleArtist = (setter, current, index, value) => {
-    const updated = [...current];
-    updated[index] = value;
-    setter(updated);
-  };
-
-  const removeSimpleArtist = (setter, current, index) => {
-    setter(current.filter((_, i) => i !== index));
-  };
-
-  const addCredit = () => {
-    setCredits([...credits, { name: '', role: '' }]);
-  };
-
-  const updateCredit = (index, field, value) => {
-    const updated = [...credits];
-    updated[index][field] = value;
-    setCredits(updated);
-  };
-
-  const removeCredit = (index) => {
-    setCredits(credits.filter((_, i) => i !== index));
-  };
-
-  const addSongwriter = () => {
-    setSongwriterNames([...songwriterNames, '']);
   };
 
   const addCollaboratorSplit = () => {
@@ -371,7 +434,10 @@ export default function Upload() {
         break;
       case 5:
         if (!artworkFile) { setError('Artwork is required'); return false; }
-        if (!audioFile) { setError('Audio file is required'); return false; }
+        for (const [index, track] of tracks.entries()) {
+          if (!track.title.trim()) { setError(`Track ${index + 1} title is required`); return false; }
+          if (!track.audioFile) { setError(`Track ${index + 1} audio file is required`); return false; }
+        }
         break;
       default:
         break;
@@ -441,16 +507,22 @@ export default function Upload() {
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
         apple_uri: hasNewArtist ? null : primaryAppleId,
         upc: upc || null,
-        isrc: isrc || null,
         generate_codes: false,
+        tracks: tracks.map((track, index) => ({
+          title: track.title,
+          isrc: track.isrc || null,
+          credits: (track.credits || []).filter((credit) => credit.name && credit.role),
+          songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
+          genre: track.inheritedGenre || genre,
+          language: track.inheritedLanguage || language,
+          track_number: index + 1,
+        })),
         collaborator_splits: collaboratorSplits
           .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
           .map((split) => ({
             email: split.email.trim().toLowerCase(),
             share_percent: Number(split.sharePercent),
           })),
-        credits: credits.filter(c => c.name && c.role),
-        songwriter_names: songwriterNames.filter(s => s.trim()),
         is_new_artist: hasNewArtist,
         explicit
       };
@@ -463,10 +535,13 @@ export default function Upload() {
       setUploadProgress(25);
       await releasesAPI.uploadArtwork(release.id, artworkFile);
       
-      // Upload audio
-      setUploadPhase('Uploading audio...');
-      setUploadProgress(75);
-      await releasesAPI.uploadAudio(release.id, audioFile);
+      // Upload tracks
+      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
+        const track = tracks[trackIndex];
+        setUploadPhase(`Uploading track ${trackIndex + 1} of ${tracks.length}...`);
+        setUploadProgress(35 + Math.round(((trackIndex + 1) / tracks.length) * 45));
+        await releasesAPI.uploadTrackAudio(release.id, trackIndex + 1, track.audioFile);
+      }
 
       // Submit release for review
       setUploadPhase('Submitting release...');
@@ -1028,9 +1103,9 @@ export default function Upload() {
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
               <div>
                 <div>
-                  <h3 className="font-semibold text-white">UPC & ISRC</h3>
+                  <h3 className="font-semibold text-white">Album UPC</h3>
                   <p className="text-gray-400 text-sm mt-1">
-                    Leave these blank if your distributor will generate them for you.
+                    Leave this blank if your distributor will generate it for you. Track ISRCs are entered on each track row.
                   </p>
                 </div>
               </div>
@@ -1048,19 +1123,8 @@ export default function Upload() {
                   data-testid="upload-upc"
                 />
               </div>
-              <div>
-                <Label htmlFor="isrc" className="text-gray-300">ISRC Code</Label>
-                <Input
-                  id="isrc"
-                  value={isrc}
-                  onChange={(e) => setIsrc(e.target.value)}
-                  placeholder="Optional custom ISRC"
-                  className="mt-1 bg-surface border-white/10 text-white"
-                  data-testid="upload-isrc"
-                />
-              </div>
               <p className="text-xs text-gray-500">
-                Only enter these if you already have custom distributor-approved codes.
+                Only enter this if you already have a custom distributor-approved UPC.
               </p>
             </div>
           </div>
@@ -1198,46 +1262,149 @@ export default function Upload() {
               </div>
             </div>
 
-            {/* Audio */}
-            <div>
-              <Label className="text-gray-300">Audio File *</Label>
-              <p className="text-xs text-gray-500 mt-1 mb-3">
-                WAV or MP3, 16-bit/44.1kHz or higher recommended
-              </p>
-              <div 
-                onClick={() => audioRef.current?.click()}
-                className={`relative border-2 border-dashed rounded-lg p-8 cursor-pointer transition-colors ${
-                  audioFile 
-                    ? 'border-[#0070f3]/50' 
-                    : 'border-white/20 hover:border-white/40'
-                }`}
-                data-testid="audio-upload"
-              >
-                <input
-                  ref={audioRef}
-                  type="file"
-                  accept="audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3"
-                  onChange={handleAudioChange}
-                  className="hidden"
-                />
-                {audioFile ? (
-                  <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 bg-[#0070f3]/20 rounded flex items-center justify-center">
-                      <FileAudio className="w-8 h-8 text-[#0070f3]" />
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <Label className="text-gray-300">Tracklist *</Label>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Add each song with its own title, audio file, ISRC, and credits.
+                  </p>
+                </div>
+                <Button type="button" variant="ghost" size="sm" onClick={addTrack} className="text-[#0070f3]">
+                  <Plus className="w-4 h-4 mr-1" /> Add Track
+                </Button>
+              </div>
+
+              {tracks.map((track, trackIndex) => (
+                <div key={`track-${trackIndex}`} className="rounded-lg border border-white/10 bg-surface-elevated p-4 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-white font-semibold">Track {trackIndex + 1}</p>
+                      <p className="text-xs text-gray-500">
+                        Inherits {track.inheritedPrimaryArtists.join(', ') || 'Primary Artist'}, {track.inheritedGenre || 'Genre'}, {track.inheritedLanguage || 'Language'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {trackIndex > 0 && (
+                        <Button type="button" variant="ghost" size="sm" onClick={() => copyCreditsFromTrackOne(trackIndex)} className="text-[#66a8ff]">
+                          Copy Credits from Track 1
+                        </Button>
+                      )}
+                      {tracks.length > 1 && (
+                        <Button type="button" variant="ghost" size="icon" onClick={() => removeTrack(trackIndex)} className="text-gray-400 hover:text-red-400">
+                          <X className="w-4 h-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-gray-300">Track Title *</Label>
+                      <Input
+                        value={track.title}
+                        onChange={(e) => updateTrack(trackIndex, 'title', e.target.value)}
+                        placeholder={`Track ${trackIndex + 1} title`}
+                        className="mt-1 bg-surface border-white/10 text-white"
+                      />
                     </div>
                     <div>
-                      <p className="text-white font-medium">{audioFile?.name}</p>
-                      <p className="text-sm text-gray-400">Click to change</p>
+                      <Label className="text-gray-300">Track ISRC</Label>
+                      <Input
+                        value={track.isrc}
+                        onChange={(e) => updateTrack(trackIndex, 'isrc', e.target.value)}
+                        placeholder="Optional custom ISRC"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                      />
                     </div>
                   </div>
-                ) : (
-                  <div className="text-center">
-                    <FileAudio className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                    <p className="text-gray-300">Click to upload audio</p>
-                    <p className="text-xs text-gray-500 mt-1">WAV or MP3</p>
+
+                  <div>
+                    <Label className="text-gray-300">Audio Upload *</Label>
+                    <label className={`mt-2 block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
+                      track.audioFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
+                    }`}>
+                      <input
+                        type="file"
+                        accept="audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3"
+                        onChange={(e) => handleTrackAudioChange(trackIndex, e.target.files?.[0])}
+                        className="hidden"
+                      />
+                      {track.audioFile ? (
+                        <div className="flex items-center gap-4">
+                          <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                            <FileAudio className="w-7 h-7 text-[#0070f3]" />
+                          </div>
+                          <div>
+                            <p className="text-white font-medium">{track.audioFile.name}</p>
+                            <p className="text-sm text-gray-400">Click to change</p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-center">
+                          <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                          <p className="text-gray-300">Click to upload track audio</p>
+                          <p className="text-xs text-gray-500 mt-1">WAV or MP3</p>
+                        </div>
+                      )}
+                    </label>
                   </div>
-                )}
-              </div>
+
+                  <div>
+                    <Label className="text-gray-300">Credits</Label>
+                    <div className="space-y-3 mt-2">
+                      {(track.credits || []).map((credit, creditIndex) => (
+                        <div key={creditIndex} className="flex gap-2">
+                          <Input
+                            value={credit.name}
+                            onChange={(e) => updateTrackCredit(trackIndex, creditIndex, 'name', e.target.value)}
+                            placeholder="Name"
+                            className="bg-surface border-white/10 text-white flex-1"
+                          />
+                          <Select value={credit.role} onValueChange={(value) => updateTrackCredit(trackIndex, creditIndex, 'role', value)}>
+                            <SelectTrigger className="w-48 bg-surface border-white/10 text-white">
+                              <SelectValue placeholder="Role" />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              {creditRoles.map((role) => (
+                                <SelectItem key={role} value={role} className="text-white">{role}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackCredit(trackIndex, creditIndex)} className="text-gray-400 hover:text-red-400">
+                            <X className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button type="button" variant="ghost" size="sm" onClick={() => addTrackCredit(trackIndex)} className="text-[#0070f3]">
+                        <Plus className="w-4 h-4 mr-1" /> Add Credit
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <Label className="text-gray-300">Songwriter Legal Names</Label>
+                    <div className="space-y-2 mt-2">
+                      {(track.songwriterNames || []).map((name, songwriterIndex) => (
+                        <div key={songwriterIndex} className="flex gap-2">
+                          <Input
+                            value={name}
+                            onChange={(e) => updateTrackSongwriter(trackIndex, songwriterIndex, e.target.value)}
+                            placeholder="Legal name"
+                            className="bg-surface border-white/10 text-white"
+                          />
+                          <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackSongwriter(trackIndex, songwriterIndex)} className="text-gray-400 hover:text-red-400">
+                            <X className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button type="button" variant="ghost" size="sm" onClick={() => addTrackSongwriter(trackIndex)} className="text-[#0070f3]">
+                        <Plus className="w-4 h-4 mr-1" /> Add Songwriter
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
 
             {uploadProgress > 0 && uploadProgress < 100 && (
@@ -1252,97 +1419,13 @@ export default function Upload() {
       case 6:
         return (
           <div className="space-y-6">
-            {/* Credits */}
-            <div>
-              <Label className="text-gray-300">Credits & Roles</Label>
-              <div className="space-y-3 mt-2">
-                {credits.map((credit, i) => (
-                  <div key={i} className="flex gap-2">
-                    <Input
-                      value={credit.name}
-                      onChange={(e) => updateCredit(i, 'name', e.target.value)}
-                      placeholder="Name"
-                      className="bg-surface border-white/10 text-white flex-1"
-                      data-testid={`credit-name-${i}`}
-                    />
-                    <Select 
-                      value={credit.role} 
-                      onValueChange={(v) => updateCredit(i, 'role', v)}
-                    >
-                      <SelectTrigger className="w-48 bg-surface border-white/10 text-white">
-                        <SelectValue placeholder="Role" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-surface border-white/10">
-                        {creditRoles.map((role) => (
-                          <SelectItem key={role} value={role} className="text-white">
-                            {role}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => removeCredit(i)}
-                      className="text-gray-400 hover:text-red-400"
-                    >
-                      <X className="w-4 h-4" />
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={addCredit}
-                  className="text-[#0070f3]"
-                >
-                  <Plus className="w-4 h-4 mr-1" /> Add Credit
-                </Button>
-              </div>
-            </div>
-
-            {/* Songwriter Names */}
-            <div>
-              <Label className="text-gray-300">Songwriter Legal Names</Label>
-              <p className="text-xs text-gray-500 mt-1 mb-2">
-                Full legal names for publishing registration
-              </p>
-              <div className="space-y-2">
-                {songwriterNames.map((name, i) => (
-                  <div key={i} className="flex gap-2">
-                    <Input
-                      value={name}
-                      onChange={(e) => {
-                        const updated = [...songwriterNames];
-                        updated[i] = e.target.value;
-                        setSongwriterNames(updated);
-                      }}
-                      placeholder="Legal name"
-                      className="bg-surface border-white/10 text-white"
-                      data-testid={`songwriter-${i}`}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setSongwriterNames(songwriterNames.filter((_, idx) => idx !== i))}
-                      className="text-gray-400 hover:text-red-400"
-                    >
-                      <X className="w-4 h-4" />
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={addSongwriter}
-                  className="text-[#0070f3]"
-                >
-                  <Plus className="w-4 h-4 mr-1" /> Add Songwriter
-                </Button>
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <h3 className="font-semibold text-white mb-3">Album Summary</h3>
+              <div className="grid sm:grid-cols-2 gap-3 text-sm">
+                <p className="text-gray-400">Album Title: <span className="text-white">{title || '—'}</span></p>
+                <p className="text-gray-400">Tracks: <span className="text-white">{tracks.length}</span></p>
+                <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
+                <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
               </div>
             </div>
 

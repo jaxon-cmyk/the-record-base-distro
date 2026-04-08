@@ -91,6 +91,14 @@ export const releasesAPI = {
       onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total))
     });
   },
+  uploadTrackAudio: (id, trackNumber, file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/tracks/${trackNumber}/audio`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
+    });
+  },
 };
 
 // Dashboard
@@ -157,6 +165,7 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  downloadAssetsZipUrl: (id) => `${API_URL}/admin/releases/${id}/assets.zip`,
   exportPendingCount: () => api.get('/admin/export/pending-count'),
   getPendingSubmissions: () => api.get('/admin/export/pending'),
   markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),

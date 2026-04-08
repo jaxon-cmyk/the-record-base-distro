@@ -19,6 +19,7 @@ import secrets
 import json
 import csv
 import io
+import zipfile
 import asyncio
 import smtplib
 import subprocess
@@ -70,6 +71,10 @@ def get_release_brand_name(user: dict) -> str:
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
     return AUDIO_UPLOAD_DIR / f"{release_id}_audio.{extension}"
+
+
+def get_track_audio_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
+    return AUDIO_UPLOAD_DIR / f"{release_id}_track_{track_number}.{extension}"
 
 
 def get_audio_file_candidates(release_id: str) -> List[Path]:
@@ -247,6 +252,51 @@ async def sync_release_split_records(release: dict) -> None:
         await db.royalty_splits.insert_many(split_docs)
 
 
+def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, language: str, primary_artists: List[dict]) -> List[dict]:
+    raw_tracks = release_data.tracks or []
+    normalized_tracks = []
+
+    for index, track in enumerate(raw_tracks):
+        if not isinstance(track, dict):
+            continue
+        title = (track.get("title") or "").strip()
+        if not title:
+            raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing a title")
+        normalized_tracks.append({
+            "id": str(uuid.uuid4()),
+            "track_number": index + 1,
+            "title": title,
+            "audio_path": None,
+            "audio_url": None,
+            "audio_uploaded": False,
+            "isrc": sanitize_export_code((track.get("isrc") or "").strip()) or None,
+            "credits": [credit for credit in (track.get("credits") or []) if isinstance(credit, dict) and credit.get("name") and credit.get("role")],
+            "songwriter_names": [name.strip() for name in (track.get("songwriter_names") or []) if str(name).strip()],
+            "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "genre": track.get("genre") or genre,
+            "language": track.get("language") or language,
+        })
+
+    if not normalized_tracks:
+        fallback_title = (release_data.title or "").strip()
+        normalized_tracks.append({
+            "id": str(uuid.uuid4()),
+            "track_number": 1,
+            "title": fallback_title or "Track 1",
+            "audio_path": None,
+            "audio_url": None,
+            "audio_uploaded": False,
+            "isrc": sanitize_export_code((release_data.isrc or "").strip()) or None,
+            "credits": [credit for credit in (release_data.credits or []) if isinstance(credit, dict) and credit.get("name") and credit.get("role")],
+            "songwriter_names": [name.strip() for name in (release_data.songwriter_names or []) if str(name).strip()],
+            "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "genre": genre,
+            "language": language,
+        })
+
+    return normalized_tracks
+
+
 async def send_takedown_requested_email(release: dict) -> None:
     admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL") or SENDER_EMAIL
     release_title = release.get("title", "Untitled Release")
@@ -281,6 +331,11 @@ def cleanup_release_files(release: dict) -> None:
     else:
         for candidate in get_audio_file_candidates(release["id"]):
             remove_file_if_exists(candidate)
+
+    for track in release.get("tracks", []) or []:
+        track_audio_path = track.get("audio_path")
+        if track_audio_path:
+            remove_file_if_exists(Path(track_audio_path))
 
     artwork_path = release.get("artwork_path")
     if artwork_path:
@@ -850,6 +905,7 @@ class ReleaseCreate(BaseModel):
     original_isrc: Optional[str] = None
     upc: Optional[str] = None
     isrc: Optional[str] = None
+    tracks: Optional[List[dict]] = []
     generate_codes: bool = False
     collaborator_splits: Optional[List[dict]] = []
     credits: Optional[List[dict]] = []
@@ -903,6 +959,14 @@ def serialize_release(release: dict) -> dict:
     serialized["label_name"] = get_release_display_label(serialized)
     serialized["upc"] = sanitize_display_code(serialized.get("upc"))
     serialized["isrc"] = sanitize_display_code(serialized.get("isrc"))
+    serialized["tracks"] = [
+        {
+            **track,
+            "isrc": sanitize_display_code(track.get("isrc")),
+            "audio_url": build_public_upload_url(track.get("audio_path")),
+        }
+        for track in (serialized.get("tracks") or [])
+    ]
     return serialized
 
 class TeamMemberInvite(BaseModel):
@@ -1441,6 +1505,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     # Extract artist name lists for CSV/display
     primary_names = [a.get("name", "") for a in primary_artists]
     featured_names = [a.get("name", "") for a in featured_artists]
+    tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
+    primary_track = tracks[0]
     
     # Determine new artist status from any primary artist
     has_new_artist = bool(release_data.is_new_artist) or any(a.get("isNewArtist", False) for a in primary_artists)
@@ -1474,11 +1540,12 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "original_upc": original_upc,
         "original_isrc": original_isrc,
         "upc": upc,
-        "isrc": isrc,
+        "isrc": isrc or primary_track.get("isrc"),
+        "tracks": tracks,
         "collaborator_splits": collaborator_splits,
         "owner_split_percent": max(0.0, round(100.0 - sum(split["share_percent"] for split in collaborator_splits), 4)),
-        "credits": release_data.credits,
-        "songwriter_names": release_data.songwriter_names,
+        "credits": release_data.credits or primary_track.get("credits", []),
+        "songwriter_names": release_data.songwriter_names or primary_track.get("songwriter_names", []),
         "is_new_artist": has_new_artist,
         "instagram_handle": release_data.instagram_handle,
         "tiktok_handle": release_data.tiktok_handle,
@@ -1790,6 +1857,10 @@ async def submit_release(release_id: str, request: Request):
     
     if release["user_id"] != user["_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
+
+    tracks = release.get("tracks") or []
+    if tracks and any(not track.get("audio_path") for track in tracks):
+        raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
     
     await db.releases.update_one(
         {"id": release_id}, 
@@ -1879,14 +1950,17 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
     
     return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
 
-@api_router.post("/releases/{release_id}/audio")
-async def upload_audio(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+@api_router.post("/releases/{release_id}/tracks/{track_number}/audio")
+async def upload_track_audio(release_id: str, track_number: int, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     user = await get_current_user(request)
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if release["user_id"] != user["_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
+    tracks = release.get("tracks") or []
+    if track_number < 1 or track_number > len(tracks):
+        raise HTTPException(status_code=404, detail="Track not found")
     
     filename = file.filename or ""
     extension = filename.split(".")[-1].lower() if "." in filename else ""
@@ -1895,17 +1969,23 @@ async def upload_audio(release_id: str, request: Request, background_tasks: Back
         raise HTTPException(status_code=400, detail="Only WAV and MP3 audio files are supported")
 
     content = await file.read()
-    for existing_path in get_audio_file_candidates(release_id):
-        remove_file_if_exists(existing_path)
+    existing_path = tracks[track_number - 1].get("audio_path")
+    if existing_path:
+        remove_file_if_exists(Path(existing_path))
 
-    path = get_audio_file_path(release_id, extension)
+    path = get_track_audio_file_path(release_id, track_number, extension)
     path.write_bytes(content)
 
     stored_path = str(path)
+    tracks[track_number - 1]["audio_path"] = stored_path
+    tracks[track_number - 1]["audio_uploaded"] = True
+    tracks[track_number - 1]["audio_url"] = build_public_upload_url(stored_path)
+    first_track_path = tracks[0].get("audio_path")
     await db.releases.update_one(
         {"id": release_id},
         {"$set": {
-            "audio_path": stored_path,
+            "audio_path": first_track_path,
+            "tracks": tracks,
             "moderation_status": "PROCESSING",
             "moderation_reason": None,
             "moderation_checked_at": None,
@@ -1913,9 +1993,15 @@ async def upload_audio(release_id: str, request: Request, background_tasks: Back
             "updated_at": datetime.now(timezone.utc).isoformat()
         }}
     )
-    background_tasks.add_task(run_release_moderation_pipeline, release_id)
+    if track_number == 1:
+        background_tasks.add_task(run_release_moderation_pipeline, release_id)
     
-    return {"message": "Audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+    return {"message": "Track audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+
+
+@api_router.post("/releases/{release_id}/audio")
+async def upload_audio(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+    return await upload_track_audio(release_id, 1, request, background_tasks, file)
 
 # Dashboard stats
 @api_router.get("/dashboard/stats")
@@ -2889,6 +2975,35 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     return {"message": "Release marked as distributed", "exported_at": distributed_at}
+
+
+@api_router.get("/admin/releases/{release_id}/assets.zip")
+async def download_release_assets_zip(release_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        artwork_path = release.get("artwork_path")
+        if artwork_path and Path(artwork_path).exists():
+            archive.write(artwork_path, arcname=Path(artwork_path).name)
+
+        for track in release.get("tracks", []) or []:
+            track_path = track.get("audio_path")
+            if track_path and Path(track_path).exists():
+                archive.write(track_path, arcname=Path(track_path).name)
+
+    filename = f"{release_id}_assets.zip"
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 async def process_royalty_report_file(file: UploadFile) -> dict:

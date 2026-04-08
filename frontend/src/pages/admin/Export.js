@@ -136,6 +136,8 @@ export default function AdminExport() {
     return [...new Set(handles.filter(Boolean))].join(', ');
   };
 
+  const buildTrackUploadUrl = (track) => track?.audio_url || '';
+
   const metadataRows = useMemo(() => {
     if (!selectedRelease) return [];
 
@@ -429,13 +431,13 @@ export default function AdminExport() {
 
                 <div className="grid sm:grid-cols-2 gap-4">
                   <a
-                    href={buildUploadUrl(selectedRelease, 'audio')}
+                    href={adminAPI.downloadAssetsZipUrl(selectedRelease.id)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
                   >
                     <Download className="w-4 h-4 mr-2" />
-                    Download Audio
+                    Download All Assets Zip
                   </a>
                   <a
                     href={buildUploadUrl(selectedRelease, 'artwork')}
@@ -447,6 +449,55 @@ export default function AdminExport() {
                     Download Artwork
                   </a>
                 </div>
+
+                {(selectedRelease.tracks || []).length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-surface-elevated overflow-hidden">
+                    <div className="px-4 py-3 border-b border-white/10">
+                      <h3 className="font-unbounded text-sm text-white">Tracklist</h3>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="text-left text-gray-500 border-b border-white/10">
+                            <th className="px-4 py-3">#</th>
+                            <th className="px-4 py-3">Title</th>
+                            <th className="px-4 py-3">ISRC</th>
+                            <th className="px-4 py-3">Asset</th>
+                            <th className="px-4 py-3">Copy</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedRelease.tracks.map((track) => (
+                            <tr key={track.id || track.track_number} className="border-b border-white/5 last:border-b-0">
+                              <td className="px-4 py-3 text-gray-300">{track.track_number}</td>
+                              <td className="px-4 py-3 text-white">{track.title}</td>
+                              <td className="px-4 py-3 text-gray-300">{sanitizeDisplayCode(track.isrc)}</td>
+                              <td className="px-4 py-3">
+                                {buildTrackUploadUrl(track) ? (
+                                  <a href={buildTrackUploadUrl(track)} target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white">
+                                    Download
+                                  </a>
+                                ) : (
+                                  <span className="text-gray-500">No file</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-2">
+                                  <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} Title`, track.title)} className="text-gray-300 hover:text-white">
+                                    <Clipboard className="w-4 h-4" />
+                                  </Button>
+                                  <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} ISRC`, sanitizeDisplayCode(track.isrc))} className="text-gray-300 hover:text-white">
+                                    <Clipboard className="w-4 h-4" />
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div>
