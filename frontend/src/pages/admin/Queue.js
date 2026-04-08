@@ -184,6 +184,14 @@ export default function AdminQueue() {
                     )}
                   </div>
                 )}
+                {release.verification_status === 'responded' && release.verification_response_message && (
+                  <div className="mb-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
+                    <p className="text-xs uppercase tracking-[0.2em] text-emerald-300/80 mb-2">Verification Response</p>
+                    <p className="text-sm text-emerald-100 whitespace-pre-wrap">
+                      {release.verification_response_message}
+                    </p>
+                  </div>
+                )}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-6">
                   {/* Artwork */}
                   <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0">

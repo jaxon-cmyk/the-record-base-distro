@@ -185,7 +185,11 @@ def normalize_artist_library_key(name: str) -> str:
 
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
     release_title = release.get("title") or "This release"
+    release_artists = ", ".join(extract_artist_names(release))
     base_reason = reason or "Moderation check failed."
+    release_context = f'"{release_title}"'
+    if release_artists:
+        release_context = f'{release_context} by {release_artists}'
 
     if result and result.get("raw"):
         raw = result["raw"]
@@ -197,9 +201,9 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
             recording_id = recording.get("id")
             link = f" https://musicbrainz.org/recording/{recording_id}" if recording_id else ""
             artist_text = f" by {matched_artists}" if matched_artists else ""
-            return f'{release_title} failed moderation: matched "{matched_title}"{artist_text}.{link}'.strip()
+            return f'{release_context} failed moderation: matched "{matched_title}"{artist_text}.{link}'.strip()
 
-    return f"{release_title} failed moderation: {base_reason}"
+    return f"{release_context} failed moderation: {base_reason}"
 
 
 async def run_levenshtein_check(release: dict) -> dict:
