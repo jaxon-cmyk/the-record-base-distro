@@ -10,6 +10,7 @@ import {
 } from '../components/ui/dialog';
 import { Music, Check, ArrowRight, Loader2, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -105,13 +106,18 @@ export default function Pricing() {
         try {
           const origin = window.location.origin;
           const { data } = await paymentsAPI.createCheckout(origin, 'label');
+          if (!data?.url) {
+            throw new Error('Stripe checkout did not return a redirect URL.');
+          }
           window.location.href = data.url;
         } catch (err) {
           console.error('Checkout error:', err);
           // If not logged in, redirect to signup
           if (err.response?.status === 401) {
             navigate('/signup', { state: { plan: 'label' } });
+            return;
           }
+          toast.error(err.response?.data?.detail || err.message || 'We could not start Stripe checkout. Please try again.');
         } finally {
           setCheckoutLoading(false);
         }
