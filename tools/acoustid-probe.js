@@ -4,8 +4,6 @@ const os = require('os');
 const path = require('path');
 const https = require('https');
 const { spawn } = require('child_process');
-const ffmpegPath = require('ffmpeg-static');
-const fpcalc = require('fpcalc');
 
 const JSON_ONLY = process.argv.includes('--json-only') || process.env.ACOUSTID_JSON_ONLY === '1';
 const ACOUSTID_API_KEY = process.env.ACOUSTID_API_KEY || 'cMGHrkOUyA';
@@ -24,6 +22,16 @@ function resolveFpcalcPath() {
   return path.resolve(process.cwd(), 'tools', 'bin', exe);
 }
 
+function resolveFfmpegPath() {
+  const envPath = process.env.FFMPEG_BINARY_PATH;
+  if (envPath) return envPath;
+
+  if (process.platform === 'win32') {
+    return 'ffmpeg.exe';
+  }
+  return 'ffmpeg';
+}
+
 function ensureLocalBinary(filePath, label) {
   if (!filePath || !fs.existsSync(filePath)) {
     throw new Error(`${label} binary not found at ${filePath}`);
@@ -31,7 +39,7 @@ function ensureLocalBinary(filePath, label) {
 }
 
 function runFfmpegNormalize(inputPath, outputPath) {
-  ensureLocalBinary(ffmpegPath, 'ffmpeg-static');
+  const ffmpegPath = resolveFfmpegPath();
 
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, [
@@ -51,7 +59,9 @@ function runFfmpegNormalize(inputPath, outputPath) {
       stderr += chunk.toString();
     });
 
-    child.on('error', reject);
+    child.on('error', (error) => {
+      reject(new Error(`ffmpeg binary "${ffmpegPath}" could not be started: ${error.message}`));
+    });
     child.on('close', (code) => {
       if (code === 0) {
         resolve();
@@ -66,12 +76,36 @@ function calculateFingerprint(audioPath, fpcalcPath) {
   ensureLocalBinary(fpcalcPath, 'fpcalc');
 
   return new Promise((resolve, reject) => {
-    fpcalc(audioPath, { command: fpcalcPath }, (error, duration, fingerprint) => {
-      if (error) {
-        reject(error);
+    const child = spawn(fpcalcPath, ['-json', audioPath]);
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+
+    child.on('error', (error) => {
+      reject(new Error(`fpcalc binary "${fpcalcPath}" could not be started: ${error.message}`));
+    });
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`fpcalc failed with code ${code}: ${stderr}`));
         return;
       }
-      resolve({ duration, fingerprint });
+
+      try {
+        const payload = JSON.parse(stdout);
+        if (!payload.fingerprint || !payload.duration) {
+          reject(new Error(`fpcalc returned incomplete output: ${stdout}`));
+          return;
+        }
+        resolve({ duration: payload.duration, fingerprint: payload.fingerprint });
+      } catch (error) {
+        reject(new Error(`fpcalc returned invalid JSON: ${stdout || error.message}`));
+      }
     });
   });
 }
@@ -141,7 +175,7 @@ async function runAcoustidProbe(audioFilePath) {
   const normalizedPath = path.join(tempDir, 'normalized.wav');
 
   try {
-    log('Normalizing audio with ffmpeg-static...');
+    log(`Normalizing audio with ${resolveFfmpegPath()}...`);
     await runFfmpegNormalize(audioFilePath, normalizedPath);
 
     log(`Generating fingerprint with ${fpcalcPath}...`);

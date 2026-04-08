@@ -6,7 +6,8 @@ Expected paths:
 
 You can also override the location with:
 - `FPCALC_BINARY_PATH=/absolute/path/to/fpcalc`
+- `FFMPEG_BINARY_PATH=/absolute/path/to/ffmpeg`
 
 The backend moderation pipeline now calls `tools/acoustid-probe.js`, which uses:
-- `ffmpeg-static` for local audio normalization
+- a system or configured `ffmpeg` binary for local audio normalization
 - this repo-local `fpcalc` binary for Chromaprint fingerprint generation
