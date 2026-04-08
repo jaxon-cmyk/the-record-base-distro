@@ -1353,7 +1353,7 @@ async def create_checkout(request: Request):
 
     session = await asyncio.to_thread(
         stripe.checkout.Session.create,
-        mode="payment",
+        mode="subscription",
         success_url=success_url,
         cancel_url=cancel_url,
         client_reference_id=str(user["_id"]),
