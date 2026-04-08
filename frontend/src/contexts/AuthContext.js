@@ -3,7 +3,8 @@ import axios from 'axios';
 
 const AuthContext = createContext(null);
 
-const API = process.env.REACT_APP_BACKEND_URL + '/api';
+const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+const API = `${backendBaseUrl}/api`;
 
 function formatApiErrorDetail(detail) {
   if (detail == null) return "Something went wrong. Please try again.";
