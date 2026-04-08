@@ -104,7 +104,7 @@ def normalize_plan_type(plan_type: Optional[str]) -> str:
     return normalized
 
 
-async def create_plan_inquiry(user: dict, inquiry: PlanInquiryCreate) -> dict:
+async def create_plan_inquiry(user: dict, inquiry: "PlanInquiryCreate") -> dict:
     plan_type = normalize_plan_type(inquiry.plan_type)
     existing = await db.partner_applications.find_one({"user_id": user["_id"], "plan_type": plan_type, "status": "pending"})
     if existing:
@@ -2032,9 +2032,6 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         raise HTTPException(status_code=400, detail="Artist name is required")
 
     key = normalize_artist_library_key(name)
-    existing = await db.artist_profiles.find_one({"owner_user_id": user["_id"], "key": key})
-    if existing:
-        raise HTTPException(status_code=400, detail="An artist profile with that name already exists")
 
     now = datetime.now(timezone.utc).isoformat()
     artist_doc = {
@@ -2054,6 +2051,7 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         "updated_at": now,
     }
     await db.artist_profiles.insert_one(artist_doc)
+    artist_doc.pop("_id", None)
     return artist_doc
 
 
