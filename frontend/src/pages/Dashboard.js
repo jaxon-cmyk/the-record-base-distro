@@ -12,17 +12,8 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Tooltip as ChartTooltip,
-  Filler,
-} from 'chart.js';
-import { Line } from 'react-chartjs-2';
-
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ChartTooltip, Filler);
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+} from 'recharts';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -100,55 +91,6 @@ export default function Dashboard() {
       bgColor: 'bg-purple-500/20'
     }
   ];
-
-  const earningsChartData = {
-    labels: (stats?.earnings_data || []).map((point) => point.label),
-    datasets: [
-      {
-        label: 'Earnings',
-        data: (stats?.earnings_data || []).map((point) => point.earnings),
-        borderColor: '#0070f3',
-        backgroundColor: 'rgba(0, 112, 243, 0.18)',
-        fill: true,
-        tension: 0.35,
-        pointRadius: 3,
-        pointHoverRadius: 5,
-      },
-    ],
-  };
-
-  const earningsChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        backgroundColor: '#1a1d24',
-        titleColor: '#ffffff',
-        bodyColor: '#ffffff',
-        borderColor: 'rgba(255,255,255,0.1)',
-        borderWidth: 1,
-        callbacks: {
-          label: (context) => `$${Number(context.parsed.y || 0).toFixed(2)}`,
-        },
-      },
-    },
-    scales: {
-      x: {
-        ticks: { color: '#666' },
-        grid: { display: false },
-        border: { color: '#222' },
-      },
-      y: {
-        ticks: {
-          color: '#666',
-          callback: (value) => `$${value}`,
-        },
-        grid: { color: '#222' },
-        border: { display: false },
-      },
-    },
-  };
 
   return (
     <Layout>
@@ -296,7 +238,51 @@ export default function Dashboard() {
                   </div>
                 ) : (
                   <div className="h-64">
-                    <Line data={earningsChartData} options={earningsChartOptions} />
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={stats?.earnings_data || []}>
+                        <defs>
+                          <linearGradient id="earningsGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#0070f3" stopOpacity={0.3}/>
+                            <stop offset="95%" stopColor="#0070f3" stopOpacity={0}/>
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
+                        <XAxis
+                          dataKey="label"
+                          stroke="#555"
+                          fontSize={11}
+                          tickLine={false}
+                          axisLine={{ stroke: '#333' }}
+                        />
+                        <YAxis
+                          stroke="#555"
+                          fontSize={11}
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={(value) => `$${value}`}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#1a1d24',
+                            border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '8px',
+                            boxShadow: '0 4px 20px rgba(0,0,0,0.5)'
+                          }}
+                          labelStyle={{ color: '#fff', fontWeight: 600, marginBottom: 4 }}
+                          itemStyle={{ color: '#0070f3' }}
+                          formatter={(value) => [`$${Number(value || 0).toFixed(2)}`, 'Earnings']}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="earnings"
+                          stroke="#0070f3"
+                          strokeWidth={2}
+                          fill="url(#earningsGradient)"
+                          dot={{ fill: '#0070f3', strokeWidth: 0, r: 3 }}
+                          activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
                   </div>
                 )}
               </motion.div>
