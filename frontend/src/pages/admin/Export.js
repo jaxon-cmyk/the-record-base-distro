@@ -475,7 +475,7 @@ export default function AdminExport() {
         </motion.div>
 
         <Dialog open={!!selectedRelease} onOpenChange={(open) => !open && setSelectedRelease(null)}>
-          <DialogContent className="bg-surface border-white/10 max-w-3xl">
+          <DialogContent className="bg-surface border-white/10 max-w-3xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="text-white font-unbounded">
                 {selectedRelease?.title || 'Submission Data'}
@@ -490,7 +490,7 @@ export default function AdminExport() {
 
                 {renderAcoustIdInsight(selectedRelease)}
 
-                <div className="max-h-[48vh] overflow-y-auto rounded-xl border border-white/10 bg-surface-elevated px-4">
+                <div className="rounded-xl border border-white/10 bg-surface-elevated px-4">
                   {metadataRows.map(([label, value]) => (
                     <MetadataRow key={label} label={label} value={value} onCopy={() => handleCopy(label, value)} />
                   ))}
