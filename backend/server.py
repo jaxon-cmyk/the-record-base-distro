@@ -25,7 +25,11 @@ import smtplib
 import subprocess
 import resend
 from email.message import EmailMessage
-from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
+try:
+    from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionRequest
+except ImportError:
+    StripeCheckout = None
+    CheckoutSessionRequest = None
 
 # Configure Resend
 resend.api_key = os.environ.get("RESEND_API_KEY")
@@ -47,6 +51,11 @@ db = client[os.environ['DB_NAME']]
 JWT_ALGORITHM = "HS256"
 def get_jwt_secret() -> str:
     return os.environ["JWT_SECRET"]
+
+
+def require_stripe_checkout() -> None:
+    if not STRIPE_API_KEY or StripeCheckout is None or CheckoutSessionRequest is None:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -1318,8 +1327,7 @@ async def create_checkout(request: Request):
     if not origin_url:
         raise HTTPException(status_code=400, detail="Origin URL required")
     
-    if not STRIPE_API_KEY:
-        raise HTTPException(status_code=500, detail="Stripe not configured")
+    require_stripe_checkout()
     
     host_url = str(request.base_url).rstrip("/")
     webhook_url = f"{host_url}api/webhook/stripe"
@@ -1360,9 +1368,8 @@ async def create_checkout(request: Request):
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
     user = await get_current_user(request)
-    
-    if not STRIPE_API_KEY:
-        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    require_stripe_checkout()
     
     host_url = str(request.base_url).rstrip("/")
     webhook_url = f"{host_url}api/webhook/stripe"
@@ -1402,7 +1409,7 @@ async def stripe_webhook(request: Request):
     signature = request.headers.get("Stripe-Signature", "")
     
     try:
-        if not STRIPE_API_KEY:
+        if not STRIPE_API_KEY or StripeCheckout is None:
             return {"status": "error", "message": "Stripe not configured"}
 
         host_url = str(request.base_url).rstrip("/")
