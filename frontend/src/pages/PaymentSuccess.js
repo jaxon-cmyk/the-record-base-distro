@@ -10,6 +10,7 @@ export default function PaymentSuccess() {
   const sessionId = searchParams.get('session_id');
   const [status, setStatus] = useState('polling');
   const [attempts, setAttempts] = useState(0);
+  const [plan, setPlan] = useState('label');
 
   useEffect(() => {
     if (!sessionId) { setStatus('error'); return; }
@@ -18,6 +19,7 @@ export default function PaymentSuccess() {
       try {
         const { data } = await paymentsAPI.checkStatus(sessionId);
         if (data.payment_status === 'paid') {
+          setPlan(data.plan || 'label');
           setStatus('success');
           return;
         }
@@ -65,9 +67,11 @@ export default function PaymentSuccess() {
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-6">
               <CheckCircle2 className="w-10 h-10 text-emerald-400" />
             </div>
-            <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to Label Plan</h1>
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to {plan === 'manager' ? 'Manager' : 'Label'} Plan</h1>
             <p className="text-gray-400 mb-8">
-              Your account has been upgraded. You now have 100% royalties, custom branding, team management, and full bank access.
+              {plan === 'manager'
+                ? 'Your account has been upgraded. You now have manager-grade collaboration features, roster workflow support, and team access for coordinating artist releases.'
+                : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and full bank access.'}
             </p>
             <Link to="/dashboard">
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-dashboard">

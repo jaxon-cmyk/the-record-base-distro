@@ -58,7 +58,7 @@ const plans = [
   {
     id: 'manager',
     name: 'Manager',
-    price: 'Custom',
+    price: '$5',
     period: '/year',
     tag: 'Roster Ready',
     description: 'Built for managers handling multiple artists, releases, and team coordination.',
@@ -70,10 +70,10 @@ const plans = [
       'Centralized catalog visibility',
       'Manager-first onboarding'
     ],
-    cta: 'Apply for Manager',
-    ctaAction: 'manager',
+    cta: 'Start Manager',
+    ctaAction: 'manager_checkout',
     popular: false,
-    note: 'Best for artist managers and boutique teams'
+    note: 'Paid yearly plan for artist managers and boutique teams'
   },
   {
     id: 'label',
@@ -126,14 +126,6 @@ const inquiryContent = {
     successTitle: 'Application Submitted',
     successText: "We'll review your Partner application and follow up by email.",
   },
-  manager: {
-    title: 'Apply for Manager',
-    intro: 'Tell us about your roster and team setup. Manager is built for artist managers and collaborative release oversight.',
-    icon: Briefcase,
-    submitLabel: 'Submit Manager Inquiry',
-    successTitle: 'Manager Inquiry Submitted',
-    successText: "We'll review your Manager inquiry and reach out with next steps.",
-  },
   enterprise: {
     title: 'Contact Sales',
     intro: 'Tell us about your organization, roster, and workflow needs. We’ll shape an Enterprise setup around your operation.',
@@ -163,7 +155,7 @@ export default function Pricing() {
   const [inquiryLoading, setInquiryLoading] = useState(false);
   const [inquirySuccess, setInquirySuccess] = useState(false);
   const [inquiryError, setInquiryError] = useState('');
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkoutPlan, setCheckoutPlan] = useState('');
   const [form, setForm] = useState(initialInquiryState);
 
   const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
@@ -198,19 +190,20 @@ export default function Pricing() {
         navigate('/signup', { state: { plan: 'artist' } });
         break;
       case 'partner':
-      case 'manager':
       case 'enterprise':
         openInquiry(action);
         break;
+      case 'manager_checkout':
       case 'label':
         if (!user) {
-          navigate('/signup', { state: { plan: 'label' } });
+          navigate('/signup', { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing' } } });
           return;
         }
-        setCheckoutLoading(true);
+        setCheckoutPlan(action === 'label' ? 'label' : 'manager');
         try {
           const origin = window.location.origin;
-          const { data } = await paymentsAPI.createCheckout(origin, 'label');
+          const plan = action === 'label' ? 'label' : 'manager';
+          const { data } = await paymentsAPI.createCheckout(origin, plan);
           if (!data?.url) {
             throw new Error('Stripe checkout did not return a redirect URL.');
           }
@@ -218,12 +211,12 @@ export default function Pricing() {
         } catch (err) {
           console.error('Checkout error:', err);
           if (err.response?.status === 401) {
-            navigate('/signup', { state: { plan: 'label' } });
+            navigate('/signup', { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing' } } });
             return;
           }
           toast.error(err.response?.data?.detail || err.message || 'We could not start Stripe checkout. Please try again.');
         } finally {
-          setCheckoutLoading(false);
+          setCheckoutPlan('');
         }
         break;
       default:
@@ -374,17 +367,17 @@ export default function Pricing() {
 
                 <Button
                   onClick={() => handleCTA(plan.ctaAction)}
-                  disabled={checkoutLoading && plan.ctaAction === 'label'}
+                  disabled={checkoutPlan === plan.id || (checkoutPlan && ['label', 'manager'].includes(plan.id))}
                   className={`w-full ${
                     plan.popular
                       ? 'bg-[#0070f3] hover:bg-[#328bf6] text-white'
-                      : plan.ctaAction === 'label'
+                      : ['label', 'manager_checkout'].includes(plan.ctaAction)
                       ? 'bg-white/10 hover:bg-white/20 text-white border border-[#0070f3]/50'
                       : 'bg-white/10 hover:bg-white/20 text-white'
                   }`}
                   data-testid={`plan-${plan.name.toLowerCase()}-cta`}
                 >
-                  {checkoutLoading && plan.ctaAction === 'label' ? (
+                  {checkoutPlan === plan.id ? (
                     <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Processing...</>
                   ) : (
                     <>{plan.cta}<ArrowRight className="w-4 h-4 ml-2" /></>

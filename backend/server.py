@@ -61,6 +61,10 @@ def require_stripe_checkout() -> None:
 
 
 PAID_PLAN_CONFIG = {
+    "manager": {
+        "price_id": os.environ.get("STRIPE_MANAGER_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_MANAGER") or "price_1TK4Q7FsKFZProJ1xb8jo34Y",
+        "display_name": "Manager",
+    },
     "label": {
         "price_id": os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL"),
         "display_name": "Label",
@@ -1506,7 +1510,8 @@ async def check_payment_status(session_id: str, request: Request):
         "status": status,
         "payment_status": payment_status,
         "amount_total": amount_total,
-        "currency": currency
+        "currency": currency,
+        "plan": txn.get("plan") if txn else None,
     }
 
 @app.post("/api/webhook/stripe")
