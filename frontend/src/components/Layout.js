@@ -161,6 +161,9 @@ export function Layout({ children }) {
                     <p className="text-sm text-white font-medium">{user?.name}</p>
                     <p className="text-xs text-gray-400">{user?.email}</p>
                     <p className="text-xs text-[#0070f3] mt-1 capitalize">{user?.plan || user?.role?.replace('_', ' ')} Plan</p>
+                    {user?.plan === 'label' && user?.label_name && (
+                      <p className="text-xs text-gray-300 mt-1">Label: {user.label_name}</p>
+                    )}
                   </div>
                   <DropdownMenuSeparator className="bg-white/10" />
                   <DropdownMenuItem 

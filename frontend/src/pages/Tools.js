@@ -44,7 +44,7 @@ export default function Tools() {
 
   const loadReleases = async () => {
     try {
-      const { data } = await releasesAPI.getAll('approved');
+      const { data } = await releasesAPI.getAll('approved', true);
       setReleases(data);
     } catch (err) {
       console.error('Failed to load releases:', err);

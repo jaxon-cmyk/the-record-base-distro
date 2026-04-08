@@ -1,35 +1,63 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
-import { dashboardAPI } from '../lib/api';
+import { authAPI, dashboardAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
-  Disc, Play, Loader2, ArrowUpRight, BarChart3
+  Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts';
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [labelName, setLabelName] = useState(user?.label_name || '');
+  const [labelSaving, setLabelSaving] = useState(false);
+  const [labelFeedback, setLabelFeedback] = useState('');
+
+  const isLabelPlan = user?.plan === 'label';
 
   useEffect(() => {
     loadStats();
   }, []);
 
+  useEffect(() => {
+    setLabelName(user?.label_name || '');
+  }, [user?.label_name]);
+
   const loadStats = async () => {
     try {
-      const { data } = await dashboardAPI.getStats();
+      const { data } = await dashboardAPI.getStats(true);
       setStats(data);
     } catch (err) {
       console.error('Failed to load stats:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveLabelName = async (e) => {
+    e.preventDefault();
+    if (!labelName.trim()) return;
+
+    setLabelSaving(true);
+    setLabelFeedback('');
+    try {
+      await authAPI.updateProfile({ label_name: labelName.trim() });
+      await refreshUser();
+      setLabelFeedback('Label name updated successfully.');
+    } catch (err) {
+      setLabelFeedback(err.response?.data?.detail || 'Failed to update label name.');
+    } finally {
+      setLabelSaving(false);
     }
   };
 
@@ -91,6 +119,72 @@ export default function Dashboard() {
           </div>
         ) : (
           <>
+            {isLabelPlan && (
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3 }}
+                className="mb-8 p-6 rounded-lg bg-surface border border-white/10"
+                data-testid="label-branding-card"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+                  <div className="max-w-2xl">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                        <Building2 className="w-5 h-5 text-[#0070f3]" />
+                      </div>
+                      <div>
+                        <h2 className="font-unbounded text-xl text-white">Label Branding</h2>
+                        <p className="text-sm text-gray-400">Choose the record label name shown across your releases.</p>
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Current Label</p>
+                      <p className="text-xl text-white font-semibold">{user?.label_name || 'No label name set yet'}</p>
+                      <p className="text-sm text-gray-400 mt-2">
+                        Your releases will show "Provided to YouTube by {user?.label_name || '[Your Label Name]'}"
+                      </p>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleSaveLabelName} className="w-full lg:max-w-md space-y-3">
+                    <div>
+                      <Label htmlFor="dashboard-label-name" className="text-gray-300">Record Label Name</Label>
+                      <Input
+                        id="dashboard-label-name"
+                        value={labelName}
+                        onChange={(e) => setLabelName(e.target.value)}
+                        placeholder="Enter your label name"
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                        data-testid="dashboard-label-name"
+                      />
+                    </div>
+                    <Button
+                      type="submit"
+                      disabled={labelSaving || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
+                      className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                      data-testid="dashboard-save-label-name"
+                    >
+                      {labelSaving ? (
+                        <>
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          Saving...
+                        </>
+                      ) : (
+                        'Save Label Name'
+                      )}
+                    </Button>
+                    {labelFeedback && (
+                      <p className={`text-sm flex items-center gap-2 ${labelFeedback.includes('successfully') ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {labelFeedback.includes('successfully') && <CheckCircle2 className="w-4 h-4" />}
+                        {labelFeedback}
+                      </p>
+                    )}
+                  </form>
+                </div>
+              </motion.div>
+            )}
+
             {/* Stats Grid */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
               {statCards.map((stat, i) => {

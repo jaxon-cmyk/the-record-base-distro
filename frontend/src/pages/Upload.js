@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -54,9 +54,11 @@ const steps = [
 export default function Upload() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [releaseId, setReleaseId] = useState(null);
   
   // Step 1: Metadata
@@ -219,6 +221,7 @@ export default function Upload() {
   const handleSubmit = async () => {
     setLoading(true);
     setError('');
+    setSuccessMessage('');
     
     try {
       // Prepare per-artist data
@@ -269,19 +272,32 @@ export default function Upload() {
       setReleaseId(release.id);
 
       // Upload artwork
+      setUploadPhase('Uploading artwork...');
       setUploadProgress(25);
       await releasesAPI.uploadArtwork(release.id, artworkFile);
       
       // Upload audio
+      setUploadPhase('Uploading audio...');
       setUploadProgress(75);
       await releasesAPI.uploadAudio(release.id, audioFile);
+
+      // Submit release for review
+      setUploadPhase('Submitting release...');
+      setUploadProgress(90);
+      await releasesAPI.submit(release.id);
       
+      setUploadPhase('Submission successful');
       setUploadProgress(100);
+      setSuccessMessage('Successful submission. Your release is now in review and we will email you if action is required.');
       
       // Navigate to music page
       setTimeout(() => {
-        navigate('/music');
-      }, 500);
+        navigate('/music', {
+          state: {
+            successMessage: 'Successful submission. Your release has been sent for review.'
+          }
+        });
+      }, 1200);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to create release');
     } finally {
@@ -798,7 +814,7 @@ export default function Upload() {
             <div>
               <Label className="text-gray-300">Audio File *</Label>
               <p className="text-xs text-gray-500 mt-1 mb-3">
-                WAV format, 16-bit/44.1kHz or higher
+                WAV or MP3, 16-bit/44.1kHz or higher recommended
               </p>
               <div 
                 onClick={() => audioRef.current?.click()}
@@ -812,7 +828,7 @@ export default function Upload() {
                 <input
                   ref={audioRef}
                   type="file"
-                  accept="audio/wav,audio/x-wav,.wav"
+                  accept="audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3"
                   onChange={handleAudioChange}
                   className="hidden"
                 />
@@ -830,7 +846,7 @@ export default function Upload() {
                   <div className="text-center">
                     <FileAudio className="w-12 h-12 text-gray-400 mx-auto mb-3" />
                     <p className="text-gray-300">Click to upload audio</p>
-                    <p className="text-xs text-gray-500 mt-1">WAV format only</p>
+                    <p className="text-xs text-gray-500 mt-1">WAV or MP3</p>
                   </div>
                 )}
               </div>
@@ -1031,6 +1047,12 @@ export default function Upload() {
             </div>
           )}
 
+          {successMessage && (
+            <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm mb-6" data-testid="upload-success">
+              {successMessage}
+            </div>
+          )}
+
           {renderStep()}
 
           {/* Navigation */}
@@ -1056,7 +1078,7 @@ export default function Upload() {
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  {currentStep === 5 ? 'Creating...' : 'Processing...'}
+                  {currentStep === 5 ? (uploadPhase || 'Creating...') : 'Processing...'}
                 </>
               ) : currentStep === 5 ? (
                 <>

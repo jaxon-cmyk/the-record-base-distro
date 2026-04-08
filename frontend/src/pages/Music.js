@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
@@ -23,20 +24,28 @@ const statusConfig = {
 };
 
 export default function MusicCatalog() {
+  const location = useLocation();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
 
   useEffect(() => {
     loadReleases();
   }, [statusFilter]);
 
+  useEffect(() => {
+    if (!successMessage) return;
+    const timer = window.setTimeout(() => setSuccessMessage(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [successMessage]);
+
   const loadReleases = async () => {
     setLoading(true);
     try {
       const status = statusFilter !== 'all' ? statusFilter : undefined;
-      const { data } = await releasesAPI.getAll(status);
+      const { data } = await releasesAPI.getAll(status, true);
       setReleases(data);
     } catch (err) {
       console.error('Failed to load releases:', err);
@@ -91,6 +100,12 @@ export default function MusicCatalog() {
         </div>
 
         {/* Filters */}
+        {successMessage && (
+          <div className="mb-6 p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm" data-testid="music-success">
+            {successMessage}
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row gap-4 mb-6">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />

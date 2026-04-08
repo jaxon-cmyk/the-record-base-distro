@@ -68,8 +68,12 @@ def get_release_brand_name(user: dict) -> str:
     return "The Record Base"
 
 
-def get_audio_file_path(release_id: str) -> Path:
-    return AUDIO_UPLOAD_DIR / f"{release_id}_audio.wav"
+def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
+    return AUDIO_UPLOAD_DIR / f"{release_id}_audio.{extension}"
+
+
+def get_audio_file_candidates(release_id: str) -> List[Path]:
+    return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_audio.*"))
 
 
 def get_artwork_file_candidates(release_id: str) -> List[Path]:
@@ -100,7 +104,9 @@ def build_export_audio_url(release: dict) -> str:
     release_key = str(release.get("_id") or "").strip()
     if not release_key:
         return ""
-    return f"{PUBLIC_API_BASE_URL}/uploads/audio/{release_key}_audio.wav"
+    audio_path = release.get("audio_path") or ""
+    audio_extension = Path(audio_path).suffix.lstrip(".") or "wav"
+    return f"{PUBLIC_API_BASE_URL}/uploads/audio/{release_key}_audio.{audio_extension}"
 
 
 def build_export_artwork_url(release: dict) -> str:
@@ -125,7 +131,8 @@ def cleanup_release_files(release: dict) -> None:
     if audio_path:
         remove_file_if_exists(Path(audio_path))
     else:
-        remove_file_if_exists(get_audio_file_path(release["id"]))
+        for candidate in get_audio_file_candidates(release["id"]):
+            remove_file_if_exists(candidate)
 
     artwork_path = release.get("artwork_path")
     if artwork_path:
@@ -133,6 +140,13 @@ def cleanup_release_files(release: dict) -> None:
 
     for candidate in get_artwork_file_candidates(release["id"]):
         remove_file_if_exists(candidate)
+
+
+async def get_release_owner(release: dict) -> Optional[dict]:
+    try:
+        return await db.users.find_one({"_id": ObjectId(release["user_id"])})
+    except Exception:
+        return await db.users.find_one({"email": release.get("user_email")})
 
 
 def normalize_moderation_text(value: str) -> str:
@@ -188,7 +202,9 @@ async def run_levenshtein_check(release: dict) -> dict:
                 if not normalized_existing:
                     continue
                 distance = levenshtein_distance(normalized_candidate, normalized_existing)
-                if normalized_candidate == normalized_existing or distance <= 1:
+                if normalized_candidate == normalized_existing:
+                    continue
+                if distance <= 1:
                     return {
                         "passed": False,
                         "reason": f'Potential name squatting detected: "{candidate_name}" is too similar to "{existing_name}".'
@@ -462,6 +478,12 @@ class OnboardingPlan(BaseModel):
 class OnboardingProfile(BaseModel):
     legal_name: str
     artist_name: str
+    label_name: Optional[str] = None
+
+
+class UserProfileUpdate(BaseModel):
+    legal_name: Optional[str] = None
+    artist_name: Optional[str] = None
     label_name: Optional[str] = None
 
 class ReleaseCreate(BaseModel):
@@ -918,6 +940,47 @@ async def set_profile(profile_data: OnboardingProfile, request: Request):
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
     return {"message": "Profile updated", "onboarding_complete": True}
 
+
+@api_router.patch("/auth/profile")
+async def update_profile(profile_data: UserProfileUpdate, request: Request):
+    user = await get_current_user(request)
+
+    update_data = {}
+    if profile_data.legal_name is not None:
+        update_data["legal_name"] = profile_data.legal_name.strip()
+    if profile_data.artist_name is not None:
+        update_data["artist_name"] = profile_data.artist_name.strip()
+    if profile_data.label_name is not None:
+        update_data["label_name"] = profile_data.label_name.strip()
+
+    update_data = {key: value for key, value in update_data.items() if value}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No profile fields provided")
+
+    if "label_name" in update_data and user.get("plan") != "label":
+        raise HTTPException(status_code=403, detail="Only label plan users can set a custom label name")
+
+    if "artist_name" in update_data and user.get("plan") != "label" and "label_name" not in update_data:
+        update_data["label_name"] = update_data["artist_name"]
+
+    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
+    updated_user = await db.users.find_one({"_id": ObjectId(user["_id"])})
+
+    return {
+        "id": str(updated_user["_id"]),
+        "email": updated_user["email"],
+        "name": updated_user["name"],
+        "role": updated_user["role"],
+        "label_name": updated_user.get("label_name"),
+        "artist_name": updated_user.get("artist_name"),
+        "legal_name": updated_user.get("legal_name"),
+        "plan": updated_user.get("plan"),
+        "onboarding_complete": updated_user.get("onboarding_complete", False),
+        "team_id": updated_user.get("team_id"),
+        "wallet_balance": updated_user.get("wallet_balance", 0.0),
+        "created_at": updated_user.get("created_at")
+    }
+
 # Partner application
 @api_router.post("/partner/apply")
 async def apply_partner(application: PartnerApplication, request: Request):
@@ -1018,6 +1081,9 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "moderation_reason": None,
         "moderation_checked_at": None,
         "moderation_details": None,
+        "verification_status": None,
+        "verification_requested_at": None,
+        "verification_notes": None,
         "is_exported": False,
         "exported_at": None,
         "p_line": f"℗ {datetime.now().year} {brand_name}",
@@ -1031,15 +1097,17 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
 
 @api_router.get("/releases")
-async def get_releases(request: Request, status: Optional[str] = None):
+async def get_releases(request: Request, status: Optional[str] = None, owned_only: bool = Query(True)):
     user = await get_current_user(request)
     query = {}
     
     if user["role"] in INTERNAL_ROLES:
+        if owned_only:
+            query["user_id"] = user["_id"]
         if status:
             query["status"] = status
     else:
-        query["$or"] = [{"user_id": user["_id"]}, {"team_id": user.get("team_id")}]
+        query["user_id"] = user["_id"]
         if status:
             query["status"] = status
     
@@ -1054,7 +1122,7 @@ async def get_release(release_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Release not found")
     
     if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"] and release.get("team_id") != user.get("team_id"):
+        if release["user_id"] != user["_id"]:
             raise HTTPException(status_code=403, detail="Access denied")
     
     return release
@@ -1100,7 +1168,7 @@ async def delete_release(release_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Release not found")
     
     if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"] and release.get("team_id") != user.get("team_id"):
+        if release["user_id"] != user["_id"]:
             raise HTTPException(status_code=403, detail="Access denied")
 
     if release.get("status") == "takedown_requested":
@@ -1126,7 +1194,7 @@ async def request_takedown(release_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Release not found")
 
     if user["role"] not in INTERNAL_ROLES:
-        if release["user_id"] != user["_id"] and release.get("team_id") != user.get("team_id"):
+        if release["user_id"] != user["_id"]:
             raise HTTPException(status_code=403, detail="Access denied")
 
     if release.get("status") == "takedown_requested":
@@ -1179,10 +1247,17 @@ async def upload_audio(release_id: str, request: Request, background_tasks: Back
     if release["user_id"] != user["_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
     
-    content = await file.read()
-    path = get_audio_file_path(release_id)
+    filename = file.filename or ""
+    extension = filename.split(".")[-1].lower() if "." in filename else ""
+    allowed_extensions = {"wav", "mp3"}
+    if extension not in allowed_extensions:
+        raise HTTPException(status_code=400, detail="Only WAV and MP3 audio files are supported")
 
-    remove_file_if_exists(path)
+    content = await file.read()
+    for existing_path in get_audio_file_candidates(release_id):
+        remove_file_if_exists(existing_path)
+
+    path = get_audio_file_path(release_id, extension)
     path.write_bytes(content)
 
     stored_path = str(path)
@@ -1203,12 +1278,12 @@ async def upload_audio(release_id: str, request: Request, background_tasks: Back
 
 # Dashboard stats
 @api_router.get("/dashboard/stats")
-async def get_dashboard_stats(request: Request):
+async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     user = await get_current_user(request)
     
     query = {"user_id": user["_id"]}
-    if user.get("team_id"):
-        query = {"$or": [{"user_id": user["_id"]}, {"team_id": user.get("team_id")}]}
+    if user["role"] in INTERNAL_ROLES and not owned_only:
+        query = {}
     
     total_releases = await db.releases.count_documents(query)
     approved_releases = await db.releases.count_documents({**query, "status": "approved"})
@@ -1536,10 +1611,40 @@ async def approve_release(release_id: str, request: Request):
     if release.get("moderation_status") != "CLEARED":
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
     
+    approved_at = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {"status": "approved", "approved_by": user["_id"], "approved_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {"status": "approved", "approved_by": user["_id"], "approved_at": approved_at}}
     )
+
+    release_owner = await get_release_owner(release)
+    if release_owner and release_owner.get("email"):
+        subject = f"Release Approved: {release.get('title', 'Your release')}"
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #10b981; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Your Release Was Approved
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                <strong>{release.get("title", "Untitled Release")}</strong> has been approved by The Record Base team.
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Status</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">Approved and ready for the next step.</p>
+            </div>
+            <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                You can log in to The Record Base to track the rest of the release process.
+            </p>
+        </div>
+        """
+        await send_notification_email(
+            to_email=release_owner["email"],
+            subject=subject,
+            html=html
+        )
     return {"message": "Release approved"}
 
 @api_router.post("/admin/releases/{release_id}/reject")
@@ -1547,12 +1652,155 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
     user = await get_current_user(request)
     if user["role"] not in ["owner", "admin", "qc_officer"]:
         raise HTTPException(status_code=403, detail="Not authorized")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
     
     await db.releases.update_one(
         {"id": release_id},
         {"$set": {"status": "rejected", "rejected_by": user["_id"], "rejection_reason": reason, "rejected_at": datetime.now(timezone.utc).isoformat()}}
     )
+
+    release_owner = await get_release_owner(release)
+    if release_owner and release_owner.get("email"):
+        subject = f"Action Required: {release.get('title', 'Your release')} needs updates"
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Action Required On Your Submission
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Your release <strong>{release.get("title", "Untitled Release")}</strong> needs updates before it can be approved.
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Review notes</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">{reason}</p>
+            </div>
+            <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                Log in to The Record Base, update your release, and resubmit when ready.
+            </p>
+        </div>
+        """
+        await send_notification_email(
+            to_email=release_owner["email"],
+            subject=subject,
+            html=html
+        )
+
     return {"message": "Release rejected"}
+
+
+@api_router.post("/admin/releases/{release_id}/request-verification")
+async def request_release_verification(release_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in ["owner", "admin", "qc_officer"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    verification_requested_at = datetime.now(timezone.utc).isoformat()
+    verification_reason = release.get("moderation_reason") or "This release needs manual verification before approval."
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "verification_status": "requested",
+            "verification_requested_at": verification_requested_at,
+            "verification_notes": verification_reason,
+            "updated_at": verification_requested_at,
+        }}
+    )
+
+    release_owner = await get_release_owner(release)
+    if release_owner and release_owner.get("email"):
+        subject = f"Verification Required: {release.get('title', 'Your release')}"
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Verification Required
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Your release <strong>{release.get("title", "Untitled Release")}</strong> requires manual verification before we can approve it.
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Verification note</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">{verification_reason}</p>
+            </div>
+            <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                Our team will review this and reach back out once verification is complete.
+            </p>
+        </div>
+        """
+        await send_notification_email(
+            to_email=release_owner["email"],
+            subject=subject,
+            html=html
+        )
+
+    return {"message": "Verification required email sent"}
+
+
+@api_router.post("/admin/releases/{release_id}/accept-verification")
+async def accept_release_verification(release_id: str, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in ["owner", "admin", "qc_officer"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    accepted_at = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "moderation_status": "CLEARED",
+            "moderation_reason": None,
+            "verification_status": "verified",
+            "verification_notes": "Verified and cleared by admin.",
+            "updated_at": accepted_at,
+            "moderation_checked_at": accepted_at,
+        }}
+    )
+
+    release_owner = await get_release_owner(release)
+    if release_owner and release_owner.get("email"):
+        subject = f"Verification Accepted: {release.get('title', 'Your release')}"
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #10b981; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Verification Complete
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Your release <strong>{release.get("title", "Untitled Release")}</strong> has passed manual verification and is now cleared for approval.
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Status</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">Verification accepted. Your release is back in the approval flow.</p>
+            </div>
+            <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                We will keep you posted as the release moves through review.
+            </p>
+        </div>
+        """
+        await send_notification_email(
+            to_email=release_owner["email"],
+            subject=subject,
+            html=html
+        )
+    return {"message": "Release verification accepted"}
 
 @api_router.get("/admin/partners")
 async def get_partner_applications(request: Request):

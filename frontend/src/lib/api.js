@@ -36,6 +36,7 @@ export const authAPI = {
   register: (data) => api.post('/auth/register', data),
   logout: () => api.post('/auth/logout'),
   me: () => api.get('/auth/me'),
+  updateProfile: (data) => api.patch('/auth/profile', data),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
   resetPassword: (token, password) => api.post('/auth/reset-password', { token, password }),
 };
@@ -59,7 +60,7 @@ export const paymentsAPI = {
 // Releases
 export const releasesAPI = {
   create: (data) => api.post('/releases', data),
-  getAll: (status) => api.get('/releases', { params: { status } }),
+  getAll: (status, ownedOnly = true) => api.get('/releases', { params: { status, owned_only: ownedOnly } }),
   getOne: (id) => api.get(`/releases/${id}`),
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),
@@ -85,7 +86,7 @@ export const releasesAPI = {
 
 // Dashboard
 export const dashboardAPI = {
-  getStats: () => api.get('/dashboard/stats'),
+  getStats: (ownedOnly = true) => api.get('/dashboard/stats', { params: { owned_only: ownedOnly } }),
 };
 
 // Bank
@@ -122,6 +123,8 @@ export const adminAPI = {
   getQueue: () => api.get('/admin/queue'),
   getTakedowns: () => api.get('/admin/takedowns'),
   approveRelease: (id) => api.post(`/admin/releases/${id}/approve`),
+  requestVerification: (id) => api.post(`/admin/releases/${id}/request-verification`),
+  acceptVerification: (id) => api.post(`/admin/releases/${id}/accept-verification`),
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
   deleteRelease: (id) => api.delete(`/releases/${id}`),
   purgeRelease: (id) => api.delete(`/admin/releases/${id}/purge`),

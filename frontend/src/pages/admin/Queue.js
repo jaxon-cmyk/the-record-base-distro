@@ -70,6 +70,30 @@ export default function AdminQueue() {
     }
   };
 
+  const handleRequestVerification = async (releaseId) => {
+    setActionLoading(true);
+    try {
+      await adminAPI.requestVerification(releaseId);
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to request verification:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAcceptVerification = async (releaseId) => {
+    setActionLoading(true);
+    try {
+      await adminAPI.acceptVerification(releaseId);
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to accept verification:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleDelete = async (releaseId, title) => {
     if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
     setActionLoading(true);
@@ -152,6 +176,9 @@ export default function AdminQueue() {
                     {release.moderation_reason && (
                       <span className="text-xs text-red-300">{release.moderation_reason}</span>
                     )}
+                    {release.verification_status === 'requested' && (
+                      <span className="text-xs text-amber-300">Verification required email sent</span>
+                    )}
                   </div>
                 )}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-6">
@@ -215,16 +242,42 @@ export default function AdminQueue() {
                       <CheckCircle2 className="w-4 h-4 mr-2" />
                       Approve
                     </Button>
-                    <Button
-                      onClick={() => setSelectedRelease(release)}
-                      disabled={actionLoading}
-                      variant="outline"
-                      className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
-                      data-testid={`reject-${release.id}`}
-                    >
-                      <XCircle className="w-4 h-4 mr-2" />
-                      Reject
-                    </Button>
+                    {release.moderation_status === 'FLAGGED' ? (
+                      release.verification_status === 'requested' ? (
+                        <Button
+                          onClick={() => handleAcceptVerification(release.id)}
+                          disabled={actionLoading}
+                          variant="outline"
+                          className="flex-1 lg:flex-none border-[#0070f3]/50 text-[#0070f3] hover:bg-[#0070f3]/10"
+                          data-testid={`accept-verification-${release.id}`}
+                        >
+                          <CheckCircle2 className="w-4 h-4 mr-2" />
+                          Accept Verification
+                        </Button>
+                      ) : (
+                        <Button
+                          onClick={() => handleRequestVerification(release.id)}
+                          disabled={actionLoading}
+                          variant="outline"
+                          className="flex-1 lg:flex-none border-amber-500/50 text-amber-300 hover:bg-amber-500/10"
+                          data-testid={`request-verification-${release.id}`}
+                        >
+                          <XCircle className="w-4 h-4 mr-2" />
+                          Verification Required
+                        </Button>
+                      )
+                    ) : (
+                      <Button
+                        onClick={() => setSelectedRelease(release)}
+                        disabled={actionLoading}
+                        variant="outline"
+                        className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
+                        data-testid={`reject-${release.id}`}
+                      >
+                        <XCircle className="w-4 h-4 mr-2" />
+                        Reject
+                      </Button>
+                    )}
                     <Button
                       onClick={() => handleDelete(release.id, release.title)}
                       disabled={actionLoading}
