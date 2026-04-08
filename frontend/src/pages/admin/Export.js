@@ -29,6 +29,18 @@ function sanitizeDisplayCode(value) {
   return value;
 }
 
+function buildSplitSummary(release) {
+  const collaboratorSplits = Array.isArray(release?.collaborator_splits) ? release.collaborator_splits : [];
+  if (collaboratorSplits.length === 0) {
+    return 'Owner keeps 100%';
+  }
+
+  const lines = collaboratorSplits.map((split) => `${split.email} - ${Number(split.share_percent || 0).toFixed(2)}%`);
+  const ownerShare = release?.owner_split_percent ?? Math.max(0, 100 - collaboratorSplits.reduce((sum, split) => sum + Number(split.share_percent || 0), 0));
+  lines.unshift(`Owner - ${Number(ownerShare || 0).toFixed(2)}%`);
+  return lines.join(', ');
+}
+
 function MetadataRow({ label, value, onCopy }) {
   return (
     <div className="flex items-start justify-between gap-4 py-3 border-b border-white/5 last:border-b-0">
@@ -135,10 +147,19 @@ export default function AdminExport() {
       ['Genre', selectedRelease.genre],
       ['Language', selectedRelease.language],
       ['Release Date', selectedRelease.release_date],
+      ['Transfer Release', selectedRelease.is_transfer ? 'YES' : 'NO'],
+      ['Original Release Date', selectedRelease.original_release_date],
+      ['Original UPC', sanitizeDisplayCode(selectedRelease.original_upc)],
+      ['Original ISRC', sanitizeDisplayCode(selectedRelease.original_isrc)],
       ['Label Name', selectedRelease.label_name],
+      ['Parent Label', selectedRelease.parent_label_name],
+      ['Sublabel / Imprint', selectedRelease.sublabel_name],
       ['P-Line', selectedRelease.p_line],
       ['C-Line', selectedRelease.c_line],
       ['Explicit', selectedRelease.is_explicit || selectedRelease.explicit ? 'YES' : 'NO'],
+      ['Rights Certified', selectedRelease.rights_certified ? `YES${selectedRelease.rights_certified_at ? ` • ${selectedRelease.rights_certified_at}` : ''}` : 'NO'],
+      ['Rights Certification IP', selectedRelease.rights_certified_ip],
+      ['Collaborator Splits', buildSplitSummary(selectedRelease)],
       ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
       ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
     ];

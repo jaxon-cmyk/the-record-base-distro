@@ -146,6 +146,7 @@ export const adminAPI = {
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
   getTickets: () => api.get('/admin/tickets'),
+  getTicketSummary: () => api.get('/admin/tickets/summary'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
   replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
   exportPendingCount: () => api.get('/admin/export/pending-count'),

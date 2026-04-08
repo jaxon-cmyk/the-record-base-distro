@@ -203,6 +203,10 @@ export default function AdminTakedowns() {
                   <p className="text-gray-400 text-sm">
                     {release.takedown_request_date ? new Date(release.takedown_request_date).toLocaleDateString() : 'Pending'}
                   </p>
+                  <div className="text-xs text-gray-500">
+                    <p>Released: {release.release_date || '—'}</p>
+                    <p>Distributed: {release.status === 'takedown_requested' ? 'YES' : 'NO'}</p>
+                  </div>
                   <div>
                     <Button
                       onClick={() => handlePurge(release)}

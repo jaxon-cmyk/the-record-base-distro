@@ -117,6 +117,18 @@ export default function AdminQueue() {
     r.primary_artists?.some((a) => a.toLowerCase().includes(search.toLowerCase()))
   );
 
+  const buildSplitSummary = (release) => {
+    const collaboratorSplits = Array.isArray(release?.collaborator_splits) ? release.collaborator_splits : [];
+    if (collaboratorSplits.length === 0) {
+      return 'Owner keeps 100%';
+    }
+
+    const ownerShare = release?.owner_split_percent ?? Math.max(0, 100 - collaboratorSplits.reduce((sum, split) => sum + Number(split.share_percent || 0), 0));
+    return [`Owner ${Number(ownerShare || 0).toFixed(2)}%`]
+      .concat(collaboratorSplits.map((split) => `${split.email} ${Number(split.share_percent || 0).toFixed(2)}%`))
+      .join(' • ');
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -222,6 +234,10 @@ export default function AdminQueue() {
                         <p className="text-white">{release.genre}</p>
                       </div>
                       <div>
+                        <span className="text-gray-500">Language</span>
+                        <p className="text-white">{release.language || '—'}</p>
+                      </div>
+                      <div>
                         <span className="text-gray-500">Release Date</span>
                         <p className="text-white">{release.release_date}</p>
                       </div>
@@ -234,6 +250,35 @@ export default function AdminQueue() {
                         <p className="text-white font-mono text-xs">{sanitizeDisplayCode(release.upc)}</p>
                       </div>
                     </div>
+
+                    <div className="mt-3 grid md:grid-cols-2 gap-3 text-xs">
+                      <div className="rounded bg-surface-elevated border border-white/5 p-3">
+                        <p className="text-gray-500 uppercase tracking-[0.2em] mb-1">Compliance</p>
+                        <p className="text-white">Explicit: {(release.is_explicit || release.explicit) ? 'YES' : 'NO'}</p>
+                        <p className="text-white">Rights Certified: {release.rights_certified ? 'YES' : 'NO'}</p>
+                        {release.rights_certified_at && (
+                          <p className="text-gray-400 mt-1">Signed: {new Date(release.rights_certified_at).toLocaleString()}</p>
+                        )}
+                        {release.rights_certified_ip && (
+                          <p className="text-gray-400">IP: {release.rights_certified_ip}</p>
+                        )}
+                      </div>
+                      <div className="rounded bg-surface-elevated border border-white/5 p-3">
+                        <p className="text-gray-500 uppercase tracking-[0.2em] mb-1">Branding & Splits</p>
+                        <p className="text-white">Parent Label: {release.parent_label_name || 'The Record Base'}</p>
+                        <p className="text-white">Sublabel: {release.sublabel_name || 'None'}</p>
+                        <p className="text-gray-400 mt-1">{buildSplitSummary(release)}</p>
+                      </div>
+                    </div>
+
+                    {release.is_transfer && (
+                      <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-3 text-xs">
+                        <p className="text-gray-500 uppercase tracking-[0.2em] mb-1">Migration Metadata</p>
+                        <p className="text-white">Original Release Date: {release.original_release_date || '—'}</p>
+                        <p className="text-white">Original UPC: {sanitizeDisplayCode(release.original_upc)}</p>
+                        <p className="text-white">Original ISRC: {sanitizeDisplayCode(release.original_isrc)}</p>
+                      </div>
+                    )}
 
                     {/* Branding */}
                     <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">

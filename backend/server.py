@@ -2682,6 +2682,20 @@ async def get_admin_tickets(request: Request):
         serialized.append(serialize_ticket(ticket, messages))
     return serialized
 
+
+@api_router.get("/admin/tickets/summary")
+async def get_admin_ticket_summary(request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    waiting_on_admin = await db.tickets.count_documents({"status": "waiting_on_admin"})
+    open_total = await db.tickets.count_documents({"status": {"$ne": "resolved"}})
+    return {
+        "waiting_on_admin": waiting_on_admin,
+        "open_total": open_total,
+    }
+
 @api_router.patch("/admin/tickets/{ticket_id}")
 async def update_ticket(ticket_id: str, request: Request, status: str = Query(...)):
     user = await get_current_user(request)

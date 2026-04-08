@@ -40,6 +40,7 @@ export function Layout({ children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [takedownBadgeCount, setTakedownBadgeCount] = useState(0);
+  const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const isLabelPlan = user?.plan === 'label' || isAdmin || !!user?.team_id;
@@ -47,19 +48,24 @@ export function Layout({ children }) {
   useEffect(() => {
     if (!isAdmin) {
       setTakedownBadgeCount(0);
+      setTicketBadgeCount(0);
       return;
     }
 
-    const loadTakedownBadge = async () => {
+    const loadAdminBadges = async () => {
       try {
-        const { data } = await adminAPI.getTakedownSummary();
-        setTakedownBadgeCount(data?.total_count || 0);
+        const [{ data: takedownData }, { data: ticketData }] = await Promise.all([
+          adminAPI.getTakedownSummary(),
+          adminAPI.getTicketSummary(),
+        ]);
+        setTakedownBadgeCount(takedownData?.total_count || 0);
+        setTicketBadgeCount(ticketData?.waiting_on_admin || 0);
       } catch (err) {
-        console.error('Failed to load takedown summary:', err);
+        console.error('Failed to load admin summary badges:', err);
       }
     };
 
-    loadTakedownBadge();
+    loadAdminBadges();
   }, [isAdmin, location.pathname]);
 
   // Nav items with conditional team access
@@ -158,6 +164,11 @@ export function Layout({ children }) {
                         <span className="flex items-center gap-2">
                           {item.label}
                           {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
+                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                              !
+                            </span>
+                          )}
+                          {item.path === '/admin/tickets' && ticketBadgeCount > 0 && (
                             <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
                               !
                             </span>
