@@ -132,6 +132,18 @@ async def create_plan_inquiry(user: dict, inquiry: PlanInquiryCreate) -> dict:
     return app_doc
 
 
+def has_team_access(user: dict) -> bool:
+    return bool(
+        user.get("team_id")
+        or user.get("plan") in TEAM_ENABLED_PLANS
+        or (user.get("plan") == "partner" and user.get("team_access_enabled"))
+    )
+
+
+def has_enterprise_artist_access(user: dict) -> bool:
+    return bool(user.get("plan") == "enterprise" or user.get("role") in INTERNAL_ROLES)
+
+
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
     return AUDIO_UPLOAD_DIR / f"{release_id}_audio.{extension}"
 
@@ -992,6 +1004,7 @@ class UserResponse(BaseModel):
     plan: Optional[str] = None
     onboarding_complete: bool = False
     team_id: Optional[str] = None
+    team_access_enabled: bool = False
     created_at: str
 
 class OnboardingPlan(BaseModel):
@@ -1142,6 +1155,18 @@ class PlanInquiryCreate(BaseModel):
     description: str
 
 
+class ArtistProfileCreate(BaseModel):
+    name: str
+    spotify_uri: Optional[str] = None
+    apple_id: Optional[str] = None
+    instagram: Optional[str] = None
+    tiktok: Optional[str] = None
+    youtube: Optional[str] = None
+    website: Optional[str] = None
+    notes: Optional[str] = None
+    is_new_artist: bool = False
+
+
 class PublicTakedownRequestCreate(BaseModel):
     name: str
     email: EmailStr
@@ -1186,6 +1211,7 @@ async def register(user_data: UserRegister, response: Response):
         "plan": None,
         "onboarding_complete": False,
         "team_id": None,
+        "team_access_enabled": False,
         "bank_balance": 0.0,
         "wallet_balance": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat()
@@ -1205,6 +1231,7 @@ async def register(user_data: UserRegister, response: Response):
         "name": user_data.name,
         "role": user_doc["role"],
         "onboarding_complete": False,
+        "team_access_enabled": False,
         "created_at": user_doc["created_at"],
         "token": access_token
     }
@@ -1251,6 +1278,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "plan": user.get("plan"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
+        "team_access_enabled": user.get("team_access_enabled", False),
         "created_at": user.get("created_at"),
         "bank_balance": get_user_available_funds(user),
         "token": access_token
@@ -1286,6 +1314,7 @@ async def get_me(request: Request):
         "plan": user.get("plan"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
+        "team_access_enabled": user.get("team_access_enabled", False),
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
         "created_at": user.get("created_at")
@@ -1579,6 +1608,7 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         "plan": updated_user.get("plan"),
         "onboarding_complete": updated_user.get("onboarding_complete", False),
         "team_id": updated_user.get("team_id"),
+        "team_access_enabled": updated_user.get("team_access_enabled", False),
         "wallet_balance": updated_user.get("wallet_balance", 0.0),
         "created_at": updated_user.get("created_at")
     }
@@ -1954,6 +1984,21 @@ async def get_artist_library(request: Request):
             if isinstance(artist, dict):
                 merge_artist(artist, "featured")
 
+    if has_enterprise_artist_access(user):
+        artist_profiles = await db.artist_profiles.find(
+            {"owner_user_id": user["_id"]},
+            {"_id": 0, "name": 1, "spotify_uri": 1, "apple_id": 1, "instagram": 1, "tiktok": 1, "is_new_artist": 1}
+        ).sort("name", 1).to_list(500)
+        for profile in artist_profiles:
+            merge_artist({
+                "name": profile.get("name"),
+                "isNewArtist": bool(profile.get("is_new_artist", False)),
+                "spotifyUri": profile.get("spotify_uri") or "",
+                "appleId": profile.get("apple_id") or "",
+                "instagram": profile.get("instagram") or "",
+                "tiktok": profile.get("tiktok") or "",
+            }, "saved")
+
     artists = []
     for artist in artist_map.values():
         artist["types"] = sorted(list(artist["types"]))
@@ -1961,6 +2006,67 @@ async def get_artist_library(request: Request):
 
     artists.sort(key=lambda artist: (-artist["usage_count"], artist["name"].lower()))
     return artists
+
+
+@api_router.get("/enterprise/artists")
+async def get_enterprise_artists(request: Request):
+    user = await get_current_user(request)
+    if not has_enterprise_artist_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise artist management is only available on the Enterprise plan")
+
+    artists = await db.artist_profiles.find(
+        {"owner_user_id": user["_id"]},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(500)
+    return artists
+
+
+@api_router.post("/enterprise/artists")
+async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Request):
+    user = await get_current_user(request)
+    if not has_enterprise_artist_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise artist management is only available on the Enterprise plan")
+
+    name = artist_data.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Artist name is required")
+
+    key = normalize_artist_library_key(name)
+    existing = await db.artist_profiles.find_one({"owner_user_id": user["_id"], "key": key})
+    if existing:
+        raise HTTPException(status_code=400, detail="An artist profile with that name already exists")
+
+    now = datetime.now(timezone.utc).isoformat()
+    artist_doc = {
+        "id": str(uuid.uuid4()),
+        "owner_user_id": user["_id"],
+        "key": key,
+        "name": name,
+        "spotify_uri": (artist_data.spotify_uri or "").strip() or None,
+        "apple_id": (artist_data.apple_id or "").strip() or None,
+        "instagram": (artist_data.instagram or "").strip() or None,
+        "tiktok": (artist_data.tiktok or "").strip() or None,
+        "youtube": (artist_data.youtube or "").strip() or None,
+        "website": (artist_data.website or "").strip() or None,
+        "notes": (artist_data.notes or "").strip() or None,
+        "is_new_artist": bool(artist_data.is_new_artist),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.artist_profiles.insert_one(artist_doc)
+    return artist_doc
+
+
+@api_router.delete("/enterprise/artists/{artist_id}")
+async def delete_enterprise_artist(artist_id: str, request: Request):
+    user = await get_current_user(request)
+    if not has_enterprise_artist_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise artist management is only available on the Enterprise plan")
+
+    result = await db.artist_profiles.delete_one({"id": artist_id, "owner_user_id": user["_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Artist profile not found")
+    return {"message": "Artist deleted"}
 
 @api_router.patch("/releases/{release_id}")
 async def update_release(release_id: str, update_data: ReleaseUpdate, request: Request):
@@ -2291,7 +2397,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
 @api_router.get("/team")
 async def get_team(request: Request):
     user = await get_current_user(request)
-    if not user.get("team_id") and user["role"] != "label_owner":
+    if not has_team_access(user) and user["role"] != "label_owner":
         return {"members": [], "invites": []}
     
     team_id = user.get("team_id") or user["_id"]
@@ -2315,6 +2421,8 @@ async def get_team(request: Request):
 @api_router.post("/team/invite")
 async def invite_member(invite_data: TeamMemberInvite, request: Request):
     user = await get_current_user(request)
+    if not has_team_access(user) and user["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Team access is not enabled for this account")
     if user["role"] not in ["label_owner", "owner", "admin"]:
         raise HTTPException(status_code=403, detail="Only label owners can invite")
     
@@ -3073,6 +3181,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["plan"] = body["plan"]
     if "role" in body and body["role"] in allowed_roles:
         update_fields["role"] = body["role"]
+    if "team_access_enabled" in body:
+        update_fields["team_access_enabled"] = bool(body["team_access_enabled"])
     
     if not update_fields:
         raise HTTPException(status_code=400, detail="No valid fields to update")

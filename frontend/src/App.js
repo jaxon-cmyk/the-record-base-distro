@@ -28,6 +28,7 @@ import Music from "./pages/Music";
 import Bank from "./pages/Bank";
 import Tools from "./pages/Tools";
 import Team from "./pages/Team";
+import EnterpriseArtists from "./pages/EnterpriseArtists";
 import Support from "./pages/Support";
 import VerificationPortal from "./pages/VerificationPortal";
 
@@ -102,6 +103,11 @@ function App() {
           <Route path="/team" element={
             <ProtectedRoute>
               <Team />
+            </ProtectedRoute>
+          } />
+          <Route path="/enterprise/artists" element={
+            <ProtectedRoute>
+              <EnterpriseArtists />
             </ProtectedRoute>
           } />
           <Route path="/support" element={

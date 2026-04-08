@@ -39,7 +39,7 @@ export default function Team() {
 
   const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || isAdmin || !!user?.team_id;
+  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
 
   useEffect(() => {
     if (isLabelPlan) {

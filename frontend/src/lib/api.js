@@ -125,6 +125,12 @@ export const teamAPI = {
   acceptInvite: (inviteId) => api.post(`/team/invites/${inviteId}/accept`),
 };
 
+export const enterpriseArtistsAPI = {
+  getAll: () => api.get('/enterprise/artists'),
+  create: (data) => api.post('/enterprise/artists', data),
+  delete: (id) => api.delete(`/enterprise/artists/${id}`),
+};
+
 // Tickets
 export const ticketsAPI = {
   create: (data) => api.post('/tickets', data),

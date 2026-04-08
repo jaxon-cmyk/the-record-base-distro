@@ -44,7 +44,8 @@ export function Layout({ children }) {
   const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || isAdmin || !!user?.team_id;
+  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
+  const isEnterprisePlan = user?.plan === 'enterprise' || isAdmin;
 
   useEffect(() => {
     if (!isAdmin) {
@@ -78,6 +79,7 @@ export function Layout({ children }) {
       { path: '/bank', label: 'Bank', icon: Wallet },
       { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
+      ...(isEnterprisePlan ? [{ path: '/enterprise/artists', label: 'Artists', icon: Users }] : []),
       { path: '/support', label: 'Support', icon: HelpCircle },
     ];
     return baseItems;

@@ -6,6 +6,7 @@ import { Input } from '../../components/ui/input';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '../../components/ui/select';
+import { Switch } from '../../components/ui/switch';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../../components/ui/dialog';
@@ -55,6 +56,7 @@ export default function AdminUsers() {
   const [editUser, setEditUser] = useState(null);
   const [editPlan, setEditPlan] = useState('');
   const [editRole, setEditRole] = useState('');
+  const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -76,13 +78,14 @@ export default function AdminUsers() {
     setEditUser(user);
     setEditPlan(user.plan || 'artist');
     setEditRole(user.role || 'artist');
+    setTeamAccessEnabled(!!user.team_access_enabled);
   };
 
   const handleSave = async () => {
     if (!editUser) return;
     setSaving(true);
     try {
-      await adminAPI.updateUser(editUser.id, { plan: editPlan, role: editRole });
+      await adminAPI.updateUser(editUser.id, { plan: editPlan, role: editRole, team_access_enabled: teamAccessEnabled });
       setEditUser(null);
       loadUsers();
     } catch (err) {
@@ -293,6 +296,19 @@ export default function AdminUsers() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
+                  <div className="pr-4">
+                    <p className="text-sm text-white font-medium">Team Access</p>
+                    <p className="text-xs text-gray-400">Partner users stay team-locked by default unless an admin enables this.</p>
+                  </div>
+                  <Switch
+                    checked={teamAccessEnabled}
+                    onCheckedChange={setTeamAccessEnabled}
+                    className="data-[state=checked]:bg-[#0070f3]"
+                    data-testid="edit-team-access-switch"
+                  />
                 </div>
 
                 <Button
