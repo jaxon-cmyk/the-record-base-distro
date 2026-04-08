@@ -19,7 +19,7 @@ function resolveFpcalcPath() {
   if (envPath) return envPath;
 
   const exe = process.platform === 'win32' ? 'fpcalc.exe' : 'fpcalc';
-  return path.resolve(process.cwd(), 'tools', 'bin', exe);
+  return path.resolve(__dirname, 'bin', exe);
 }
 
 function resolveFfmpegPath() {
