@@ -10,7 +10,7 @@ import {
 } from '../components/ui/select';
 import { 
   Disc, Search, Filter, Loader2, Calendar, 
-  CheckCircle2, Clock, XCircle, FileText, Trash2, Info
+  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -300,6 +300,30 @@ export default function MusicCatalog() {
                             'Approve For Review'
                           )}
                         </Button>
+                      )}
+
+                      {release.status !== 'takedown_requested' && (
+                        <Link to={`/upload?releaseId=${release.id}`}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-gray-400 hover:text-white hover:bg-white/10"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </Button>
+                        </Link>
+                      )}
+
+                      {release.smart_link_url && (
+                        <a href={release.smart_link_url} target="_blank" rel="noreferrer">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-gray-400 hover:text-[#66a8ff] hover:bg-[#0070f3]/10"
+                          >
+                            <Link2 className="w-4 h-4" />
+                          </Button>
+                        </a>
                       )}
 
                       {release.status !== 'takedown_requested' && (

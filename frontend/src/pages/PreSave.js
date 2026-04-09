@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI, releasesAPI } from '../lib/api';
-import { CalendarClock, Loader2, Mail, Music } from 'lucide-react';
+import { CalendarClock, ExternalLink, Loader2, Mail, Music } from 'lucide-react';
 
 export default function PreSavePage() {
   const { releaseId } = useParams();
@@ -92,9 +92,9 @@ export default function PreSavePage() {
           ) : (
             <div className="space-y-4 rounded-2xl border border-white/10 bg-surface-elevated p-5">
               <div>
-                <h2 className="font-unbounded text-xl text-white mb-2">Pre-save on Spotify</h2>
+                <h2 className="font-unbounded text-xl text-white mb-2">Pre-save And Follow Across Platforms</h2>
                 <p className="text-sm text-gray-400">
-                  Join the mailing list for this release. We will keep your contact saved for the artist&apos;s pre-save campaign.
+                  Join the mailing list for this release. We will keep your contact saved for the artist&apos;s campaign and route you to platform links as they go live.
                 </p>
               </div>
 
@@ -135,9 +135,29 @@ export default function PreSavePage() {
                     Saving your pre-save...
                   </>
                 ) : (
-                  'Pre-save on Spotify'
+                  'Join Pre-save Campaign'
                 )}
               </Button>
+
+              {Object.entries(release?.platform_links || {}).length > 0 && (
+                <div className="pt-4 border-t border-white/10">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3">Platform Hyperlinks</p>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {Object.entries(release.platform_links || {}).map(([platform, url]) => (
+                      <a
+                        key={platform}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200 hover:border-[#0070f3]/40 hover:text-white flex items-center justify-between"
+                      >
+                        <span>{platform.replace(/_/g, ' ')}</span>
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

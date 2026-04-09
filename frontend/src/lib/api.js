@@ -148,6 +148,10 @@ export const toolsAPI = {
     api.post('/tools/youtube-oac-request', { channel_id: channelId, topic_link: topicLink, release_id: releaseId }),
   spotifyVerificationRequest: (spotifyUri, releaseId) => 
     api.post('/tools/spotify-verification-request', { spotify_uri: spotifyUri, release_id: releaseId }),
+  fixerRequest: (data) => api.post('/tools/fixer-request', data),
+  createSpecialAccessRequest: (data) => api.post('/tools/special-access-request', data),
+  getLyrics: () => api.get('/tools/lyrics'),
+  submitLyrics: (data) => api.post('/tools/lyrics', data),
   getVault: () => api.get('/tools/vault'),
 };
 
@@ -192,4 +196,6 @@ export const adminAPI = {
   deleteStaff: (id) => api.delete(`/admin/staff/${id}`),
   getUsers: () => api.get('/admin/users'),
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
+  getLyrics: (status) => api.get('/admin/lyrics', { params: { status } }),
+  updateLyrics: (id, data) => api.patch(`/admin/lyrics/${id}`, data),
 };

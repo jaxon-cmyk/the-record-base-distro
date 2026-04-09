@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { releasesAPI } from '../lib/api';
-import { Loader2, Music, Play } from 'lucide-react';
+import { ExternalLink, Loader2, Music, Play } from 'lucide-react';
 
 function upsertMeta(property, content, isName = false) {
   const selector = isName ? `meta[name="${property}"]` : `meta[property="${property}"]`;
@@ -104,6 +104,26 @@ export default function SmartLinkPage() {
               </a>
             )}
           </div>
+
+          {Object.entries(release.platform_links || {}).length > 0 && (
+            <div className="mt-8 text-left">
+              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3 text-center">More Platforms</p>
+              <div className="grid sm:grid-cols-2 gap-3">
+                {Object.entries(release.platform_links || {}).map(([platform, url]) => (
+                  <a
+                    key={platform}
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-200 hover:border-[#0070f3]/40 hover:text-white flex items-center justify-between"
+                  >
+                    <span>{platform.replace(/_/g, ' ')}</span>
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

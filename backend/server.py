@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional
+from urllib.parse import quote_plus
 import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
@@ -223,6 +224,58 @@ def get_release_explicit_value(release_data: "ReleaseCreate") -> bool:
     if release_data.is_explicit is not None:
         return bool(release_data.is_explicit)
     return bool(release_data.explicit)
+
+
+def slugify_text(value: Optional[str]) -> str:
+    cleaned = "".join(char.lower() if char.isalnum() else "-" for char in (value or "").strip())
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return cleaned.strip("-")
+
+
+async def ensure_unique_release_slug(base_slug: str, release_id: Optional[str] = None) -> str:
+    normalized = slugify_text(base_slug) or f"release-{uuid.uuid4().hex[:6]}"
+    slug = normalized
+    suffix = 2
+    while True:
+        existing = await db.releases.find_one({"promo_slug": slug}, {"id": 1})
+        if not existing or existing.get("id") == release_id:
+            return slug
+        slug = f"{normalized}-{suffix}"
+        suffix += 1
+
+
+async def build_release_slug(title: str, primary_artists: Optional[List[str]], release_id: Optional[str] = None) -> str:
+    artist_part = slugify_text((primary_artists or ["artist"])[0] if primary_artists else "artist")
+    title_part = slugify_text(title or "release")
+    return await ensure_unique_release_slug(f"{artist_part}-{title_part}", release_id=release_id)
+
+
+def build_release_urls(release: dict) -> dict:
+    release_ref = release.get("promo_slug") or release.get("id")
+    return {
+        "smart_link_url": f"{FRONTEND_URL}/s/{release_ref}",
+        "pre_save_url": f"{FRONTEND_URL}/pre-save/{release_ref}",
+    }
+
+
+def build_platform_links(release: dict) -> dict:
+    title = (release.get("title") or "").strip()
+    primary_artists = release.get("primary_artists") or []
+    artist_text = ", ".join(primary_artists).strip()
+    search_query = quote_plus(" ".join(filter(None, [artist_text, title])))
+    spotify_uri = (release.get("spotify_uri") or "").strip()
+    apple_uri = (release.get("apple_uri") or "").strip()
+
+    links = {
+        "spotify": f"https://open.spotify.com/artist/{spotify_uri.split(':')[-1]}" if spotify_uri else (f"https://open.spotify.com/search/{search_query}" if search_query else ""),
+        "apple_music": f"https://music.apple.com/us/artist/{apple_uri}" if apple_uri else (f"https://music.apple.com/us/search?term={search_query}" if search_query else ""),
+        "youtube_music": f"https://music.youtube.com/search?q={search_query}" if search_query else "",
+        "amazon_music": f"https://music.amazon.com/search/{search_query}" if search_query else "",
+        "deezer": f"https://www.deezer.com/search/{search_query}" if search_query else "",
+        "tidal": f"https://listen.tidal.com/search?q={search_query}" if search_query else "",
+    }
+    return links
 
 
 def build_public_upload_url(file_path: Optional[str]) -> str:
@@ -1144,12 +1197,23 @@ class ReleaseUpdate(BaseModel):
     status: Optional[str] = None
     genre: Optional[str] = None
     language: Optional[str] = None
+    release_time: Optional[str] = None
     release_date: Optional[str] = None
     sublabel_name: Optional[str] = None
     is_transfer: Optional[bool] = None
     original_release_date: Optional[str] = None
     original_upc: Optional[str] = None
     original_isrc: Optional[str] = None
+    primary_artists: Optional[List[dict | str]] = None
+    featured_artists: Optional[List[dict | str]] = None
+    spotify_uri: Optional[str] = None
+    apple_uri: Optional[str] = None
+    collaborator_splits: Optional[List[dict]] = None
+    tracks: Optional[List[dict]] = None
+    upc: Optional[str] = None
+    isrc: Optional[str] = None
+    explicit: Optional[bool] = None
+    is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -1164,6 +1228,30 @@ class PreSaveSignupCreate(BaseModel):
     email: EmailStr
 
 
+class FixerRequestCreate(BaseModel):
+    release_id: str
+    platform: str
+    issue_type: str
+    details: str
+
+
+class LyricsSubmissionCreate(BaseModel):
+    release_id: str
+    track_number: Optional[int] = None
+    lyrics: str
+
+
+class AdminReviewUpdate(BaseModel):
+    status: str
+    notes: Optional[str] = None
+
+
+class GenericSpecialAccessCreate(BaseModel):
+    request_type: str
+    release_id: str
+    details: str
+
+
 class PublicReleaseLinkResponse(BaseModel):
     id: str
     title: str
@@ -1175,6 +1263,10 @@ class PublicReleaseLinkResponse(BaseModel):
     label_name: Optional[str] = None
     release_date: Optional[str] = None
     pre_save_eligible: bool = False
+    smart_link_url: Optional[str] = None
+    pre_save_url: Optional[str] = None
+    promo_slug: Optional[str] = None
+    platform_links: dict = {}
 
 
 def serialize_release(release: dict) -> dict:
@@ -1192,6 +1284,8 @@ def serialize_release(release: dict) -> dict:
         }
         for track in (serialized.get("tracks") or [])
     ]
+    serialized.update(build_release_urls(serialized))
+    serialized["platform_links"] = build_platform_links(serialized)
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
     serialized["workflow_status"] = normalize_release_workflow_status(serialized)
     return serialized
@@ -1864,6 +1958,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    release_doc["promo_slug"] = await build_release_slug(release_doc["title"], primary_names, release_doc["id"])
     await db.releases.insert_one(release_doc)
     await sync_release_split_records(release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
@@ -1899,9 +1994,12 @@ async def get_release(release_id: str, request: Request):
     return serialize_release(release)
 
 
-@api_router.get("/public/releases/{release_id}")
-async def get_public_release_link(release_id: str):
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+@api_router.get("/public/releases/{release_ref}")
+async def get_public_release_link(release_ref: str):
+    release = await db.releases.find_one(
+        {"$or": [{"id": release_ref}, {"promo_slug": release_ref}]},
+        {"_id": 0}
+    )
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
@@ -1927,12 +2025,15 @@ async def get_public_release_link(release_id: str):
         "label_name": get_release_display_label(release),
         "release_date": release_date,
         "pre_save_eligible": pre_save_eligible,
+        "promo_slug": release.get("promo_slug"),
+        **build_release_urls(release),
+        "platform_links": build_platform_links(release),
     }
 
 
-@api_router.post("/public/releases/{release_id}/pre-save")
-async def create_pre_save_signup(release_id: str, payload: PreSaveSignupCreate):
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+@api_router.post("/public/releases/{release_ref}/pre-save")
+async def create_pre_save_signup(release_ref: str, payload: PreSaveSignupCreate):
+    release = await db.releases.find_one({"$or": [{"id": release_ref}, {"promo_slug": release_ref}]}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
@@ -1950,13 +2051,13 @@ async def create_pre_save_signup(release_id: str, payload: PreSaveSignupCreate):
         raise HTTPException(status_code=400, detail="Invalid release date")
 
     normalized_email = payload.email.strip().lower()
-    existing = await db.pre_save_signups.find_one({"release_id": release_id, "email": normalized_email})
+    existing = await db.pre_save_signups.find_one({"release_id": release["id"], "email": normalized_email})
     if existing:
         return {"message": "You are already on the pre-save list"}
 
     signup_doc = {
         "id": str(uuid.uuid4()),
-        "release_id": release_id,
+        "release_id": release["id"],
         "email": normalized_email,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -2317,8 +2418,56 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
     
-    update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
+    update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    if "primary_artists" in update_dict:
+        normalized_primary = []
+        for artist in update_dict["primary_artists"] or []:
+            normalized_primary.append(artist if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False})
+        update_dict["primary_artists_full"] = normalized_primary
+        update_dict["primary_artists"] = [artist.get("name", "").strip() for artist in normalized_primary if artist.get("name", "").strip()]
+
+    if "featured_artists" in update_dict:
+        normalized_featured = []
+        for artist in update_dict["featured_artists"] or []:
+            normalized_featured.append(artist if isinstance(artist, dict) else {"name": str(artist)})
+        update_dict["featured_artists_full"] = normalized_featured
+        update_dict["featured_artists"] = [artist.get("name", "").strip() for artist in normalized_featured if artist.get("name", "").strip()]
+
+    if "collaborator_splits" in update_dict:
+        collaborator_splits = parse_collaborator_splits(update_dict.get("collaborator_splits"))
+        update_dict["collaborator_splits"] = collaborator_splits
+        update_dict["owner_split_percent"] = max(0.0, round(100.0 - sum(split["share_percent"] for split in collaborator_splits), 4))
+
+    if "tracks" in update_dict:
+        normalized_primary_artists = update_dict.get("primary_artists_full") or release.get("primary_artists_full") or []
+        genre_value = update_dict.get("genre") or release.get("genre")
+        language_value = update_dict.get("language") or release.get("language")
+        update_dict["tracks"] = normalize_release_tracks(
+            ReleaseCreate(
+                title=update_dict.get("title") or release.get("title"),
+                genre=genre_value,
+                language=language_value,
+                release_date=update_dict.get("release_date") or release.get("release_date"),
+                release_time=update_dict.get("release_time") or release.get("release_time") or "00:00",
+                primary_artists=normalized_primary_artists,
+                featured_artists=update_dict.get("featured_artists_full") or release.get("featured_artists_full") or [],
+                tracks=update_dict.get("tracks") or [],
+                rights_certified=True,
+            ),
+            genre=genre_value,
+            language=language_value,
+            primary_artists=normalized_primary_artists,
+        )
+        if update_dict["tracks"]:
+            update_dict["isrc"] = update_dict.get("isrc") or update_dict["tracks"][0].get("isrc") or release.get("isrc")
+
+    if "is_explicit" in update_dict:
+        update_dict["explicit"] = bool(update_dict["is_explicit"])
+        update_dict["is_explicit"] = bool(update_dict["is_explicit"])
+    elif "explicit" in update_dict:
+        update_dict["is_explicit"] = bool(update_dict["explicit"])
 
     if "sublabel_name" in update_dict:
         parent_label_name = release.get("parent_label_name") or get_release_brand_name(user)
@@ -2335,6 +2484,21 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["assigned_artist_name"] = (update_dict.get("assigned_artist_name") or "").strip() or None
     if "internal_notes" in update_dict:
         update_dict["internal_notes"] = (update_dict.get("internal_notes") or "").strip() or None
+    if "spotify_uri" in update_dict:
+        update_dict["spotify_uri"] = (update_dict.get("spotify_uri") or "").strip() or None
+    if "apple_uri" in update_dict:
+        update_dict["apple_uri"] = (update_dict.get("apple_uri") or "").strip() or None
+    if "upc" in update_dict:
+        update_dict["upc"] = (update_dict.get("upc") or "").strip() or None
+    if "isrc" in update_dict:
+        update_dict["isrc"] = (update_dict.get("isrc") or "").strip() or None
+
+    if any(key in update_dict for key in {"title", "primary_artists", "primary_artists_full"}):
+        update_dict["promo_slug"] = await build_release_slug(
+            update_dict.get("title") or release.get("title"),
+            update_dict.get("primary_artists") or release.get("primary_artists") or [],
+            release_id=release_id,
+        )
     
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
     return {"message": "Release updated"}
@@ -2992,6 +3156,134 @@ async def spotify_verification_request(data: SpotifyVerificationRequest, request
     }
     await db.special_access_requests.insert_one(spotify_doc)
     return {"message": "Spotify verification request submitted", "id": spotify_doc["id"]}
+
+
+@api_router.post("/tools/fixer-request")
+async def create_fixer_request(data: FixerRequestCreate, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    details = data.details.strip()
+    if not details:
+        raise HTTPException(status_code=400, detail="Request details are required")
+
+    fixer_doc = {
+        "id": str(uuid.uuid4()),
+        "type": "fixer_request",
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "release_id": data.release_id,
+        "release_title": release.get("title"),
+        "platform": data.platform.strip().lower(),
+        "issue_type": data.issue_type.strip().lower(),
+        "details": details,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.special_access_requests.insert_one(fixer_doc)
+    return {"message": "Fixer request submitted", "id": fixer_doc["id"]}
+
+
+@api_router.post("/tools/special-access-request")
+async def create_generic_special_access_request(data: GenericSpecialAccessCreate, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    request_type = (data.request_type or "").strip().lower()
+    if request_type not in {"content_id", "spotify_promo", "playlist_pitch"}:
+        raise HTTPException(status_code=400, detail="Unsupported request type")
+
+    details = data.details.strip()
+    if not details:
+        raise HTTPException(status_code=400, detail="Request details are required")
+
+    request_doc = {
+        "id": str(uuid.uuid4()),
+        "type": request_type,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "release_id": data.release_id,
+        "release_title": release.get("title"),
+        "details": details,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.special_access_requests.insert_one(request_doc)
+    return {"message": "Special access request submitted", "id": request_doc["id"]}
+
+
+@api_router.get("/tools/lyrics")
+async def get_my_lyrics_submissions(request: Request):
+    user = await get_current_user(request)
+    submissions = await db.lyrics_submissions.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return submissions
+
+
+@api_router.post("/tools/lyrics")
+async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    lyrics_text = data.lyrics.strip()
+    if not lyrics_text:
+        raise HTTPException(status_code=400, detail="Lyrics are required")
+
+    track_number = data.track_number
+    track_title = None
+    if track_number is not None:
+        track = next((item for item in release.get("tracks") or [] if int(item.get("track_number") or 0) == int(track_number)), None)
+        if not track:
+            raise HTTPException(status_code=400, detail="Track not found on this release")
+        track_title = track.get("title")
+
+    existing = await db.lyrics_submissions.find_one({
+        "release_id": data.release_id,
+        "track_number": track_number,
+        "user_id": user["_id"],
+    })
+
+    now = datetime.now(timezone.utc).isoformat()
+    if existing:
+        await db.lyrics_submissions.update_one(
+            {"id": existing["id"]},
+            {"$set": {
+                "lyrics": lyrics_text,
+                "track_title": track_title,
+                "status": "pending",
+                "admin_notes": None,
+                "updated_at": now,
+            }}
+        )
+        return {"message": "Lyrics submission updated", "id": existing["id"]}
+
+    submission_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "release_id": data.release_id,
+        "release_title": release.get("title"),
+        "track_number": track_number,
+        "track_title": track_title,
+        "lyrics": lyrics_text,
+        "status": "pending",
+        "admin_notes": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.lyrics_submissions.insert_one(submission_doc)
+    return {"message": "Lyrics submitted for review", "id": submission_doc["id"]}
 
 @api_router.get("/tools/vault")
 async def get_vault(request: Request):
@@ -3829,6 +4121,44 @@ async def get_special_access_requests(request: Request):
     requests_list = await db.special_access_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return requests_list
 
+
+@api_router.get("/admin/lyrics")
+async def get_admin_lyrics(request: Request, status: Optional[str] = None):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    query = {}
+    if status:
+        query["status"] = status
+    submissions = await db.lyrics_submissions.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return submissions
+
+
+@api_router.patch("/admin/lyrics/{submission_id}")
+async def update_admin_lyrics(submission_id: str, payload: AdminReviewUpdate, request: Request):
+    user = await get_current_user(request)
+    if user["role"] not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    status = (payload.status or "").strip().lower()
+    if status not in {"approved", "rejected", "pending"}:
+        raise HTTPException(status_code=400, detail="Invalid status")
+
+    result = await db.lyrics_submissions.update_one(
+        {"id": submission_id},
+        {"$set": {
+            "status": status,
+            "admin_notes": (payload.notes or "").strip() or None,
+            "reviewed_by": user["_id"],
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Lyrics submission not found")
+    return {"message": "Lyrics submission updated"}
+
 @api_router.patch("/admin/special-access/{request_id}")
 async def update_special_access_request(request_id: str, request: Request, status: str = Query(...)):
     user = await get_current_user(request)
@@ -3849,7 +4179,15 @@ async def update_special_access_request(request_id: str, request: Request, statu
     
     # Send email notification
     user_email = sa_request.get("user_email")
-    request_type = "YouTube OAC" if sa_request.get("type") == "youtube_oac" else "Spotify for Artists Verification"
+    request_type_lookup = {
+        "youtube_oac": "YouTube OAC",
+        "spotify_verification": "Spotify for Artists Verification",
+        "fixer_request": "Fixer Tool",
+        "content_id": "Content ID",
+        "spotify_promo": "Spotify Promo Campaign",
+        "playlist_pitch": "Spotify Playlist Prioritization",
+    }
+    request_type = request_type_lookup.get(sa_request.get("type"), "Special Access")
     
     if user_email and status in ["approved", "rejected"]:
         status_label = "Approved" if status == "approved" else "Rejected"

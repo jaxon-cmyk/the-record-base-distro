@@ -42,6 +42,7 @@ import AdminExport from "./pages/admin/Export";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
 import AdminUsers from "./pages/admin/Users";
+import AdminLyrics from "./pages/admin/Lyrics";
 
 function App() {
   return (
@@ -165,6 +166,11 @@ function App() {
           <Route path="/admin/users" element={
             <AdminRoute>
               <AdminUsers />
+            </AdminRoute>
+          } />
+          <Route path="/admin/lyrics" element={
+            <AdminRoute>
+              <AdminLyrics />
             </AdminRoute>
           } />
 

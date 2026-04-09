@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -106,11 +106,16 @@ export default function Upload() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const editingReleaseId = searchParams.get('releaseId');
+  const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [, setReleaseId] = useState(null);
+  const [existingRelease, setExistingRelease] = useState(null);
+  const [initializingEdit, setInitializingEdit] = useState(false);
   
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -201,6 +206,94 @@ export default function Upload() {
 
     loadArtistLibrary();
   }, []);
+
+  useEffect(() => {
+    const loadReleaseForEdit = async () => {
+      if (!isEditMode) return;
+
+      setInitializingEdit(true);
+      try {
+        const { data } = await releasesAPI.getOne(editingReleaseId);
+        setExistingRelease(data);
+        setTitle(data.title || '');
+        setGenre(data.genre || '');
+        setLanguage(data.language || 'English');
+        setReleaseTime(data.release_time || '00:00');
+        setExplicit(Boolean(data.is_explicit || data.explicit));
+        setSublabelName(data.sublabel_name || '');
+        setIsTransfer(Boolean(data.is_transfer));
+        setOriginalReleaseDate(data.original_release_date || '');
+        setOriginalUpc(data.original_upc || '');
+        setOriginalIsrc(data.original_isrc || '');
+        setUpc(data.upc && data.upc !== 'Not Assigned' ? data.upc : '');
+        setAssignedArtistKey(data.assigned_artist_key || '');
+        setInternalNotes(data.internal_notes || '');
+        setRightsCertified(true);
+
+        if (data.release_date) {
+          const parsedDate = new Date(`${data.release_date}T00:00:00`);
+          if (!Number.isNaN(parsedDate.getTime())) {
+            setReleaseDate(parsedDate);
+          }
+        }
+
+        const existingPrimaryArtists = Array.isArray(data.primary_artists_full) && data.primary_artists_full.length > 0
+          ? data.primary_artists_full
+          : [{ name: user?.artist_name || '', isNewArtist: false }];
+        setPrimaryArtists(existingPrimaryArtists.map((artist) => ({
+          name: artist.name || '',
+          isNewArtist: Boolean(artist.isNewArtist),
+          spotifyUri: artist.spotifyUri || '',
+          appleId: artist.appleId || '',
+          showSocials: Boolean(artist.instagram || artist.tiktok),
+          instagram: artist.instagram || '',
+          tiktok: artist.tiktok || '',
+          libraryKey: '',
+        })));
+
+        setFeaturedArtists((data.featured_artists_full || []).map((artist) => ({
+          name: artist.name || '',
+          showSocials: Boolean(artist.instagram || artist.tiktok),
+          instagram: artist.instagram || '',
+          tiktok: artist.tiktok || '',
+          libraryKey: '',
+        })));
+
+        setCollaboratorSplits((data.collaborator_splits || []).map((split) => ({
+          email: split.email || '',
+          sharePercent: String(split.share_percent || ''),
+        })));
+
+        if (Array.isArray(data.tracks) && data.tracks.length > 0) {
+          setTracks(data.tracks.map((track, index) => ({
+            title: track.title || '',
+            isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
+            audioFile: null,
+            existingAudioUrl: track.audio_url || '',
+            credits: Array.isArray(track.credits) ? track.credits.reduce((acc, credit) => {
+              const existingCredit = acc.find((entry) => entry.name === credit.name);
+              if (existingCredit) {
+                existingCredit.roles = Array.from(new Set([...(existingCredit.roles || []), credit.role].filter(Boolean)));
+                return acc;
+              }
+              return [...acc, { name: credit.name || '', roles: credit.role ? [credit.role] : [] }];
+            }, []) : [],
+            songwriterNames: track.songwriter_names || [],
+            inheritedGenre: track.genre || data.genre || '',
+            inheritedLanguage: track.language || data.language || '',
+            inheritedPrimaryArtists: data.primary_artists || [],
+            trackNumber: track.track_number || index + 1,
+          })));
+        }
+      } catch (err) {
+        setError(err.response?.data?.detail || 'Failed to load release for editing.');
+      } finally {
+        setInitializingEdit(false);
+      }
+    };
+
+    loadReleaseForEdit();
+  }, [editingReleaseId, isEditMode, user?.artist_name]);
 
   useEffect(() => {
     const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
@@ -532,10 +625,10 @@ export default function Upload() {
         }
         break;
       case 5:
-        if (!artworkFile) { setError('Artwork is required'); return false; }
+        if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
         for (const [index, track] of tracks.entries()) {
           if (!track.title.trim()) { setError(`Track ${index + 1} title is required`); return false; }
-          if (!track.audioFile) { setError(`Track ${index + 1} audio file is required`); return false; }
+          if (!track.audioFile && !track.existingAudioUrl) { setError(`Track ${index + 1} audio file is required`); return false; }
         }
         break;
       default:
@@ -640,33 +733,54 @@ export default function Upload() {
         internal_notes: internalNotes.trim() || null,
       };
 
-      const { data: release } = await releasesAPI.create(releaseData);
-      createdReleaseId = release.id;
-      setReleaseId(release.id);
-
-      // Upload artwork
-      setUploadPhase('Uploading artwork...');
-      setUploadProgress(25);
-      await releasesAPI.uploadArtwork(release.id, artworkFile);
-      
-      // Upload tracks
-      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
-        const track = tracks[trackIndex];
-        setUploadPhase(`Uploading track ${trackIndex + 1} of ${tracks.length}...`);
-        setUploadProgress(35 + Math.round(((trackIndex + 1) / tracks.length) * 45));
-        await releasesAPI.uploadTrackAudio(release.id, trackIndex + 1, track.audioFile);
+      let releaseId = editingReleaseId;
+      if (isEditMode) {
+        await releasesAPI.update(editingReleaseId, releaseData);
+        createdReleaseId = editingReleaseId;
+        setReleaseId(editingReleaseId);
+      } else {
+        const { data: release } = await releasesAPI.create(releaseData);
+        createdReleaseId = release.id;
+        releaseId = release.id;
+        setReleaseId(release.id);
       }
 
-      // Submit release for review
+      if (artworkFile) {
+        setUploadPhase('Uploading artwork...');
+        setUploadProgress(25);
+        await releasesAPI.uploadArtwork(releaseId, artworkFile);
+      }
+      
+      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
+        const track = tracks[trackIndex];
+        if (!track.audioFile) continue;
+        setUploadPhase(`Uploading track ${trackIndex + 1} of ${tracks.length}...`);
+        setUploadProgress(35 + Math.round(((trackIndex + 1) / tracks.length) * 45));
+        await releasesAPI.uploadTrackAudio(releaseId, trackIndex + 1, track.audioFile);
+      }
+
+      if (isEditMode) {
+        setUploadPhase('Changes saved');
+        setUploadProgress(100);
+        setSuccessMessage('Release changes saved successfully.');
+        setTimeout(() => {
+          navigate('/music', {
+            state: {
+              successMessage: 'Release changes saved successfully.'
+            }
+          });
+        }, 1200);
+        return;
+      }
+
       setUploadPhase('Submitting release...');
       setUploadProgress(90);
-      await releasesAPI.submit(release.id);
+      await releasesAPI.submit(releaseId);
       
       setUploadPhase('Submission successful');
       setUploadProgress(100);
       setSuccessMessage('Successful submission. Your release is now in review and we will email you if action is required.');
       
-      // Navigate to music page
       setTimeout(() => {
         navigate('/music', {
           state: {
@@ -1474,6 +1588,11 @@ export default function Upload() {
                     </div>
                 )}
               </div>
+              {!artworkPreview && existingRelease?.artwork_path && (
+                <p className="text-xs text-emerald-300 mt-2">
+                  Existing artwork is already on this release. Upload a new file only if you want to replace it.
+                </p>
+              )}
             </div>
 
             <div className="space-y-4">
@@ -1559,6 +1678,11 @@ export default function Upload() {
                         </div>
                       )}
                     </label>
+                    {!track.audioFile && track.existingAudioUrl && (
+                      <p className="text-xs text-emerald-300 mt-2">
+                        Existing track audio is already attached. Upload a new file only if you want to replace it.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1683,7 +1807,7 @@ export default function Upload() {
                       </div>
                       <div className="text-sm text-gray-400 sm:text-right">
                         <p>ISRC: <span className="text-white">{track.isrc?.trim() || 'Distributor generated'}</span></p>
-                        <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || 'Missing file'}</span></p>
+                        <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Missing file')}</span></p>
                       </div>
                     </div>
 
@@ -1775,13 +1899,19 @@ export default function Upload() {
   return (
     <Layout>
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {initializingEdit ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : (
+          <>
         {/* Header */}
         <div className="mb-8">
           <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
-            New Release
+            {isEditMode ? 'Edit Release' : 'New Release'}
           </h1>
           <p className="text-gray-400 mt-1">
-            Distribute your music to 150+ platforms
+            {isEditMode ? 'Update release metadata, assets, and promo details' : 'Distribute your music to 150+ platforms'}
           </p>
         </div>
 
@@ -1876,7 +2006,7 @@ export default function Upload() {
                 </>
               ) : currentStep === 6 ? (
                 <>
-                  Create Release
+                  {isEditMode ? 'Save Changes' : 'Create Release'}
                   <Check className="w-4 h-4 ml-2" />
                 </>
               ) : (
@@ -1888,6 +2018,8 @@ export default function Upload() {
             </Button>
           </div>
         </motion.div>
+          </>
+        )}
       </div>
     </Layout>
   );

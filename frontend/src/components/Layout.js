@@ -30,6 +30,7 @@ const adminNavItems = [
   { path: '/admin/tickets', label: 'Tickets' },
   { path: '/admin/export', label: 'Export' },
   { path: '/admin/special-access', label: 'Special Access' },
+  { path: '/admin/lyrics', label: 'Lyrics' },
   { path: '/admin/staff', label: 'Staff' },
   { path: '/admin/users', label: 'Users' },
 ];
