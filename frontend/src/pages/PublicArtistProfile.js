@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
-import { ExternalLink, Globe, Loader2, Music, Radio } from 'lucide-react';
+import {
+  ExternalLink, Globe, Loader2, Mail, MapPin, Music, Radio, Send, Sparkles,
+} from 'lucide-react';
 
 function buildExternalUrl(type, value) {
   if (!value) return null;
@@ -17,6 +20,11 @@ export default function PublicArtistProfilePage() {
   const { artistRef } = useParams();
   const [artist, setArtist] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [signupEmail, setSignupEmail] = useState('');
+  const [signupName, setSignupName] = useState('');
+  const [signupLoading, setSignupLoading] = useState(false);
+  const [signupMessage, setSignupMessage] = useState('');
+  const [signupError, setSignupError] = useState('');
 
   useEffect(() => {
     const load = async () => {
@@ -33,6 +41,39 @@ export default function PublicArtistProfilePage() {
 
     load();
   }, [artistRef]);
+
+  const socialLinks = useMemo(() => ([
+    ['Website', buildExternalUrl('website', artist?.website), Globe],
+    ['Instagram', buildExternalUrl('instagram', artist?.instagram), ExternalLink],
+    ['TikTok', buildExternalUrl('tiktok', artist?.tiktok), ExternalLink],
+    ['YouTube', buildExternalUrl('youtube', artist?.youtube), ExternalLink],
+  ].filter(([, value]) => value)), [artist]);
+
+  const handleSignup = async (event) => {
+    event.preventDefault();
+    setSignupError('');
+    setSignupMessage('');
+    if (!signupEmail.trim()) {
+      setSignupError('Email is required.');
+      return;
+    }
+    setSignupLoading(true);
+    try {
+      const { data } = await publicAPI.subscribeToArtist(artistRef, {
+        email: signupEmail.trim(),
+        name: signupName.trim() || null,
+        source: 'public_profile',
+      });
+      setSignupMessage(data?.already_subscribed ? 'You are already on the list.' : 'You are on the list for future drops.');
+      setSignupEmail('');
+      setSignupName('');
+      setArtist((current) => current ? { ...current, signup_count: (current.signup_count || 0) + (data?.already_subscribed ? 0 : 1) } : current);
+    } catch (err) {
+      setSignupError(err.response?.data?.detail || 'Unable to join the mailing list.');
+    } finally {
+      setSignupLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -58,22 +99,32 @@ export default function PublicArtistProfilePage() {
               <div className="grid lg:grid-cols-[1.08fr_0.92fr] gap-10 items-start">
                 <div>
                   <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Artist Profile</p>
-                  <h1 className="font-unbounded text-4xl sm:text-5xl mb-5">{artist.name}</h1>
-                  <p className="text-lg text-gray-300 max-w-2xl mb-6">
-                    {artist.notes || 'Independent artist profile powered by The Record Base. Explore releases, links, and the active catalog from one place.'}
+                  <h1 className="font-unbounded text-4xl sm:text-5xl mb-4">{artist.name}</h1>
+                  <p className="text-xl text-gray-200 max-w-2xl mb-4">
+                    {artist.headline || artist.notes || 'Independent artist profile powered by The Record Base.'}
                   </p>
+                  <div className="flex flex-wrap gap-4 text-sm text-gray-300 mb-6">
+                    {artist.hometown && (
+                      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
+                        <MapPin className="w-4 h-4 text-[#66a8ff]" />
+                        {artist.hometown}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
+                      <Mail className="w-4 h-4 text-[#66a8ff]" />
+                      {artist.signup_count || 0} fans on the list
+                    </span>
+                  </div>
+                  {artist.notes && (
+                    <p className="text-base text-gray-300 max-w-2xl mb-6">{artist.notes}</p>
+                  )}
                   <div className="flex flex-wrap gap-3 mb-8">
                     {(artist.tags || []).map((tag) => (
                       <span key={tag} className="px-3 py-1 rounded-full border border-white/10 bg-white/5 text-sm text-gray-200">{tag}</span>
                     ))}
                   </div>
                   <div className="flex flex-wrap gap-3">
-                    {[
-                      ['Website', buildExternalUrl('website', artist.website), Globe],
-                      ['Instagram', buildExternalUrl('instagram', artist.instagram), ExternalLink],
-                      ['TikTok', buildExternalUrl('tiktok', artist.tiktok), ExternalLink],
-                      ['YouTube', buildExternalUrl('youtube', artist.youtube), ExternalLink],
-                    ].filter(([, value]) => value).map(([label, href, Icon]) => (
+                    {socialLinks.map(([label, href, Icon]) => (
                       <a key={label} href={href} target="_blank" rel="noreferrer">
                         <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
                           <Icon className="w-4 h-4 mr-2" />
@@ -81,22 +132,54 @@ export default function PublicArtistProfilePage() {
                         </Button>
                       </a>
                     ))}
+                    {artist.press_kit_url && (
+                      <a href={artist.press_kit_url} target="_blank" rel="noreferrer">
+                        <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                          <Sparkles className="w-4 h-4 mr-2" />
+                          Press Kit
+                        </Button>
+                      </a>
+                    )}
                   </div>
                 </div>
 
-                <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                      <p className="text-xs text-gray-500 mb-2">Public Releases</p>
-                      <p className="font-unbounded text-3xl">{artist.releases?.length || 0}</p>
+                <div className="space-y-5">
+                  <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                        <p className="text-xs text-gray-500 mb-2">Public Releases</p>
+                        <p className="font-unbounded text-3xl">{artist.releases?.length || 0}</p>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                        <p className="text-xs text-gray-500 mb-2">Profile Status</p>
+                        <p className="text-lg capitalize text-[#66a8ff]">{(artist.status || 'active').replace(/_/g, ' ')}</p>
+                      </div>
                     </div>
-                    <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                      <p className="text-xs text-gray-500 mb-2">Profile Status</p>
-                      <p className="text-lg capitalize text-[#66a8ff]">{(artist.status || 'active').replace(/_/g, ' ')}</p>
+                    <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                      Share this page to route fans, managers, and press to one place with music, links, and contact capture.
                     </div>
                   </div>
-                  <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-                    Share this artist page to give fans, managers, and roster partners one clean place to find the latest music.
+
+                  <div className="rounded-3xl border border-white/10 bg-surface p-6">
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                        <Mail className="w-5 h-5 text-[#66a8ff]" />
+                      </div>
+                      <div>
+                        <h2 className="font-unbounded text-lg text-white">Join The Mailing List</h2>
+                        <p className="text-sm text-gray-400">{artist.mailing_list_intro || 'Get new music, release dates, and artist updates first.'}</p>
+                      </div>
+                    </div>
+                    <form onSubmit={handleSignup} className="space-y-3">
+                      <Input value={signupName} onChange={(e) => setSignupName(e.target.value)} placeholder="First name (optional)" className="bg-surface-elevated border-white/10 text-white" />
+                      <Input value={signupEmail} onChange={(e) => setSignupEmail(e.target.value)} placeholder="Email address" className="bg-surface-elevated border-white/10 text-white" />
+                      {signupError && <p className="text-sm text-red-300">{signupError}</p>}
+                      {signupMessage && <p className="text-sm text-emerald-300">{signupMessage}</p>}
+                      <Button type="submit" disabled={signupLoading} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                        {signupLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
+                        Stay Updated
+                      </Button>
+                    </form>
                   </div>
                 </div>
               </div>
@@ -106,7 +189,42 @@ export default function PublicArtistProfilePage() {
       </section>
 
       {!loading && artist && (
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10">
+          {artist.featured_release && (
+            <div className="rounded-3xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <Sparkles className="w-5 h-5 text-[#66a8ff]" />
+                <h2 className="font-unbounded text-2xl">Featured Release</h2>
+              </div>
+              <div className="grid md:grid-cols-[160px_minmax(0,1fr)] gap-5 items-center">
+                {artist.featured_release.artwork_url ? (
+                  <img src={artist.featured_release.artwork_url} alt={artist.featured_release.title} className="w-40 h-40 object-cover rounded-2xl" />
+                ) : (
+                  <div className="w-40 h-40 rounded-2xl bg-surface-elevated flex items-center justify-center">
+                    <Music className="w-10 h-10 text-gray-500" />
+                  </div>
+                )}
+                <div>
+                  <p className="text-sm uppercase tracking-[0.2em] text-gray-500 mb-2">Latest focus</p>
+                  <h3 className="font-unbounded text-2xl text-white mb-2">{artist.featured_release.title}</h3>
+                  <p className="text-gray-400 mb-4">{artist.featured_release.release_date || 'Release date TBA'}</p>
+                  <div className="flex flex-wrap gap-3">
+                    {artist.featured_release.smart_link_url && (
+                      <a href={artist.featured_release.smart_link_url} target="_blank" rel="noreferrer">
+                        <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">Open Smart Link</Button>
+                      </a>
+                    )}
+                    {artist.featured_release.pre_save_url && (
+                      <a href={artist.featured_release.pre_save_url} target="_blank" rel="noreferrer">
+                        <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Pre-Save</Button>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-3 mb-6">
             <Radio className="w-5 h-5 text-[#66a8ff]" />
             <h2 className="font-unbounded text-2xl">Releases</h2>
@@ -123,7 +241,8 @@ export default function PublicArtistProfilePage() {
                     </div>
                   )}
                   <h3 className="font-semibold text-white text-lg mb-1">{release.title}</h3>
-                  <p className="text-sm text-gray-400 mb-4">{release.release_date || 'Release date TBA'}</p>
+                  <p className="text-sm text-gray-400 mb-1">{release.release_date || 'Release date TBA'}</p>
+                  {release.label_name && <p className="text-xs text-gray-500 mb-4">Released via {release.label_name}</p>}
                   <div className="flex flex-wrap gap-3">
                     {release.smart_link_url && (
                       <a href={release.smart_link_url} target="_blank" rel="noreferrer">

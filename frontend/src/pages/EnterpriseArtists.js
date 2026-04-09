@@ -27,6 +27,10 @@ const initialForm = {
   status: 'needs_links',
   tags: '',
   is_new_artist: false,
+  hometown: '',
+  headline: '',
+  press_kit_url: '',
+  mailing_list_intro: '',
 };
 
 const rosterStatusOptions = [
@@ -149,6 +153,10 @@ export default function EnterpriseArtists() {
       status: artist.status || 'needs_links',
       tags: (artist.tags || []).join(', '),
       is_new_artist: !!artist.is_new_artist,
+      hometown: artist.hometown || '',
+      headline: artist.headline || '',
+      press_kit_url: artist.press_kit_url || '',
+      mailing_list_intro: artist.mailing_list_intro || '',
     });
     setSuccess('');
     setError('');
@@ -325,6 +333,17 @@ export default function EnterpriseArtists() {
               </div>
             </div>
 
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-gray-300">Hometown</Label>
+                <Input value={form.hometown} onChange={(e) => updateForm('hometown', e.target.value)} placeholder="City, state, or region" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Public Headline</Label>
+                <Input value={form.headline} onChange={(e) => updateForm('headline', e.target.value)} placeholder="One-line artist description for the public page" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+              </div>
+            </div>
+
             <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
               <div className="pr-4">
                 <p className="text-sm text-white font-medium">Brand New Artist</p>
@@ -363,6 +382,17 @@ export default function EnterpriseArtists() {
               <div>
                 <Label className="text-gray-300">Website</Label>
                 <Input value={form.website} onChange={(e) => updateForm('website', e.target.value)} placeholder="https://..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-gray-300">Press Kit URL</Label>
+                <Input value={form.press_kit_url} onChange={(e) => updateForm('press_kit_url', e.target.value)} placeholder="https://..." className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+              </div>
+              <div>
+                <Label className="text-gray-300">Mailing List Intro</Label>
+                <Input value={form.mailing_list_intro} onChange={(e) => updateForm('mailing_list_intro', e.target.value)} placeholder="What fans get when they sign up" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
               </div>
             </div>
 

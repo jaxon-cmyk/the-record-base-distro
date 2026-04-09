@@ -16,6 +16,7 @@ from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
 import uuid
 from datetime import datetime, timezone, timedelta
+import re
 import bcrypt
 import jwt
 from bson import ObjectId
@@ -113,6 +114,9 @@ def get_release_brand_name(user: dict) -> str:
 
 ARTIST_ROSTER_STATUSES = {"needs_links", "ready", "active"}
 FAN_CRM_STATUSES = {"new", "contacted", "superfan", "inactive"}
+APPROVAL_REQUEST_STATUSES = {"pending", "approved", "changes_requested"}
+APPROVAL_REQUEST_TYPES = {"general", "artwork", "metadata", "audio", "legal"}
+ARTIST_SIGNUP_SOURCES = {"public_profile", "press_kit"}
 
 
 def normalize_roster_status(value: Optional[str]) -> str:
@@ -157,6 +161,27 @@ def normalize_fan_tags(tags: Optional[List[str]]) -> List[str]:
         seen.add(key)
         cleaned.append(tag[:32])
     return cleaned[:6]
+
+
+def normalize_artist_signup_source(value: Optional[str]) -> str:
+    normalized = (value or "public_profile").strip().lower().replace(" ", "_")
+    if normalized not in ARTIST_SIGNUP_SOURCES:
+        raise HTTPException(status_code=400, detail="Invalid signup source")
+    return normalized
+
+
+def normalize_approval_request_status(value: Optional[str]) -> str:
+    normalized = (value or "pending").strip().lower().replace(" ", "_")
+    if normalized not in APPROVAL_REQUEST_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid approval status")
+    return normalized
+
+
+def normalize_approval_request_type(value: Optional[str]) -> str:
+    normalized = (value or "general").strip().lower().replace(" ", "_")
+    if normalized not in APPROVAL_REQUEST_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid approval request type")
+    return normalized
 
 
 def compute_artist_profile_readiness(profile: dict) -> dict:
@@ -1364,6 +1389,121 @@ def serialize_activity_event(event: dict) -> dict:
     return serialized
 
 
+def extract_comment_mentions(message: Optional[str]) -> List[str]:
+    if not message:
+        return []
+    matches = re.findall(r"@?([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", message)
+    mentions = []
+    seen = set()
+    for match in matches:
+        email = match.strip().lower()
+        if email and email not in seen:
+            seen.add(email)
+            mentions.append(email)
+    return mentions
+
+
+def serialize_release_comment(comment: dict) -> dict:
+    serialized = dict(comment)
+    if "_id" in serialized:
+        serialized.pop("_id", None)
+    serialized["mentions"] = extract_comment_mentions(serialized.get("message"))
+    return serialized
+
+
+def serialize_release_approval_request(approval: dict) -> dict:
+    serialized = dict(approval)
+    if "_id" in serialized:
+        serialized.pop("_id", None)
+    serialized["status"] = normalize_approval_request_status(serialized.get("status"))
+    return serialized
+
+
+async def get_release_team_members(release: dict) -> List[dict]:
+    team_id = release.get("team_id")
+    user_ids = {str(release.get("user_id") or "")}
+    member_docs: List[dict] = []
+
+    if team_id:
+        team_clauses = [{"team_id": team_id}]
+        if ObjectId.is_valid(team_id):
+            team_clauses.append({"_id": ObjectId(team_id)})
+        member_docs = await db.users.find(
+            {"$or": team_clauses},
+            {"password_hash": 0}
+        ).to_list(100)
+    elif release.get("user_id") and ObjectId.is_valid(str(release.get("user_id"))):
+        owner = await db.users.find_one({"_id": ObjectId(release.get("user_id"))}, {"password_hash": 0})
+        if owner:
+            member_docs = [owner]
+
+    normalized = []
+    seen = set()
+    for member in member_docs:
+        member_id = str(member.get("_id"))
+        if member_id in seen:
+            continue
+        seen.add(member_id)
+        user_ids.add(member_id)
+        normalized.append({
+            "id": member_id,
+            "name": member.get("name") or member.get("email"),
+            "email": (member.get("email") or "").lower() or None,
+            "role": member.get("role"),
+        })
+
+    if release.get("user_id") and str(release.get("user_id")) not in user_ids and ObjectId.is_valid(str(release.get("user_id"))):
+        owner = await db.users.find_one({"_id": ObjectId(release.get("user_id"))}, {"password_hash": 0})
+        if owner:
+            normalized.append({
+                "id": str(owner.get("_id")),
+                "name": owner.get("name") or owner.get("email"),
+                "email": (owner.get("email") or "").lower() or None,
+                "role": owner.get("role"),
+            })
+
+    return normalized
+
+
+def build_release_collaboration_summary(comments: List[dict], approvals: List[dict], members: List[dict]) -> dict:
+    pending_approvals = [item for item in approvals if normalize_approval_request_status(item.get("status")) == "pending"]
+    waiting_on = []
+    for approval in pending_approvals:
+        waiting_on.append({
+            "approval_id": approval.get("id"),
+            "assignee_email": approval.get("assignee_email"),
+            "assignee_name": approval.get("assignee_name"),
+            "request_type": approval.get("request_type"),
+            "due_at": approval.get("due_at"),
+            "note": approval.get("note"),
+        })
+    return {
+        "comments": [serialize_release_comment(item) for item in comments],
+        "approvals": [serialize_release_approval_request(item) for item in approvals],
+        "members": members,
+        "waiting_on": waiting_on,
+        "open_approval_count": len(waiting_on),
+        "recent_comment_count": len(comments),
+    }
+
+
+def validate_upload_file(file: UploadFile, *, allowed_extensions: set[str], max_bytes: int, label: str) -> str:
+    filename = file.filename or ""
+    extension = filename.split(".")[-1].lower() if "." in filename else ""
+    if extension not in allowed_extensions:
+        pretty_extensions = ", ".join(sorted(allowed_extensions))
+        raise HTTPException(status_code=400, detail=f"{label} must be one of: {pretty_extensions}")
+
+    size_header = file.headers.get("content-length") if file.headers else None
+    if size_header:
+        try:
+            if int(size_header) > max_bytes:
+                raise HTTPException(status_code=400, detail=f"{label} exceeds the maximum supported size")
+        except ValueError:
+            pass
+    return extension
+
+
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
     release_title = release.get("title") or "This release"
     release_artists = ", ".join(extract_artist_names(release))
@@ -1774,6 +1914,90 @@ async def send_invite_email(email: str, label_name: str, invite_link: str):
     result = await send_notification_email(email, subject, html)
     provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
     return {"sent": bool(result), "provider": provider}
+
+
+async def send_artist_profile_signup_email(*, to_email: str, artist_name: str, profile_url: str) -> None:
+    subject = f"You're in for {artist_name}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Thanks for joining the list</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            We'll keep you posted on new music, drops, and updates from <strong>{artist_name}</strong>.
+        </p>
+        <p style="text-align: center; margin: 0;">
+            <a href="{profile_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Back to Artist Page
+            </a>
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def send_release_approval_requested_email(*, to_email: str, assignee_name: Optional[str], release: dict, note: Optional[str], request_type: str) -> None:
+    command_center_url = f"{FRONTEND_URL}/music/{release.get('id')}/command-center"
+    subject = f"Approval requested for {release.get('title', 'a release')}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Approval Requested</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            {assignee_name or to_email} was requested to review <strong>{release.get("title", "Untitled Release")}</strong> for {request_type.replace("_", " ")}.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Review note</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{(note or 'Please review this release and respond in the command center.').replace(chr(10), '<br/>')}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{command_center_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Open Release Command Center
+            </a>
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def send_release_approval_status_email(*, to_email: str, release: dict, status: str, message: Optional[str]) -> None:
+    command_center_url = f"{FRONTEND_URL}/music/{release.get('id')}/command-center"
+    human_status = status.replace("_", " ")
+    subject = f"{release.get('title', 'Release')} update: {human_status}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Approval Status Updated</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            <strong>{release.get("title", "Untitled Release")}</strong> was marked as <strong>{human_status}</strong>.
+        </p>
+        {f'<div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;"><p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Reply</p><p style="color: #ffffff; font-size: 14px; margin: 0;">{message.replace(chr(10), "<br/>")}</p></div>' if message else ''}
+        <p style="text-align: center; margin: 0;">
+            <a href="{command_center_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Review Collaboration Thread
+            </a>
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def send_release_comment_mention_email(*, to_email: str, release: dict, actor_name: str, comment_message: str) -> None:
+    command_center_url = f"{FRONTEND_URL}/music/{release.get('id')}/command-center"
+    subject = f"{actor_name} mentioned you on {release.get('title', 'a release')}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">You were mentioned</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            {actor_name} mentioned you on <strong>{release.get("title", "Untitled Release")}</strong>.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{comment_message.replace(chr(10), '<br/>')}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{command_center_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Reply in Command Center
+            </a>
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
 
 
 async def send_public_takedown_email(name: str, email: str, infringing_link: str, reason: str):
@@ -2248,6 +2472,12 @@ class PreSaveAudienceUpdate(BaseModel):
     notes: Optional[str] = None
 
 
+class ArtistProfileSignupCreate(BaseModel):
+    email: EmailStr
+    name: Optional[str] = None
+    source: Optional[str] = "public_profile"
+
+
 class ArtistProfileCreate(BaseModel):
     name: str
     spotify_uri: Optional[str] = None
@@ -2260,6 +2490,10 @@ class ArtistProfileCreate(BaseModel):
     status: Optional[str] = "needs_links"
     tags: Optional[List[str]] = []
     is_new_artist: bool = False
+    hometown: Optional[str] = None
+    headline: Optional[str] = None
+    press_kit_url: Optional[str] = None
+    mailing_list_intro: Optional[str] = None
 
 
 class ArtistProfileUpdate(BaseModel):
@@ -2274,6 +2508,10 @@ class ArtistProfileUpdate(BaseModel):
     status: Optional[str] = None
     tags: Optional[List[str]] = None
     is_new_artist: Optional[bool] = None
+    hometown: Optional[str] = None
+    headline: Optional[str] = None
+    press_kit_url: Optional[str] = None
+    mailing_list_intro: Optional[str] = None
 
 
 class PublicArtistProfileResponse(BaseModel):
@@ -2290,6 +2528,29 @@ class PublicArtistProfileResponse(BaseModel):
     tags: List[str] = []
     status: Optional[str] = None
     releases: List[dict] = []
+    hometown: Optional[str] = None
+    headline: Optional[str] = None
+    press_kit_url: Optional[str] = None
+    mailing_list_intro: Optional[str] = None
+    signup_count: int = 0
+    featured_release: Optional[dict] = None
+
+
+class ReleaseCommentCreate(BaseModel):
+    message: str
+
+
+class ReleaseApprovalRequestCreate(BaseModel):
+    assignee_email: EmailStr
+    assignee_name: Optional[str] = None
+    note: Optional[str] = None
+    due_at: Optional[str] = None
+    request_type: Optional[str] = "general"
+
+
+class ReleaseApprovalDecisionUpdate(BaseModel):
+    status: str
+    message: Optional[str] = None
 
 
 class PublicTakedownRequestCreate(BaseModel):
@@ -3046,6 +3307,15 @@ async def get_release_command_center(release_id: str, request: Request):
         {"release_id": release_id},
         {"_id": 0}
     ).sort("created_at", -1).to_list(25)
+    comments = await db.release_comments.find(
+        {"release_id": release_id},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    approvals = await db.release_approval_requests.find(
+        {"release_id": release_id},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    members = await get_release_team_members(release)
 
     fan_status_breakdown = {status: 0 for status in sorted(FAN_CRM_STATUSES)}
     spotify_connected = 0
@@ -3080,6 +3350,7 @@ async def get_release_command_center(release_id: str, request: Request):
             ],
         },
         "activity": [serialize_activity_event(item) for item in latest_activity],
+        "collaboration": build_release_collaboration_summary(comments, approvals, members),
     }
 
 
@@ -3092,6 +3363,157 @@ async def get_release_campaign_kit(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
     return build_release_campaign_kit(serialize_release(release))
+
+
+@api_router.post("/releases/{release_id}/comments")
+async def create_release_comment(release_id: str, payload: ReleaseCommentCreate, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot comment on releases")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Comment message is required")
+
+    comment_doc = {
+        "id": str(uuid.uuid4()),
+        "release_id": release_id,
+        "message": message[:2500],
+        "author_id": user.get("_id"),
+        "author_name": user.get("name") or user.get("email"),
+        "author_email": user.get("email"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.release_comments.insert_one(comment_doc)
+    await log_activity_event(
+        action="release_comment_added",
+        message=f'Added a comment on "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=release,
+        metadata={"comment_id": comment_doc["id"]},
+    )
+
+    mentions = extract_comment_mentions(message)
+    if mentions:
+        team_members = await get_release_team_members(release)
+        valid_emails = {member.get("email") for member in team_members if member.get("email")}
+        for email in mentions:
+            if email in valid_emails and email != (user.get("email") or "").lower():
+                await send_release_comment_mention_email(
+                    to_email=email,
+                    release=release,
+                    actor_name=user.get("name") or user.get("email") or "A teammate",
+                    comment_message=message[:1200],
+                )
+
+    return serialize_release_comment(comment_doc)
+
+
+@api_router.post("/releases/{release_id}/approval-requests")
+async def create_release_approval_request(release_id: str, payload: ReleaseApprovalRequestCreate, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot request approvals")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    assignee_email = payload.assignee_email.lower().strip()
+    team_members = await get_release_team_members(release)
+    assignee = next((member for member in team_members if member.get("email") == assignee_email), None)
+    if not assignee and assignee_email != (release.get("owner_email") or "").lower():
+        raise HTTPException(status_code=400, detail="Approval requests can only be sent to current team members")
+
+    approval_doc = {
+        "id": str(uuid.uuid4()),
+        "release_id": release_id,
+        "created_by_id": user.get("_id"),
+        "created_by_name": user.get("name") or user.get("email"),
+        "created_by_email": user.get("email"),
+        "assignee_email": assignee_email,
+        "assignee_name": payload.assignee_name or (assignee.get("name") if assignee else None),
+        "note": (payload.note or "").strip() or None,
+        "due_at": (payload.due_at or "").strip() or None,
+        "request_type": normalize_approval_request_type(payload.request_type),
+        "status": "pending",
+        "decision_message": None,
+        "decision_at": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.release_approval_requests.insert_one(approval_doc)
+    await log_activity_event(
+        action="release_approval_requested",
+        message=f'Requested {approval_doc["request_type"].replace("_", " ")} approval from {assignee_email}.',
+        actor=user,
+        release=release,
+        metadata={"approval_id": approval_doc["id"], "assignee_email": assignee_email},
+    )
+    await send_release_approval_requested_email(
+        to_email=assignee_email,
+        assignee_name=approval_doc.get("assignee_name"),
+        release=release,
+        note=approval_doc.get("note"),
+        request_type=approval_doc["request_type"],
+    )
+    return serialize_release_approval_request(approval_doc)
+
+
+@api_router.patch("/releases/{release_id}/approval-requests/{approval_id}")
+async def update_release_approval_request(release_id: str, approval_id: str, payload: ReleaseApprovalDecisionUpdate, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot respond to approvals")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    approval = await db.release_approval_requests.find_one({"id": approval_id, "release_id": release_id}, {"_id": 0})
+    if not approval:
+        raise HTTPException(status_code=404, detail="Approval request not found")
+
+    status = normalize_approval_request_status(payload.status)
+    if status == "pending":
+        raise HTTPException(status_code=400, detail="Approval status must be approved or changes_requested")
+
+    user_email = (user.get("email") or "").lower()
+    if user_email != (approval.get("assignee_email") or "").lower() and user.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Only the assignee can update this approval")
+
+    decision_at = datetime.now(timezone.utc).isoformat()
+    decision_message = (payload.message or "").strip() or None
+    await db.release_approval_requests.update_one(
+        {"id": approval_id, "release_id": release_id},
+        {"$set": {
+            "status": status,
+            "decision_message": decision_message,
+            "decision_at": decision_at,
+            "decided_by_name": user.get("name") or user.get("email"),
+            "decided_by_email": user.get("email"),
+        }}
+    )
+    updated = await db.release_approval_requests.find_one({"id": approval_id, "release_id": release_id}, {"_id": 0})
+    await log_activity_event(
+        action="release_approval_updated",
+        message=f'{user.get("name") or user.get("email") or "A teammate"} marked an approval as {status.replace("_", " ")}.',
+        actor=user,
+        release=release,
+        metadata={"approval_id": approval_id, "status": status},
+    )
+    creator_email = approval.get("created_by_email")
+    if creator_email and creator_email.lower() != user_email:
+        await send_release_approval_status_email(
+            to_email=creator_email,
+            release=release,
+            status=status,
+            message=decision_message,
+        )
+    return serialize_release_approval_request(updated)
 
 
 @api_router.get("/public/releases/{release_ref}")
@@ -3615,6 +4037,9 @@ async def get_public_artist_profile(artist_ref: str):
             "label_name": serialized.get("label_name"),
         })
 
+    signup_count = await db.artist_profile_signups.count_documents({"artist_id": artist.get("id")})
+    featured_release = releases[0] if releases else None
+
     return {
         "id": artist.get("id"),
         "name": artist.get("name"),
@@ -3629,7 +4054,53 @@ async def get_public_artist_profile(artist_ref: str):
         "tags": artist.get("tags") or [],
         "status": artist.get("status"),
         "releases": releases,
+        "hometown": artist.get("hometown"),
+        "headline": artist.get("headline"),
+        "press_kit_url": artist.get("press_kit_url"),
+        "mailing_list_intro": artist.get("mailing_list_intro"),
+        "signup_count": signup_count,
+        "featured_release": featured_release,
     }
+
+
+@api_router.post("/public/artists/{artist_ref}/subscribe")
+async def subscribe_to_public_artist_profile(artist_ref: str, payload: ArtistProfileSignupCreate):
+    artist = await db.artist_profiles.find_one(
+        {"$or": [{"id": artist_ref}, {"public_slug": artist_ref}]},
+        {"_id": 0}
+    )
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist profile not found")
+
+    email = payload.email.lower().strip()
+    source = normalize_artist_signup_source(payload.source)
+    existing = await db.artist_profile_signups.find_one({"artist_id": artist.get("id"), "email": email})
+    now = datetime.now(timezone.utc).isoformat()
+    signup_doc = {
+        "artist_id": artist.get("id"),
+        "artist_name": artist.get("name"),
+        "email": email,
+        "name": (payload.name or "").strip() or None,
+        "source": source,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    if existing:
+        await db.artist_profile_signups.update_one(
+            {"artist_id": artist.get("id"), "email": email},
+            {"$set": {"source": source, "name": signup_doc["name"], "updated_at": now}}
+        )
+    else:
+        signup_doc["id"] = str(uuid.uuid4())
+        await db.artist_profile_signups.insert_one(signup_doc)
+
+    await send_artist_profile_signup_email(
+        to_email=email,
+        artist_name=artist.get("name", "this artist"),
+        profile_url=f"{FRONTEND_URL}/artist/{artist.get('public_slug') or artist.get('id')}",
+    )
+    return {"message": "You are subscribed", "already_subscribed": bool(existing)}
 
 
 @api_router.get("/enterprise/artists")
@@ -3718,6 +4189,10 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         "status": normalize_roster_status(artist_data.status),
         "tags": normalize_roster_tags(artist_data.tags),
         "is_new_artist": bool(artist_data.is_new_artist),
+        "hometown": (artist_data.hometown or "").strip() or None,
+        "headline": (artist_data.headline or "").strip() or None,
+        "press_kit_url": (artist_data.press_kit_url or "").strip() or None,
+        "mailing_list_intro": (artist_data.mailing_list_intro or "").strip() or None,
         "created_at": now,
         "updated_at": now,
     }
@@ -3771,6 +4246,14 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
         update_doc["tags"] = normalize_roster_tags(artist_data.tags)
     if artist_data.is_new_artist is not None:
         update_doc["is_new_artist"] = bool(artist_data.is_new_artist)
+    if artist_data.hometown is not None:
+        update_doc["hometown"] = artist_data.hometown.strip() or None
+    if artist_data.headline is not None:
+        update_doc["headline"] = artist_data.headline.strip() or None
+    if artist_data.press_kit_url is not None:
+        update_doc["press_kit_url"] = artist_data.press_kit_url.strip() or None
+    if artist_data.mailing_list_intro is not None:
+        update_doc["mailing_list_intro"] = artist_data.mailing_list_intro.strip() or None
 
     update_doc["updated_at"] = datetime.now(timezone.utc).isoformat()
     await db.artist_profiles.update_one({"id": artist_id, "owner_user_id": user["_id"]}, {"$set": update_doc})
@@ -4150,8 +4633,15 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
 
+        ext = validate_upload_file(
+            file,
+            allowed_extensions={"jpg", "jpeg", "png", "webp"},
+            max_bytes=15 * 1024 * 1024,
+            label="Artwork",
+        )
         content = await file.read()
-        ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "jpg"
+        if len(content) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Artwork exceeds the 15MB upload limit")
 
         for existing_path in get_artwork_file_candidates(release_id):
             remove_file_if_exists(existing_path)
@@ -4162,7 +4652,13 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         stored_path = str(path)
         await db.releases.update_one(
             {"id": release_id},
-            {"$set": {"artwork_path": stored_path, "updated_at": datetime.now(timezone.utc).isoformat()}}
+            {"$set": {
+                "artwork_path": stored_path,
+                "artwork_original_filename": file.filename,
+                "artwork_size_bytes": len(content),
+                "artwork_uploaded_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
         )
 
         return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
@@ -4186,13 +4682,16 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         if track_number < 1 or track_number > len(tracks):
             raise HTTPException(status_code=404, detail="Track not found")
 
-        filename = file.filename or ""
-        extension = filename.split(".")[-1].lower() if "." in filename else ""
-        allowed_extensions = {"wav", "mp3"}
-        if extension not in allowed_extensions:
-            raise HTTPException(status_code=400, detail="Only WAV and MP3 audio files are supported")
+        extension = validate_upload_file(
+            file,
+            allowed_extensions={"wav", "mp3", "flac"},
+            max_bytes=200 * 1024 * 1024,
+            label="Audio file",
+        )
 
         content = await file.read()
+        if len(content) > 200 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Audio file exceeds the 200MB upload limit")
         existing_path = tracks[track_number - 1].get("audio_path")
         if existing_path:
             remove_file_if_exists(Path(existing_path))
@@ -4204,6 +4703,9 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         tracks[track_number - 1]["audio_path"] = stored_path
         tracks[track_number - 1]["audio_uploaded"] = True
         tracks[track_number - 1]["audio_url"] = build_public_upload_url(stored_path)
+        tracks[track_number - 1]["audio_original_filename"] = file.filename
+        tracks[track_number - 1]["audio_size_bytes"] = len(content)
+        tracks[track_number - 1]["audio_uploaded_at"] = datetime.now(timezone.utc).isoformat()
         first_track_path = tracks[0].get("audio_path")
         moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
         await db.releases.update_one(

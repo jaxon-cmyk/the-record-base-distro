@@ -58,6 +58,7 @@ export const publicAPI = {
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
   getHelpArticles: () => api.get('/help/articles'),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
+  subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
 };
 
 export const paymentsAPI = {
@@ -79,6 +80,9 @@ export const releasesAPI = {
   getVerificationRequest: (id) => api.get(`/releases/${id}/verification-request`),
   getCommandCenter: (id) => api.get(`/releases/${id}/command-center`),
   getCampaignKit: (id) => api.get(`/releases/${id}/campaign-kit`),
+  addComment: (id, data) => api.post(`/releases/${id}/comments`, data),
+  requestApproval: (id, data) => api.post(`/releases/${id}/approval-requests`, data),
+  updateApproval: (id, approvalId, data) => api.patch(`/releases/${id}/approval-requests/${approvalId}`, data),
   submitVerificationResponse: (id, data) => api.post(`/releases/${id}/verification-response`, data),
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),

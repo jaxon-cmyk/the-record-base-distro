@@ -20,10 +20,10 @@ import {
   TooltipTrigger,
 } from '../components/ui/tooltip';
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
-import { 
+import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram
+  ExternalLink, Instagram, RefreshCcw, UploadCloud
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
@@ -159,6 +159,57 @@ const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
 });
 
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
+const MAX_ARTWORK_BYTES = 15 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+
+const sanitizeForMatch = (value = '') => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+const validateArtworkFile = (file) => {
+  if (!file) return '';
+  if (!file.type.startsWith('image/')) return 'Artwork must be an image file.';
+  if (file.size > MAX_ARTWORK_BYTES) return 'Artwork must be 15MB or smaller.';
+  return '';
+};
+
+const validateAudioFile = (file) => {
+  if (!file) return '';
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  if (!['wav', 'mp3', 'flac'].includes(extension || '')) return 'Audio must be WAV, MP3, or FLAC.';
+  if (file.size > MAX_AUDIO_BYTES) return 'Audio must be 200MB or smaller.';
+  return '';
+};
+
+const matchAudioFilesToTracks = (files, currentTracks) => {
+  const assignments = [];
+  const unmatched = [];
+  const usedTrackIndexes = new Set();
+
+  files.forEach((file) => {
+    const normalizedName = sanitizeForMatch(file.name.replace(/\.[^.]+$/, ''));
+    let matchedIndex = currentTracks.findIndex((track, index) => {
+      if (usedTrackIndexes.has(index)) return false;
+      const titleMatch = sanitizeForMatch(track.title);
+      return titleMatch && normalizedName.includes(titleMatch);
+    });
+
+    if (matchedIndex === -1) {
+      matchedIndex = currentTracks.findIndex((track, index) => {
+        if (usedTrackIndexes.has(index)) return false;
+        return normalizedName.includes(`track${index + 1}`) || normalizedName.startsWith(`${index + 1}`);
+      });
+    }
+
+    if (matchedIndex === -1) {
+      unmatched.push(file.name);
+      return;
+    }
+
+    usedTrackIndexes.add(matchedIndex);
+    assignments.push({ file, trackIndex: matchedIndex });
+  });
+
+  return { assignments, unmatched };
+};
 
 const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
   const data = err?.response?.data;
@@ -270,6 +321,9 @@ export default function Upload() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadPhase, setUploadPhase] = useState('');
   const artworkRef = useRef(null);
+  const bulkAudioRef = useRef(null);
+  const [trackUploadStatus, setTrackUploadStatus] = useState({});
+  const [artworkUploadStatus, setArtworkUploadStatus] = useState({ state: 'idle', message: '' });
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
@@ -525,9 +579,8 @@ export default function Upload() {
 
     try {
       setError('');
-      if (!file.type.startsWith('image/')) {
-        throw new Error('Artwork must be an image file.');
-      }
+      const artworkValidationError = validateArtworkFile(file);
+      if (artworkValidationError) throw new Error(artworkValidationError);
 
       const metadata = await loadImageMetadata(file);
       const normalizedFile = await buildNormalizedArtworkFile(file, metadata);
@@ -543,19 +596,81 @@ export default function Upload() {
         normalizedWidth: 3000,
         normalizedHeight: 3000,
       });
+      setArtworkUploadStatus({ state: 'ready', message: 'Artwork ready for upload.' });
     } catch (err) {
       setArtworkFile(null);
       setArtworkPreview(null);
       setArtworkDetails(null);
+      setArtworkUploadStatus({ state: 'error', message: err.message || 'Invalid artwork file.' });
       setError(err.message || 'Invalid artwork file.');
     }
   };
 
   const handleTrackAudioChange = (index, file) => {
     if (!file) return;
+    const audioValidationError = validateAudioFile(file);
+    if (audioValidationError) {
+      setError(`Track ${index + 1}: ${audioValidationError}`);
+      setTrackUploadStatus((current) => ({
+        ...current,
+        [index]: { state: 'error', message: audioValidationError },
+      }));
+      return;
+    }
     const updatedTracks = [...tracks];
     updatedTracks[index] = { ...updatedTracks[index], audioFile: file };
     setTracks(updatedTracks);
+    setTrackUploadStatus((current) => ({
+      ...current,
+      [index]: { state: 'ready', message: `${file.name} queued.` },
+    }));
+  };
+
+  const applyBulkAudioFiles = (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setError('');
+
+    const invalidFile = files.find((file) => validateAudioFile(file));
+    if (invalidFile) {
+      setError(validateAudioFile(invalidFile));
+      return;
+    }
+
+    const { assignments, unmatched } = matchAudioFilesToTracks(files, tracks);
+    if (assignments.length === 0) {
+      setError('No dropped files matched your current track titles. Rename files to include the track title or number.');
+      return;
+    }
+
+    setTracks((current) => current.map((track, index) => {
+      const assignment = assignments.find((item) => item.trackIndex === index);
+      return assignment ? { ...track, audioFile: assignment.file } : track;
+    }));
+    setTrackUploadStatus((current) => {
+      const next = { ...current };
+      assignments.forEach(({ file, trackIndex }) => {
+        next[trackIndex] = { state: 'ready', message: `${file.name} matched automatically.` };
+      });
+      return next;
+    });
+    if (unmatched.length > 0) {
+      setError(`These files were not matched: ${unmatched.join(', ')}`);
+    }
+  };
+
+  const uploadWithRetry = async (uploadFn, onRetryState) => {
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        return await uploadFn(attempt);
+      } catch (err) {
+        lastError = err;
+        if (attempt === 3) break;
+        if (onRetryState) onRetryState(attempt);
+      }
+    }
+    throw lastError;
   };
 
   const addTrack = () => {
@@ -783,9 +898,17 @@ export default function Upload() {
         break;
       case 5:
         if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
+        if (artworkFile) {
+          const artworkValidationError = validateArtworkFile(artworkFile);
+          if (artworkValidationError) { setError(artworkValidationError); return false; }
+        }
         for (const [index, track] of tracks.entries()) {
           if (!track.title.trim()) { setError(`Track ${index + 1} title is required`); return false; }
           if (!track.audioFile && !track.existingAudioUrl) { setError(`Track ${index + 1} audio file is required`); return false; }
+          if (track.audioFile) {
+            const audioValidationError = validateAudioFile(track.audioFile);
+            if (audioValidationError) { setError(`Track ${index + 1}: ${audioValidationError}`); return false; }
+          }
         }
         break;
       default:
@@ -905,7 +1028,15 @@ export default function Upload() {
       if (artworkFile) {
         setUploadPhase('Uploading artwork...');
         setUploadProgress(25);
-        await releasesAPI.uploadArtwork(releaseId, artworkFile);
+        setArtworkUploadStatus({ state: 'uploading', message: 'Uploading artwork...' });
+        await uploadWithRetry(
+          (attempt) => releasesAPI.uploadArtwork(releaseId, artworkFile, (progress) => {
+            setUploadProgress(Math.max(10, Math.min(35, progress)));
+            setUploadPhase(`Uploading artwork${attempt > 1 ? ` (attempt ${attempt})` : ''}...`);
+          }),
+          (attempt) => setArtworkUploadStatus({ state: 'retrying', message: `Retrying artwork upload (attempt ${attempt + 1}/3)...` }),
+        );
+        setArtworkUploadStatus({ state: 'done', message: 'Artwork uploaded.' });
       }
       
       for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
@@ -913,7 +1044,26 @@ export default function Upload() {
         if (!track.audioFile) continue;
         setUploadPhase(`Uploading track ${trackIndex + 1} of ${tracks.length}...`);
         setUploadProgress(35 + Math.round(((trackIndex + 1) / tracks.length) * 45));
-        await releasesAPI.uploadTrackAudio(releaseId, trackIndex + 1, track.audioFile);
+        setTrackUploadStatus((current) => ({
+          ...current,
+          [trackIndex]: { state: 'uploading', message: 'Uploading...' },
+        }));
+        await uploadWithRetry(
+          (attempt) => releasesAPI.uploadTrackAudio(releaseId, trackIndex + 1, track.audioFile, (progress) => {
+            setTrackUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+            }));
+          }),
+          (attempt) => setTrackUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
+          })),
+        );
+        setTrackUploadStatus((current) => ({
+          ...current,
+          [trackIndex]: { state: 'done', message: 'Uploaded successfully.' },
+        }));
       }
 
       if (isEditMode) {
@@ -951,6 +1101,9 @@ export default function Upload() {
         : 'Failed to create release';
       const apiMessage = getApiErrorMessage(err, fallbackMessage);
       const phasePrefix = uploadPhase ? `${uploadPhase} failed.` : '';
+      if (uploadPhase.toLowerCase().includes('artwork')) {
+        setArtworkUploadStatus({ state: 'error', message: apiMessage });
+      }
       setError([phasePrefix, apiMessage].filter(Boolean).join(' '));
     } finally {
       setLoading(false);
@@ -1755,6 +1908,11 @@ export default function Upload() {
               </p>
               <div 
                 onClick={() => artworkRef.current?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  handleArtworkChange({ target: { files: event.dataTransfer.files } });
+                }}
                 className={`relative border-2 border-dashed rounded-lg p-8 cursor-pointer transition-colors ${
                   artworkPreview 
                     ? 'border-[#0070f3]/50' 
@@ -1786,14 +1944,25 @@ export default function Upload() {
                 ) : (
                     <div className="text-center">
                       <Image className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                      <p className="text-gray-300">Click to upload artwork</p>
-                    <p className="text-xs text-gray-500 mt-1">Common image types accepted, auto cropped and upscaled to 3000x3000</p>
+                      <p className="text-gray-300">Click or drop artwork here</p>
+                      <p className="text-xs text-gray-500 mt-1">JPG, PNG, or WEBP up to 15MB. We auto crop and normalize to 3000x3000.</p>
                     </div>
                 )}
               </div>
               {!artworkPreview && existingRelease?.artwork_path && (
                 <p className="text-xs text-emerald-300 mt-2">
                   Existing artwork is already on this release. Upload a new file only if you want to replace it.
+                </p>
+              )}
+              {artworkUploadStatus.message && (
+                <p className={`text-xs mt-2 ${
+                  artworkUploadStatus.state === 'error'
+                    ? 'text-red-300'
+                    : artworkUploadStatus.state === 'done'
+                      ? 'text-emerald-300'
+                      : 'text-gray-400'
+                }`}>
+                  {artworkUploadStatus.message}
                 </p>
               )}
             </div>
@@ -1806,6 +1975,32 @@ export default function Upload() {
                     Track titles come from the Metadata step. Upload audio and finish credits here.
                   </p>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={bulkAudioRef}
+                    type="file"
+                    accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
+                    multiple
+                    onChange={(e) => applyBulkAudioFiles(e.target.files)}
+                    className="hidden"
+                  />
+                  <Button type="button" variant="outline" onClick={() => bulkAudioRef.current?.click()} className="border-white/10 text-white hover:bg-white/5">
+                    <UploadCloud className="w-4 h-4 mr-2" />
+                    Bulk Add Audio
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  applyBulkAudioFiles(event.dataTransfer.files);
+                }}
+                className="rounded-lg border border-dashed border-white/10 bg-surface-elevated px-4 py-5 text-center"
+              >
+                <p className="text-sm text-white">Drop multiple audio files here to auto-match them by track title or number.</p>
+                <p className="text-xs text-gray-500 mt-1">Supported: WAV, MP3, FLAC up to 200MB each.</p>
               </div>
 
               {tracks.map((track, trackIndex) => (
@@ -1856,10 +2051,15 @@ export default function Upload() {
                     <Label className="text-gray-300">Audio Upload *</Label>
                     <label className={`mt-2 block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
                       track.audioFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
-                    }`}>
+                    }`}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      handleTrackAudioChange(trackIndex, event.dataTransfer.files?.[0]);
+                    }}>
                       <input
                         type="file"
-                        accept="audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3"
+                        accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
                         onChange={(e) => handleTrackAudioChange(trackIndex, e.target.files?.[0])}
                         className="hidden"
                       />
@@ -1876,8 +2076,8 @@ export default function Upload() {
                       ) : (
                         <div className="text-center">
                           <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
-                          <p className="text-gray-300">Click to upload track audio</p>
-                          <p className="text-xs text-gray-500 mt-1">WAV or MP3</p>
+                          <p className="text-gray-300">Click or drop track audio</p>
+                          <p className="text-xs text-gray-500 mt-1">WAV, MP3, or FLAC</p>
                         </div>
                       )}
                     </label>
@@ -1885,6 +2085,20 @@ export default function Upload() {
                       <p className="text-xs text-emerald-300 mt-2">
                         Existing track audio is already attached. Upload a new file only if you want to replace it.
                       </p>
+                    )}
+                    {trackUploadStatus[trackIndex]?.message && (
+                      <div className="mt-2 flex items-center gap-2 text-xs">
+                        {trackUploadStatus[trackIndex].state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
+                        <p className={
+                          trackUploadStatus[trackIndex].state === 'error'
+                            ? 'text-red-300'
+                            : trackUploadStatus[trackIndex].state === 'done'
+                              ? 'text-emerald-300'
+                              : 'text-gray-400'
+                        }>
+                          {trackUploadStatus[trackIndex].message}
+                        </p>
+                      </div>
                     )}
                   </div>
 
