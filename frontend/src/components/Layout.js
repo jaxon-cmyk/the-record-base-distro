@@ -30,6 +30,7 @@ const adminNavItems = [
   { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns },
   { path: '/admin/partners', label: 'Plans', roles: adminPanelRoles.partners },
   { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets },
+  { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles },
   { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export },
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess },
   { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics },

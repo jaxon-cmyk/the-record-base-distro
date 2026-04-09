@@ -39,6 +39,7 @@ import AdminBank from "./pages/admin/Bank";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
+import AdminHelpArticles from "./pages/admin/HelpArticles";
 import AdminExport from "./pages/admin/Export";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
@@ -152,6 +153,11 @@ function App() {
           <Route path="/admin/tickets" element={
             <AdminRoute requiredRoles={adminPanelRoles.tickets}>
               <AdminTickets />
+            </AdminRoute>
+          } />
+          <Route path="/admin/help-articles" element={
+            <AdminRoute requiredRoles={adminPanelRoles.helpArticles}>
+              <AdminHelpArticles />
             </AdminRoute>
           } />
           <Route path="/admin/export" element={

@@ -374,6 +374,31 @@ def build_platform_links(release: dict) -> dict:
     return {key: value for key, value in links.items() if value}
 
 
+def normalize_marketing_settings(settings: Optional[dict]) -> dict:
+    raw = dict(settings or {})
+    theme_key = (raw.get("theme_key") or "midnight").strip() or "midnight"
+    accent_color = (raw.get("accent_color") or "#0070f3").strip() or "#0070f3"
+    headline = (raw.get("headline") or "").strip() or None
+    fan_message = (raw.get("fan_message") or "").strip() or None
+    enable_email_capture = raw.get("enable_email_capture")
+    if enable_email_capture is None:
+        enable_email_capture = True
+    return {
+        "theme_key": theme_key[:32],
+        "accent_color": accent_color[:24],
+        "headline": headline[:120] if headline else None,
+        "fan_message": fan_message[:240] if fan_message else None,
+        "enable_email_capture": bool(enable_email_capture),
+    }
+
+
+def serialize_help_article(article: dict) -> dict:
+    serialized = dict(article)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
 def is_release_live_by_date(release_date: Optional[str]) -> bool:
     if not release_date:
         return True
@@ -1773,6 +1798,15 @@ class UserProfileUpdate(BaseModel):
     artist_name: Optional[str] = None
     label_name: Optional[str] = None
 
+
+class MarketingSettings(BaseModel):
+    theme_key: Optional[str] = "midnight"
+    accent_color: Optional[str] = "#0070f3"
+    headline: Optional[str] = None
+    fan_message: Optional[str] = None
+    enable_email_capture: Optional[bool] = True
+
+
 class ReleaseCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -1808,6 +1842,7 @@ class ReleaseCreate(BaseModel):
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
+    marketing_settings: Optional[MarketingSettings] = None
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
@@ -1834,6 +1869,7 @@ class ReleaseUpdate(BaseModel):
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
+    marketing_settings: Optional[MarketingSettings] = None
 
 
 class MarkDistributedRequest(BaseModel):
@@ -1901,6 +1937,7 @@ class PublicReleaseLinkResponse(BaseModel):
     pre_save_url: Optional[str] = None
     promo_slug: Optional[str] = None
     platform_links: dict = {}
+    marketing_settings: Optional[dict] = None
 
 
 def serialize_release(release: dict) -> dict:
@@ -1920,6 +1957,7 @@ def serialize_release(release: dict) -> dict:
     ]
     serialized.update(build_release_urls(serialized))
     serialized["platform_links"] = build_platform_links(serialized)
+    serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
     serialized["workflow_status"] = normalize_release_workflow_status(serialized)
     return serialized
@@ -1959,6 +1997,26 @@ class TicketReplyCreate(BaseModel):
 class VerificationResponseCreate(BaseModel):
     message: str
     evidence_link: Optional[str] = None
+
+
+class HelpArticleCreate(BaseModel):
+    title: str
+    slug: Optional[str] = None
+    category: str
+    summary: str
+    body: str
+    audience: Optional[str] = "all"
+    published: bool = True
+
+
+class HelpArticleUpdate(BaseModel):
+    title: Optional[str] = None
+    slug: Optional[str] = None
+    category: Optional[str] = None
+    summary: Optional[str] = None
+    body: Optional[str] = None
+    audience: Optional[str] = None
+    published: Optional[bool] = None
 
 
 class PartnerApplication(BaseModel):
@@ -2580,6 +2638,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
         "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
         "internal_notes": (release_data.internal_notes or "").strip() or None,
+        "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
         "owner_approval_required": bool(user.get("team_id") and user.get("role") in {"label_manager", "artist"}),
         "rights_certified_at": datetime.now(timezone.utc).isoformat(),
         "rights_certified_ip": request.client.host if request.client else None,
@@ -2679,6 +2738,7 @@ async def get_public_release_link(release_ref: str):
         "promo_slug": release.get("promo_slug"),
         **build_release_urls(release),
         "platform_links": build_platform_links(release) if is_live else {},
+        "marketing_settings": normalize_marketing_settings(release.get("marketing_settings")),
     }
 
 
@@ -3256,6 +3316,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["assigned_artist_name"] = (update_dict.get("assigned_artist_name") or "").strip() or None
     if "internal_notes" in update_dict:
         update_dict["internal_notes"] = (update_dict.get("internal_notes") or "").strip() or None
+    if "marketing_settings" in update_dict:
+        update_dict["marketing_settings"] = normalize_marketing_settings(update_dict.get("marketing_settings"))
     if "spotify_uri" in update_dict:
         update_dict["spotify_uri"] = normalize_spotify_artist_uri(update_dict.get("spotify_uri"))
     if "apple_uri" in update_dict:
@@ -3971,6 +4033,12 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
     return {"message": "Ticket created", "id": ticket_doc["id"]}
 
 
+@api_router.get("/help/articles")
+async def get_help_articles():
+    articles = await db.help_articles.find({"published": True}, {"_id": 0}).sort("updated_at", -1).to_list(100)
+    return [serialize_help_article(article) for article in articles]
+
+
 @api_router.post("/public/takedown-request")
 async def create_public_takedown_request(payload: PublicTakedownRequestCreate):
     request_doc = {
@@ -4071,6 +4139,74 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     updated_ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
     messages = await get_ticket_thread(updated_ticket)
     return serialize_ticket(updated_ticket, messages)
+
+
+@api_router.get("/admin/help-articles")
+async def admin_get_help_articles(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin", "support_agent"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+    articles = await db.help_articles.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return [serialize_help_article(article) for article in articles]
+
+
+@api_router.post("/admin/help-articles")
+async def admin_create_help_article(payload: HelpArticleCreate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin", "support_agent"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    now = datetime.now(timezone.utc).isoformat()
+    title = payload.title.strip()
+    summary = payload.summary.strip()
+    body = payload.body.strip()
+    if not title or not summary or not body:
+        raise HTTPException(status_code=400, detail="Title, summary, and body are required")
+
+    article_doc = {
+        "id": str(uuid.uuid4()),
+        "title": title,
+        "slug": slugify_text(payload.slug or title),
+        "category": (payload.category or "general").strip().lower().replace(" ", "_"),
+        "summary": summary,
+        "body": body,
+        "audience": (payload.audience or "all").strip().lower(),
+        "published": bool(payload.published),
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.help_articles.insert_one(article_doc)
+    return serialize_help_article(article_doc)
+
+
+@api_router.patch("/admin/help-articles/{article_id}")
+async def admin_update_help_article(article_id: str, payload: HelpArticleUpdate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin", "support_agent"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    article = await db.help_articles.find_one({"id": article_id}, {"_id": 0})
+    if not article:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "summary" in update_dict:
+        update_dict["summary"] = update_dict["summary"].strip()
+    if "body" in update_dict:
+        update_dict["body"] = update_dict["body"].strip()
+    if "slug" in update_dict:
+        update_dict["slug"] = slugify_text(update_dict["slug"] or article.get("title"))
+    if "category" in update_dict:
+        update_dict["category"] = (update_dict["category"] or "general").strip().lower().replace(" ", "_")
+    if "audience" in update_dict:
+        update_dict["audience"] = (update_dict["audience"] or "all").strip().lower()
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.help_articles.update_one({"id": article_id}, {"$set": update_dict})
+    updated = await db.help_articles.find_one({"id": article_id}, {"_id": 0})
+    return serialize_help_article(updated)
 
 # Tools routes
 class YoutubeOacRequest(BaseModel):
@@ -5726,6 +5862,55 @@ async def seed_admin():
 - POST /api/auth/refresh
 """)
 
+
+async def seed_help_articles():
+    if await db.help_articles.count_documents({}) > 0:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    articles = [
+        {
+            "id": str(uuid.uuid4()),
+            "title": "Release Delivery Timelines",
+            "slug": "release-delivery-timelines",
+            "category": "delivery",
+            "summary": "How long delivery usually takes by plan and release state.",
+            "body": "Artist plan: standard review and delivery windows. Partner plan: faster queue priority for approved releases. Manager, Label, and Enterprise plans: priority operations support with the fastest internal turnaround. Final store timing can still vary by platform and release complexity.",
+            "audience": "all",
+            "published": True,
+            "created_by": "system",
+            "created_at": now,
+            "updated_at": now,
+        },
+        {
+            "id": str(uuid.uuid4()),
+            "title": "Royalties Explained",
+            "slug": "royalties-explained",
+            "category": "royalties",
+            "summary": "A plain-English breakdown of percentages, splits, and payouts.",
+            "body": "Your plan decides your base royalty percentage. Label owners can also configure collaborator splits so earnings are divided automatically. Payout availability depends on finalized reporting periods, completed imports, and any pending withdrawal reviews.",
+            "audience": "all",
+            "published": True,
+            "created_by": "system",
+            "created_at": now,
+            "updated_at": now,
+        },
+        {
+            "id": str(uuid.uuid4()),
+            "title": "Release Review Standards",
+            "slug": "release-review-standards",
+            "category": "review",
+            "summary": "What our team checks before a release moves to store delivery.",
+            "body": "We review artwork quality, metadata accuracy, rights confirmation, artist mapping, and track-level details like titles, codes, and credits. Incomplete releases may be sent back for changes so stores do not reject them later.",
+            "audience": "all",
+            "published": True,
+            "created_by": "system",
+            "created_at": now,
+            "updated_at": now,
+        },
+    ]
+    await db.help_articles.insert_many(articles)
+
 @app.on_event("startup")
 async def startup():
     ensure_upload_dirs()
@@ -5733,7 +5918,9 @@ async def startup():
     await db.login_attempts.create_index("identifier")
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
+    await db.help_articles.create_index("slug", unique=True)
     await seed_admin()
+    await seed_help_articles()
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")

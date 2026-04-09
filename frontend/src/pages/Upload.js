@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
@@ -182,6 +182,32 @@ const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
   return fallback;
 };
 
+const buildReadinessScore = ({
+  title,
+  genre,
+  releaseDate,
+  primaryArtists,
+  collaboratorTotal,
+  artworkReady,
+  tracks,
+  rightsCertified,
+}) => {
+  const checks = [
+    { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
+    { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
+    { label: 'Artwork is attached', pass: artworkReady },
+    { label: 'Tracks have titles and audio', pass: tracks.length > 0 && tracks.every((track) => track.title.trim() && (track.audioFile || track.existingAudioUrl)) },
+    { label: 'Credits or songwriters are added', pass: tracks.some((track) => (track.credits || []).length > 0 || (track.songwriterNames || []).length > 0) },
+    { label: 'Split math is valid', pass: collaboratorTotal <= 100 },
+    { label: 'Rights certification is complete', pass: rightsCertified },
+  ];
+  const completed = checks.filter((check) => check.pass).length;
+  return {
+    score: Math.round((completed / checks.length) * 100),
+    checks,
+  };
+};
+
 export default function Upload() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -257,6 +283,16 @@ export default function Upload() {
   const releaseTitleLabel = isSingleRelease ? 'Single Title *' : 'Album Release Title *';
   const releaseTitlePlaceholder = isSingleRelease ? 'Enter single title' : 'Enter album release title';
   const reviewTitleLabel = isSingleRelease ? 'Single Title' : 'Album Release Title';
+  const readiness = useMemo(() => buildReadinessScore({
+    title,
+    genre,
+    releaseDate,
+    primaryArtists,
+    collaboratorTotal,
+    artworkReady: Boolean(artworkFile || existingRelease?.artwork_path),
+    tracks,
+    rightsCertified,
+  }), [title, genre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const hasInvalidAllCaps = (value) => {
@@ -1910,6 +1946,27 @@ export default function Upload() {
       case 6:
         return (
           <div className="space-y-6">
+            <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-5">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Release Readiness</p>
+                  <h3 className="font-unbounded text-lg text-white">Score: {readiness.score}%</h3>
+                  <p className="text-sm text-gray-400 mt-1">This score helps catch common delivery blockers before you submit.</p>
+                </div>
+                <div className="w-full sm:w-56">
+                  <Progress value={readiness.score} className="h-2" />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3 text-sm">
+                {readiness.checks.map((check) => (
+                  <div key={check.label} className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-gray-300">
+                    <span className={check.pass ? 'text-emerald-300' : 'text-amber-300'}>{check.pass ? 'Ready' : 'Needs work'}</span>
+                    <p className="text-white mt-1">{check.label}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
               <h3 className="font-semibold text-white mb-3">Album Summary</h3>
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
@@ -2119,6 +2176,23 @@ export default function Upload() {
               {steps[currentStep - 1].name}
             </h2>
             <p className="text-gray-400 text-sm">{steps[currentStep - 1].description}</p>
+          </div>
+
+          <div className="mb-6 rounded-lg border border-white/10 bg-surface-elevated p-4" data-testid="upload-readiness-card">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Readiness Score</p>
+                <p className="text-white font-semibold">{readiness.score}% ready for delivery</p>
+              </div>
+              <div className="w-full sm:w-56">
+                <Progress value={readiness.score} className="h-2" />
+              </div>
+            </div>
+            <p className="text-sm text-gray-400">
+              {readiness.score >= 85
+                ? 'Strong shape. Review the remaining details and submit when ready.'
+                : 'Keep filling in metadata, credits, and assets to reduce review delays.'}
+            </p>
           </div>
 
           {error && (

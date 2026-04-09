@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
-import { ticketsAPI } from '../lib/api';
+import { publicAPI, ticketsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -14,7 +14,7 @@ import {
 } from '../components/ui/dialog';
 import {
   HelpCircle, Plus, Loader2, MessageSquare,
-  Clock, CheckCircle2, AlertCircle, Send
+  Clock, CheckCircle2, AlertCircle, Send, BookOpen
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -37,6 +37,7 @@ export default function Support() {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
   const [tickets, setTickets] = useState([]);
+  const [articles, setArticles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -67,6 +68,19 @@ export default function Support() {
   useEffect(() => {
     loadTickets();
   }, [loadTickets]);
+
+  useEffect(() => {
+    const loadArticles = async () => {
+      try {
+        const { data } = await publicAPI.getHelpArticles();
+        setArticles(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Failed to load help articles:', err);
+      }
+    };
+
+    loadArticles();
+  }, []);
 
   const openTicket = async (ticketId) => {
     try {
@@ -222,6 +236,32 @@ export default function Support() {
             </DialogContent>
           </Dialog>
         </div>
+
+        {articles.length > 0 && (
+          <div className="mb-8 rounded-xl border border-white/10 bg-surface p-6" data-testid="support-help-articles">
+            <div className="flex items-center gap-3 mb-5">
+              <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                <BookOpen className="w-5 h-5 text-[#66a8ff]" />
+              </div>
+              <div>
+                <h2 className="font-unbounded text-lg text-white">Help Articles</h2>
+                <p className="text-sm text-gray-400">Answers for delivery times, royalties, and release review before you open a ticket.</p>
+              </div>
+            </div>
+            <div className="grid lg:grid-cols-3 gap-4">
+              {articles.slice(0, 6).map((article) => (
+                <div key={article.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff] mb-2">
+                    {(article.category || 'general').replace(/_/g, ' ')}
+                  </p>
+                  <h3 className="text-white font-semibold mb-2">{article.title}</h3>
+                  <p className="text-sm text-gray-400 mb-4">{article.summary}</p>
+                  <p className="text-sm text-gray-300 whitespace-pre-wrap line-clamp-4">{article.body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-20">

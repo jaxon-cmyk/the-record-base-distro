@@ -100,8 +100,17 @@ export default function SmartLinkPage() {
     audioRef.current.pause();
   };
 
+  const marketing = release?.marketing_settings || {};
+  const accentColor = marketing.accent_color || '#0070f3';
+  const themeKey = marketing.theme_key || 'midnight';
+  const backgroundClass = themeKey === 'sunset'
+    ? 'from-[#1f0d05] via-[#0a0a0a] to-[#3b1d0f]'
+    : themeKey === 'emerald'
+    ? 'from-[#052018] via-[#0a0a0a] to-[#0d2a20]'
+    : 'from-[#0f172a] via-[#0a0a0a] to-[#111827]';
+
   return (
-    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4 py-12">
+    <div className={`min-h-screen bg-gradient-to-br ${backgroundClass} flex items-center justify-center px-4 py-12`}>
       {loading ? (
         <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
       ) : error ? (
@@ -123,20 +132,23 @@ export default function SmartLinkPage() {
             </div>
           )}
 
-          <h1 className="font-unbounded text-3xl text-white mb-3">{release.title}</h1>
-          <p className="text-[#66a8ff] text-lg mb-2">{release.primary_artists?.join(', ')}</p>
+          <h1 className="font-unbounded text-3xl text-white mb-3">{marketing.headline || release.title}</h1>
+          <p className="text-lg mb-2" style={{ color: accentColor }}>{release.primary_artists?.join(', ')}</p>
           <p className="text-gray-400 mb-8">Released via {release.label_name || 'The Record Base'}</p>
+          {marketing.fan_message && (
+            <p className="text-sm text-gray-300 max-w-md mx-auto mb-8">{marketing.fan_message}</p>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             {release.can_stream && release.audio_url && (
-              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" onClick={togglePlayback}>
+              <Button className="text-white" onClick={togglePlayback} style={{ backgroundColor: accentColor }}>
                 {isPlaying ? <Pause className="w-4 h-4 mr-2" /> : <Play className="w-4 h-4 mr-2" />}
                 {isPlaying ? 'Pause' : 'Listen Now'}
               </Button>
             )}
             {release.pre_save_eligible && release.pre_save_url && (
               <a href={release.pre_save_url} rel="noreferrer">
-                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                <Button className="text-white" style={{ backgroundColor: accentColor }}>
                   <Mail className="w-4 h-4 mr-2" />
                   Pre-Save
                 </Button>

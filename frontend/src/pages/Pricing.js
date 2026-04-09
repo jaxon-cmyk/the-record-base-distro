@@ -136,6 +136,57 @@ const inquiryContent = {
   }
 };
 
+const distrokidComparison = [
+  {
+    area: 'Branding',
+    recordBase: 'Custom label identity on higher plans, including your label name across release surfaces.',
+    distrokid: 'Distributor-first experience with limited label-style presentation.',
+  },
+  {
+    area: 'Team Workflow',
+    recordBase: 'Manager, label, and roster collaboration built into the platform.',
+    distrokid: 'More individual-artist oriented unless you build around separate accounts.',
+  },
+  {
+    area: 'Support Model',
+    recordBase: 'Hands-on support tiers, application plans, and enterprise onboarding.',
+    distrokid: 'Fast self-serve setup, but less tailored operational support.',
+  },
+  {
+    area: 'Label Growth',
+    recordBase: 'Designed to grow from artist account to a branded roster operation.',
+    distrokid: 'Strong distribution toolset, but less centered on custom-label operations.',
+  },
+];
+
+const testimonials = [
+  {
+    name: 'Jaxon West',
+    role: 'Founder, The Record Base',
+    quote: 'We built The Record Base for artists and labels that want clean operations, strong branding, and real support instead of feeling like just another upload.',
+  },
+  {
+    name: 'Holy House Records',
+    role: 'Label Partner',
+    quote: 'The team workflows, branded release presentation, and hands-on release support make this feel much closer to a real label home than a basic distributor dashboard.',
+  },
+];
+
+const trustSections = [
+  {
+    title: 'Delivery Timelines By Plan',
+    body: 'Artist releases move through the standard queue. Partner releases get faster internal handling. Manager, Label, and Enterprise accounts get priority operational support so urgent calendars are easier to hit.',
+  },
+  {
+    title: 'Royalties Explainer',
+    body: 'Each plan has a clear royalty model, and Label plans unlock the strongest payout control. Splits, withdrawals, and reporting are built to stay readable as your catalog grows.',
+  },
+  {
+    title: 'Release Review Standards',
+    body: 'Before delivery, we look at metadata quality, rights confirmation, artwork readiness, artist mapping, and track details so fewer releases stall later in store review.',
+  },
+];
+
 const initialInquiryState = {
   instagram: '',
   spotify: '',
@@ -457,6 +508,50 @@ export default function Pricing() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-6">
+            <div className="rounded-2xl border border-white/10 bg-surface p-6">
+              <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">Why Teams Switch</p>
+              <h2 className="font-unbounded text-2xl text-white mb-3">The Record Base vs DistroKid</h2>
+              <p className="text-sm text-gray-400 mb-6">
+                DistroKid is a strong self-serve distributor. The Record Base is built for artists and labels who want more collaboration, more branding control, and more operational support.
+              </p>
+              <div className="space-y-4">
+                {distrokidComparison.map((item) => (
+                  <div key={item.area} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <p className="text-white font-medium mb-2">{item.area}</p>
+                    <p className="text-sm text-blue-100 mb-1">The Record Base: {item.recordBase}</p>
+                    <p className="text-sm text-gray-400">DistroKid: {item.distrokid}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-surface p-6">
+              <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">Proof And Policy</p>
+              <div className="grid gap-4 mb-6">
+                {trustSections.map((section) => (
+                  <div key={section.title} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <h3 className="text-white font-semibold mb-2">{section.title}</h3>
+                    <p className="text-sm text-gray-400">{section.body}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="grid md:grid-cols-2 gap-4">
+                {testimonials.map((testimonial) => (
+                  <div key={testimonial.name} className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-5">
+                    <p className="text-sm text-white mb-4">"{testimonial.quote}"</p>
+                    <p className="text-sm font-semibold text-white">{testimonial.name}</p>
+                    <p className="text-xs text-gray-400">{testimonial.role}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

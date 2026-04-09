@@ -36,6 +36,24 @@ const buildPromoCopy = (release) => {
   };
 };
 
+const marketingThemePresets = [
+  { key: 'midnight', label: 'Midnight Blue', accent: '#0070f3', panel: 'from-[#0f172a] via-[#0a0a0a] to-[#111827]' },
+  { key: 'sunset', label: 'Sunset Glow', accent: '#f97316', panel: 'from-[#1f0d05] via-[#0a0a0a] to-[#3b1d0f]' },
+  { key: 'emerald', label: 'Emerald Pulse', accent: '#10b981', panel: 'from-[#052018] via-[#0a0a0a] to-[#0d2a20]' },
+];
+
+const buildCampaignKit = (release) => {
+  if (!release) return null;
+  const artistText = release.primary_artists?.join(', ') || 'This artist';
+  return {
+    instagramCaption: `${artistText} just dropped ${release.title}. Hit the smart link, run it up, and send it to someone who needs this today.`,
+    tiktokHook: `Use this sound from ${artistText} and tag your best moment with ${release.title}.`,
+    youtubeDescription: `Listen to ${release.title} by ${artistText}. Stream, pre-save, and open every platform from the smart link.`,
+    fanEmailSubject: `${artistText} - ${release.title} is here`,
+    releaseDayChecklist: 'Post smart link, update bio, share pre-save or stream link, send to collaborators, and follow up with support if any store links are missing.',
+  };
+};
+
 export default function Tools() {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
@@ -68,6 +86,10 @@ export default function Tools() {
   const [lyricsSuccess, setLyricsSuccess] = useState('');
 
   const [promoRelease, setPromoRelease] = useState('');
+  const [promoThemeKey, setPromoThemeKey] = useState('midnight');
+  const [promoHeadline, setPromoHeadline] = useState('');
+  const [promoFanMessage, setPromoFanMessage] = useState('');
+  const [savingMarketing, setSavingMarketing] = useState(false);
   const [copiedValue, setCopiedValue] = useState('');
 
   useEffect(() => {
@@ -110,10 +132,21 @@ export default function Tools() {
     [promoRelease, releaseOptions],
   );
   const promoCopy = useMemo(() => buildPromoCopy(selectedPromoRelease), [selectedPromoRelease]);
+  const campaignKit = useMemo(() => buildCampaignKit(selectedPromoRelease), [selectedPromoRelease]);
   const lyricsReleaseRecord = useMemo(
     () => releaseOptions.find((release) => release.id === lyricsRelease) || null,
     [lyricsRelease, releaseOptions],
   );
+  const canManageReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer', 'label_manager'].includes(user?.role);
+  const selectedTheme = marketingThemePresets.find((theme) => theme.key === promoThemeKey) || marketingThemePresets[0];
+
+  useEffect(() => {
+    if (!selectedPromoRelease) return;
+    const settings = selectedPromoRelease.marketing_settings || {};
+    setPromoThemeKey(settings.theme_key || 'midnight');
+    setPromoHeadline(settings.headline || '');
+    setPromoFanMessage(settings.fan_message || '');
+  }, [selectedPromoRelease]);
 
   const copyToClipboard = async (value) => {
     if (!value) return;
@@ -201,6 +234,41 @@ export default function Tools() {
       console.error('Failed to submit lyrics:', err);
     } finally {
       setLyricsSubmitting(false);
+    }
+  };
+
+  const handleSaveMarketingSettings = async () => {
+    if (!selectedPromoRelease || !canManageReleaseBranding) return;
+    setSavingMarketing(true);
+    try {
+      const theme = marketingThemePresets.find((item) => item.key === promoThemeKey) || marketingThemePresets[0];
+      await releasesAPI.update(selectedPromoRelease.id, {
+        marketing_settings: {
+          theme_key: theme.key,
+          accent_color: theme.accent,
+          headline: promoHeadline.trim() || null,
+          fan_message: promoFanMessage.trim() || null,
+          enable_email_capture: true,
+        },
+      });
+      setReleases((current) => current.map((release) => (
+        release.id === selectedPromoRelease.id
+          ? {
+              ...release,
+              marketing_settings: {
+                theme_key: theme.key,
+                accent_color: theme.accent,
+                headline: promoHeadline.trim() || null,
+                fan_message: promoFanMessage.trim() || null,
+                enable_email_capture: true,
+              },
+            }
+          : release
+      )));
+    } catch (err) {
+      console.error('Failed to save marketing settings:', err);
+    } finally {
+      setSavingMarketing(false);
     }
   };
 
@@ -386,7 +454,7 @@ export default function Tools() {
               </div>
 
               {selectedPromoRelease && (
-                <div className="grid lg:grid-cols-2 gap-6 mt-6">
+                <div className="grid xl:grid-cols-3 gap-6 mt-6">
                   <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">
                     <div>
                       <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Share Links</p>
@@ -451,6 +519,88 @@ export default function Tools() {
                       <p className="text-xs text-gray-500">Playlist Prioritizing Angle</p>
                       <p className="text-white">{promoCopy?.playlistPitch}</p>
                     </div>
+                    <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3">
+                      <p className="text-xs text-emerald-300 mb-1">AI Assist Ready</p>
+                      <p className="text-sm text-gray-300">
+                        This first pass uses built-in campaign templates. We can wire a free model next once you pick the provider you want to run.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Campaign Kit</p>
+                    {[
+                      ['Instagram Caption', campaignKit?.instagramCaption],
+                      ['TikTok Hook', campaignKit?.tiktokHook],
+                      ['YouTube Description', campaignKit?.youtubeDescription],
+                      ['Fan Email Subject', campaignKit?.fanEmailSubject],
+                      ['Release-Day Checklist', campaignKit?.releaseDayChecklist],
+                    ].map(([label, value]) => (
+                      <div key={label} className="rounded-lg border border-white/10 bg-surface px-4 py-3">
+                        <div className="flex items-center justify-between gap-3 mb-2">
+                          <p className="text-xs text-gray-500">{label}</p>
+                          <Button type="button" size="sm" variant="ghost" className="text-[#66a8ff] hover:bg-[#0070f3]/10" onClick={() => copyToClipboard(value)}>
+                            <Copy className="w-3 h-3 mr-2" />
+                            {copiedValue === value ? 'Copied' : 'Copy'}
+                          </Button>
+                        </div>
+                        <p className="text-white text-sm">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {selectedPromoRelease && (
+                <div className="grid lg:grid-cols-2 gap-6 mt-6">
+                  <div className={`rounded-lg border border-white/10 bg-gradient-to-br ${selectedTheme.panel} p-5`}>
+                    <p className="text-xs uppercase tracking-[0.2em] text-white/60 mb-3">Smart Link Preview Theme</p>
+                    <div className="rounded-2xl border border-white/10 bg-black/20 p-5">
+                      <div className="w-14 h-14 rounded-2xl mb-4" style={{ backgroundColor: selectedTheme.accent }} />
+                      <h3 className="font-unbounded text-xl text-white mb-2">{promoHeadline || promoCopy?.headline}</h3>
+                      <p className="text-sm text-white/75 mb-4">{promoFanMessage || promoCopy?.shortCaption}</p>
+                      <div className="inline-flex rounded-full px-3 py-1 text-xs font-medium text-white" style={{ backgroundColor: `${selectedTheme.accent}33`, border: `1px solid ${selectedTheme.accent}` }}>
+                        {promoCopy?.cta}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Brand Identity</p>
+                        <h3 className="font-unbounded text-lg text-white">Per-release presentation</h3>
+                      </div>
+                      {!canManageReleaseBranding && (
+                        <span className="text-xs text-amber-300">Label plan+ only</span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-3">
+                      {marketingThemePresets.map((theme) => (
+                        <button
+                          key={theme.key}
+                          type="button"
+                          disabled={!canManageReleaseBranding}
+                          onClick={() => setPromoThemeKey(theme.key)}
+                          className={`rounded-lg border p-3 text-left ${promoThemeKey === theme.key ? 'border-[#0070f3] bg-[#0070f3]/10' : 'border-white/10 bg-surface'} ${!canManageReleaseBranding ? 'opacity-50 cursor-not-allowed' : ''}`}
+                        >
+                          <div className="w-full h-10 rounded mb-2" style={{ background: `linear-gradient(135deg, ${theme.accent}, #0a0a0a)` }} />
+                          <p className="text-sm text-white">{theme.label}</p>
+                        </button>
+                      ))}
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">Headline Override</Label>
+                      <Input value={promoHeadline} onChange={(event) => setPromoHeadline(event.target.value)} disabled={!canManageReleaseBranding} className="mt-1 bg-surface border-white/10 text-white" />
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">Fan Message</Label>
+                      <Textarea value={promoFanMessage} onChange={(event) => setPromoFanMessage(event.target.value)} disabled={!canManageReleaseBranding} className="mt-1 bg-surface border-white/10 text-white min-h-28" />
+                    </div>
+                    <Button onClick={handleSaveMarketingSettings} disabled={!canManageReleaseBranding || savingMarketing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                      {savingMarketing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
+                      Save Smart Link Styling
+                    </Button>
                   </div>
                 </div>
               )}

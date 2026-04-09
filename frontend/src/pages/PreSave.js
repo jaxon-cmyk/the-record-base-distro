@@ -84,8 +84,17 @@ export default function PreSavePage() {
     }
   };
 
+  const marketing = release?.marketing_settings || {};
+  const accentColor = marketing.accent_color || '#0070f3';
+  const themeKey = marketing.theme_key || 'midnight';
+  const backgroundClass = themeKey === 'sunset'
+    ? 'from-[#1f0d05] via-[#0a0a0a] to-[#3b1d0f]'
+    : themeKey === 'emerald'
+    ? 'from-[#052018] via-[#0a0a0a] to-[#0d2a20]'
+    : 'from-[#0f172a] via-[#0a0a0a] to-[#111827]';
+
   return (
-    <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4 py-12">
+    <div className={`min-h-screen bg-gradient-to-br ${backgroundClass} flex items-center justify-center px-4 py-12`}>
       {loading ? (
         <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
       ) : error && !release ? (
@@ -108,15 +117,18 @@ export default function PreSavePage() {
               </div>
             )}
 
-            <p className="inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/10 px-3 py-1 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">
+            <p className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs uppercase tracking-[0.2em]" style={{ border: `1px solid ${accentColor}55`, backgroundColor: `${accentColor}1A`, color: accentColor }}>
               <CalendarClock className="w-3 h-3" />
               Upcoming Release
             </p>
-            <h1 className="font-unbounded text-3xl text-white mt-5 mb-3">{release?.title}</h1>
-            <p className="text-[#66a8ff] text-lg mb-2">{release?.primary_artists?.join(', ')}</p>
+            <h1 className="font-unbounded text-3xl text-white mt-5 mb-3">{marketing.headline || release?.title}</h1>
+            <p className="text-lg mb-2" style={{ color: accentColor }}>{release?.primary_artists?.join(', ')}</p>
             <p className="text-gray-400 mb-8">
               Release date: {release?.release_date || 'TBA'}
             </p>
+            {marketing.fan_message && (
+              <p className="text-sm text-gray-300 mb-8 max-w-md">{marketing.fan_message}</p>
+            )}
           </div>
 
           {!release?.pre_save_eligible ? (
@@ -161,7 +173,8 @@ export default function PreSavePage() {
                 type="button"
                 onClick={handleSubmit}
                 disabled={submitting}
-                className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                className="w-full text-white"
+                style={{ backgroundColor: accentColor }}
               >
                 {submitting ? (
                   <>
@@ -178,7 +191,8 @@ export default function PreSavePage() {
                 onClick={handleSpotifyPreSave}
                 disabled={submitting}
                 variant="outline"
-                className="w-full border-white/10 text-white hover:bg-white/5"
+                className="w-full text-white hover:bg-white/5"
+                style={{ borderColor: `${accentColor}55` }}
               >
                 {submitting ? (
                   <>

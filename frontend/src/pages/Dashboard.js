@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
-import { authAPI, dashboardAPI } from '../lib/api';
+import { authAPI, dashboardAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
-  Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles
+  Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
+  CalendarClock, AlertTriangle, Link2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -18,6 +19,7 @@ import {
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
   const [stats, setStats] = useState(null);
+  const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [labelName, setLabelName] = useState(user?.label_name || '');
   const [labelSaving, setLabelSaving] = useState(false);
@@ -42,8 +44,12 @@ export default function Dashboard() {
 
   const loadStats = async () => {
     try {
-      const { data } = await dashboardAPI.getStats(true);
-      setStats(data);
+      const [{ data: statsData }, { data: releaseData }] = await Promise.all([
+        dashboardAPI.getStats(true),
+        releasesAPI.getAll(undefined, true),
+      ]);
+      setStats(statsData);
+      setReleases(Array.isArray(releaseData) ? releaseData : []);
     } catch (err) {
       console.error('Failed to load stats:', err);
     } finally {
@@ -111,6 +117,58 @@ export default function Dashboard() {
       color: 'text-orange-300',
       bgColor: 'bg-orange-500/20'
     }] : []),
+  ];
+
+  const sortedReleases = [...releases].sort((left, right) => new Date(right.created_at || 0) - new Date(left.created_at || 0));
+  const commandCenterItems = sortedReleases
+    .filter((release) => release.status !== 'deleted')
+    .slice(0, 4)
+    .map((release) => {
+      const releaseDate = release.release_date ? new Date(release.release_date) : null;
+      const isUpcoming = releaseDate && !Number.isNaN(releaseDate.getTime()) && releaseDate > new Date();
+      const isBlocked = ['rejected', 'store_rejected', 'takedown_requested'].includes(release.status);
+      const needsAction = release.status === 'draft' || release.status === 'owner_review' || isBlocked;
+      return {
+        ...release,
+        badge: isBlocked ? 'Needs Fix' : isUpcoming ? 'Scheduled' : needsAction ? 'Action Needed' : 'In Motion',
+        badgeClass: isBlocked
+          ? 'text-red-300 border-red-500/30 bg-red-500/10'
+          : isUpcoming
+          ? 'text-cyan-200 border-cyan-500/30 bg-cyan-500/10'
+          : needsAction
+          ? 'text-amber-200 border-amber-500/30 bg-amber-500/10'
+          : 'text-emerald-200 border-emerald-500/30 bg-emerald-500/10',
+        helper: isBlocked
+          ? (release.store_rejection_reason || release.rejection_reason || 'Review this release before delivery can continue.')
+          : release.status === 'draft'
+          ? 'Finish assets and submit when you are ready.'
+          : release.status === 'owner_review'
+          ? 'Waiting on label-owner approval before platform review.'
+          : isUpcoming
+          ? `Scheduled for ${releaseDate.toLocaleDateString()}`
+          : 'Share your link, monitor delivery, and keep campaign momentum going.',
+      };
+    });
+
+  const commandCenterSummary = [
+    {
+      label: 'Upcoming Releases',
+      value: releases.filter((release) => release.release_date && new Date(release.release_date) > new Date()).length,
+      icon: CalendarClock,
+      tone: 'text-cyan-300 bg-cyan-500/15',
+    },
+    {
+      label: 'Action Needed',
+      value: releases.filter((release) => ['draft', 'owner_review', 'rejected', 'store_rejected'].includes(release.status)).length,
+      icon: AlertTriangle,
+      tone: 'text-amber-300 bg-amber-500/15',
+    },
+    {
+      label: 'Share-Ready Links',
+      value: releases.filter((release) => release.smart_link_url).length,
+      icon: Link2,
+      tone: 'text-[#66a8ff] bg-[#0070f3]/15',
+    },
   ];
 
   return (
@@ -231,6 +289,82 @@ export default function Dashboard() {
                 );
               })}
             </div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.12 }}
+              className="mb-8 rounded-lg border border-white/10 bg-surface p-6"
+              data-testid="dashboard-command-center"
+            >
+              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-6">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Release Command Center</p>
+                  <h2 className="font-unbounded text-xl text-white">See what needs attention next</h2>
+                  <p className="text-sm text-gray-400 mt-2 max-w-2xl">
+                    Track upcoming drops, blocked releases, and links that are ready to share without leaving the dashboard.
+                  </p>
+                </div>
+                <div className="grid sm:grid-cols-3 gap-3 lg:min-w-[420px]">
+                  {commandCenterSummary.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.label} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center mb-3 ${item.tone}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <p className="text-xs text-gray-500">{item.label}</p>
+                        <p className="font-unbounded text-2xl text-white">{item.value}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {commandCenterItems.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
+                  <p className="text-white font-medium mb-2">No releases in motion yet</p>
+                  <p className="text-sm text-gray-400 mb-4">Your next upload will start filling in the command center automatically.</p>
+                  <Link to="/upload">
+                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                      <Music className="w-4 h-4 mr-2" />
+                      Start a release
+                    </Button>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid lg:grid-cols-2 gap-4">
+                  {commandCenterItems.map((release) => (
+                    <div key={release.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <div className="flex items-start justify-between gap-3 mb-3">
+                        <div>
+                          <p className="font-semibold text-white">{release.title}</p>
+                          <p className="text-sm text-gray-400">{(release.primary_artists || []).join(', ') || 'Unassigned artist'}</p>
+                        </div>
+                        <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs ${release.badgeClass}`}>
+                          {release.badge}
+                        </span>
+                      </div>
+                      <p className="text-sm text-gray-300 mb-4">{release.helper}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <Link to={`/upload?releaseId=${release.id}`}>
+                          <Button size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                            Open Release
+                          </Button>
+                        </Link>
+                        {release.smart_link_url && (
+                          <a href={release.smart_link_url} target="_blank" rel="noreferrer">
+                            <Button size="sm" variant="ghost" className="text-[#66a8ff] hover:bg-[#0070f3]/10">
+                              Open Smart Link
+                            </Button>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
 
             <div className="grid lg:grid-cols-3 gap-6 mb-6">
               {hasArtistRosterAccess && (

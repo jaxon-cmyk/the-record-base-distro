@@ -42,6 +42,7 @@ export const adminPanelRoles = {
   takedowns: ['owner', 'admin', 'qc_officer'],
   partners: ['owner', 'admin'],
   tickets: ['owner', 'admin', 'support_agent'],
+  helpArticles: ['owner', 'admin', 'support_agent'],
   export: ['owner', 'admin', 'qc_officer'],
   specialAccess: ['owner', 'admin', 'qc_officer'],
   lyrics: ['owner', 'admin', 'qc_officer'],

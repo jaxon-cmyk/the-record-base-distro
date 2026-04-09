@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
@@ -36,6 +36,7 @@ export default function MusicCatalog() {
   const [submittingReleaseId, setSubmittingReleaseId] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [viewMode, setViewMode] = useState('list');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [errorMessage, setErrorMessage] = useState('');
   const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
@@ -120,6 +121,17 @@ export default function MusicCatalog() {
     r.title.toLowerCase().includes(search.toLowerCase()) ||
     r.primary_artists?.some((a) => a.toLowerCase().includes(search.toLowerCase()))
   );
+  const calendarGroups = useMemo(() => {
+    const groups = {};
+    filteredReleases.forEach((release) => {
+      const label = release.release_date
+        ? new Date(release.release_date).toLocaleString(undefined, { month: 'long', year: 'numeric' })
+        : 'No Release Date';
+      if (!groups[label]) groups[label] = [];
+      groups[label].push(release);
+    });
+    return Object.entries(groups);
+  }, [filteredReleases]);
 
   return (
     <Layout>
@@ -196,6 +208,14 @@ export default function MusicCatalog() {
               <SelectItem value="takedown_requested" className="text-white">Takedown Pending</SelectItem>
             </SelectContent>
           </Select>
+          <div className="flex rounded-lg border border-white/10 bg-surface p-1">
+            <Button type="button" variant="ghost" onClick={() => setViewMode('list')} className={viewMode === 'list' ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-400 hover:text-white'}>
+              List
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setViewMode('calendar')} className={viewMode === 'calendar' ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-400 hover:text-white'}>
+              Calendar
+            </Button>
+          </div>
         </div>
 
         {/* Releases List */}
@@ -215,6 +235,35 @@ export default function MusicCatalog() {
                 Create Your First Release
               </Button>
             </Link>
+          </div>
+        ) : viewMode === 'calendar' ? (
+          <div className="space-y-6">
+            {calendarGroups.map(([monthLabel, monthReleases]) => (
+              <div key={monthLabel} className="rounded-lg border border-white/10 bg-surface p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Calendar className="w-4 h-4 text-[#66a8ff]" />
+                  <h3 className="font-unbounded text-lg text-white">{monthLabel}</h3>
+                  <span className="text-xs text-gray-500">{monthReleases.length} release{monthReleases.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {monthReleases.map((release) => {
+                    const status = statusConfig[release.status] || statusConfig.draft;
+                    const StatusIcon = status.icon;
+                    return (
+                      <div key={release.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                        <p className="text-xs text-gray-500 mb-2">{release.release_date || 'No date set'}</p>
+                        <p className="font-semibold text-white mb-1">{release.title}</p>
+                        <p className="text-sm text-gray-400 mb-3">{release.primary_artists?.join(', ')}</p>
+                        <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium ${status.color}`}>
+                          <StatusIcon className="w-3 h-3" />
+                          {status.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         ) : (
           <div className="space-y-4">

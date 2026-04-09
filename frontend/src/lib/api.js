@@ -55,6 +55,7 @@ export const publicAPI = {
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
+  getHelpArticles: () => api.get('/help/articles'),
 };
 
 export const paymentsAPI = {
@@ -209,4 +210,7 @@ export const adminAPI = {
   unbanUser: (id) => api.post(`/admin/users/${id}/unban`),
   getLyrics: (status) => api.get('/admin/lyrics', { params: { status } }),
   updateLyrics: (id, data) => api.patch(`/admin/lyrics/${id}`, data),
+  getHelpArticles: () => api.get('/admin/help-articles'),
+  createHelpArticle: (data) => api.post('/admin/help-articles', data),
+  updateHelpArticle: (id, data) => api.patch(`/admin/help-articles/${id}`, data),
 };
