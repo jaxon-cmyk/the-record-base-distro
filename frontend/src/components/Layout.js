@@ -51,7 +51,7 @@ export function Layout({ children }) {
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
-  const canAccessBank = !['label_manager', 'artist', 'viewer'].includes(user?.role);
+  const canAccessBank = user?.role !== 'viewer';
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
   const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) && !isRestrictedTeamRole) || isAdmin;
   const canAccessTeamManagement = (isLabelPlan && !isRestrictedTeamRole) || isAdmin;
