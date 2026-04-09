@@ -121,6 +121,21 @@ export default function Support() {
     }
   };
 
+  if (isViewer) {
+    return (
+      <Layout>
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+          <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
+            <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
+            <p className="text-gray-400">
+              Viewer accounts cannot create support tickets or contact support from this workspace.
+            </p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -325,17 +340,3 @@ export default function Support() {
     </Layout>
   );
 }
-  if (isViewer) {
-    return (
-      <Layout>
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-          <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
-            <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
-            <p className="text-gray-400">
-              Viewer accounts cannot create support tickets or contact support from this workspace.
-            </p>
-          </div>
-        </div>
-      </Layout>
-    );
-  }

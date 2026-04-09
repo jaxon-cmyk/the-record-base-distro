@@ -2037,6 +2037,21 @@ export default function Upload() {
     }
   };
 
+  if (isViewer) {
+    return (
+      <Layout>
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+          <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
+            <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
+            <p className="text-gray-400">
+              Viewer accounts can review releases, but they cannot upload, edit, or submit music.
+            </p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
   return (
     <Layout>
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -2165,17 +2180,3 @@ export default function Upload() {
     </Layout>
   );
 }
-  if (isViewer) {
-    return (
-      <Layout>
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-          <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
-            <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
-            <p className="text-gray-400">
-              Viewer accounts can review releases, but they cannot upload, edit, or submit music.
-            </p>
-          </div>
-        </div>
-      </Layout>
-    );
-  }
