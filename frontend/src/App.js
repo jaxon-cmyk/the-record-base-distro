@@ -1,7 +1,7 @@
 import "@/index.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
-import { ProtectedRoute, AdminRoute } from "./components/ProtectedRoute";
+import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import { Toaster } from "./components/ui/sonner";
 
 // Public Pages
@@ -34,6 +34,7 @@ import VerificationPortal from "./pages/VerificationPortal";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
+import AdminReleases from "./pages/admin/Releases";
 import AdminBank from "./pages/admin/Bank";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
@@ -124,52 +125,57 @@ function App() {
 
           {/* Admin Routes */}
           <Route path="/admin/queue" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.queue}>
               <AdminQueue />
             </AdminRoute>
           } />
+          <Route path="/admin/releases" element={
+            <AdminRoute requiredRoles={adminPanelRoles.releaseManager}>
+              <AdminReleases />
+            </AdminRoute>
+          } />
           <Route path="/admin/bank" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.bank}>
               <AdminBank />
             </AdminRoute>
           } />
           <Route path="/admin/takedowns" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.takedowns}>
               <AdminTakedowns />
             </AdminRoute>
           } />
           <Route path="/admin/partners" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.partners}>
               <AdminPartners />
             </AdminRoute>
           } />
           <Route path="/admin/tickets" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.tickets}>
               <AdminTickets />
             </AdminRoute>
           } />
           <Route path="/admin/export" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.export}>
               <AdminExport />
             </AdminRoute>
           } />
           <Route path="/admin/special-access" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.specialAccess}>
               <AdminSpecialAccess />
             </AdminRoute>
           } />
           <Route path="/admin/staff" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.staff}>
               <AdminStaff />
             </AdminRoute>
           } />
           <Route path="/admin/users" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.users}>
               <AdminUsers />
             </AdminRoute>
           } />
           <Route path="/admin/lyrics" element={
-            <AdminRoute>
+            <AdminRoute requiredRoles={adminPanelRoles.lyrics}>
               <AdminLyrics />
             </AdminRoute>
           } />

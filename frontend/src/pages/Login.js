@@ -31,7 +31,9 @@ export default function Login() {
         navigate(`/invite/${inviteId}`);
       } else if (redirectPath) {
         navigate(redirectPath);
-      } else if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer' || user.role === 'support_agent') {
+      } else if (user.role === 'support_agent') {
+        navigate('/admin/tickets');
+      } else if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer') {
         navigate('/admin/queue');
       } else if (!user.onboarding_complete) {
         navigate('/onboarding/plan');

@@ -1138,6 +1138,38 @@ EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
+ADMIN_PANEL_ROLE_ACCESS = {
+    "queue": {"owner", "admin", "qc_officer"},
+    "release_manager": {"owner", "admin", "qc_officer"},
+    "takedowns": {"owner", "admin", "qc_officer"},
+    "partners": {"owner", "admin"},
+    "tickets": {"owner", "admin", "support_agent"},
+    "users": {"owner", "admin"},
+    "export": {"owner", "admin", "qc_officer"},
+    "bank": {"owner", "admin"},
+    "special_access": {"owner", "admin", "qc_officer"},
+    "lyrics": {"owner", "admin", "qc_officer"},
+    "staff": {"owner"},
+}
+
+
+def require_admin_panel_access(user: dict, panel: str) -> None:
+    allowed_roles = ADMIN_PANEL_ROLE_ACCESS.get(panel, set())
+    if user.get("role") not in allowed_roles:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+
+def classify_release_admin_bucket(owner: dict, release: dict) -> tuple[str, str]:
+    plan = (owner.get("plan") or "").strip().lower()
+    role = (owner.get("role") or "").strip().lower()
+    if plan == "manager" or release.get("assigned_artist_name"):
+        title = owner.get("label_name") or owner.get("name") or owner.get("email") or "Manager Account"
+        return "manager_managed", title
+    if plan in {"label", "enterprise", "partner"} or role in {"label_owner", "label_manager"} or owner.get("label_name"):
+        title = owner.get("label_name") or owner.get("name") or owner.get("email") or "Label Account"
+        return "label_accounts", title
+    title = owner.get("artist_name") or owner.get("name") or owner.get("email") or "Artist Account"
+    return "artist_accounts", title
 
 # Pydantic Models
 class UserRegister(BaseModel):
@@ -3463,11 +3495,92 @@ async def get_vault(request: Request):
     return releases
 
 # Admin routes
+@api_router.get("/admin/releases/library")
+async def get_admin_release_library(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    releases = await db.releases.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
+    owners = []
+    for user_id in user_ids:
+        try:
+            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+        except Exception:
+            continue
+
+    owner_map = {}
+    for owner in owners:
+        if not owner:
+            continue
+        owner_map[str(owner["_id"])] = {
+            "id": str(owner["_id"]),
+            "email": owner.get("email"),
+            "name": owner.get("name"),
+            "artist_name": owner.get("artist_name"),
+            "label_name": owner.get("label_name"),
+            "plan": owner.get("plan"),
+            "role": owner.get("role"),
+            "team_id": owner.get("team_id"),
+        }
+
+    grouped = {
+        "manager_managed": {},
+        "label_accounts": {},
+        "artist_accounts": {},
+    }
+
+    for release in releases:
+        serialized = serialize_release(release)
+        owner = owner_map.get(release.get("user_id"), {
+            "id": release.get("user_id"),
+            "email": None,
+            "name": "Unknown account",
+            "artist_name": None,
+            "label_name": release.get("label_name"),
+            "plan": None,
+            "role": None,
+            "team_id": release.get("team_id"),
+        })
+        category, title = classify_release_admin_bucket(owner, release)
+        key = f"{category}:{title}:{owner.get('id')}"
+        if key not in grouped[category]:
+            grouped[category][key] = {
+                "key": key,
+                "title": title,
+                "owner": owner,
+                "category": category,
+                "releases": [],
+            }
+        grouped[category][key]["releases"].append({
+            **serialized,
+            "owner": owner,
+        })
+
+    ordered_categories = [
+        ("manager_managed", "Manager Managed Accounts"),
+        ("label_accounts", "Label Accounts"),
+        ("artist_accounts", "Artist Accounts"),
+    ]
+    sections = []
+    for category_key, category_label in ordered_categories:
+        groups = list(grouped[category_key].values())
+        groups.sort(key=lambda group: (group["title"] or "").lower())
+        for group in groups:
+            group["releases"].sort(key=lambda release: release.get("created_at") or "", reverse=True)
+        sections.append({
+            "category": category_key,
+            "label": category_label,
+            "groups": groups,
+        })
+
+    return sections
+
+
 @api_router.get("/admin/queue")
 async def get_admin_queue(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "queue")
     
     releases = await db.releases.find({"status": "pending"}, {"_id": 0}).sort("created_at", 1).to_list(100)
     return [serialize_release(release) for release in releases]
@@ -3476,8 +3589,7 @@ async def get_admin_queue(request: Request):
 @api_router.get("/admin/takedowns")
 async def get_admin_takedowns(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "takedowns")
 
     releases = await db.releases.find({"status": "takedown_requested"}).sort("takedown_date", 1).to_list(200)
     return [serialize_release(release) for release in releases]
@@ -3486,8 +3598,7 @@ async def get_admin_takedowns(request: Request):
 @api_router.get("/admin/takedowns/summary")
 async def get_admin_takedown_summary(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "takedowns")
 
     release_count = await db.releases.count_documents({"status": "takedown_requested"})
     public_count = await db.public_takedown_requests.count_documents({"status": "open"})
@@ -3501,8 +3612,7 @@ async def get_admin_takedown_summary(request: Request):
 @api_router.get("/admin/public-takedown-requests")
 async def get_admin_public_takedown_requests(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "takedowns")
 
     requests = await db.public_takedown_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
     return requests
@@ -3511,8 +3621,7 @@ async def get_admin_public_takedown_requests(request: Request):
 @api_router.patch("/admin/public-takedown-requests/{request_id}")
 async def update_admin_public_takedown_request(request_id: str, request: Request, status: str = Query(...)):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "takedowns")
 
     await db.public_takedown_requests.update_one(
         {"id": request_id},
@@ -3524,8 +3633,7 @@ async def update_admin_public_takedown_request(request_id: str, request: Request
 @api_router.delete("/admin/releases/{release_id}/purge")
 async def purge_release(release_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "queue")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -3538,8 +3646,7 @@ async def purge_release(release_id: str, request: Request):
 @api_router.post("/admin/releases/{release_id}/approve")
 async def approve_release(release_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["owner", "admin", "qc_officer"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(user, "queue")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -3588,8 +3695,7 @@ async def approve_release(release_id: str, request: Request):
 @api_router.post("/admin/releases/{release_id}/reject")
 async def reject_release(release_id: str, request: Request, reason: str = Query(...)):
     user = await get_current_user(request)
-    if user["role"] not in ["owner", "admin", "qc_officer"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(user, "queue")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -3635,8 +3741,7 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
 @api_router.post("/admin/releases/{release_id}/request-verification")
 async def request_release_verification(release_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["owner", "admin", "qc_officer"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(user, "queue")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -3698,8 +3803,7 @@ async def request_release_verification(release_id: str, request: Request):
 @api_router.post("/admin/releases/{release_id}/accept-verification")
 async def accept_release_verification(release_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["owner", "admin", "qc_officer"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(user, "queue")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -3751,8 +3855,7 @@ async def accept_release_verification(release_id: str, request: Request):
 @api_router.get("/admin/partners")
 async def get_partner_applications(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "partners")
     
     applications = await db.partner_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return applications
@@ -3760,8 +3863,7 @@ async def get_partner_applications(request: Request):
 @api_router.post("/admin/partners/{app_id}/approve")
 async def approve_partner(app_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(user, "partners")
     
     app = await db.partner_applications.find_one({"id": app_id})
     if not app:
@@ -3831,8 +3933,7 @@ async def approve_partner(app_id: str, request: Request):
 @api_router.post("/admin/partners/{app_id}/reject")
 async def reject_partner(app_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(user, "partners")
     
     app = await db.partner_applications.find_one({"id": app_id})
     if not app:
@@ -3867,8 +3968,7 @@ async def reject_partner(app_id: str, request: Request):
 @api_router.get("/admin/tickets")
 async def get_admin_tickets(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "tickets")
     
     tickets = await db.tickets.find({}, {"_id": 0}).sort("updated_at", -1).to_list(100)
     serialized = []
@@ -3881,8 +3981,7 @@ async def get_admin_tickets(request: Request):
 @api_router.get("/admin/tickets/summary")
 async def get_admin_ticket_summary(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "tickets")
 
     waiting_on_admin = await db.tickets.count_documents({"status": "waiting_on_admin"})
     open_total = await db.tickets.count_documents({"status": {"$ne": "resolved"}})
@@ -3894,8 +3993,7 @@ async def get_admin_ticket_summary(request: Request):
 @api_router.patch("/admin/tickets/{ticket_id}")
 async def update_ticket(ticket_id: str, request: Request, status: str = Query(...)):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "tickets")
 
     allowed_statuses = {"open", "waiting_on_user", "waiting_on_admin", "resolved"}
     if status not in allowed_statuses:
@@ -3911,8 +4009,7 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
 @api_router.get("/admin/users")
 async def get_all_users(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "users")
     
     users_cursor = await db.users.find({}, {"password_hash": 0}).sort("created_at", -1).to_list(500)
     users_list = []
@@ -3959,8 +4056,7 @@ async def update_user(user_id: str, request: Request):
 @api_router.get("/admin/export/pending-count")
 async def export_pending_count(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "export")
     count = await db.releases.count_documents({"status": "approved", "is_exported": {"$ne": True}})
     return {"pending_count": count}
 
@@ -3968,8 +4064,7 @@ async def export_pending_count(request: Request):
 @api_router.get("/admin/export/pending")
 async def export_pending_releases(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "export")
 
     releases = await db.releases.find(
         {"status": "approved", "is_exported": {"$ne": True}}
@@ -3980,8 +4075,7 @@ async def export_pending_releases(request: Request):
 @api_router.post("/admin/releases/{release_id}/mark-distributed")
 async def mark_release_distributed(release_id: str, payload: MarkDistributedRequest, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "export")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -4015,8 +4109,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 @api_router.get("/admin/releases/{release_id}/assets.zip")
 async def download_release_assets_zip(release_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "export")
 
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -4159,24 +4252,21 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
 @api_router.post("/admin/import-royalties")
 async def import_royalties_csv(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "bank")
     return await process_royalty_report_file(file)
 
 
 @api_router.post("/admin/upload-report")
 async def upload_distributor_report(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "bank")
     return await process_royalty_report_file(file)
 
 
 @api_router.get("/admin/bank/summary")
 async def get_admin_bank_summary(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "bank")
 
     pending_withdrawals = await db.withdrawals.find({"status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(100)
     total_funds = await db.users.aggregate([
@@ -4192,8 +4282,7 @@ async def get_admin_bank_summary(request: Request):
 @api_router.get("/admin/export/csv")
 async def export_csv(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "export")
     
     # Only pull approved, non-exported releases
     releases = await db.releases.find(
@@ -4283,8 +4372,7 @@ async def export_csv(request: Request):
 @api_router.get("/admin/special-access")
 async def get_special_access_requests(request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "special_access")
     
     requests_list = await db.special_access_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return requests_list
@@ -4293,8 +4381,7 @@ async def get_special_access_requests(request: Request):
 @api_router.get("/admin/lyrics")
 async def get_admin_lyrics(request: Request, status: Optional[str] = None):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "lyrics")
 
     query = {}
     if status:
@@ -4306,8 +4393,7 @@ async def get_admin_lyrics(request: Request, status: Optional[str] = None):
 @api_router.patch("/admin/lyrics/{submission_id}")
 async def update_admin_lyrics(submission_id: str, payload: AdminReviewUpdate, request: Request):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "lyrics")
 
     status = (payload.status or "").strip().lower()
     if status not in {"approved", "rejected", "pending"}:
@@ -4351,8 +4437,7 @@ async def update_admin_lyrics(submission_id: str, payload: AdminReviewUpdate, re
 @api_router.patch("/admin/special-access/{request_id}")
 async def update_special_access_request(request_id: str, request: Request, status: str = Query(...)):
     user = await get_current_user(request)
-    if user["role"] not in INTERNAL_ROLES:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    require_admin_panel_access(user, "special_access")
     
     # Fetch the request first to get user email
     sa_request = await db.special_access_requests.find_one({"id": request_id})

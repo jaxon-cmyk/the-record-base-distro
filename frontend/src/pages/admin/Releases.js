@@ -1,0 +1,205 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Layout } from '../../components/Layout';
+import { adminAPI } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { motion } from 'framer-motion';
+import { Building2, Disc3, Loader2, Pencil, Search, Users } from 'lucide-react';
+
+const categoryStyles = {
+  manager_managed: {
+    icon: Users,
+    accent: 'text-cyan-300',
+    bg: 'bg-cyan-500/10',
+    border: 'border-cyan-500/20',
+  },
+  label_accounts: {
+    icon: Building2,
+    accent: 'text-[#66a8ff]',
+    bg: 'bg-[#0070f3]/10',
+    border: 'border-[#0070f3]/20',
+  },
+  artist_accounts: {
+    icon: Disc3,
+    accent: 'text-emerald-300',
+    bg: 'bg-emerald-500/10',
+    border: 'border-emerald-500/20',
+  },
+};
+
+export default function AdminReleases() {
+  const [sections, setSections] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const loadLibrary = async () => {
+      try {
+        const { data } = await adminAPI.getReleaseLibrary();
+        setSections(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Failed to load admin release library:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadLibrary();
+  }, []);
+
+  const filteredSections = useMemo(() => {
+    if (!search.trim()) return sections;
+    const searchValue = search.toLowerCase();
+
+    return sections
+      .map((section) => ({
+        ...section,
+        groups: section.groups
+          .map((group) => ({
+            ...group,
+            releases: group.releases.filter((release) => {
+              const haystack = [
+                release.title,
+                release.primary_artists?.join(' '),
+                release.label_name,
+                release.owner?.name,
+                release.owner?.artist_name,
+                release.owner?.label_name,
+                release.owner?.email,
+                release.assigned_artist_name,
+              ].join(' ').toLowerCase();
+              return haystack.includes(searchValue);
+            }),
+          }))
+          .filter((group) => group.releases.length > 0),
+      }))
+      .filter((section) => section.groups.length > 0);
+  }, [sections, search]);
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <h1 className="font-unbounded text-2xl font-bold text-white">Release Manager</h1>
+            <p className="text-sm text-gray-400 mt-1">
+              Browse every release by account type and jump into edit mode at any time.
+            </p>
+          </div>
+          <div className="relative w-full lg:max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search release, artist, label, or owner..."
+              className="pl-10 bg-surface border-white/10 text-white"
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-24">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : filteredSections.length === 0 ? (
+          <div className="rounded-lg border border-white/10 bg-surface p-10 text-center text-gray-400">
+            No releases matched this search.
+          </div>
+        ) : (
+          <div className="space-y-8">
+            {filteredSections.map((section) => {
+              const sectionStyle = categoryStyles[section.category] || categoryStyles.artist_accounts;
+              const SectionIcon = sectionStyle.icon;
+
+              return (
+                <section key={section.category}>
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${sectionStyle.bg} ${sectionStyle.border} border`}>
+                      <SectionIcon className={`w-5 h-5 ${sectionStyle.accent}`} />
+                    </div>
+                    <div>
+                      <h2 className="font-unbounded text-xl text-white">{section.label}</h2>
+                      <p className="text-xs text-gray-500">
+                        {section.groups.reduce((count, group) => count + group.releases.length, 0)} releases across {section.groups.length} section{section.groups.length === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-5">
+                    {section.groups.map((group, groupIndex) => (
+                      <motion.div
+                        key={group.key}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: groupIndex * 0.03 }}
+                        className="rounded-lg border border-white/10 bg-surface overflow-hidden"
+                      >
+                        <div className={`px-5 py-4 border-b border-white/10 ${sectionStyle.bg}`}>
+                          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+                            <div>
+                              <h3 className="text-white font-semibold">{group.title}</h3>
+                              <p className="text-xs text-gray-300">
+                                {(group.owner?.artist_name || group.owner?.label_name || group.owner?.name || group.owner?.email || 'Unknown owner')}
+                                {group.owner?.email ? ` • ${group.owner.email}` : ''}
+                              </p>
+                            </div>
+                            <p className="text-xs text-gray-300 uppercase tracking-[0.2em]">
+                              {(group.owner?.plan || 'no plan').replace('_', ' ')} • {(group.owner?.role || 'unknown role').replace('_', ' ')}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="divide-y divide-white/5">
+                          {group.releases.map((release) => (
+                            <div key={release.id} className="px-5 py-4 flex flex-col xl:flex-row xl:items-center gap-4">
+                              <div className="flex-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-3 mb-1">
+                                  <p className="text-white font-medium truncate">{release.title}</p>
+                                  <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-white/10 text-gray-300">
+                                    {release.status}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#0070f3]/10 text-[#66a8ff]">
+                                    {release.label_name || 'The Record Base'}
+                                  </span>
+                                </div>
+                                <p className="text-sm text-gray-400 truncate">
+                                  {release.primary_artists?.join(', ') || 'Unknown artist'}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-gray-500">
+                                  <span>Release date: {release.release_date || 'TBA'}</span>
+                                  <span>Created: {release.created_at ? new Date(release.created_at).toLocaleDateString() : 'Unknown'}</span>
+                                  {release.assigned_artist_name && <span>Assigned artist: {release.assigned_artist_name}</span>}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap gap-2">
+                                <Link to={`/upload?releaseId=${release.id}`}>
+                                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                                    <Pencil className="w-4 h-4 mr-2" />
+                                    Edit Release
+                                  </Button>
+                                </Link>
+                                {release.smart_link_url && (
+                                  <a href={release.smart_link_url} target="_blank" rel="noreferrer">
+                                    <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                                      Open Promo Link
+                                    </Button>
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </Layout>
+  );
+}

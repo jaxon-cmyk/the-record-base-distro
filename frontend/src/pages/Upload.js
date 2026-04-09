@@ -73,6 +73,17 @@ const normalizeCreditEntry = (credit = {}) => ({
     : (credit.role ? [credit.role] : []),
 });
 
+const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
+  name: artist.name || fallbackName || '',
+  isNewArtist: Boolean(artist.isNewArtist),
+  spotifyUri: artist.spotifyUri || '',
+  appleId: artist.appleId || '',
+  showSocials: Boolean(artist.instagram || artist.tiktok),
+  instagram: artist.instagram || '',
+  tiktok: artist.tiktok || '',
+  libraryKey: artist.key || artist.libraryKey || '',
+});
+
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
 
 const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
@@ -305,6 +316,33 @@ export default function Upload() {
     })));
   }, [genre, language, primaryArtists]);
 
+  useEffect(() => {
+    if (isEditMode || artistLibrary.length === 0 || primaryArtists.length === 0) return;
+
+    const firstArtist = primaryArtists[0];
+    const alreadyHydrated = Boolean(
+      firstArtist?.spotifyUri ||
+      firstArtist?.appleId ||
+      firstArtist?.instagram ||
+      firstArtist?.tiktok ||
+      firstArtist?.libraryKey
+    );
+    if (alreadyHydrated) return;
+
+    const matchedArtist = findArtistLibraryMatch(firstArtist?.name || user?.artist_name || '');
+    if (!matchedArtist) return;
+
+    setPrimaryArtists((current) => {
+      if (current.length === 0) return current;
+      const next = [...current];
+      next[0] = {
+        ...buildArtistPrefill(matchedArtist, current[0]?.name || user?.artist_name || ''),
+        name: current[0]?.name || matchedArtist.name || user?.artist_name || '',
+      };
+      return next;
+    });
+  }, [artistLibrary, isEditMode, primaryArtists, user?.artist_name]);
+
   const loadImageMetadata = (file) => new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const image = new window.Image();
@@ -494,22 +532,18 @@ export default function Upload() {
   const featuredArtistLibrary = artistLibrary;
   const savedRosterArtists = artistLibrary.filter((artist) => (artist.types || []).includes('saved'));
 
+  const findArtistLibraryMatch = (name) => {
+    const normalized = (name || '').trim().toLowerCase();
+    if (!normalized) return null;
+    return artistLibrary.find((artist) => (artist.name || '').trim().toLowerCase() === normalized) || null;
+  };
+
   const applySavedPrimaryArtist = (index, artistKey) => {
     const savedArtist = primaryArtistLibrary.find((artist) => artist.key === artistKey);
     if (!savedArtist) return;
 
     const updated = [...primaryArtists];
-    updated[index] = {
-      ...updated[index],
-      name: savedArtist.name || '',
-      isNewArtist: !!savedArtist.isNewArtist,
-      spotifyUri: savedArtist.spotifyUri || '',
-      appleId: savedArtist.appleId || '',
-      showSocials: !!(savedArtist.instagram || savedArtist.tiktok),
-      instagram: savedArtist.instagram || '',
-      tiktok: savedArtist.tiktok || '',
-      libraryKey: savedArtist.key,
-    };
+    updated[index] = buildArtistPrefill(savedArtist);
     setPrimaryArtists(updated);
   };
 
@@ -537,6 +571,15 @@ export default function Upload() {
     updated[index] = { ...updated[index], [field]: value };
     if (field !== 'libraryKey') {
       updated[index].libraryKey = '';
+    }
+    if (field === 'name') {
+      const matchedArtist = findArtistLibraryMatch(value);
+      if (matchedArtist) {
+        updated[index] = {
+          ...buildArtistPrefill(matchedArtist, value),
+          name: value,
+        };
+      }
     }
     // If switching to new artist, clear the URIs
     if (field === 'isNewArtist' && value === true) {

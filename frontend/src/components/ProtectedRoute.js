@@ -35,7 +35,21 @@ export function ProtectedRoute({ children, requiredRoles }) {
   return children;
 }
 
-export function AdminRoute({ children }) {
-  const adminRoles = ['owner', 'admin', 'qc_officer', 'support_agent'];
+export const adminPanelRoles = {
+  queue: ['owner', 'admin', 'qc_officer'],
+  releaseManager: ['owner', 'admin', 'qc_officer'],
+  bank: ['owner', 'admin'],
+  takedowns: ['owner', 'admin', 'qc_officer'],
+  partners: ['owner', 'admin'],
+  tickets: ['owner', 'admin', 'support_agent'],
+  export: ['owner', 'admin', 'qc_officer'],
+  specialAccess: ['owner', 'admin', 'qc_officer'],
+  lyrics: ['owner', 'admin', 'qc_officer'],
+  staff: ['owner'],
+  users: ['owner', 'admin'],
+};
+
+export function AdminRoute({ children, requiredRoles }) {
+  const adminRoles = requiredRoles || ['owner', 'admin', 'qc_officer', 'support_agent'];
   return <ProtectedRoute requiredRoles={adminRoles}>{children}</ProtectedRoute>;
 }

@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { adminAPI } from '../lib/api';
+import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock
@@ -23,16 +24,17 @@ import {
 import { SiteFooter } from './SiteFooter';
 
 const adminNavItems = [
-  { path: '/admin/queue', label: 'Queue' },
-  { path: '/admin/bank', label: 'Bank' },
-  { path: '/admin/takedowns', label: 'Takedowns' },
-  { path: '/admin/partners', label: 'Plans' },
-  { path: '/admin/tickets', label: 'Tickets' },
-  { path: '/admin/export', label: 'Export' },
-  { path: '/admin/special-access', label: 'Special Access' },
-  { path: '/admin/lyrics', label: 'Lyrics' },
-  { path: '/admin/staff', label: 'Staff' },
-  { path: '/admin/users', label: 'Users' },
+  { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue },
+  { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager },
+  { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank },
+  { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns },
+  { path: '/admin/partners', label: 'Plans', roles: adminPanelRoles.partners },
+  { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets },
+  { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export },
+  { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess },
+  { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics },
+  { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff },
+  { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users },
 ];
 
 export function Layout({ children }) {
@@ -41,14 +43,18 @@ export function Layout({ children }) {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [accessDeniedModalOpen, setAccessDeniedModalOpen] = useState(false);
+  const [accessDeniedMessage, setAccessDeniedMessage] = useState('');
   const [takedownBadgeCount, setTakedownBadgeCount] = useState(0);
   const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
+  const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
   const canAccessBank = !['label_manager', 'artist', 'viewer'].includes(user?.role);
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
   const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) && !isRestrictedTeamRole) || isAdmin;
+  const canAccessTeamManagement = (isLabelPlan && !isRestrictedTeamRole) || isAdmin;
 
   useEffect(() => {
     if (!isAdmin) {
@@ -101,9 +107,20 @@ export function Layout({ children }) {
       setUpgradeModalOpen(true);
       return false;
     }
+    if (item.requiresLabel && isLabelPlan && !canAccessTeamManagement) {
+      e.preventDefault();
+      setAccessDeniedMessage('Your current team role does not include team management access. Ask your owner or admin if you need this panel.');
+      setAccessDeniedModalOpen(true);
+      return false;
+    }
     if (item.requiresRoster && !hasArtistRosterAccess) {
       e.preventDefault();
-      setUpgradeModalOpen(true);
+      if (['manager', 'label', 'enterprise'].includes(user?.plan) || isAdmin || !!user?.team_id) {
+        setAccessDeniedMessage('Your current account role does not include artist roster access. Ask your owner or admin if you need this panel.');
+        setAccessDeniedModalOpen(true);
+      } else {
+        setUpgradeModalOpen(true);
+      }
       return false;
     }
     if (item.requiresBank && !canAccessBank) {
@@ -134,7 +151,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
+                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link
@@ -169,7 +186,7 @@ export function Layout({ children }) {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent className="bg-surface border-white/10">
-                    {adminNavItems.map((item) => (
+                    {visibleAdminNavItems.map((item) => (
                       <DropdownMenuItem
                         key={item.path}
                         onClick={() => navigate(item.path)}
@@ -250,7 +267,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !isLabelPlan) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
+                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link
@@ -281,7 +298,7 @@ export function Layout({ children }) {
                 <>
                   <div className="border-t border-white/10 my-2 pt-2">
                     <p className="px-3 text-xs text-gray-500 uppercase tracking-wider mb-2">Admin</p>
-                    {adminNavItems.map((item) => (
+                    {visibleAdminNavItems.map((item) => (
                       <Link
                         key={item.path}
                         to={item.path}
@@ -367,6 +384,30 @@ export function Layout({ children }) {
               Upgrade Now
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={accessDeniedModalOpen} onOpenChange={setAccessDeniedModalOpen}>
+        <DialogContent className="bg-surface border-white/10 max-w-md">
+          <DialogHeader>
+            <div className="w-16 h-16 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-4">
+              <Lock className="w-8 h-8 text-red-300" />
+            </div>
+            <DialogTitle className="text-white text-center text-xl font-unbounded">
+              Access Denied
+            </DialogTitle>
+          </DialogHeader>
+          <div className="text-center py-2">
+            <p className="text-gray-400">
+              {accessDeniedMessage || 'You do not have permission to open this area with your current role.'}
+            </p>
+          </div>
+          <Button
+            onClick={() => setAccessDeniedModalOpen(false)}
+            className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+          >
+            Close
+          </Button>
         </DialogContent>
       </Dialog>
     </div>

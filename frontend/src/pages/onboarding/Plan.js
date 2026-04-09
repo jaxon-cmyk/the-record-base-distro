@@ -13,7 +13,8 @@ const plans = [
     icon: Mic2,
     price: 'Free',
     description: 'Perfect for independent artists',
-    features: ['Unlimited releases', '150+ platforms', '90% royalties', 'Auto-generated UPC & ISRC']
+    features: ['Unlimited releases', '150+ platforms', '90% royalties', 'Auto-generated UPC & ISRC'],
+    ctaLabel: 'Select Artist',
   },
   {
     id: 'partner',
@@ -23,7 +24,9 @@ const plans = [
     description: 'For established artists',
     features: ['95% royalties', 'Priority store delivery', 'Spotify/Apple mapping', 'Priority support'],
     disabled: true,
-    disabledMessage: 'Apply from the Pricing page'
+    disabledMessage: 'Apply from the Pricing page',
+    ctaLabel: 'Apply for Partner',
+    ctaHref: '/pricing',
   },
   {
     id: 'label',
@@ -31,7 +34,8 @@ const plans = [
     icon: Building2,
     price: '$10/year',
     description: 'Run your own label',
-    features: ['100% royalties', 'Custom branding (℗ & ©)', 'Team management', 'Bank & withdrawals']
+    features: ['100% royalties', 'Custom branding (℗ & ©)', 'Team management', 'Bank & withdrawals'],
+    ctaLabel: 'Select Label',
   },
   {
     id: 'manager',
@@ -41,7 +45,9 @@ const plans = [
     description: 'For artist managers and collaborative teams',
     features: ['Multi-artist oversight', 'Team collaboration', 'Priority support', 'Roster workflows'],
     disabled: true,
-    disabledMessage: 'Buy from the Pricing page'
+    disabledMessage: 'Buy from the Pricing page',
+    ctaLabel: 'Buy Manager Plan',
+    ctaHref: '/pricing',
   },
   {
     id: 'enterprise',
@@ -51,7 +57,9 @@ const plans = [
     description: 'For agencies and labels at scale',
     features: ['Everything in Label', 'Large roster support', 'Custom onboarding', 'Dedicated help'],
     disabled: true,
-    disabledMessage: 'Contact sales from the Pricing page'
+    disabledMessage: 'Contact sales from the Pricing page',
+    ctaLabel: 'Contact Sales',
+    ctaHref: '/pricing',
   }
 ];
 
@@ -134,13 +142,11 @@ export default function OnboardingPlan() {
               const isDisabled = !!plan.disabled;
               
               return (
-                <button
+                <div
                   key={plan.id}
-                  onClick={() => !isDisabled && setSelectedPlan(plan.id)}
-                  disabled={isDisabled}
-                  className={`relative p-6 rounded-lg border text-left transition-all ${
+                  className={`relative p-6 rounded-lg border text-left transition-all flex flex-col ${
                     isDisabled
-                      ? 'border-white/5 bg-surface opacity-60 cursor-not-allowed'
+                      ? 'border-white/10 bg-surface/95'
                       : isSelected
                       ? 'border-[#0070f3] bg-[#0070f3]/10'
                       : 'border-white/10 bg-surface hover:border-white/30'
@@ -165,7 +171,7 @@ export default function OnboardingPlan() {
                   <p className="text-[#0070f3] font-semibold text-sm mb-2">{plan.price}</p>
                   <p className="text-gray-400 text-sm mb-4">{plan.description}</p>
 
-                  <ul className="space-y-2">
+                  <ul className="space-y-2 flex-1">
                     {plan.features.map((feature, i) => (
                       <li key={i} className="flex items-center gap-2 text-gray-300 text-sm">
                         <Check className="w-4 h-4 text-[#0070f3]" />
@@ -179,7 +185,34 @@ export default function OnboardingPlan() {
                       <p className="text-xs text-amber-400">{plan.disabledMessage}</p>
                     </div>
                   )}
-                </button>
+
+                  <div className="mt-5 space-y-3">
+                    {isDisabled ? (
+                      <Link to={plan.ctaHref || '/pricing'} className="block">
+                        <Button
+                          type="button"
+                          className="w-full bg-amber-500 text-black hover:bg-amber-400 font-semibold"
+                        >
+                          {plan.ctaLabel}
+                        </Button>
+                      </Link>
+                    ) : (
+                      <Button
+                        type="button"
+                        onClick={() => setSelectedPlan(plan.id)}
+                        className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                      >
+                        {plan.ctaLabel || 'Select Plan'}
+                      </Button>
+                    )}
+
+                    {isDisabled && (
+                      <p className="text-xs text-gray-400">
+                        This plan is available from the pricing page.
+                      </p>
+                    )}
+                  </div>
+                </div>
               );
             })}
           </div>

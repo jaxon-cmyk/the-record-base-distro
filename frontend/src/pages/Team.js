@@ -40,14 +40,15 @@ export default function Team() {
   const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
+  const canAccessTeamManagement = (isLabelPlan && !['artist', 'viewer'].includes(user?.role)) || isAdmin;
 
   useEffect(() => {
-    if (isLabelPlan) {
+    if (canAccessTeamManagement) {
       loadTeam();
     } else {
       setLoading(false);
     }
-  }, [isLabelPlan]);
+  }, [canAccessTeamManagement]);
 
   const loadTeam = async () => {
     try {
@@ -141,6 +142,18 @@ export default function Team() {
             >
               Explore Team Plans
             </Button>
+          </div>
+        ) : !canAccessTeamManagement ? (
+          <div className="max-w-lg mx-auto text-center py-20">
+            <div className="w-20 h-20 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-6">
+              <Lock className="w-10 h-10 text-red-300" />
+            </div>
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-3">
+              Access Denied
+            </h1>
+            <p className="text-gray-400">
+              Your current team role does not include team management access. Ask your owner or admin if you need permission to view this area.
+            </p>
           </div>
         ) : (
           <>

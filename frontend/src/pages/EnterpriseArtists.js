@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { enterpriseArtistsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,7 +11,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../components/ui/select';
 import {
-  Loader2, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw,
+  Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -187,13 +186,23 @@ export default function EnterpriseArtists() {
     }
   };
 
-  if (!hasArtistRosterAccess) {
-    return <Navigate to="/dashboard" replace />;
-  }
-
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {!hasArtistRosterAccess ? (
+          <div className="max-w-lg mx-auto text-center py-20">
+            <div className="w-20 h-20 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-6">
+              <Lock className="w-10 h-10 text-red-300" />
+            </div>
+            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white mb-3">
+              Access Denied
+            </h1>
+            <p className="text-gray-400">
+              Your current role does not include artist roster access, even though this account may be on a higher plan. Ask your owner or admin if you need access.
+            </p>
+          </div>
+        ) : (
+          <>
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
@@ -460,6 +469,8 @@ export default function EnterpriseArtists() {
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
     </Layout>
   );

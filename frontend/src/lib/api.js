@@ -157,6 +157,7 @@ export const toolsAPI = {
 
 // Admin
 export const adminAPI = {
+  getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: () => api.get('/admin/queue'),
   getTakedowns: () => api.get('/admin/takedowns'),
   getTakedownSummary: () => api.get('/admin/takedowns/summary'),
