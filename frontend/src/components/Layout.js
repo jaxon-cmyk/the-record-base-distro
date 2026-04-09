@@ -1,10 +1,10 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { adminAPI } from '../lib/api';
+import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -48,6 +48,10 @@ export function Layout({ children }) {
   const [accessDeniedMessage, setAccessDeniedMessage] = useState('');
   const [takedownBadgeCount, setTakedownBadgeCount] = useState(0);
   const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
+  const [notifications, setNotifications] = useState([]);
+  const [notificationsUnreadCount, setNotificationsUnreadCount] = useState(0);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -81,6 +85,29 @@ export function Layout({ children }) {
     loadAdminBadges();
   }, [isAdmin, location.pathname]);
 
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      setNotificationsUnreadCount(0);
+      return;
+    }
+
+    const loadNotifications = async () => {
+      setNotificationsLoading(true);
+      try {
+        const { data } = await notificationsAPI.getAll(20);
+        setNotifications(data?.items || []);
+        setNotificationsUnreadCount(data?.unread_count || 0);
+      } catch (err) {
+        console.error('Failed to load notifications:', err);
+      } finally {
+        setNotificationsLoading(false);
+      }
+    };
+
+    loadNotifications();
+  }, [user, location.pathname]);
+
   // Nav items with conditional team access
   const getNavItems = () => {
     const baseItems = [
@@ -104,6 +131,38 @@ export function Layout({ children }) {
   const handleLogout = async () => {
     await logout();
     navigate('/');
+  };
+
+  const handleNotificationClick = async (notification) => {
+    if (!notification?.id) return;
+    try {
+      if (!notification.is_read) {
+        await notificationsAPI.markRead(notification.id, true);
+        setNotifications((current) => current.map((item) => (
+          item.id === notification.id ? { ...item, is_read: true } : item
+        )));
+        setNotificationsUnreadCount((current) => Math.max(0, current - 1));
+      }
+    } catch (err) {
+      console.error('Failed to mark notification as read:', err);
+    }
+
+    if (notification.link) {
+      navigate(notification.link);
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setMarkingAllNotifications(true);
+    try {
+      await notificationsAPI.markAllRead();
+      setNotifications((current) => current.map((item) => ({ ...item, is_read: true })));
+      setNotificationsUnreadCount(0);
+    } catch (err) {
+      console.error('Failed to mark notifications as read:', err);
+    } finally {
+      setMarkingAllNotifications(false);
+    }
   };
 
   const handleNavClick = (item, e) => {
@@ -220,6 +279,67 @@ export function Layout({ children }) {
 
             {/* User Menu */}
             <div className="flex items-center gap-2 shrink-0 ml-3">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" className="relative text-gray-300 hover:text-white px-2" data-testid="notifications-trigger">
+                    <Bell className="w-5 h-5" />
+                    {notificationsUnreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-[#0070f3] px-1 text-[10px] font-bold text-white">
+                        {notificationsUnreadCount > 9 ? '9+' : notificationsUnreadCount}
+                      </span>
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-[360px] bg-surface border-white/10 p-0">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Notifications</p>
+                      <p className="text-xs text-gray-500">{notificationsUnreadCount} unread</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleMarkAllNotificationsRead}
+                      disabled={markingAllNotifications || notificationsUnreadCount === 0}
+                      className="text-gray-300 hover:text-white"
+                    >
+                      <CheckCheck className="w-4 h-4 mr-2" />
+                      Mark all read
+                    </Button>
+                  </div>
+                  <div className="max-h-[420px] overflow-y-auto">
+                    {notificationsLoading ? (
+                      <div className="px-4 py-8 text-center text-sm text-gray-400">Loading notifications...</div>
+                    ) : notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-sm text-gray-400">No notifications yet.</div>
+                    ) : (
+                      notifications.map((notification) => (
+                        <button
+                          key={notification.id}
+                          type="button"
+                          onClick={() => handleNotificationClick(notification)}
+                          className={`w-full text-left px-4 py-3 border-b border-white/5 hover:bg-white/5 transition-colors ${notification.is_read ? 'opacity-75' : ''}`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <span className={`mt-1 h-2.5 w-2.5 rounded-full shrink-0 ${notification.is_read ? 'bg-gray-600' : 'bg-[#66a8ff]'}`} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-3">
+                                <p className="text-sm font-medium text-white truncate">{notification.title}</p>
+                                <p className="text-[11px] text-gray-500 shrink-0">
+                                  {notification.created_at ? new Date(notification.created_at).toLocaleDateString() : ''}
+                                </p>
+                              </div>
+                              <p className="text-xs text-gray-400 mt-1 overflow-hidden text-ellipsis">{notification.body}</p>
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" className="text-white px-2" data-testid="user-menu-trigger">

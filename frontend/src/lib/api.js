@@ -70,6 +70,12 @@ export const billingAPI = {
   getSummary: () => api.get('/billing/summary'),
 };
 
+export const notificationsAPI = {
+  getAll: (limit = 25) => api.get('/notifications', { params: { limit } }),
+  markRead: (id, isRead = true) => api.post(`/notifications/${id}/read`, { is_read: isRead }),
+  markAllRead: () => api.post('/notifications/read-all'),
+};
+
 // Releases
 export const releasesAPI = {
   create: (data) => api.post('/releases', data),

@@ -3,6 +3,7 @@ import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { normalizeExternalUrl } from '../../lib/utils';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../../components/ui/select';
@@ -11,40 +12,6 @@ import {
   Music2, Youtube, Globe, Building2, Briefcase, Crown, Search
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-
-function normalizeInstagramUrl(value) {
-  const trimmed = value?.trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://instagram.com/${trimmed.replace(/^@+/, '')}`;
-}
-
-function normalizeSpotifyUrl(value) {
-  const trimmed = value?.trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (trimmed.startsWith('spotify:artist:')) {
-    const artistId = trimmed.split(':')[2];
-    return artistId ? `https://open.spotify.com/artist/${artistId}` : '';
-  }
-  return trimmed;
-}
-
-function normalizeYouTubeUrl(value) {
-  const trimmed = value?.trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (trimmed.startsWith('@')) return `https://youtube.com/${trimmed}`;
-  if (/^UC[\w-]+$/.test(trimmed)) return `https://www.youtube.com/channel/${trimmed}`;
-  return `https://${trimmed}`;
-}
-
-function normalizeWebsiteUrl(value) {
-  const trimmed = value?.trim();
-  if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
-}
 
 const planConfig = {
   partner: { label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20', icon: Users },
@@ -170,10 +137,10 @@ export default function AdminPartners() {
                 </h2>
                 <div className="space-y-4">
                   {pendingApps.map((app, i) => {
-                    const instagramUrl = normalizeInstagramUrl(app.instagram);
-                    const spotifyUrl = normalizeSpotifyUrl(app.spotify);
-                    const youtubeUrl = normalizeYouTubeUrl(app.youtube);
-                    const websiteUrl = normalizeWebsiteUrl(app.website);
+                    const instagramUrl = normalizeExternalUrl('instagram', app.instagram);
+                    const spotifyUrl = normalizeExternalUrl('spotify', app.spotify);
+                    const youtubeUrl = normalizeExternalUrl('youtube', app.youtube);
+                    const websiteUrl = normalizeExternalUrl('website', app.website);
                     const planMeta = planConfig[app.plan_type || 'partner'] || planConfig.partner;
                     const Icon = planMeta.icon;
 

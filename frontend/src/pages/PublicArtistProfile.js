@@ -3,18 +3,10 @@ import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
+import { normalizeExternalUrl } from '../lib/utils';
 import {
   ExternalLink, Globe, Loader2, Mail, MapPin, Music, Radio, Send, Sparkles,
 } from 'lucide-react';
-
-function buildExternalUrl(type, value) {
-  if (!value) return null;
-  if (value.startsWith('http://') || value.startsWith('https://')) return value;
-  if (type === 'instagram') return `https://instagram.com/${value.replace(/^@/, '')}`;
-  if (type === 'tiktok') return `https://tiktok.com/@${value.replace(/^@/, '')}`;
-  if (type === 'youtube') return value;
-  return value;
-}
 
 export default function PublicArtistProfilePage() {
   const { artistRef } = useParams();
@@ -43,10 +35,10 @@ export default function PublicArtistProfilePage() {
   }, [artistRef]);
 
   const socialLinks = useMemo(() => ([
-    ['Website', buildExternalUrl('website', artist?.website), Globe],
-    ['Instagram', buildExternalUrl('instagram', artist?.instagram), ExternalLink],
-    ['TikTok', buildExternalUrl('tiktok', artist?.tiktok), ExternalLink],
-    ['YouTube', buildExternalUrl('youtube', artist?.youtube), ExternalLink],
+    ['Website', normalizeExternalUrl('website', artist?.website), Globe],
+    ['Instagram', normalizeExternalUrl('instagram', artist?.instagram), ExternalLink],
+    ['TikTok', normalizeExternalUrl('tiktok', artist?.tiktok), ExternalLink],
+    ['YouTube', normalizeExternalUrl('youtube', artist?.youtube), ExternalLink],
   ].filter(([, value]) => value)), [artist]);
 
   const handleSignup = async (event) => {

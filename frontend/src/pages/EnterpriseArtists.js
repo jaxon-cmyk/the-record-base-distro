@@ -11,7 +11,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../components/ui/select';
 import {
-  Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw, AlertTriangle, CalendarClock, CheckCircle2,
+  Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw, AlertTriangle, CalendarClock, CheckCircle2, Download,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -39,10 +39,86 @@ const rosterStatusOptions = [
   { value: 'active', label: 'Active', tone: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
 ];
 
+const rosterTemplateHeaders = [
+  'name',
+  'spotify_uri',
+  'apple_id',
+  'instagram',
+  'tiktok',
+  'youtube',
+  'website',
+  'hometown',
+  'headline',
+  'press_kit_url',
+  'mailing_list_intro',
+  'status',
+  'tags',
+  'is_new_artist',
+  'notes',
+];
+
 const parseTags = (value) => value
   .split(',')
   .map((tag) => tag.trim())
   .filter(Boolean);
+
+function csvEscape(value = '') {
+  const stringValue = `${value ?? ''}`;
+  if (!/[",\n]/.test(stringValue)) return stringValue;
+  return `"${stringValue.replace(/"/g, '""')}"`;
+}
+
+function downloadRosterTemplate() {
+  const sampleRows = [
+    rosterTemplateHeaders,
+    [
+      'Jaxon West',
+      'spotify:artist:123example',
+      '1616161616',
+      '@jaxonwest',
+      '@jaxonwestmusic',
+      'https://youtube.com/@jaxonwest',
+      'https://jaxonwest.com',
+      'Denver, CO',
+      'Late-night rap records with big hooks.',
+      'https://jaxonwest.com/press',
+      'Get first access to new drops, behind-the-scenes notes, and ticket alerts.',
+      'active',
+      'priority, summer rollout',
+      'false',
+      'Main roster artist with existing DSP links.',
+    ],
+    [
+      'Night Bloom',
+      '',
+      '',
+      '@nightbloom',
+      '@nightbloommusic',
+      '',
+      '',
+      'Phoenix, AZ',
+      'Dream-pop duo building toward a debut EP.',
+      '',
+      'Subscribers get unreleased demos and release-day reminders.',
+      'needs_links',
+      'new artist, onboarding',
+      'true',
+      'Brand new act. Keep naming consistent across first release.',
+    ],
+  ]
+    .map((row) => row.map(csvEscape).join(','))
+    .join('\n');
+
+  const blob = new Blob([sampleRows], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', 'trb-artist-roster-template.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 export default function EnterpriseArtists() {
   const { user } = useAuth();
@@ -236,6 +312,15 @@ export default function EnterpriseArtists() {
               <Button
                 type="button"
                 variant="outline"
+                onClick={downloadRosterTemplate}
+                className="border-[#0070f3]/40 text-white hover:bg-[#0070f3]/10"
+              >
+                <Download className="w-4 h-4 mr-2" />
+                Download Template
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={importing}
                 className="border-[#0070f3]/40 text-white hover:bg-[#0070f3]/10"
@@ -244,7 +329,7 @@ export default function EnterpriseArtists() {
                 Import CSV
               </Button>
               <p className="text-xs text-gray-400 self-center">
-                Columns: `name`, `spotify_uri`, `apple_id`, `status`, `tags`, `notes`
+                Includes artist links, socials, public-page fields, status, tags, and notes.
               </p>
             </div>
           </div>

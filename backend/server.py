@@ -1389,6 +1389,58 @@ def serialize_activity_event(event: dict) -> dict:
     return serialized
 
 
+def serialize_notification(notification: dict) -> dict:
+    serialized = dict(notification)
+    if "_id" in serialized:
+        serialized.pop("_id", None)
+    serialized["is_read"] = bool(serialized.get("is_read"))
+    return serialized
+
+
+async def create_user_notification(
+    *,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    title: str,
+    body: str,
+    notification_type: str,
+    link: Optional[str] = None,
+    metadata: Optional[dict] = None,
+) -> Optional[dict]:
+    resolved_user = None
+    resolved_user_id = None
+    resolved_email = (user_email or "").strip().lower() or None
+
+    if user_id and ObjectId.is_valid(str(user_id)):
+        resolved_user = await db.users.find_one({"_id": ObjectId(str(user_id))}, {"email": 1})
+    elif resolved_email:
+        resolved_user = await db.users.find_one({"email": resolved_email}, {"email": 1})
+
+    if resolved_user:
+        resolved_user_id = str(resolved_user.get("_id"))
+        resolved_email = (resolved_user.get("email") or resolved_email or "").lower() or None
+    elif user_id:
+        resolved_user_id = str(user_id)
+
+    if not resolved_user_id and not resolved_email:
+        return None
+
+    notification_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": resolved_user_id,
+        "user_email": resolved_email,
+        "type": notification_type,
+        "title": title[:120],
+        "body": body[:500],
+        "link": link,
+        "metadata": metadata or {},
+        "is_read": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.notifications.insert_one(notification_doc)
+    return notification_doc
+
+
 def extract_comment_mentions(message: Optional[str]) -> List[str]:
     if not message:
         return []
@@ -2553,6 +2605,10 @@ class ReleaseApprovalDecisionUpdate(BaseModel):
     message: Optional[str] = None
 
 
+class NotificationReadUpdate(BaseModel):
+    is_read: bool = True
+
+
 class PublicTakedownRequestCreate(BaseModel):
     name: str
     email: EmailStr
@@ -3409,6 +3465,14 @@ async def create_release_comment(release_id: str, payload: ReleaseCommentCreate,
                     actor_name=user.get("name") or user.get("email") or "A teammate",
                     comment_message=message[:1200],
                 )
+                await create_user_notification(
+                    user_email=email,
+                    title=f'Mentioned on {release.get("title", "a release")}',
+                    body=f'{user.get("name") or user.get("email") or "A teammate"} mentioned you in the command center.',
+                    notification_type="mention",
+                    link=f'/music/{release_id}/command-center',
+                    metadata={"release_id": release_id, "comment_id": comment_doc["id"]},
+                )
 
     return serialize_release_comment(comment_doc)
 
@@ -3459,6 +3523,14 @@ async def create_release_approval_request(release_id: str, payload: ReleaseAppro
         release=release,
         note=approval_doc.get("note"),
         request_type=approval_doc["request_type"],
+    )
+    await create_user_notification(
+        user_email=assignee_email,
+        title=f'Approval requested for {release.get("title", "a release")}',
+        body=f'You were asked to review {approval_doc["request_type"].replace("_", " ")} for this release.',
+        notification_type="approval_request",
+        link=f'/music/{release_id}/command-center',
+        metadata={"release_id": release_id, "approval_id": approval_doc["id"]},
     )
     return serialize_release_approval_request(approval_doc)
 
@@ -3513,7 +3585,65 @@ async def update_release_approval_request(release_id: str, approval_id: str, pay
             status=status,
             message=decision_message,
         )
+        await create_user_notification(
+            user_email=creator_email,
+            title=f'Approval updated for {release.get("title", "your release")}',
+            body=f'{user.get("name") or user.get("email") or "A teammate"} marked the request as {status.replace("_", " ")}.',
+            notification_type="approval_status",
+            link=f'/music/{release_id}/command-center',
+            metadata={"release_id": release_id, "approval_id": approval_id, "status": status},
+        )
     return serialize_release_approval_request(updated)
+
+
+@api_router.get("/notifications")
+async def get_notifications(request: Request, limit: int = Query(25, ge=1, le=100)):
+    user = await get_current_user(request)
+    email = (user.get("email") or "").lower()
+    query = {"$or": [{"user_id": str(user["_id"])}]}
+    if email:
+        query["$or"].append({"user_email": email})
+
+    notifications = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    unread_count = await db.notifications.count_documents({**query, "is_read": False})
+    return {
+        "items": [serialize_notification(item) for item in notifications],
+        "unread_count": unread_count,
+    }
+
+
+@api_router.post("/notifications/read-all")
+async def mark_all_notifications_read(request: Request):
+    user = await get_current_user(request)
+    email = (user.get("email") or "").lower()
+    query = {"$or": [{"user_id": str(user["_id"])}]}
+    if email:
+        query["$or"].append({"user_email": email})
+
+    await db.notifications.update_many(query, {"$set": {"is_read": True, "read_at": datetime.now(timezone.utc).isoformat()}})
+    return {"message": "Notifications marked as read"}
+
+
+@api_router.post("/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str, payload: NotificationReadUpdate, request: Request):
+    user = await get_current_user(request)
+    email = (user.get("email") or "").lower()
+    notification = await db.notifications.find_one({"id": notification_id})
+    if not notification:
+        raise HTTPException(status_code=404, detail="Notification not found")
+
+    if str(notification.get("user_id") or "") != str(user.get("_id")) and (notification.get("user_email") or "").lower() != email:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    await db.notifications.update_one(
+        {"id": notification_id},
+        {"$set": {
+            "is_read": bool(payload.is_read),
+            "read_at": datetime.now(timezone.utc).isoformat() if payload.is_read else None,
+        }}
+    )
+    updated = await db.notifications.find_one({"id": notification_id}, {"_id": 0})
+    return serialize_notification(updated)
 
 
 @api_router.get("/public/releases/{release_ref}")
@@ -4308,6 +4438,10 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
             "tiktok": (row.get("tiktok") or "").strip() or None,
             "youtube": (row.get("youtube") or "").strip() or None,
             "website": (row.get("website") or "").strip() or None,
+            "hometown": (row.get("hometown") or "").strip() or None,
+            "headline": (row.get("headline") or row.get("public_headline") or "").strip() or None,
+            "press_kit_url": (row.get("press_kit_url") or row.get("press_kit") or "").strip() or None,
+            "mailing_list_intro": (row.get("mailing_list_intro") or "").strip() or None,
             "notes": (row.get("notes") or "").strip() or None,
             "status": normalize_roster_status(row.get("status") or "needs_links"),
             "tags": normalize_roster_tags((row.get("tags") or "").split(",")),
@@ -5022,6 +5156,14 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"]},
     )
     email_result = await send_invite_email(invite_doc["email"], label_name, invite_link)
+    await create_user_notification(
+        user_email=invite_doc["email"],
+        title=f'Invitation to join {label_name}',
+        body=f'You were invited as a {invite_doc["role"].replace("_", " ")}.',
+        notification_type="team_invite",
+        link=f'/accept-invite?token={invite_doc["id"]}',
+        metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"]},
+    )
     return {
         "message": "Invite sent",
         "id": invite_doc["id"],
@@ -5174,6 +5316,16 @@ async def accept_team_invite(invite_id: str, request: Request):
         team_id=invite.get("team_id"),
         metadata={"invite_id": invite_id, "role": invite.get("role")},
     )
+    inviter = await db.users.find_one({"_id": ObjectId(invite["invited_by"])}, {"email": 1}) if invite.get("invited_by") and ObjectId.is_valid(str(invite.get("invited_by"))) else None
+    if inviter and inviter.get("email"):
+        await create_user_notification(
+            user_email=inviter.get("email"),
+            title=f'{user.get("name") or user.get("email") or "A teammate"} accepted your invite',
+            body=f'{invite.get("label_name", "Your team")} has a new {invite.get("role", "member").replace("_", " ")}.',
+            notification_type="team_invite_accepted",
+            link='/team',
+            metadata={"invite_id": invite_id, "team_id": invite.get("team_id")},
+        )
 
     return {
         "message": "Invite accepted",
@@ -5314,6 +5466,16 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
 
     if recipient_email:
         await send_ticket_reply_email(ticket, recipient_email, is_admin_recipient=not is_admin_reply)
+        if is_admin_reply:
+            await create_user_notification(
+                user_id=ticket.get("user_id"),
+                user_email=ticket.get("user_email"),
+                title=f'New support reply on ticket #{ticket.get("id")}',
+                body=ticket.get("subject") or "There is a new reply waiting in support.",
+                notification_type="support_reply",
+                link=f'/support/tickets/{ticket_id}',
+                metadata={"ticket_id": ticket_id},
+            )
 
     updated_ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
     messages = await get_ticket_thread(updated_ticket)
@@ -5948,6 +6110,14 @@ async def approve_release(release_id: str, request: Request):
             subject=subject,
             html=html
         )
+        await create_user_notification(
+            user_email=release_owner["email"],
+            title=f'Release approved: {release.get("title", "Your release")}',
+            body='Your release was approved and is ready for the next step.',
+            notification_type="release_approved",
+            link='/music',
+            metadata={"release_id": release_id},
+        )
     return {"message": "Release approved"}
 
 @api_router.post("/admin/releases/{release_id}/reject")
@@ -5997,6 +6167,14 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
             to_email=release_owner["email"],
             subject=subject,
             html=html
+        )
+        await create_user_notification(
+            user_email=release_owner["email"],
+            title=f'Changes requested: {release.get("title", "Your release")}',
+            body=reason,
+            notification_type="release_rejected",
+            link=f'/upload?releaseId={release_id}',
+            metadata={"release_id": release_id},
         )
 
     return {"message": "Release rejected"}
@@ -6060,6 +6238,14 @@ async def request_release_verification(release_id: str, request: Request):
             subject=subject,
             html=html
         )
+        await create_user_notification(
+            user_email=release_owner["email"],
+            title=f'Verification required: {release.get("title", "Your release")}',
+            body=verification_reason,
+            notification_type="verification_requested",
+            link=f'/verification/{release_id}',
+            metadata={"release_id": release_id},
+        )
 
     return {"message": "Verification required email sent"}
 
@@ -6113,6 +6299,14 @@ async def accept_release_verification(release_id: str, request: Request):
             to_email=release_owner["email"],
             subject=subject,
             html=html
+        )
+        await create_user_notification(
+            user_email=release_owner["email"],
+            title=f'Verification accepted: {release.get("title", "Your release")}',
+            body='Your release passed manual verification and is back in the approval flow.',
+            notification_type="verification_accepted",
+            link='/music',
+            metadata={"release_id": release_id},
         )
     return {"message": "Release verification accepted"}
 
@@ -6705,6 +6899,15 @@ async def complete_withdrawal(withdrawal_id: str, request: Request):
         user_name=withdrawal.get("user_name"),
         amount=amount,
         payment_method=withdrawal.get("payment_method") or "Manual payout",
+    )
+    await create_user_notification(
+        user_id=withdrawal.get("user_id"),
+        user_email=withdrawal.get("user_email"),
+        title="Payout completed",
+        body=f'${amount:.2f} was marked paid via {withdrawal.get("payment_method") or "manual payout"}.',
+        notification_type="payout_completed",
+        link='/bank',
+        metadata={"withdrawal_id": withdrawal_id, "amount": amount},
     )
 
     return {"message": "Withdrawal marked as completed"}
