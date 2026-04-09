@@ -11,7 +11,9 @@ import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional
-from urllib.parse import quote_plus, unquote, urlparse
+from urllib.parse import quote_plus, unquote, urlparse, urlencode
+from urllib.request import Request as UrlRequest, urlopen
+from urllib.error import HTTPError, URLError
 import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
@@ -25,6 +27,7 @@ import zipfile
 import asyncio
 import smtplib
 import subprocess
+import base64
 import resend
 import stripe
 from email.message import EmailMessage
@@ -91,6 +94,10 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstri
 ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "cMGHrkOUyA")
 YOUTUBE_PROBE_SCRIPT = Path(os.environ.get("YOUTUBE_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "youtube-copyright-probe.js"))
 ACOUSTID_PROBE_SCRIPT = Path(os.environ.get("ACOUSTID_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "acoustid-probe.js"))
+SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
+SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
+SPOTIFY_REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", f"{PUBLIC_API_BASE_URL}/api/public/spotify/callback").strip()
+SPOTIFY_PRESAVE_SCOPES = "user-library-modify user-library-read"
 
 
 def ensure_upload_dirs() -> None:
@@ -360,22 +367,200 @@ def build_release_urls(release: dict) -> dict:
 
 
 def build_platform_links(release: dict) -> dict:
-    title = (release.get("title") or "").strip()
-    primary_artists = release.get("primary_artists") or []
-    artist_text = ", ".join(primary_artists).strip()
-    search_query = quote_plus(" ".join(filter(None, [artist_text, title])))
-    spotify_uri = (release.get("spotify_uri") or "").strip()
-    apple_uri = (release.get("apple_uri") or "").strip()
-
     links = {
-        "spotify": f"https://open.spotify.com/artist/{spotify_uri.split(':')[-1]}" if spotify_uri else (f"https://open.spotify.com/search/{search_query}" if search_query else ""),
-        "apple_music": f"https://music.apple.com/us/artist/{apple_uri}" if apple_uri else (f"https://music.apple.com/us/search?term={search_query}" if search_query else ""),
-        "youtube_music": f"https://music.youtube.com/search?q={search_query}" if search_query else "",
-        "amazon_music": f"https://music.amazon.com/search/{search_query}" if search_query else "",
-        "deezer": f"https://www.deezer.com/search/{search_query}" if search_query else "",
-        "tidal": f"https://listen.tidal.com/search?q={search_query}" if search_query else "",
+        "spotify": (release.get("spotify_release_url") or "").strip(),
+        "apple_music": (release.get("apple_music_release_url") or "").strip(),
     }
-    return links
+    return {key: value for key, value in links.items() if value}
+
+
+def spotify_is_configured() -> bool:
+    return bool(SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET and SPOTIFY_REDIRECT_URI)
+
+
+def build_spotify_auth_url(state: str) -> str:
+    query = urlencode({
+        "response_type": "code",
+        "client_id": SPOTIFY_CLIENT_ID,
+        "scope": SPOTIFY_PRESAVE_SCOPES,
+        "redirect_uri": SPOTIFY_REDIRECT_URI,
+        "state": state,
+        "show_dialog": "true",
+    })
+    return f"https://accounts.spotify.com/authorize?{query}"
+
+
+async def spotify_post_form(url: str, payload: dict, *, auth_basic: bool = False) -> dict:
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if auth_basic:
+        token = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode("utf-8")).decode("utf-8")
+        headers["Authorization"] = f"Basic {token}"
+
+    data = urlencode(payload).encode("utf-8")
+
+    def _send():
+        request = UrlRequest(url, data=data, headers=headers, method="POST")
+        with urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        return await asyncio.to_thread(_send)
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        logger.error(f"Spotify form POST failed ({url}): {exc.code} {body}")
+        raise HTTPException(status_code=502, detail="Spotify authorization failed")
+    except URLError as exc:
+        logger.error(f"Spotify form POST failed ({url}): {exc}")
+        raise HTTPException(status_code=502, detail="Spotify authorization failed")
+
+
+async def spotify_get_json(url: str, access_token: str) -> dict:
+    def _send():
+        request = UrlRequest(url, headers={"Authorization": f"Bearer {access_token}"}, method="GET")
+        with urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        return await asyncio.to_thread(_send)
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        logger.error(f"Spotify GET failed ({url}): {exc.code} {body}")
+        raise HTTPException(status_code=502, detail="Spotify request failed")
+    except URLError as exc:
+        logger.error(f"Spotify GET failed ({url}): {exc}")
+        raise HTTPException(status_code=502, detail="Spotify request failed")
+
+
+async def spotify_put(url: str, access_token: str) -> None:
+    def _send():
+        request = UrlRequest(url, data=b"", headers={"Authorization": f"Bearer {access_token}"}, method="PUT")
+        with urlopen(request, timeout=30) as _response:
+            return None
+
+    try:
+        await asyncio.to_thread(_send)
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        logger.error(f"Spotify PUT failed ({url}): {exc.code} {body}")
+        raise HTTPException(status_code=502, detail="Spotify save failed")
+    except URLError as exc:
+        logger.error(f"Spotify PUT failed ({url}): {exc}")
+        raise HTTPException(status_code=502, detail="Spotify save failed")
+
+
+async def spotify_exchange_code_for_tokens(code: str) -> dict:
+    return await spotify_post_form(
+        "https://accounts.spotify.com/api/token",
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": SPOTIFY_REDIRECT_URI,
+        },
+        auth_basic=True,
+    )
+
+
+async def spotify_refresh_access_token(refresh_token: str) -> dict:
+    return await spotify_post_form(
+        "https://accounts.spotify.com/api/token",
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        },
+        auth_basic=True,
+    )
+
+
+async def spotify_get_app_access_token() -> Optional[str]:
+    if not spotify_is_configured():
+        return None
+    token_payload = await spotify_post_form(
+        "https://accounts.spotify.com/api/token",
+        {"grant_type": "client_credentials"},
+        auth_basic=True,
+    )
+    return token_payload.get("access_token")
+
+
+async def spotify_find_album_by_upc(upc: Optional[str]) -> Optional[dict]:
+    normalized_upc = sanitize_export_code(upc)
+    if not normalized_upc or not spotify_is_configured():
+        return None
+    access_token = await spotify_get_app_access_token()
+    if not access_token:
+        return None
+
+    query = quote_plus(f"upc:{normalized_upc}")
+    result = await spotify_get_json(
+        f"https://api.spotify.com/v1/search?q={query}&type=album&limit=1",
+        access_token,
+    )
+    items = ((result or {}).get("albums") or {}).get("items") or []
+    if not items:
+        return None
+    album = items[0]
+    urls = album.get("external_urls") or {}
+    return {
+        "id": album.get("id"),
+        "url": urls.get("spotify"),
+        "name": album.get("name"),
+    }
+
+
+async def attempt_spotify_presaves_for_release(release: dict) -> dict:
+    if not spotify_is_configured():
+        return {"configured": False, "album_found": False, "saved_count": 0}
+
+    album = await spotify_find_album_by_upc(release.get("upc"))
+    if not album or not album.get("id"):
+        return {"configured": True, "album_found": False, "saved_count": 0}
+
+    if album.get("url") and not release.get("spotify_release_url"):
+        await db.releases.update_one(
+            {"id": release["id"]},
+            {"$set": {"spotify_release_url": album["url"], "updated_at": datetime.now(timezone.utc).isoformat()}},
+        )
+
+    signups = await db.pre_save_signups.find(
+        {
+            "release_id": release["id"],
+            "spotify_refresh_token": {"$exists": True, "$ne": None},
+            "spotify_saved_at": {"$exists": False},
+        },
+        {"_id": 0}
+    ).to_list(1000)
+
+    saved_count = 0
+    for signup in signups:
+        refresh_token = signup.get("spotify_refresh_token")
+        if not refresh_token:
+            continue
+        try:
+            token_payload = await spotify_refresh_access_token(refresh_token)
+            access_token = token_payload.get("access_token")
+            if not access_token:
+                continue
+            await spotify_put(
+                f"https://api.spotify.com/v1/me/albums?ids={quote_plus(album['id'])}",
+                access_token,
+            )
+            await db.pre_save_signups.update_one(
+                {"id": signup["id"]},
+                {"$set": {
+                    "spotify_saved_at": datetime.now(timezone.utc).isoformat(),
+                    "spotify_album_id": album["id"],
+                    "spotify_album_url": album.get("url"),
+                }},
+            )
+            saved_count += 1
+        except Exception as exc:
+            logger.error(f"Failed Spotify pre-save for signup {signup.get('id')}: {exc}")
+            await db.pre_save_signups.update_one(
+                {"id": signup["id"]},
+                {"$set": {"spotify_save_error": str(exc), "spotify_save_attempted_at": datetime.now(timezone.utc).isoformat()}},
+            )
+
+    return {"configured": True, "album_found": True, "saved_count": saved_count, "album_url": album.get("url")}
 
 
 def build_public_upload_url(file_path: Optional[str]) -> str:
@@ -797,6 +982,68 @@ async def send_release_share_link_email(to_email: str, release: dict) -> None:
     </div>
     """
     await send_notification_email(to_email, subject, html)
+
+
+async def send_release_live_email(to_email: str, release: dict) -> None:
+    if not to_email:
+        return
+
+    release_title = release.get("title", "Your release")
+    artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
+    release_urls = build_release_urls(release)
+    smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/s/{release.get('promo_slug') or release.get('id')}"
+    subject = f"{release_title} Is Live Now"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #10b981; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">♪</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            It's Live Now
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            <strong>{release_title}</strong> by {artist_names} is now live.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Open the release</p>
+            <p style="margin: 0;">
+                <a href="{smart_link_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{smart_link_url}</a>
+            </p>
+        </div>
+        <p style="color: #ffffff; text-align: center; font-size: 14px; margin: 0;">
+            Tap in now and start listening.
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def notify_pre_save_signups_release_live(release: dict) -> int:
+    release_id = release.get("id")
+    if not release_id:
+        return 0
+
+    signups = await db.pre_save_signups.find(
+        {"release_id": release_id, "notified_live_at": {"$exists": False}},
+        {"_id": 0}
+    ).to_list(1000)
+    if not signups:
+        return 0
+
+    notified_at = datetime.now(timezone.utc).isoformat()
+    sent_count = 0
+    for signup in signups:
+        email = (signup.get("email") or "").strip().lower()
+        if not email:
+            continue
+        await send_release_live_email(email, release)
+        await db.pre_save_signups.update_one(
+            {"id": signup["id"]},
+            {"$set": {"notified_live_at": notified_at}},
+        )
+        sent_count += 1
+
+    return sent_count
 
 
 async def send_payout_completed_email(*, to_email: str, user_name: Optional[str], amount: float, payment_method: str) -> None:
@@ -1593,6 +1840,10 @@ class PreSaveSignupCreate(BaseModel):
     email: EmailStr
 
 
+class SpotifyPreSaveStartCreate(BaseModel):
+    email: EmailStr
+
+
 class FixerRequestCreate(BaseModel):
     release_id: str
     platform: str
@@ -1631,9 +1882,12 @@ class PublicReleaseLinkResponse(BaseModel):
     can_stream: bool = False
     spotify_uri: Optional[str] = None
     apple_uri: Optional[str] = None
+    spotify_release_url: Optional[str] = None
+    apple_music_release_url: Optional[str] = None
     label_name: Optional[str] = None
     release_date: Optional[str] = None
     pre_save_eligible: bool = False
+    is_live: bool = False
     smart_link_url: Optional[str] = None
     pre_save_url: Optional[str] = None
     promo_slug: Optional[str] = None
@@ -2393,7 +2647,8 @@ async def get_public_release_link(release_ref: str):
         raise HTTPException(status_code=404, detail="Release not available")
 
     release_date = release.get("release_date")
-    can_stream = release.get("status") == "distributed" and bool(release.get("audio_path"))
+    is_live = release.get("status") == "distributed"
+    can_stream = is_live and bool(release.get("audio_path"))
     pre_save_eligible = False
     if release.get("status") == "approved" and release_date:
         try:
@@ -2410,12 +2665,15 @@ async def get_public_release_link(release_ref: str):
         "can_stream": can_stream,
         "spotify_uri": release.get("spotify_uri"),
         "apple_uri": release.get("apple_uri"),
+        "spotify_release_url": (release.get("spotify_release_url") or "").strip() or None,
+        "apple_music_release_url": (release.get("apple_music_release_url") or "").strip() or None,
         "label_name": get_release_display_label(release),
         "release_date": release_date,
         "pre_save_eligible": pre_save_eligible,
+        "is_live": is_live,
         "promo_slug": release.get("promo_slug"),
         **build_release_urls(release),
-        "platform_links": build_platform_links(release),
+        "platform_links": build_platform_links(release) if is_live else {},
     }
 
 
@@ -2488,6 +2746,86 @@ async def create_pre_save_signup(release_ref: str, payload: PreSaveSignupCreate)
     }
     await db.pre_save_signups.insert_one(signup_doc)
     return {"message": "Pre-save request captured"}
+
+
+@api_router.post("/public/releases/{release_ref}/spotify-pre-save")
+async def start_spotify_pre_save(release_ref: str, payload: SpotifyPreSaveStartCreate):
+    if not spotify_is_configured():
+        raise HTTPException(status_code=503, detail="Spotify pre-save is not configured yet")
+
+    release = await db.releases.find_one({"$or": [{"id": release_ref}, {"promo_slug": release_ref}]}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("status") != "approved":
+        raise HTTPException(status_code=400, detail="Spotify pre-save is only available for approved upcoming releases")
+
+    release_date = release.get("release_date")
+    if not release_date:
+        raise HTTPException(status_code=400, detail="Release date is required for pre-save")
+
+    try:
+        if datetime.fromisoformat(release_date).date() <= datetime.now(timezone.utc).date():
+            raise HTTPException(status_code=400, detail="Spotify pre-save is only available before release day")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid release date")
+
+    normalized_email = payload.email.strip().lower()
+    existing = await db.pre_save_signups.find_one({"release_id": release["id"], "email": normalized_email})
+    if not existing:
+        await db.pre_save_signups.insert_one({
+            "id": str(uuid.uuid4()),
+            "release_id": release["id"],
+            "email": normalized_email,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    state = secrets.token_urlsafe(24)
+    await db.spotify_pre_save_sessions.insert_one({
+        "id": str(uuid.uuid4()),
+        "state": state,
+        "release_id": release["id"],
+        "release_ref": release_ref,
+        "email": normalized_email,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return {"auth_url": build_spotify_auth_url(state)}
+
+
+@api_router.get("/public/spotify/callback")
+async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if error:
+        return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}/pre-save?spotify_error={quote_plus(error)}"})
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Missing Spotify callback parameters")
+
+    session = await db.spotify_pre_save_sessions.find_one({"state": state}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=400, detail="Spotify session expired")
+
+    token_payload = await spotify_exchange_code_for_tokens(code)
+    access_token = token_payload.get("access_token")
+    refresh_token = token_payload.get("refresh_token")
+    expires_in = int(token_payload.get("expires_in", 3600) or 3600)
+    if not access_token or not refresh_token:
+        raise HTTPException(status_code=502, detail="Spotify authorization did not return a usable token")
+
+    spotify_profile = await spotify_get_json("https://api.spotify.com/v1/me", access_token)
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(seconds=max(expires_in - 60, 0))).isoformat()
+    await db.pre_save_signups.update_one(
+        {"release_id": session["release_id"], "email": session["email"]},
+        {"$set": {
+            "spotify_connected_at": now.isoformat(),
+            "spotify_access_token": access_token,
+            "spotify_refresh_token": refresh_token,
+            "spotify_token_expires_at": expires_at,
+            "spotify_user_id": spotify_profile.get("id"),
+        }},
+        upsert=True,
+    )
+    await db.spotify_pre_save_sessions.delete_one({"state": state})
+    release_ref = session.get("release_ref") or session["release_id"]
+    return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}/pre-save/{release_ref}?spotify=connected"})
 
 
 @api_router.get("/releases/{release_id}/verification-request")
@@ -3294,8 +3632,8 @@ async def get_bank_summary(request: Request):
 @api_router.post("/bank/adjustments")
 async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Request):
     user = await get_current_user(request)
-    if not can_manage_artist_earnings(user):
-        raise HTTPException(status_code=403, detail="You do not have permission to adjust earnings")
+    if user.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=403, detail="Only internal staff can adjust earnings")
 
     try:
         target_object_id = ObjectId(payload.target_user_id)
@@ -3306,12 +3644,8 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
     if not target_user:
         raise HTTPException(status_code=404, detail="Artist account not found")
 
-    if user.get("role") not in INTERNAL_ROLES:
-        effective_team_id = get_effective_team_id(user)
-        if not effective_team_id or target_user.get("team_id") != effective_team_id:
-            raise HTTPException(status_code=403, detail="You can only adjust earnings for artists on your team")
-        if target_user.get("role") not in {"artist", "label_manager"}:
-            raise HTTPException(status_code=400, detail="Only artist or manager accounts can be adjusted")
+    if target_user.get("role") in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Internal staff accounts cannot be adjusted")
 
     amount = round(float(payload.amount or 0), 2)
     if amount == 0:
@@ -4743,7 +5077,15 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     update_fields["isrc"] = sanitize_export_code(isrc) or None
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
-    return {"message": "Release marked as distributed", "exported_at": distributed_at}
+    updated_release = {**release, **update_fields}
+    spotify_result = await attempt_spotify_presaves_for_release(updated_release)
+    notified_count = await notify_pre_save_signups_release_live(updated_release)
+    return {
+        "message": "Release marked as distributed",
+        "exported_at": distributed_at,
+        "spotify_pre_saves": spotify_result,
+        "live_notification_count": notified_count,
+    }
 
 
 @api_router.post("/admin/releases/{release_id}/mark-store-rejected")
@@ -4954,10 +5296,17 @@ async def get_admin_bank_summary(request: Request):
         {"$project": {"effective_balance": {"$ifNull": ["$bank_balance", "$wallet_balance"]}}},
         {"$group": {"_id": None, "total": {"$sum": "$effective_balance"}}}
     ]).to_list(1)
+    adjustable_users = await db.users.find(
+        {"role": {"$nin": list(INTERNAL_ROLES)}},
+        {"password_hash": 0},
+    ).sort("created_at", -1).to_list(500)
+    for adjustable_user in adjustable_users:
+        adjustable_user["id"] = str(adjustable_user.pop("_id"))
     return {
         "pending_withdrawals": pending_withdrawals,
         "pending_count": len(pending_withdrawals),
         "total_platform_balance": round(float((total_funds[0] if total_funds else {}).get("total", 0) or 0), 2),
+        "adjustable_users": adjustable_users,
     }
 
 

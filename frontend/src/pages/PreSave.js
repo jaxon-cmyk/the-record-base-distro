@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI, releasesAPI } from '../lib/api';
-import { CalendarClock, ExternalLink, Loader2, Mail, Music } from 'lucide-react';
+import { CalendarClock, Loader2, Mail, Music } from 'lucide-react';
 
 export default function PreSavePage() {
   const { releaseId } = useParams();
@@ -13,6 +13,17 @@ export default function PreSavePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('spotify') === 'connected') {
+      setSuccess('Spotify connected. We will try to pre-save this release in Spotify when it goes live.');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (params.get('spotify_error')) {
+      setError('Spotify connection did not finish. Please try again.');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     const loadRelease = async () => {
@@ -45,6 +56,29 @@ export default function PreSavePage() {
       setEmail('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to save your email.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSpotifyPreSave = async () => {
+    setError('');
+    setSuccess('');
+    if (!email.trim()) {
+      setError('Email is required before connecting Spotify.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { data } = await publicAPI.startSpotifyPreSave(releaseId, { email: email.trim() });
+      if (data?.auth_url) {
+        window.location.href = data.auth_url;
+        return;
+      }
+      setError('Spotify pre-save could not be started.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to start Spotify pre-save.');
     } finally {
       setSubmitting(false);
     }
@@ -94,7 +128,7 @@ export default function PreSavePage() {
               <div>
                 <h2 className="font-unbounded text-xl text-white mb-2">Pre-save And Follow Across Platforms</h2>
                 <p className="text-sm text-gray-400">
-                  Join the mailing list for this release. We will keep your contact saved for the artist&apos;s campaign and route you to platform links as they go live.
+                  Join the pre-release list for this song. We&apos;ll email you on release day as soon as it goes live.
                 </p>
               </div>
 
@@ -139,25 +173,34 @@ export default function PreSavePage() {
                 )}
               </Button>
 
-              {Object.entries(release?.platform_links || {}).length > 0 && (
-                <div className="pt-4 border-t border-white/10">
-                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3">Platform Hyperlinks</p>
-                  <div className="grid sm:grid-cols-2 gap-2">
-                    {Object.entries(release.platform_links || {}).map(([platform, url]) => (
-                      <a
-                        key={platform}
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200 hover:border-[#0070f3]/40 hover:text-white flex items-center justify-between"
-                      >
-                        <span>{platform.replace(/_/g, ' ')}</span>
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
-                    ))}
+              <Button
+                type="button"
+                onClick={handleSpotifyPreSave}
+                disabled={submitting}
+                variant="outline"
+                className="w-full border-white/10 text-white hover:bg-white/5"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Connecting Spotify...
+                  </>
+                ) : (
+                  'Connect Spotify For Pre-Save'
+                )}
+              </Button>
+
+              <div className="pt-4 border-t border-white/10">
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3">Platform Status</p>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200">
+                    Spotify pre-save available
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200">
+                    Apple Music coming soon
                   </div>
                 </div>
-              )}
+              </div>
             </div>
           )}
         </div>

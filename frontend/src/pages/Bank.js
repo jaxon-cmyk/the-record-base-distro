@@ -11,9 +11,9 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger
 } from '../components/ui/dialog';
-import { 
+import {
   Wallet, ArrowDownToLine, Loader2, Clock, CheckCircle2, 
-  XCircle, DollarSign, PiggyBank, Users, ShieldAlert
+  XCircle, DollarSign, PiggyBank, Users
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -26,10 +26,6 @@ export default function Bank() {
   const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentDetails, setPaymentDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [adjustUserId, setAdjustUserId] = useState('');
-  const [adjustAmount, setAdjustAmount] = useState('');
-  const [adjustReason, setAdjustReason] = useState('');
-  const [adjusting, setAdjusting] = useState(false);
   const [error, setError] = useState('');
 
   const canAccessBank = user?.role !== 'viewer';
@@ -92,40 +88,6 @@ export default function Bank() {
       setError(err.response?.data?.detail || 'Failed to request withdrawal');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleAdjustment = async () => {
-    setError('');
-
-    const amount = parseFloat(adjustAmount);
-    if (!adjustUserId) {
-      setError('Please choose an artist account');
-      return;
-    }
-    if (Number.isNaN(amount) || amount === 0) {
-      setError('Enter a positive number to add earnings or a negative number to subtract earnings');
-      return;
-    }
-    if (!adjustReason.trim()) {
-      setError('Please include a reason for the earnings adjustment');
-      return;
-    }
-
-    setAdjusting(true);
-    try {
-      await bankAPI.adjustEarnings({
-        target_user_id: adjustUserId,
-        amount,
-        reason: adjustReason.trim(),
-      });
-      setAdjustAmount('');
-      setAdjustReason('');
-      await loadSummary();
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to apply earnings adjustment');
-    } finally {
-      setAdjusting(false);
     }
   };
 
@@ -260,7 +222,7 @@ export default function Bank() {
 
             {summary?.is_read_only && canManageArtistEarnings && (
               <div className="mb-6 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4 text-sm text-blue-100">
-                Your own payouts are read-only, but you can still review and manage earnings for artists on your team from here.
+                Your own payouts are read-only, and this page lets you review artist earnings on your team. Earnings adjustments stay internal until they have been cleared by The Record Base.
               </div>
             )}
 
@@ -370,74 +332,6 @@ export default function Bank() {
                       ${(summary?.team_artist_totals?.total_pending_withdrawals || 0).toFixed(2)}
                     </p>
                   </motion.div>
-                </div>
-
-                <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
-                  <div className="flex items-center gap-3 mb-2">
-                    <ShieldAlert className="w-5 h-5 text-amber-300" />
-                    <h2 className="font-unbounded font-semibold text-white">Adjust Artist Earnings</h2>
-                  </div>
-                  <p className="text-sm text-gray-400 mb-6">
-                    Use a positive amount to add earnings or a negative amount to revoke or subtract earnings.
-                  </p>
-
-                  <div className="grid lg:grid-cols-3 gap-4">
-                    <div>
-                      <Label className="text-gray-300">Artist Account</Label>
-                      <Select value={adjustUserId} onValueChange={setAdjustUserId}>
-                        <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
-                          <SelectValue placeholder="Select artist" />
-                        </SelectTrigger>
-                        <SelectContent className="bg-surface border-white/10">
-                          {(summary?.team_artist_breakdown || []).map((artist) => (
-                            <SelectItem key={artist.user_id} value={artist.user_id} className="text-white">
-                              {artist.name} ({artist.email})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div>
-                      <Label className="text-gray-300">Adjustment Amount</Label>
-                      <div className="relative mt-1">
-                        <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                        <Input
-                          type="number"
-                          step="0.01"
-                          value={adjustAmount}
-                          onChange={(e) => setAdjustAmount(e.target.value)}
-                          placeholder="-5.00 or 10.00"
-                          className="pl-10 bg-surface-elevated border-white/10 text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <Label className="text-gray-300">Reason</Label>
-                      <Input
-                        value={adjustReason}
-                        onChange={(e) => setAdjustReason(e.target.value)}
-                        placeholder="Import fix, clawback, manual credit..."
-                        className="mt-1 bg-surface-elevated border-white/10 text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <Button
-                    onClick={handleAdjustment}
-                    disabled={adjusting || !(summary?.team_artist_breakdown || []).length}
-                    className="mt-5 bg-emerald-500 hover:bg-emerald-600 text-white"
-                  >
-                    {adjusting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        Applying...
-                      </>
-                    ) : (
-                      'Apply Earnings Adjustment'
-                    )}
-                  </Button>
                 </div>
 
                 <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">

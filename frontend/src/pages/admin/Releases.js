@@ -76,6 +76,24 @@ export default function AdminReleases() {
     }
   };
 
+  const handleMarkAcceptedByStores = async (release) => {
+    const upc = window.prompt('UPC for this release', release.upc || '');
+    if (upc === null) return;
+
+    const isrc = window.prompt('ISRC for this release', release.isrc || '');
+    if (isrc === null) return;
+
+    setActionLoadingId(release.id);
+    try {
+      await adminAPI.markDistributed(release.id, { upc, isrc });
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to mark release as accepted by stores:', err);
+    } finally {
+      setActionLoadingId('');
+    }
+  };
+
   const handleDeleteRelease = async (release) => {
     if (!window.confirm(`Delete "${release.title}" from the system? This permanently removes the release and its assets.`)) {
       return;
@@ -224,17 +242,31 @@ export default function AdminReleases() {
                                     Edit Release
                                   </Button>
                                 </Link>
-                                <Button
-                                  variant="outline"
-                                  onClick={() => handleMarkStoreRejected(release)}
-                                  disabled={actionLoadingId === release.id}
-                                  className="border-red-500/20 text-red-300 hover:bg-red-500/10"
-                                >
-                                  {actionLoadingId === release.id ? (
-                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                  ) : null}
-                                  Rejected by Stores
-                                </Button>
+                                {release.status === 'store_rejected' ? (
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => handleMarkAcceptedByStores(release)}
+                                    disabled={actionLoadingId === release.id}
+                                    className="border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10"
+                                  >
+                                    {actionLoadingId === release.id ? (
+                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    ) : null}
+                                    Accepted by Stores
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => handleMarkStoreRejected(release)}
+                                    disabled={actionLoadingId === release.id}
+                                    className="border-red-500/20 text-red-300 hover:bg-red-500/10"
+                                  >
+                                    {actionLoadingId === release.id ? (
+                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    ) : null}
+                                    Rejected by Stores
+                                  </Button>
+                                )}
                                 <Button
                                   variant="outline"
                                   onClick={() => handleDeleteRelease(release)}

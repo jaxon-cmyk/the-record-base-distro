@@ -54,6 +54,7 @@ export const planInquiryAPI = {
 export const publicAPI = {
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
+  startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
 };
 
 export const paymentsAPI = {
@@ -182,6 +183,7 @@ export const adminAPI = {
   replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
   getBankSummary: () => api.get('/admin/bank/summary'),
   completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),
+  adjustEarnings: (data) => api.post('/bank/adjustments', data),
   uploadRoyaltyReport: (file) => {
     const formData = new FormData();
     formData.append('file', file);

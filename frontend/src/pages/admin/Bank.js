@@ -4,6 +4,11 @@ import { DollarSign, FileUp, Loader2, Wallet } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
+} from '../../components/ui/select';
 
 export default function AdminBank() {
   const [summary, setSummary] = useState(null);
@@ -12,6 +17,10 @@ export default function AdminBank() {
   const [uploading, setUploading] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [completingWithdrawalId, setCompletingWithdrawalId] = useState(null);
+  const [adjustUserId, setAdjustUserId] = useState('');
+  const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
@@ -87,6 +96,40 @@ export default function AdminBank() {
       setError(err.response?.data?.detail || 'Failed to mark payout as completed.');
     } finally {
       setCompletingWithdrawalId(null);
+    }
+  };
+
+  const handleAdjustment = async () => {
+    const amount = parseFloat(adjustAmount);
+    setError('');
+
+    if (!adjustUserId) {
+      setError('Please choose the account you want to adjust.');
+      return;
+    }
+    if (Number.isNaN(amount) || amount === 0) {
+      setError('Enter a positive or negative amount for the adjustment.');
+      return;
+    }
+    if (!adjustReason.trim()) {
+      setError('Please include a reason for the earnings adjustment.');
+      return;
+    }
+
+    setAdjusting(true);
+    try {
+      await adminAPI.adjustEarnings({
+        target_user_id: adjustUserId,
+        amount,
+        reason: adjustReason.trim(),
+      });
+      setAdjustAmount('');
+      setAdjustReason('');
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to apply earnings adjustment.');
+    } finally {
+      setAdjusting(false);
     }
   };
 
@@ -234,6 +277,73 @@ export default function AdminBank() {
                 </div>
               </div>
             </div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-xl border border-white/10 bg-surface p-6"
+            >
+              <h2 className="font-unbounded text-lg text-white mb-2">Manage Artist Earnings</h2>
+              <p className="text-sm text-gray-400 mb-5">
+                Internal-only clawbacks and manual adjustments for royalty corrections, unauthorized releases, or import fixes.
+              </p>
+
+              <div className="grid lg:grid-cols-3 gap-4">
+                <div>
+                  <Label className="text-gray-300">Artist Account</Label>
+                  <Select value={adjustUserId} onValueChange={setAdjustUserId}>
+                    <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                      <SelectValue placeholder="Select account" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {(summary?.adjustable_users || []).map((account) => (
+                        <SelectItem key={account.id} value={account.id} className="text-white">
+                          {(account.name || account.artist_name || account.label_name || account.email)} ({account.email})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-gray-300">Adjustment Amount</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={adjustAmount}
+                    onChange={(e) => setAdjustAmount(e.target.value)}
+                    placeholder="-25.00 or 10.00"
+                    className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+
+                <div>
+                  <Label className="text-gray-300">Reason</Label>
+                  <Input
+                    value={adjustReason}
+                    onChange={(e) => setAdjustReason(e.target.value)}
+                    placeholder="Unauthorized release, clawback, import fix..."
+                    className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                onClick={handleAdjustment}
+                disabled={adjusting || !(summary?.adjustable_users || []).length}
+                className="mt-5 bg-amber-500 hover:bg-amber-600 text-white"
+              >
+                {adjusting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Applying...
+                  </>
+                ) : (
+                  'Apply Earnings Adjustment'
+                )}
+              </Button>
+            </motion.div>
 
             <div className="rounded-xl border border-white/10 bg-surface overflow-hidden">
               <div className="px-6 py-4 border-b border-white/10">

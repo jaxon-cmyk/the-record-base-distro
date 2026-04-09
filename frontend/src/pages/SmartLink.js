@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { releasesAPI } from '../lib/api';
-import { ExternalLink, Loader2, Music, Pause, Play } from 'lucide-react';
+import { ExternalLink, Loader2, Mail, Music, Pause, Play } from 'lucide-react';
 
 function upsertMeta(property, content, isName = false) {
   const selector = isName ? `meta[name="${property}"]` : `meta[property="${property}"]`;
@@ -134,19 +134,38 @@ export default function SmartLinkPage() {
                 {isPlaying ? 'Pause' : 'Listen Now'}
               </Button>
             )}
-            {release.spotify_uri && (
-              <a href={release.spotify_uri.replace('spotify:artist:', 'https://open.spotify.com/artist/')} target="_blank" rel="noreferrer">
+            {release.pre_save_eligible && release.pre_save_url && (
+              <a href={release.pre_save_url} rel="noreferrer">
+                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                  <Mail className="w-4 h-4 mr-2" />
+                  Pre-Save
+                </Button>
+              </a>
+            )}
+            {release.spotify_release_url && (
+              <a href={release.spotify_release_url} target="_blank" rel="noreferrer">
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Spotify</Button>
               </a>
             )}
-            {release.apple_uri && (
-              <a href={`https://music.apple.com/us/artist/${release.apple_uri}`} target="_blank" rel="noreferrer">
+            {release.apple_music_release_url && (
+              <a href={release.apple_music_release_url} target="_blank" rel="noreferrer">
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Apple Music</Button>
               </a>
             )}
+            {!release.apple_music_release_url && !release.is_live && (
+              <Button variant="outline" disabled className="border-white/10 text-gray-400">
+                Apple Music Coming Soon
+              </Button>
+            )}
           </div>
 
-          {!release.can_stream && (
+          {release.pre_save_eligible && (
+            <p className="mt-4 text-sm text-gray-400">
+              Join the pre-release list and we&apos;ll email fans when this song goes live.
+            </p>
+          )}
+
+          {!release.can_stream && !release.pre_save_eligible && (
             <p className="mt-4 text-sm text-gray-500">
               Audio playback becomes available once this release has been distributed.
             </p>
