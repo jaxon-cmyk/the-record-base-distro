@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
-import { Music, Zap, Shield, Users, ArrowRight, Check } from 'lucide-react';
+import { Music, Zap, Shield, Users, ArrowRight, Check, Radio, Sparkles, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 
 const features = [
@@ -39,6 +39,45 @@ const trustSignals = [
   "Smart links and pre-save pages included",
   "Custom branding on higher-tier workflows",
   "Team access built into the platform itself",
+];
+
+const proofCards = [
+  {
+    title: 'Release Command Center',
+    body: 'Each release gets a single operating view for readiness, fan capture, links, campaign copy, splits, and team activity.',
+    icon: Workflow,
+  },
+  {
+    title: 'Artist Mini-Sites',
+    body: 'Give each artist a clean public page with releases, links, roster context, and a stronger label presentation.',
+    icon: Music,
+  },
+  {
+    title: 'Fan CRM Lite',
+    body: 'Turn pre-save signups into a usable audience list with notes, tags, and release-day follow-up.',
+    icon: Radio,
+  },
+];
+
+const caseStudies = [
+  {
+    name: 'Label Ops',
+    result: 'One command center replaces scattered docs, chat threads, and status questions.',
+  },
+  {
+    name: 'Artist Growth',
+    result: 'Pre-save capture, smart links, campaign kits, and public artist pages create one tighter launch loop.',
+  },
+  {
+    name: 'Roster Teams',
+    result: 'Managers and label owners finally get shared workflow instead of juggling separate artist accounts.',
+  },
+];
+
+const comparisonPoints = [
+  'Built for branded roster operations, not just one-off uploads',
+  'Public artist pages and campaign assets included in the workspace flow',
+  'Team activity, approvals, and readiness tracking in one product',
 ];
 
 export default function Home() {
@@ -203,6 +242,65 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="py-20 border-y border-white/10 bg-white/[0.02]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-8 items-start">
+            <div>
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Why Teams Switch</p>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-5">The product now sells the workflow, not just the distribution.</h2>
+              <p className="text-gray-400 max-w-2xl mb-6">
+                The strongest difference is operational clarity: release readiness, public artist presentation, fan capture, campaign packaging, and collaboration all live in the same place.
+              </p>
+              <div className="space-y-3">
+                {comparisonPoints.map((point) => (
+                  <div key={point} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-4 text-gray-200">
+                    <Check className="w-4 h-4 text-[#66a8ff] inline mr-2" />
+                    {point}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-4">
+              {proofCards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <div key={card.title} className="rounded-2xl border border-white/10 bg-surface p-6">
+                    <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center mb-4">
+                      <Icon className="w-5 h-5 text-[#66a8ff]" />
+                    </div>
+                    <h3 className="font-unbounded text-xl text-white mb-2">{card.title}</h3>
+                    <p className="text-gray-400">{card.body}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="py-20 relative overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-14">
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Visual Workflow</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From roster setup to release day.</h2>
+            <p className="text-gray-400 max-w-2xl mx-auto">A tighter sequence for artists, managers, and label teams.</p>
+          </div>
+          <div className="grid md:grid-cols-3 gap-5">
+            {[
+              ['Build Artist Profiles', 'Create public-ready artist pages with links, tags, and roster notes.'],
+              ['Launch From Command Center', 'Track readiness, campaign assets, fan signups, and team activity per release.'],
+              ['Turn Attention Into Retention', 'Tag fans, export campaign kits, and follow up on release day with a cleaner CRM loop.'],
+            ].map(([title, body], index) => (
+              <div key={title} className="rounded-2xl border border-white/10 bg-surface p-6">
+                <div className="text-[#66a8ff] font-unbounded text-sm mb-4">0{index + 1}</div>
+                <h3 className="font-unbounded text-xl text-white mb-2">{title}</h3>
+                <p className="text-gray-400">{body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Vinyl Section */}
       <section className="py-20 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -239,6 +337,26 @@ export default function Home() {
                 data-testid="vinyl-image"
               />
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="py-20 border-t border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-14">
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Proof & Demo</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">A stronger story for artists and labels evaluating the switch.</h2>
+          </div>
+          <div className="grid md:grid-cols-3 gap-5">
+            {caseStudies.map((study) => (
+              <div key={study.name} className="rounded-2xl border border-white/10 bg-surface p-6">
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-1 text-xs text-[#66a8ff] mb-4">
+                  <Sparkles className="w-3 h-3" />
+                  {study.name}
+                </div>
+                <p className="text-gray-200">{study.result}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>

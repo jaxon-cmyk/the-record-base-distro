@@ -16,6 +16,7 @@ import InvitePage from "./pages/Invite";
 import TakedownPage from "./pages/Takedown";
 import SmartLinkPage from "./pages/SmartLink";
 import PreSavePage from "./pages/PreSave";
+import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -38,6 +39,7 @@ import VerificationPortal from "./pages/VerificationPortal";
 import Account from "./pages/Account";
 import Fans from "./pages/Fans";
 import BulkUpload from "./pages/BulkUpload";
+import ReleaseCommandCenter from "./pages/ReleaseCommandCenter";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -71,6 +73,7 @@ function App() {
           <Route path="/takedown" element={<TakedownPage />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
+          <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
 
           {/* Onboarding Routes */}
           <Route path="/onboarding/plan" element={
@@ -163,6 +166,11 @@ function App() {
           <Route path="/upload/bulk" element={
             <ProtectedRoute>
               <BulkUpload />
+            </ProtectedRoute>
+          } />
+          <Route path="/music/:releaseId/command-center" element={
+            <ProtectedRoute>
+              <ReleaseCommandCenter />
             </ProtectedRoute>
           } />
 

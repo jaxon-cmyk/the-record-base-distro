@@ -139,20 +139,20 @@ export function Layout({ children }) {
     <div className="min-h-screen bg-[#0a0a0a]">
       {/* Header */}
       <header className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between h-16">
             {/* Logo */}
-            <Link to="/" className="flex items-center gap-2 shrink-0 whitespace-nowrap" data-testid="logo-link">
+            <Link to="/" className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3" data-testid="logo-link">
               <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
                 <Music className="w-5 h-5 text-white" />
               </div>
-              <span className="font-unbounded font-bold text-white text-lg hidden sm:block whitespace-nowrap leading-none">
+              <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
                 The Record Base
               </span>
             </Link>
 
             {/* Desktop Nav */}
-            <nav className="hidden md:flex items-center gap-1">
+            <nav className="hidden md:flex items-center gap-0.5 min-w-0 flex-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
@@ -164,7 +164,7 @@ export function Layout({ children }) {
                     to={isLocked ? '#' : item.path}
                     onClick={(e) => handleNavClick(item, e)}
                     data-testid={`nav-${item.label.toLowerCase()}`}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                    className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md text-[15px] font-medium transition-colors whitespace-nowrap ${
                       isActive 
                         ? 'bg-[#0070f3]/20 text-[#0070f3]' 
                         : isLocked
@@ -184,7 +184,7 @@ export function Layout({ children }) {
               {isAdmin && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" className="text-gray-400 hover:text-white" data-testid="admin-menu-trigger">
+                    <Button variant="ghost" className="text-gray-400 hover:text-white px-2.5" data-testid="admin-menu-trigger">
                       <Shield className="w-4 h-4 mr-2" />
                       Admin
                       <ChevronDown className="w-4 h-4 ml-1" />
@@ -219,10 +219,10 @@ export function Layout({ children }) {
             </nav>
 
             {/* User Menu */}
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 shrink-0 ml-3">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="text-white" data-testid="user-menu-trigger">
+                  <Button variant="ghost" className="text-white px-2" data-testid="user-menu-trigger">
                     <div className="w-8 h-8 rounded-full bg-[#0070f3]/20 flex items-center justify-center mr-2">
                       <span className="text-[#0070f3] font-semibold text-sm">
                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}

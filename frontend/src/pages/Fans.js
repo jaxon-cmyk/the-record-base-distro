@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { audienceAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
 import {
   Select,
   SelectContent,
@@ -9,7 +10,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
-import { Download, Loader2, Mail, Users, Music2, Radio } from 'lucide-react';
+import { Textarea } from '../components/ui/textarea';
+import { Download, Loader2, Mail, Users, Music2, Radio, Save } from 'lucide-react';
+
+const fanStatuses = [
+  { value: 'new', label: 'New' },
+  { value: 'contacted', label: 'Contacted' },
+  { value: 'superfan', label: 'Superfan' },
+  { value: 'inactive', label: 'Inactive' },
+];
 
 function downloadCsv(rows) {
   const header = ['Email', 'Release', 'Artists', 'Signed Up', 'Spotify Connected', 'Release Live Notified'];
@@ -39,6 +48,8 @@ export default function Fans() {
   const [data, setData] = useState(null);
   const [releaseId, setReleaseId] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState({});
+  const [savingId, setSavingId] = useState('');
 
   useEffect(() => {
     const load = async () => {
@@ -59,6 +70,48 @@ export default function Fans() {
   const signups = data?.signups || [];
   const releases = data?.releases || [];
   const latestSignup = useMemo(() => signups[0], [signups]);
+
+  const updateDraft = (signupId, field, value) => {
+    setEditing((current) => ({
+      ...current,
+      [signupId]: {
+        ...(current[signupId] || {}),
+        [field]: value,
+      },
+    }));
+  };
+
+  const saveSignup = async (signup) => {
+    const draft = editing[signup.id] || {};
+    setSavingId(signup.id);
+    try {
+      const payload = {
+        status: draft.status ?? signup.status,
+        notes: draft.notes ?? signup.notes ?? '',
+        tags: (draft.tags ?? (signup.tags || []).join(','))
+          .split(',')
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+      };
+      const { data: updated } = await audienceAPI.updatePreSave(signup.id, payload);
+      setData((current) => ({
+        ...current,
+        summary: {
+          ...(current?.summary || {}),
+          status_breakdown: (current?.signups || []).reduce((acc, item) => {
+            const status = item.id === signup.id ? updated.status : item.status;
+            acc[status] = (acc[status] || 0) + 1;
+            return acc;
+          }, {}),
+        },
+        signups: (current?.signups || []).map((item) => (item.id === signup.id ? { ...item, ...updated } : item)),
+      }));
+    } catch (err) {
+      console.error('Failed to update signup:', err);
+    } finally {
+      setSavingId('');
+    }
+  };
 
   return (
     <Layout>
@@ -128,6 +181,17 @@ export default function Fans() {
                     <div className="rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
                       Fans captured here are your clearest early-release audience. Use this list for release-day follow-up, partner outreach, and campaign momentum tracking.
                     </div>
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3">CRM Segments</p>
+                      <div className="grid grid-cols-2 gap-3 text-sm">
+                        {fanStatuses.map((item) => (
+                          <div key={item.value} className="rounded-lg border border-white/10 bg-surface px-3 py-3">
+                            <p className="text-gray-500 mb-1">{item.label}</p>
+                            <p className="text-white font-medium">{data?.summary?.status_breakdown?.[item.value] || 0}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
@@ -148,7 +212,7 @@ export default function Fans() {
                   <div className="space-y-3">
                     {signups.map((signup) => (
                       <div key={signup.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                        <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
                           <div>
                             <p className="text-white font-medium">{signup.email}</p>
                             <p className="text-sm text-gray-400">{signup.release_title}</p>
@@ -162,6 +226,36 @@ export default function Fans() {
                               {signup.notified_live ? 'Release Day Sent' : 'Awaiting Release Day'}
                             </span>
                           </div>
+                        </div>
+                        <div className="grid xl:grid-cols-[180px_1fr_160px] gap-3 mt-4">
+                          <Select value={editing[signup.id]?.status ?? signup.status ?? 'new'} onValueChange={(value) => updateDraft(signup.id, 'status', value)}>
+                            <SelectTrigger className="bg-surface border-white/10 text-white">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              {fanStatuses.map((item) => (
+                                <SelectItem key={item.value} value={item.value} className="text-white">{item.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <div className="space-y-2">
+                            <Input
+                              value={editing[signup.id]?.tags ?? (signup.tags || []).join(', ')}
+                              onChange={(event) => updateDraft(signup.id, 'tags', event.target.value)}
+                              placeholder="Tags: vip, email-first, playlist"
+                              className="bg-surface border-white/10 text-white"
+                            />
+                            <Textarea
+                              value={editing[signup.id]?.notes ?? signup.notes ?? ''}
+                              onChange={(event) => updateDraft(signup.id, 'notes', event.target.value)}
+                              placeholder="Notes about this fan or campaign follow-up"
+                              className="bg-surface border-white/10 text-white min-h-[84px]"
+                            />
+                          </div>
+                          <Button onClick={() => saveSignup(signup)} disabled={savingId === signup.id} className="bg-[#0070f3] hover:bg-[#328bf6] text-white self-start">
+                            {savingId === signup.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+                            Save CRM
+                          </Button>
                         </div>
                         <p className="text-xs text-gray-500 mt-3">{signup.created_at ? new Date(signup.created_at).toLocaleString() : ''}</p>
                       </div>

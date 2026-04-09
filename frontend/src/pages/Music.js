@@ -8,8 +8,8 @@ import { Input } from '../components/ui/input';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
-import { 
-  Disc, Search, Filter, Loader2, Calendar, 
+import {
+  Disc, Search, Filter, Loader2, Calendar,
   CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -265,6 +265,11 @@ export default function MusicCatalog() {
                           <StatusIcon className="w-3 h-3" />
                           {status.label}
                         </span>
+                        <div className="mt-3">
+                          <Link to={`/music/${release.id}/command-center`} className="text-sm text-[#66a8ff] hover:text-white">
+                            Open Command Center
+                          </Link>
+                        </div>
                       </div>
                     );
                   })}
@@ -360,6 +365,16 @@ export default function MusicCatalog() {
                           )}
                         </Button>
                       )}
+
+                      <Link to={`/music/${release.id}/command-center`}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-[#66a8ff] hover:text-white hover:bg-[#0070f3]/10"
+                        >
+                          Command Center
+                        </Button>
+                      </Link>
 
                       {release.status !== 'takedown_requested' && !isViewer && (
                         <Link to={`/upload?releaseId=${release.id}`}>

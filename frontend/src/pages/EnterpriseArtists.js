@@ -508,6 +508,18 @@ export default function EnterpriseArtists() {
                         </div>
 
                         <div className="flex gap-2 shrink-0">
+                          {artist.public_slug && (
+                            <a href={`/artist/${artist.public_slug}`} target="_blank" rel="noreferrer">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="border-[#0070f3]/30 text-[#66a8ff] hover:bg-[#0070f3]/10"
+                              >
+                                <Link2 className="w-4 h-4 mr-2" />
+                                Public Page
+                              </Button>
+                            </a>
+                          )}
                           <Button
                             type="button"
                             variant="outline"

@@ -100,8 +100,8 @@ export default function Billing() {
                   <p className="font-unbounded text-2xl text-white">{summary?.invoice_count || 0}</p>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                  <p className="text-xs text-gray-500 mb-1">Pending Checkouts</p>
-                  <p className="font-unbounded text-2xl text-white">{summary?.pending_checkout_count || 0}</p>
+                  <p className="text-xs text-gray-500 mb-1">Billing Activity</p>
+                  <p className="font-unbounded text-2xl text-white">{summary?.has_paid_subscription ? 'Live' : 'None Yet'}</p>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                   <p className="text-xs text-gray-500 mb-1">Payment Rail</p>

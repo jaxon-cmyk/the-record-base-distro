@@ -112,6 +112,7 @@ def get_release_brand_name(user: dict) -> str:
 
 
 ARTIST_ROSTER_STATUSES = {"needs_links", "ready", "active"}
+FAN_CRM_STATUSES = {"new", "contacted", "superfan", "inactive"}
 
 
 def normalize_roster_status(value: Optional[str]) -> str:
@@ -134,6 +135,28 @@ def normalize_roster_tags(tags: Optional[List[str]]) -> List[str]:
         seen.add(key)
         cleaned.append(tag[:40])
     return cleaned[:8]
+
+
+def normalize_fan_crm_status(value: Optional[str]) -> str:
+    normalized = (value or "new").strip().lower().replace(" ", "_")
+    if normalized not in FAN_CRM_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid fan status")
+    return normalized
+
+
+def normalize_fan_tags(tags: Optional[List[str]]) -> List[str]:
+    cleaned = []
+    seen = set()
+    for raw_tag in tags or []:
+        tag = (raw_tag or "").strip()
+        if not tag:
+            continue
+        key = tag.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(tag[:32])
+    return cleaned[:6]
 
 
 def compute_artist_profile_readiness(profile: dict) -> dict:
@@ -1205,6 +1228,142 @@ def normalize_artist_library_key(name: str) -> str:
     return normalize_moderation_text(name or "")
 
 
+def build_artist_profile_slug(name: Optional[str], key: Optional[str] = None) -> str:
+    return slugify_text(name or key or "") or f"artist-{uuid.uuid4().hex[:6]}"
+
+
+async def ensure_unique_artist_slug(base_slug: str, artist_id: Optional[str] = None) -> str:
+    normalized = slugify_text(base_slug) or f"artist-{uuid.uuid4().hex[:6]}"
+    slug = normalized
+    suffix = 2
+    while True:
+        existing = await db.artist_profiles.find_one({"public_slug": slug}, {"id": 1})
+        if not existing or existing.get("id") == artist_id:
+            return slug
+        slug = f"{normalized}-{suffix}"
+        suffix += 1
+
+
+def compute_release_readiness(release: dict) -> dict:
+    tracks = release.get("tracks") or []
+    credits = release.get("credits") or []
+    collaborator_splits = release.get("collaborator_splits") or []
+    has_primary_artist_links = any(
+        bool((artist.get("spotifyUri") or "").strip()) or bool((artist.get("appleId") or "").strip()) or bool(artist.get("isNewArtist"))
+        for artist in (release.get("primary_artists_full") or [])
+        if isinstance(artist, dict)
+    )
+    checks = [
+        {"key": "title", "label": "Release title", "pass": bool((release.get("title") or "").strip())},
+        {"key": "artists", "label": "Primary artists", "pass": len(extract_artist_names(release)) > 0},
+        {"key": "release_date", "label": "Release date", "pass": bool((release.get("release_date") or "").strip())},
+        {"key": "tracks", "label": "Tracklist added", "pass": len(tracks) > 0},
+        {"key": "artwork", "label": "Artwork uploaded", "pass": bool(release.get("artwork_path"))},
+        {"key": "audio", "label": "Audio uploaded", "pass": bool(tracks) and all(track.get("audio_path") for track in tracks)},
+        {"key": "rights", "label": "Rights certified", "pass": bool(release.get("rights_certified"))},
+        {"key": "credits", "label": "Credits added", "pass": len(credits) > 0 or any((track.get("credits") or []) for track in tracks)},
+        {"key": "artist_links", "label": "Artist profile links", "pass": has_primary_artist_links},
+        {"key": "marketing", "label": "Marketing kit ready", "pass": bool((release.get("marketing_settings") or {}).get("headline") or (release.get("marketing_settings") or {}).get("fan_message"))},
+    ]
+    completed = sum(1 for check in checks if check["pass"])
+    score = round((completed / len(checks)) * 100) if checks else 0
+    blockers = [check["label"] for check in checks if not check["pass"]]
+    suggestions = []
+    if not any(check["key"] == "marketing" and check["pass"] for check in checks):
+        suggestions.append("Add a headline or fan message so the release is campaign-ready.")
+    if collaborator_splits and round(sum(float(split.get("share_percent", 0) or 0) for split in collaborator_splits), 4) >= 100.0:
+        suggestions.append("Collaborator splits currently leave 0% for the owner payout.")
+    if not has_primary_artist_links:
+        suggestions.append("Link artist profiles to Spotify or Apple Music, or mark them as new artists.")
+    if not suggestions and blockers:
+        suggestions.append("Complete the missing checklist items to improve release readiness.")
+    return {
+        "score": score,
+        "ready_for_submission": score >= 80 and len(blockers) <= 2,
+        "checks": checks,
+        "blockers": blockers,
+        "suggestions": suggestions[:4],
+    }
+
+
+def build_release_campaign_kit(release: dict) -> dict:
+    artists = ", ".join(extract_artist_names(release)) or "This artist"
+    release_title = release.get("title") or "Untitled Release"
+    urls = build_release_urls(release)
+    headline = (release.get("marketing_settings") or {}).get("headline") or f"{release_title} by {artists}"
+    fan_message = (release.get("marketing_settings") or {}).get("fan_message") or f"Stream {release_title} and share it with someone who needs it."
+    return {
+        "headline": headline,
+        "fan_message": fan_message,
+        "instagram_caption": f"{artists} just dropped {release_title}. Tap the smart link, run it up, and send it to your people. {urls['smart_link_url']}",
+        "tiktok_hook": f"Use {release_title} by {artists} in your next post and tag your best moment.",
+        "fan_email_subject": f"{artists} - {release_title}",
+        "fan_email_body": f"{fan_message}\n\nOpen the release here: {urls['smart_link_url']}",
+        "release_day_checklist": [
+            "Post the smart link to all socials.",
+            "Send your fan list a release-day email.",
+            "Update your bio links with the smart link.",
+            "Share assets with collaborators and managers.",
+        ],
+        "smart_link_url": urls["smart_link_url"],
+        "pre_save_url": urls["pre_save_url"],
+    }
+
+
+def build_split_preview(release: dict) -> dict:
+    collaborator_splits = release.get("collaborator_splits") or []
+    owner_percent = get_owner_split_percent(release)
+    owner_label = release.get("label_name") or release.get("artist_name") or "Owner"
+    collaborators = [
+        {
+            "email": split.get("email"),
+            "share_percent": float(split.get("share_percent", 0) or 0),
+        }
+        for split in collaborator_splits
+    ]
+    return {
+        "owner": {
+            "label": owner_label,
+            "share_percent": owner_percent,
+        },
+        "collaborators": collaborators,
+        "total_collaborator_percent": round(sum(item["share_percent"] for item in collaborators), 4),
+        "is_balanced": round(owner_percent + sum(item["share_percent"] for item in collaborators), 4) <= 100.0,
+    }
+
+
+async def log_activity_event(
+    *,
+    action: str,
+    message: str,
+    actor: Optional[dict] = None,
+    release: Optional[dict] = None,
+    team_id: Optional[str] = None,
+    metadata: Optional[dict] = None,
+) -> None:
+    event_doc = {
+        "id": str(uuid.uuid4()),
+        "action": action,
+        "message": message[:280],
+        "actor_id": str(actor.get("_id")) if actor and actor.get("_id") else None,
+        "actor_name": (actor.get("name") if actor else None) or (actor.get("email") if actor else None) or "System",
+        "actor_email": (actor.get("email") if actor else None),
+        "release_id": release.get("id") if release else None,
+        "release_title": release.get("title") if release else None,
+        "team_id": team_id or (release.get("team_id") if release else None),
+        "metadata": metadata or {},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.activity_events.insert_one(event_doc)
+
+
+def serialize_activity_event(event: dict) -> dict:
+    serialized = dict(event)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
     release_title = release.get("title") or "This release"
     release_artists = ", ".join(extract_artist_names(release))
@@ -2083,6 +2242,12 @@ class PlanInquiryCreate(BaseModel):
     description: str
 
 
+class PreSaveAudienceUpdate(BaseModel):
+    status: Optional[str] = None
+    tags: Optional[List[str]] = None
+    notes: Optional[str] = None
+
+
 class ArtistProfileCreate(BaseModel):
     name: str
     spotify_uri: Optional[str] = None
@@ -2109,6 +2274,22 @@ class ArtistProfileUpdate(BaseModel):
     status: Optional[str] = None
     tags: Optional[List[str]] = None
     is_new_artist: Optional[bool] = None
+
+
+class PublicArtistProfileResponse(BaseModel):
+    id: str
+    name: str
+    public_slug: str
+    spotify_uri: Optional[str] = None
+    apple_id: Optional[str] = None
+    instagram: Optional[str] = None
+    tiktok: Optional[str] = None
+    youtube: Optional[str] = None
+    website: Optional[str] = None
+    notes: Optional[str] = None
+    tags: List[str] = []
+    status: Optional[str] = None
+    releases: List[dict] = []
 
 
 class PublicTakedownRequestCreate(BaseModel):
@@ -2498,7 +2679,8 @@ async def get_billing_summary(request: Request):
             "description": "Unlock custom branding, withdrawals, and stronger label controls.",
         })
 
-    latest_paid_transaction = next((item for item in transactions if item.get("payment_status") == "paid"), None)
+    paid_transactions = [item for item in transactions if item.get("payment_status") == "paid"]
+    latest_paid_transaction = paid_transactions[0] if paid_transactions else None
     renewal_date = None
     if latest_paid_transaction and latest_paid_transaction.get("created_at"):
         try:
@@ -2506,17 +2688,15 @@ async def get_billing_summary(request: Request):
         except Exception:
             renewal_date = None
 
-    paid_transaction_count = sum(1 for item in transactions if item.get("payment_status") == "paid")
-    pending_transaction_count = sum(1 for item in transactions if item.get("payment_status") != "paid")
+    paid_transaction_count = len(paid_transactions)
 
     return {
         "current_plan": user.get("plan"),
         "role": user.get("role"),
-        "has_paid_subscription": bool(user.get("plan") in {"manager", "label"}),
-        "billing_status": "active" if user.get("plan") in {"manager", "label"} and latest_paid_transaction else "free",
+        "has_paid_subscription": bool(latest_paid_transaction),
+        "billing_status": "active" if latest_paid_transaction else "free",
         "renewal_date": renewal_date,
         "invoice_count": paid_transaction_count,
-        "pending_checkout_count": pending_transaction_count,
         "latest_paid_transaction": {
             "id": latest_paid_transaction.get("id"),
             "plan": latest_paid_transaction.get("plan"),
@@ -2537,7 +2717,7 @@ async def get_billing_summary(request: Request):
                 "created_at": item.get("created_at"),
                 "updated_at": item.get("updated_at"),
             }
-            for item in transactions
+            for item in paid_transactions
         ],
         "recommended_upgrades": recommended_upgrades,
     }
@@ -2665,8 +2845,25 @@ async def apply_partner(application: PartnerApplication, request: Request):
 @api_router.post("/plans/inquiries")
 async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Request):
     user = await get_current_user(request)
-    await create_plan_inquiry(user, inquiry)
-    return {"message": "Inquiry submitted"}
+    created = await create_plan_inquiry(user, inquiry)
+    await log_activity_event(
+        action="plan_inquiry_created",
+        message=f"Submitted a {created.get('plan_type')} application.",
+        actor=user,
+        team_id=get_effective_team_id(user),
+        metadata={"plan_type": created.get("plan_type")},
+    )
+    return {"message": "Inquiry submitted", "inquiry": created}
+
+
+@api_router.get("/plans/inquiries")
+async def get_plan_inquiry_history(request: Request):
+    user = await get_current_user(request)
+    inquiries = await db.partner_applications.find(
+        {"user_id": user["_id"]},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    return inquiries
 
 # Release/Music routes
 @api_router.post("/releases")
@@ -2790,6 +2987,13 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     release_doc["promo_slug"] = await build_release_slug(release_doc["title"], primary_names, release_doc["id"])
     await db.releases.insert_one(release_doc)
     await sync_release_split_records(release_doc)
+    await log_activity_event(
+        action="release_created",
+        message=f'Created release draft "{release_doc["title"]}".',
+        actor=user,
+        release=release_doc,
+        metadata={"status": release_doc.get("status")},
+    )
     if user.get("email"):
         await send_release_share_link_email(user["email"], release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
@@ -2823,6 +3027,71 @@ async def get_release(release_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Access denied")
 
     return serialize_release(release)
+
+
+@api_router.get("/releases/{release_id}/command-center")
+async def get_release_command_center(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    signups = await db.pre_save_signups.find(
+        {"release_id": release_id},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(250)
+    latest_activity = await db.activity_events.find(
+        {"release_id": release_id},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(25)
+
+    fan_status_breakdown = {status: 0 for status in sorted(FAN_CRM_STATUSES)}
+    spotify_connected = 0
+    notified_live = 0
+    for signup in signups:
+        status = normalize_fan_crm_status(signup.get("status"))
+        fan_status_breakdown[status] = fan_status_breakdown.get(status, 0) + 1
+        if signup.get("spotify_connected_at"):
+            spotify_connected += 1
+        if signup.get("notified_live_at"):
+            notified_live += 1
+
+    release_serialized = serialize_release(release)
+    return {
+        "release": release_serialized,
+        "readiness": compute_release_readiness(release_serialized),
+        "split_preview": build_split_preview(release_serialized),
+        "campaign_kit": build_release_campaign_kit(release_serialized),
+        "fan_summary": {
+            "total_signups": len(signups),
+            "spotify_connected": spotify_connected,
+            "notified_live": notified_live,
+            "status_breakdown": fan_status_breakdown,
+            "recent_signups": [
+                {
+                    **signup,
+                    "status": normalize_fan_crm_status(signup.get("status")),
+                    "tags": normalize_fan_tags(signup.get("tags")),
+                    "notes": (signup.get("notes") or "").strip() or None,
+                }
+                for signup in signups[:8]
+            ],
+        },
+        "activity": [serialize_activity_event(item) for item in latest_activity],
+    }
+
+
+@api_router.get("/releases/{release_id}/campaign-kit")
+async def get_release_campaign_kit(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    return build_release_campaign_kit(serialize_release(release))
 
 
 @api_router.get("/public/releases/{release_ref}")
@@ -2932,9 +3201,18 @@ async def create_pre_save_signup(release_ref: str, payload: PreSaveSignupCreate)
         "id": str(uuid.uuid4()),
         "release_id": release["id"],
         "email": normalized_email,
+        "status": "new",
+        "tags": [],
+        "notes": None,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.pre_save_signups.insert_one(signup_doc)
+    await log_activity_event(
+        action="pre_save_signup",
+        message=f'Captured a new pre-save signup for "{release.get("title", "Untitled Release")}".',
+        release=release,
+        metadata={"email": normalized_email},
+    )
     return {"message": "Pre-save request captured"}
 
 
@@ -3050,16 +3328,19 @@ async def get_pre_save_audience(request: Request, release_id: Optional[str] = No
     enriched_signups = []
     spotify_connected = 0
     notified_live = 0
+    status_summary = {status: 0 for status in sorted(FAN_CRM_STATUSES)}
     for signup in signups:
         related_release = release_map.get(signup.get("release_id"))
         if not related_release:
             continue
         has_spotify = bool(signup.get("spotify_connected_at"))
         was_notified = bool(signup.get("notified_live_at"))
+        crm_status = normalize_fan_crm_status(signup.get("status"))
         if has_spotify:
             spotify_connected += 1
         if was_notified:
             notified_live += 1
+        status_summary[crm_status] = status_summary.get(crm_status, 0) + 1
         enriched_signups.append({
             **signup,
             "release_title": related_release.get("title"),
@@ -3067,6 +3348,9 @@ async def get_pre_save_audience(request: Request, release_id: Optional[str] = No
             "primary_artists": related_release.get("primary_artists", []),
             "spotify_connected": has_spotify,
             "notified_live": was_notified,
+            "status": crm_status,
+            "tags": normalize_fan_tags(signup.get("tags")),
+            "notes": (signup.get("notes") or "").strip() or None,
         })
 
     return {
@@ -3075,9 +3359,48 @@ async def get_pre_save_audience(request: Request, release_id: Optional[str] = No
             "spotify_connected": spotify_connected,
             "notified_live": notified_live,
             "release_count": len(releases),
+            "status_breakdown": status_summary,
         },
         "releases": releases,
         "signups": enriched_signups,
+    }
+
+
+@api_router.patch("/audience/pre-saves/{signup_id}")
+async def update_pre_save_audience_entry(signup_id: str, payload: PreSaveAudienceUpdate, request: Request):
+    user = await get_current_user(request)
+    signup = await db.pre_save_signups.find_one({"id": signup_id}, {"_id": 0})
+    if not signup:
+        raise HTTPException(status_code=404, detail="Fan record not found")
+
+    release = await db.releases.find_one({"id": signup.get("release_id")}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    update_doc = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    if payload.status is not None:
+        update_doc["status"] = normalize_fan_crm_status(payload.status)
+    if payload.tags is not None:
+        update_doc["tags"] = normalize_fan_tags(payload.tags)
+    if payload.notes is not None:
+        update_doc["notes"] = (payload.notes or "").strip()[:280] or None
+
+    await db.pre_save_signups.update_one({"id": signup_id}, {"$set": update_doc})
+    updated_signup = await db.pre_save_signups.find_one({"id": signup_id}, {"_id": 0})
+    await log_activity_event(
+        action="fan_record_updated",
+        message=f'Updated a fan CRM record for "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=release,
+        metadata={"signup_id": signup_id, "status": updated_signup.get("status")},
+    )
+    return {
+        **updated_signup,
+        "status": normalize_fan_crm_status(updated_signup.get("status")),
+        "tags": normalize_fan_tags(updated_signup.get("tags")),
+        "notes": (updated_signup.get("notes") or "").strip() or None,
     }
 
 
@@ -3254,6 +3577,61 @@ async def get_artist_library(request: Request):
     return artists
 
 
+@api_router.get("/public/artists/{artist_ref}")
+async def get_public_artist_profile(artist_ref: str):
+    artist = await db.artist_profiles.find_one(
+        {"$or": [{"id": artist_ref}, {"public_slug": artist_ref}]},
+        {"_id": 0}
+    )
+    if not artist:
+        candidates = await db.artist_profiles.find({}, {"_id": 0}).to_list(1000)
+        artist = next((item for item in candidates if build_artist_profile_slug(item.get("name"), item.get("key")) == artist_ref), None)
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist profile not found")
+
+    release_candidates = await db.releases.find(
+        {
+            "status": {"$in": ["approved", "distributed", "takedown_requested"]},
+            "$or": [
+                {"assigned_artist_key": artist.get("key")},
+                {"assigned_artist_name": artist.get("name")},
+                {"primary_artists": artist.get("name")},
+            ],
+        },
+        {"_id": 0}
+    ).sort("release_date", -1).to_list(25)
+
+    releases = []
+    for release in release_candidates:
+        serialized = serialize_release(release)
+        releases.append({
+            "id": serialized.get("id"),
+            "title": serialized.get("title"),
+            "release_date": serialized.get("release_date"),
+            "status": serialized.get("status"),
+            "artwork_url": build_public_upload_url(release.get("artwork_path")),
+            "smart_link_url": serialized.get("smart_link_url"),
+            "pre_save_url": serialized.get("pre_save_url"),
+            "label_name": serialized.get("label_name"),
+        })
+
+    return {
+        "id": artist.get("id"),
+        "name": artist.get("name"),
+        "public_slug": artist.get("public_slug") or build_artist_profile_slug(artist.get("name"), artist.get("key")),
+        "spotify_uri": artist.get("spotify_uri"),
+        "apple_id": artist.get("apple_id"),
+        "instagram": artist.get("instagram"),
+        "tiktok": artist.get("tiktok"),
+        "youtube": artist.get("youtube"),
+        "website": artist.get("website"),
+        "notes": artist.get("notes"),
+        "tags": artist.get("tags") or [],
+        "status": artist.get("status"),
+        "releases": releases,
+    }
+
+
 @api_router.get("/enterprise/artists")
 async def get_enterprise_artists(request: Request):
     user = await get_current_user(request)
@@ -3264,6 +3642,13 @@ async def get_enterprise_artists(request: Request):
         {"owner_user_id": user["_id"]},
         {"_id": 0}
     ).sort("created_at", -1).to_list(500)
+
+    for artist in artists:
+        if artist.get("public_slug"):
+            continue
+        generated_slug = await ensure_unique_artist_slug(build_artist_profile_slug(artist.get("name"), artist.get("key")), artist_id=artist.get("id"))
+        await db.artist_profiles.update_one({"id": artist["id"]}, {"$set": {"public_slug": generated_slug}})
+        artist["public_slug"] = generated_slug
 
     releases = await db.releases.find(
         get_release_scope_query(user),
@@ -3293,6 +3678,7 @@ async def get_enterprise_artists(request: Request):
         readiness = compute_artist_profile_readiness(artist)
         enriched.append({
             **artist,
+            "public_slug": artist.get("public_slug") or build_artist_profile_slug(artist.get("name"), artist.get("key")),
             "linked_release_count": len(linked_releases),
             "linked_releases_preview": linked_releases[:3],
             "latest_release_date": linked_releases[0].get("release_date") if linked_releases else None,
@@ -3313,12 +3699,14 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         raise HTTPException(status_code=400, detail="Artist name is required")
 
     key = normalize_artist_library_key(name)
+    public_slug = await ensure_unique_artist_slug(build_artist_profile_slug(name, key))
 
     now = datetime.now(timezone.utc).isoformat()
     artist_doc = {
         "id": str(uuid.uuid4()),
         "owner_user_id": user["_id"],
         "key": key,
+        "public_slug": public_slug,
         "name": name,
         "spotify_uri": normalize_spotify_artist_uri(artist_data.spotify_uri),
         "apple_id": normalize_apple_artist_id(artist_data.apple_id),
@@ -3334,6 +3722,13 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         "updated_at": now,
     }
     await db.artist_profiles.insert_one(artist_doc)
+    await log_activity_event(
+        action="artist_profile_created",
+        message=f'Created artist profile "{name}".',
+        actor=user,
+        team_id=get_effective_team_id(user),
+        metadata={"artist_id": artist_doc["id"], "public_slug": public_slug},
+    )
     artist_doc.pop("_id", None)
     return artist_doc
 
@@ -3355,6 +3750,7 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
             raise HTTPException(status_code=400, detail="Artist name is required")
         update_doc["name"] = name
         update_doc["key"] = normalize_artist_library_key(name)
+        update_doc["public_slug"] = await ensure_unique_artist_slug(build_artist_profile_slug(name, update_doc["key"]), artist_id=artist_id)
     if artist_data.spotify_uri is not None:
         update_doc["spotify_uri"] = normalize_spotify_artist_uri(artist_data.spotify_uri)
     if artist_data.apple_id is not None:
@@ -3379,6 +3775,13 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
     update_doc["updated_at"] = datetime.now(timezone.utc).isoformat()
     await db.artist_profiles.update_one({"id": artist_id, "owner_user_id": user["_id"]}, {"$set": update_doc})
     updated = await db.artist_profiles.find_one({"id": artist_id, "owner_user_id": user["_id"]}, {"_id": 0})
+    await log_activity_event(
+        action="artist_profile_updated",
+        message=f'Updated artist profile "{updated.get("name", "Artist")}".',
+        actor=user,
+        team_id=get_effective_team_id(user),
+        metadata={"artist_id": updated["id"], "public_slug": updated.get("public_slug")},
+    )
     return updated
 
 
@@ -3411,9 +3814,11 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
             continue
 
         key = normalize_artist_library_key(name)
+        existing = await db.artist_profiles.find_one({"owner_user_id": user["_id"], "key": key})
         doc = {
             "name": name,
             "key": key,
+            "public_slug": await ensure_unique_artist_slug(build_artist_profile_slug(name, key), artist_id=existing.get("id") if existing else None),
             "spotify_uri": (row.get("spotify_uri") or row.get("spotify") or "").strip() or None,
             "apple_id": (row.get("apple_id") or row.get("apple") or "").strip() or None,
             "instagram": (row.get("instagram") or "").strip() or None,
@@ -3426,7 +3831,6 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
             "is_new_artist": str(row.get("is_new_artist") or "").strip().lower() in {"1", "true", "yes", "y"},
             "updated_at": now,
         }
-        existing = await db.artist_profiles.find_one({"owner_user_id": user["_id"], "key": key})
         if existing:
             await db.artist_profiles.update_one({"id": existing["id"]}, {"$set": doc})
             updated += 1
@@ -3585,6 +3989,13 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
     updated_release = await db.releases.find_one({"id": release_id})
     await sync_release_split_records(updated_release)
+    await log_activity_event(
+        action="release_updated",
+        message=f'Updated release "{updated_release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release,
+        metadata={"resubmitted": should_resubmit_for_review, "status": updated_release.get("status")},
+    )
 
     if should_resubmit_for_review and update_dict.get("moderation_status") == "PROCESSING" and updated_release.get("audio_path"):
         background_tasks.add_task(run_release_moderation_pipeline, release_id)
@@ -3617,6 +4028,14 @@ async def submit_release(release_id: str, request: Request):
     await db.releases.update_one(
         {"id": release_id}, 
         {"$set": {"status": next_status, "submitted_at": now, "updated_at": now}}
+    )
+    updated_release = {**release, "status": next_status, "submitted_at": now, "updated_at": now}
+    await log_activity_event(
+        action="release_submitted",
+        message=f'Submitted "{release.get("title", "Untitled Release")}" for review.',
+        actor=user,
+        release=updated_release,
+        metadata={"status": next_status},
     )
     if next_status == "owner_review":
         return {"message": "Release submitted for owner review"}
@@ -3652,6 +4071,14 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
             "moderation_details": None,
             "updated_at": now,
         }}
+    )
+    updated_release = await db.releases.find_one({"id": release_id})
+    await log_activity_event(
+        action="owner_approved_release",
+        message=f'Approved "{release.get("title", "Untitled Release")}" for platform review.',
+        actor=user,
+        release=updated_release,
+        metadata={"status": updated_release.get("status")},
     )
     background_tasks.add_task(run_release_moderation_pipeline, release_id)
     return {"message": "Release approved for platform review"}
@@ -4085,6 +4512,13 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.team_invites.insert_one(invite_doc)
+    await log_activity_event(
+        action="team_invite_sent",
+        message=f'Invited {invite_doc["email"]} to the team as {invite_doc["role"].replace("_", " ")}.',
+        actor=user,
+        team_id=str(team_id),
+        metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"]},
+    )
     email_result = await send_invite_email(invite_doc["email"], label_name, invite_link)
     return {
         "message": "Invite sent",
@@ -4125,6 +4559,13 @@ async def update_team_member(member_id: str, request: Request):
         {"_id": member["_id"]},
         {"$set": {"role": new_role}}
     )
+    await log_activity_event(
+        action="team_member_role_updated",
+        message=f'Changed {member.get("email", "a team member")} to {new_role.replace("_", " ")}.',
+        actor=user,
+        team_id=str(team_id),
+        metadata={"member_id": member_id, "role": new_role},
+    )
 
     updated_member = await db.users.find_one({"_id": member["_id"]}, {"_id": 0, "password_hash": 0})
     return {"message": "Team member updated", "member": updated_member}
@@ -4153,6 +4594,13 @@ async def update_team_invite(invite_id: str, request: Request):
     await db.team_invites.update_one(
         {"id": invite_id},
         {"$set": {"role": new_role, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    await log_activity_event(
+        action="team_invite_updated",
+        message=f'Updated a pending invite to {new_role.replace("_", " ")}.',
+        actor=user,
+        team_id=str(team_id),
+        metadata={"invite_id": invite_id, "role": new_role},
     )
     updated_invite = await db.team_invites.find_one({"id": invite_id}, {"_id": 0})
     return {"message": "Invite updated", "invite": updated_invite}
@@ -4216,6 +4664,13 @@ async def accept_team_invite(invite_id: str, request: Request):
             "accepted_by": user["_id"],
             "accepted_at": accepted_at
         }}
+    )
+    await log_activity_event(
+        action="team_invite_accepted",
+        message=f'{user.get("name", user.get("email", "A teammate"))} joined the team.',
+        actor=user,
+        team_id=invite.get("team_id"),
+        metadata={"invite_id": invite_id, "role": invite.get("role")},
     )
 
     return {
@@ -5470,6 +5925,13 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
+    await log_activity_event(
+        action="release_marked_distributed",
+        message=f'Marked "{release.get("title", "Untitled Release")}" as distributed.',
+        actor=user,
+        release=updated_release,
+        metadata={"status": "distributed"},
+    )
     spotify_result = await attempt_spotify_presaves_for_release(updated_release)
     notified_count = await notify_pre_save_signups_release_live(updated_release)
     return {

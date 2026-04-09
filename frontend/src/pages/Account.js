@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
-import { authAPI } from '../lib/api';
+import { authAPI, planInquiryAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound } from 'lucide-react';
+import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles } from 'lucide-react';
 
 export default function Account() {
   const { user, refreshUser } = useAuth();
@@ -18,6 +18,7 @@ export default function Account() {
   const [passwordSending, setPasswordSending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [inquiries, setInquiries] = useState([]);
 
   useEffect(() => {
     setForm({
@@ -26,6 +27,19 @@ export default function Account() {
       label_name: user?.label_name || '',
     });
   }, [user?.legal_name, user?.artist_name, user?.label_name]);
+
+  useEffect(() => {
+    const loadInquiries = async () => {
+      try {
+        const { data } = await planInquiryAPI.getAll();
+        setInquiries(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Failed to load plan inquiries:', err);
+      }
+    };
+
+    loadInquiries();
+  }, []);
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -164,6 +178,38 @@ export default function Account() {
                 <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
                 Keep this page updated so your releases, branding previews, and operator context stay clean.
               </div>
+            </section>
+
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-amber-500/15 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5 text-amber-200" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Applications & Waitlist</h2>
+                  <p className="text-sm text-gray-400">Track partner, manager, and enterprise requests from your account.</p>
+                </div>
+              </div>
+              {inquiries.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-4 text-sm text-gray-400">
+                  You have not submitted any plan applications yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {inquiries.map((inquiry) => (
+                    <div key={inquiry.id} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <p className="text-white font-medium capitalize">{(inquiry.plan_type || 'plan').replace(/_/g, ' ')} Application</p>
+                        <span className="px-3 py-1 rounded-full text-xs border border-[#0070f3]/20 bg-[#0070f3]/10 text-[#66a8ff] capitalize">
+                          {inquiry.status || 'pending'}
+                        </span>
+                      </div>
+                      <p className="text-sm text-gray-400 mt-2">{inquiry.description}</p>
+                      <p className="text-xs text-gray-500 mt-2">{inquiry.created_at ? new Date(inquiry.created_at).toLocaleString() : ''}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
         </div>

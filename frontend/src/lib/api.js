@@ -49,6 +49,7 @@ export const partnerAPI = {
 
 export const planInquiryAPI = {
   create: (data) => api.post('/plans/inquiries', data),
+  getAll: () => api.get('/plans/inquiries'),
 };
 
 export const publicAPI = {
@@ -56,6 +57,7 @@ export const publicAPI = {
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
   getHelpArticles: () => api.get('/help/articles'),
+  getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
 };
 
 export const paymentsAPI = {
@@ -75,6 +77,8 @@ export const releasesAPI = {
   getPublicOne: (id) => api.get(`/public/releases/${id}`),
   getArtistLibrary: () => api.get('/artists/library'),
   getVerificationRequest: (id) => api.get(`/releases/${id}/verification-request`),
+  getCommandCenter: (id) => api.get(`/releases/${id}/command-center`),
+  getCampaignKit: (id) => api.get(`/releases/${id}/campaign-kit`),
   submitVerificationResponse: (id, data) => api.post(`/releases/${id}/verification-response`, data),
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),
@@ -114,6 +118,7 @@ export const dashboardAPI = {
 
 export const audienceAPI = {
   getPreSaves: (releaseId) => api.get('/audience/pre-saves', { params: { release_id: releaseId } }),
+  updatePreSave: (signupId, data) => api.patch(`/audience/pre-saves/${signupId}`, data),
 };
 
 // Bank
