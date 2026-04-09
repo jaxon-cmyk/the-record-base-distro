@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
@@ -274,6 +274,12 @@ export default function Upload() {
     return '';
   };
 
+  const findArtistLibraryMatch = useCallback((name) => {
+    const normalized = (name || '').trim().toLowerCase();
+    if (!normalized) return null;
+    return artistLibrary.find((artist) => (artist.name || '').trim().toLowerCase() === normalized) || null;
+  }, [artistLibrary]);
+
   useEffect(() => {
     const loadArtistLibrary = async () => {
       try {
@@ -410,7 +416,7 @@ export default function Upload() {
       };
       return next;
     });
-  }, [artistLibrary, isEditMode, primaryArtists, user?.artist_name]);
+  }, [artistLibrary, findArtistLibraryMatch, isEditMode, primaryArtists, user?.artist_name]);
 
   const loadImageMetadata = (file) => new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -600,12 +606,6 @@ export default function Upload() {
   const primaryArtistLibrary = artistLibrary;
   const featuredArtistLibrary = artistLibrary;
   const savedRosterArtists = artistLibrary.filter((artist) => (artist.types || []).includes('saved'));
-
-  const findArtistLibraryMatch = (name) => {
-    const normalized = (name || '').trim().toLowerCase();
-    if (!normalized) return null;
-    return artistLibrary.find((artist) => (artist.name || '').trim().toLowerCase() === normalized) || null;
-  };
 
   const applySavedPrimaryArtist = (index, artistKey) => {
     const savedArtist = primaryArtistLibrary.find((artist) => artist.key === artistKey);

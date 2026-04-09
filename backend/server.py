@@ -2988,7 +2988,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
 @api_router.get("/bank/summary")
 async def get_bank_summary(request: Request):
     user = await get_current_user(request)
-    if user["role"] in ["label_manager", "artist", "viewer"]:
+    if user["role"] in ["viewer"]:
         raise HTTPException(status_code=403, detail="Access denied to bank")
     
     withdrawals = await db.withdrawals.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(20)
@@ -2997,16 +2997,66 @@ async def get_bank_summary(request: Request):
     if not transactions:
         transactions = await db.transaction_history.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
     net_income = round(sum(float(entry.get("amount", 0) or 0) for entry in transactions if entry.get("type", "Credit").lower() == "credit"), 2)
+
+    release_earnings = {}
+    period_earnings = {}
+    release_ids = set()
+    for entry in transactions:
+        amount = float(entry.get("amount", 0) or 0)
+        entry_type = (entry.get("type") or "Credit").lower()
+        if entry_type != "credit" or amount <= 0:
+            continue
+
+        release_id = entry.get("release_id")
+        period_label = (entry.get("period") or entry.get("source") or "Unassigned").strip()
+        if release_id:
+            release_ids.add(release_id)
+            bucket = release_earnings.setdefault(release_id, {
+                "release_id": release_id,
+                "release_title": "Unassigned release",
+                "total_earnings": 0.0,
+                "entries": 0,
+                "latest_paid_at": entry.get("created_at"),
+            })
+            bucket["total_earnings"] = round(bucket["total_earnings"] + amount, 2)
+            bucket["entries"] += 1
+            if entry.get("created_at") and (not bucket.get("latest_paid_at") or entry["created_at"] > bucket["latest_paid_at"]):
+                bucket["latest_paid_at"] = entry["created_at"]
+
+        period_bucket = period_earnings.setdefault(period_label, {
+            "period": period_label,
+            "total_earnings": 0.0,
+            "entries": 0,
+        })
+        period_bucket["total_earnings"] = round(period_bucket["total_earnings"] + amount, 2)
+        period_bucket["entries"] += 1
+
+    release_titles = {}
+    if release_ids:
+        releases = await db.releases.find({"id": {"$in": list(release_ids)}}, {"_id": 0, "id": 1, "title": 1, "primary_artists": 1}).to_list(len(release_ids))
+        for release in releases:
+            artist_text = ", ".join(release.get("primary_artists") or [])
+            release_titles[release["id"]] = f'{release.get("title", "Untitled Release")}{" • " + artist_text if artist_text else ""}'
+
+    for release_id, bucket in release_earnings.items():
+        bucket["release_title"] = release_titles.get(release_id, bucket["release_title"])
+
+    release_breakdown = sorted(release_earnings.values(), key=lambda item: (-item["total_earnings"], item["release_title"].lower()))
+    period_breakdown = sorted(period_earnings.values(), key=lambda item: item["period"], reverse=True)
     
     return {
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
+        "can_request_payout": user["role"] not in ["label_manager", "artist", "viewer"],
+        "is_read_only": user["role"] in ["label_manager", "artist"],
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
         "splits": splits,
         "transaction_history": transactions,
         "transactions": transactions,
         "net_income": net_income,
+        "release_breakdown": release_breakdown,
+        "period_breakdown": period_breakdown,
     }
 
 @api_router.post("/bank/withdraw")

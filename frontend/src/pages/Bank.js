@@ -28,8 +28,8 @@ export default function Bank() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  // Check if user can access bank
-  const canAccessBank = !['label_manager', 'artist', 'viewer'].includes(user?.role);
+  const canAccessBank = user?.role !== 'viewer';
+  const canRequestPayout = Boolean(summary?.can_request_payout) && !['label_manager', 'artist', 'viewer'].includes(user?.role);
 
   useEffect(() => {
     if (canAccessBank) {
@@ -98,7 +98,7 @@ export default function Bank() {
             <Wallet className="w-16 h-16 text-gray-600 mx-auto mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">Access Restricted</h3>
             <p className="text-gray-400">
-              Only Label Owners can access the Bank section.
+              This section is not available for viewer accounts.
             </p>
           </div>
         </div>
@@ -116,93 +116,95 @@ export default function Bank() {
               Bank & Royalties
             </h1>
             <p className="text-gray-400 mt-1">
-              Manage your earnings and withdrawal requests
+              {canRequestPayout ? 'Manage your earnings and withdrawal requests' : 'Review your earnings and royalty history'}
             </p>
           </div>
-          <Dialog open={withdrawOpen} onOpenChange={setWithdrawOpen}>
-            <DialogTrigger asChild>
-              <Button 
-                className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                disabled={(summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
-                data-testid="withdraw-btn"
-              >
-                <ArrowDownToLine className="w-4 h-4 mr-2" />
-                Request Payout
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="bg-surface border-white/10">
-              <DialogHeader>
-                <DialogTitle className="text-white">Request Payout</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 mt-4">
-                {error && (
-                  <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm">
-                    {error}
-                  </div>
-                )}
+          {canRequestPayout && (
+            <Dialog open={withdrawOpen} onOpenChange={setWithdrawOpen}>
+              <DialogTrigger asChild>
+                <Button 
+                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                  disabled={(summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
+                  data-testid="withdraw-btn"
+                >
+                  <ArrowDownToLine className="w-4 h-4 mr-2" />
+                  Request Payout
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="bg-surface border-white/10">
+                <DialogHeader>
+                  <DialogTitle className="text-white">Request Payout</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-4 mt-4">
+                  {error && (
+                    <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm">
+                      {error}
+                    </div>
+                  )}
 
-                <div>
-                  <Label className="text-gray-300">Amount</Label>
-                  <div className="relative mt-1">
-                    <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <div>
+                    <Label className="text-gray-300">Amount</Label>
+                    <div className="relative mt-1">
+                      <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={withdrawAmount}
+                        onChange={(e) => setWithdrawAmount(e.target.value)}
+                        placeholder="0.00"
+                        className="pl-10 bg-surface-elevated border-white/10 text-white"
+                        data-testid="withdraw-amount"
+                      />
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Available: ${(summary?.bank_balance || summary?.wallet_balance || 0).toFixed(2)}
+                    </p>
+                  </div>
+
+                  <div>
+                    <Label className="text-gray-300">Payment Method</Label>
+                    <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                      <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="payment-method">
+                        <SelectValue placeholder="Select method" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        <SelectItem value="paypal" className="text-white">PayPal</SelectItem>
+                        <SelectItem value="bank_transfer" className="text-white">Bank Transfer</SelectItem>
+                        <SelectItem value="wise" className="text-white">Wise</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label className="text-gray-300">Payment Details</Label>
                     <Input
-                      type="number"
-                      step="0.01"
-                      value={withdrawAmount}
-                      onChange={(e) => setWithdrawAmount(e.target.value)}
-                      placeholder="0.00"
-                      className="pl-10 bg-surface-elevated border-white/10 text-white"
-                      data-testid="withdraw-amount"
+                      value={paymentDetails}
+                      onChange={(e) => setPaymentDetails(e.target.value)}
+                      placeholder={paymentMethod === 'paypal' ? 'PayPal email' : 'Account details'}
+                      className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      data-testid="payment-details"
                     />
                   </div>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Available: ${(summary?.bank_balance || summary?.wallet_balance || 0).toFixed(2)}
-                  </p>
-                </div>
 
-                <div>
-                  <Label className="text-gray-300">Payment Method</Label>
-                  <Select value={paymentMethod} onValueChange={setPaymentMethod}>
-                    <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="payment-method">
-                      <SelectValue placeholder="Select method" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-surface border-white/10">
-                      <SelectItem value="paypal" className="text-white">PayPal</SelectItem>
-                      <SelectItem value="bank_transfer" className="text-white">Bank Transfer</SelectItem>
-                      <SelectItem value="wise" className="text-white">Wise</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <Button
+                    onClick={handleWithdraw}
+                    disabled={submitting}
+                    className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                    data-testid="submit-withdrawal"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Processing...
+                      </>
+                    ) : (
+                      'Request Payout'
+                    )}
+                  </Button>
                 </div>
-
-                <div>
-                  <Label className="text-gray-300">Payment Details</Label>
-                  <Input
-                    value={paymentDetails}
-                    onChange={(e) => setPaymentDetails(e.target.value)}
-                    placeholder={paymentMethod === 'paypal' ? 'PayPal email' : 'Account details'}
-                    className="mt-1 bg-surface-elevated border-white/10 text-white"
-                    data-testid="payment-details"
-                  />
-                </div>
-
-                <Button
-                  onClick={handleWithdraw}
-                  disabled={submitting}
-                  className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                  data-testid="submit-withdrawal"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Processing...
-                    </>
-                  ) : (
-                    'Request Payout'
-                  )}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+              </DialogContent>
+            </Dialog>
+          )}
         </div>
 
         {loading ? (
@@ -211,6 +213,12 @@ export default function Bank() {
           </div>
         ) : (
           <>
+            {summary?.is_read_only && (
+              <div className="mb-6 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4 text-sm text-blue-100">
+                This is your read-only earnings view. It shows the royalties credited to your account so you can verify your split history at any time.
+              </div>
+            )}
+
             {/* Balance Cards */}
             <div className="grid sm:grid-cols-3 gap-6 mb-8">
               <motion.div
@@ -266,6 +274,63 @@ export default function Bank() {
             </div>
 
             <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
+              <h2 className="font-unbounded font-semibold text-white mb-6">Earnings By Release</h2>
+
+              {(summary?.release_breakdown || []).length === 0 ? (
+                <div className="text-center py-10">
+                  <PiggyBank className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400">No release earnings yet</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-left text-gray-500 border-b border-white/10">
+                        <th className="pb-3 font-medium">Release</th>
+                        <th className="pb-3 font-medium">Credits</th>
+                        <th className="pb-3 font-medium">Latest Payment</th>
+                        <th className="pb-3 font-medium">Earned</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(summary?.release_breakdown || []).map((item) => (
+                        <tr key={item.release_id} className="border-b border-white/5 last:border-b-0">
+                          <td className="py-4 pr-4 text-white">{item.release_title}</td>
+                          <td className="py-4 pr-4 text-gray-300">{item.entries}</td>
+                          <td className="py-4 pr-4 text-gray-400">
+                            {item.latest_paid_at ? new Date(item.latest_paid_at).toLocaleDateString() : 'N/A'}
+                          </td>
+                          <td className="py-4 text-emerald-400 font-semibold">${Number(item.total_earnings || 0).toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
+              <h2 className="font-unbounded font-semibold text-white mb-6">Earnings By Period</h2>
+
+              {(summary?.period_breakdown || []).length === 0 ? (
+                <div className="text-center py-10">
+                  <Clock className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400">No royalty periods yet</p>
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {(summary?.period_breakdown || []).map((item) => (
+                    <div key={item.period} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">{item.period}</p>
+                      <p className="font-unbounded text-2xl text-white">${Number(item.total_earnings || 0).toFixed(2)}</p>
+                      <p className="text-sm text-gray-400 mt-2">{item.entries} credit{item.entries === 1 ? '' : 's'}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
               <h2 className="font-unbounded font-semibold text-white mb-6">Transaction History</h2>
 
               {(summary?.transaction_history || []).length === 0 ? (
@@ -306,12 +371,14 @@ export default function Bank() {
             </div>
 
             <div className="rounded-lg bg-surface border border-white/10 p-6">
-              <h2 className="font-unbounded font-semibold text-white mb-6">Withdrawal History</h2>
+              <h2 className="font-unbounded font-semibold text-white mb-6">
+                {canRequestPayout ? 'Withdrawal History' : 'Payout Activity'}
+              </h2>
               
               {(summary?.withdrawals || []).length === 0 ? (
                 <div className="text-center py-12">
                   <ArrowDownToLine className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-                  <p className="text-gray-400">No withdrawals yet</p>
+                  <p className="text-gray-400">{canRequestPayout ? 'No withdrawals yet' : 'No payout requests on this account'}</p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -351,12 +418,14 @@ export default function Bank() {
             </div>
 
             {/* Tax Info Placeholder */}
-            <div className="mt-6 rounded-lg bg-surface border border-white/10 p-6">
-              <h2 className="font-unbounded font-semibold text-white mb-4">Tax Information</h2>
-              <p className="text-gray-400 text-sm">
-                Tax documentation and W-9 forms will be available here when you're eligible for payouts.
-              </p>
-            </div>
+            {canRequestPayout && (
+              <div className="mt-6 rounded-lg bg-surface border border-white/10 p-6">
+                <h2 className="font-unbounded font-semibold text-white mb-4">Tax Information</h2>
+                <p className="text-gray-400 text-sm">
+                  Tax documentation and W-9 forms will be available here when you're eligible for payouts.
+                </p>
+              </div>
+            )}
           </>
         )}
       </div>

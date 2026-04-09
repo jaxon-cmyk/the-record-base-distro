@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -16,7 +16,7 @@ export default function AdminLyrics() {
   const [reviewNotes, setReviewNotes] = useState({});
   const [actionLoading, setActionLoading] = useState('');
 
-  const loadSubmissions = async (status = statusFilter) => {
+  const loadSubmissions = useCallback(async (status = statusFilter) => {
     setLoading(true);
     try {
       const { data } = await adminAPI.getLyrics(status === 'all' ? undefined : status);
@@ -26,11 +26,11 @@ export default function AdminLyrics() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter]);
 
   useEffect(() => {
     loadSubmissions();
-  }, [statusFilter]);
+  }, [loadSubmissions]);
 
   const handleReview = async (submissionId, status) => {
     setActionLoading(submissionId);

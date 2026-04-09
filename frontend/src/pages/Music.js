@@ -38,9 +38,22 @@ export default function MusicCatalog() {
   const [errorMessage, setErrorMessage] = useState('');
   const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
 
+  const loadReleases = useCallback(async () => {
+    setLoading(true);
+    try {
+      const status = statusFilter !== 'all' ? statusFilter : undefined;
+      const { data } = await releasesAPI.getAll(status, true);
+      setReleases(data);
+    } catch (err) {
+      console.error('Failed to load releases:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter]);
+
   useEffect(() => {
     loadReleases();
-  }, [statusFilter]);
+  }, [loadReleases]);
 
   useEffect(() => {
     if (!successMessage) return;
@@ -59,19 +72,6 @@ export default function MusicCatalog() {
     const timer = window.setTimeout(() => setShowTakedownInfo(false), 7000);
     return () => window.clearTimeout(timer);
   }, [showTakedownInfo]);
-
-  const loadReleases = useCallback(async () => {
-    setLoading(true);
-    try {
-      const status = statusFilter !== 'all' ? statusFilter : undefined;
-      const { data } = await releasesAPI.getAll(status, true);
-      setReleases(data);
-    } catch (err) {
-      console.error('Failed to load releases:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
 
   const handleSubmit = async (releaseId) => {
     setSubmittingReleaseId(releaseId);
