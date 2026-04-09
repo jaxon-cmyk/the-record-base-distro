@@ -26,11 +26,18 @@ import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Music from "./pages/Music";
 import Bank from "./pages/Bank";
+import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
 import Team from "./pages/Team";
 import EnterpriseArtists from "./pages/EnterpriseArtists";
 import Support from "./pages/Support";
+import SupportArticle from "./pages/SupportArticle";
+import SupportNewTicket from "./pages/SupportNewTicket";
+import SupportTicket from "./pages/SupportTicket";
 import VerificationPortal from "./pages/VerificationPortal";
+import Account from "./pages/Account";
+import Fans from "./pages/Fans";
+import BulkUpload from "./pages/BulkUpload";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -98,9 +105,24 @@ function App() {
               <Bank />
             </ProtectedRoute>
           } />
+          <Route path="/billing" element={
+            <ProtectedRoute>
+              <Billing />
+            </ProtectedRoute>
+          } />
+          <Route path="/account" element={
+            <ProtectedRoute>
+              <Account />
+            </ProtectedRoute>
+          } />
           <Route path="/tools" element={
             <ProtectedRoute>
               <Tools />
+            </ProtectedRoute>
+          } />
+          <Route path="/fans" element={
+            <ProtectedRoute>
+              <Fans />
             </ProtectedRoute>
           } />
           <Route path="/team" element={
@@ -118,9 +140,29 @@ function App() {
               <Support />
             </ProtectedRoute>
           } />
+          <Route path="/support/new" element={
+            <ProtectedRoute>
+              <SupportNewTicket />
+            </ProtectedRoute>
+          } />
+          <Route path="/support/articles/:slug" element={
+            <ProtectedRoute>
+              <SupportArticle />
+            </ProtectedRoute>
+          } />
+          <Route path="/support/tickets/:ticketId" element={
+            <ProtectedRoute>
+              <SupportTicket />
+            </ProtectedRoute>
+          } />
           <Route path="/verification/:releaseId" element={
             <ProtectedRoute>
               <VerificationPortal />
+            </ProtectedRoute>
+          } />
+          <Route path="/upload/bulk" element={
+            <ProtectedRoute>
+              <BulkUpload />
             </ProtectedRoute>
           } />
 

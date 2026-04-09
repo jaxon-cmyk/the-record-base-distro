@@ -34,6 +34,13 @@ const stats = [
   { value: "24/7", label: "Support" }
 ];
 
+const trustSignals = [
+  "Built for independent artists, managers, and labels",
+  "Smart links and pre-save pages included",
+  "Custom branding on higher-tier workflows",
+  "Team access built into the platform itself",
+];
+
 export default function Home() {
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
@@ -138,6 +145,20 @@ export default function Home() {
               </div>
             ))}
           </motion.div>
+        </div>
+      </section>
+
+      {/* Features Section */}
+      <section className="py-8 border-y border-white/10 bg-white/[0.02]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {trustSignals.map((signal) => (
+              <div key={signal} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-4 text-sm text-gray-300">
+                <span className="text-[#66a8ff] mr-2">✓</span>
+                {signal}
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

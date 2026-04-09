@@ -1,0 +1,154 @@
+import { useEffect, useState } from 'react';
+import { Layout } from '../components/Layout';
+import { billingAPI, paymentsAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
+import { Button } from '../components/ui/button';
+import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
+import { toast } from '../components/ui/sonner';
+
+export default function Billing() {
+  const { user } = useAuth();
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [checkoutPlan, setCheckoutPlan] = useState('');
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const { data } = await billingAPI.getSummary();
+        setSummary(data);
+      } catch (err) {
+        console.error('Failed to load billing summary:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    load();
+  }, []);
+
+  const startCheckout = async (plan) => {
+    setCheckoutPlan(plan);
+    try {
+      const { data } = await paymentsAPI.createCheckout(window.location.origin, plan);
+      if (!data?.url) {
+        throw new Error('Stripe checkout did not return a redirect URL.');
+      }
+      window.location.href = data.url;
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Could not start checkout.');
+    } finally {
+      setCheckoutPlan('');
+    }
+  };
+
+  return (
+    <Layout>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-8">
+          <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Billing Center</h1>
+          <p className="text-gray-400 mt-1">Track your plan, payment activity, and upgrade options in one place.</p>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-24">
+            <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
+          </div>
+        ) : (
+          <div className="grid xl:grid-cols-[0.95fr_1.05fr] gap-6">
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                  <CreditCard className="w-5 h-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Current Plan</h2>
+                  <p className="text-sm text-gray-400">Your active account tier and next best upgrade path.</p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/10 p-5 mb-6">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Active</p>
+                <h3 className="font-unbounded text-3xl text-white capitalize">{summary?.current_plan || user?.plan || 'artist'}</h3>
+                <p className="text-sm text-blue-100 mt-3">
+                  {summary?.current_plan === 'label'
+                    ? 'You already have the full branded label workflow.'
+                    : summary?.current_plan === 'manager'
+                    ? 'You have team-friendly oversight and roster workflow support.'
+                    : 'You can upgrade here when you are ready for stronger collaboration and branding tools.'}
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                {(summary?.recommended_upgrades || []).length === 0 ? (
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
+                    No paid upgrade is being recommended right now. If you need enterprise support, use the pricing page contact flow.
+                  </div>
+                ) : (
+                  summary.recommended_upgrades.map((upgrade) => (
+                    <div key={upgrade.plan} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <div className="flex items-center gap-2 mb-2">
+                            <Sparkles className="w-4 h-4 text-[#66a8ff]" />
+                            <p className="text-white font-semibold">{upgrade.label}</p>
+                          </div>
+                          <p className="text-sm text-gray-400 mb-2">{upgrade.description}</p>
+                          <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>
+                        </div>
+                        <Button onClick={() => startCheckout(upgrade.plan)} disabled={checkoutPlan === upgrade.plan} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                          {checkoutPlan === upgrade.plan ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Starting...</> : <>Upgrade<ArrowRight className="w-4 h-4 ml-2" /></>}
+                        </Button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center">
+                  <Receipt className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Payment Activity</h2>
+                  <p className="text-sm text-gray-400">Recent Stripe sessions and recorded billing events.</p>
+                </div>
+              </div>
+
+              {(summary?.recent_transactions || []).length === 0 ? (
+                <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
+                  <p className="text-white font-medium mb-2">No billing activity yet</p>
+                  <p className="text-sm text-gray-400">Once you start a paid subscription, your recent checkout activity will appear here.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {summary.recent_transactions.map((txn) => (
+                    <div key={txn.id || txn.session_id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <p className="text-white font-medium capitalize">{txn.plan || 'plan'} subscription</p>
+                          <p className="text-sm text-gray-400 capitalize">{txn.payment_status || txn.status || 'pending'}</p>
+                          <p className="text-xs text-gray-500 mt-2">{txn.created_at ? new Date(txn.created_at).toLocaleString() : 'Pending timestamp'}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-white font-semibold">
+                            {typeof txn.amount_total === 'number'
+                              ? `$${(txn.amount_total / 100).toFixed(2)}`
+                              : 'Pending'}
+                          </p>
+                          <p className="text-xs text-gray-500 uppercase">{txn.currency || 'usd'}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </Layout>
+  );
+}

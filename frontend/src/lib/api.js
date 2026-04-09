@@ -63,6 +63,10 @@ export const paymentsAPI = {
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };
 
+export const billingAPI = {
+  getSummary: () => api.get('/billing/summary'),
+};
+
 // Releases
 export const releasesAPI = {
   create: (data) => api.post('/releases', data),
@@ -106,6 +110,10 @@ export const releasesAPI = {
 // Dashboard
 export const dashboardAPI = {
   getStats: (ownedOnly = true) => api.get('/dashboard/stats', { params: { owned_only: ownedOnly } }),
+};
+
+export const audienceAPI = {
+  getPreSaves: (releaseId) => api.get('/audience/pre-saves', { params: { release_id: releaseId } }),
 };
 
 // Bank
@@ -174,6 +182,7 @@ export const adminAPI = {
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
   deleteRelease: (id) => api.delete(`/releases/${id}`),
   purgeRelease: (id) => api.delete(`/admin/releases/${id}/purge`),
+  updateQueueSettings: (id, data) => api.patch(`/admin/releases/${id}/queue`, data),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),

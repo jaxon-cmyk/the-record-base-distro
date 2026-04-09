@@ -30,7 +30,7 @@ export default function Dashboard() {
   const nextUnlocks = {
     artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
     partner: ['Paid team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
-    manager: ['Custom label branding with Label', 'Bank withdrawals', 'Enterprise onboarding support'],
+    manager: ['Custom label branding with Label', 'Royalty split tools with Label', 'Enterprise onboarding support'],
     label: ['Enterprise onboarding support', 'Priority release operations', 'Larger roster support'],
   };
 

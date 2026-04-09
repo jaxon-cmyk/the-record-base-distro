@@ -1,0 +1,173 @@
+import { useEffect, useState } from 'react';
+import { Layout } from '../components/Layout';
+import { useAuth } from '../contexts/AuthContext';
+import { authAPI } from '../lib/api';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound } from 'lucide-react';
+
+export default function Account() {
+  const { user, refreshUser } = useAuth();
+  const [form, setForm] = useState({
+    legal_name: '',
+    artist_name: '',
+    label_name: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [passwordSending, setPasswordSending] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setForm({
+      legal_name: user?.legal_name || '',
+      artist_name: user?.artist_name || '',
+      label_name: user?.label_name || '',
+    });
+  }, [user?.legal_name, user?.artist_name, user?.label_name]);
+
+  const updateField = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const handleSave = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setMessage('');
+    setError('');
+    try {
+      await authAPI.updateProfile(form);
+      await refreshUser();
+      setMessage('Account settings updated.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not update your account right now.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const sendPasswordReset = async () => {
+    if (!user?.email) return;
+    setPasswordSending(true);
+    setMessage('');
+    setError('');
+    try {
+      await authAPI.forgotPassword(user.email);
+      setMessage('Password reset email sent.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not send password reset email.');
+    } finally {
+      setPasswordSending(false);
+    }
+  };
+
+  return (
+    <Layout>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-8">
+          <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Account Settings</h1>
+          <p className="text-gray-400 mt-1">Manage your identity, brand defaults, and account security.</p>
+        </div>
+
+        <div className="grid xl:grid-cols-[1.15fr_0.85fr] gap-6">
+          <section className="rounded-xl border border-white/10 bg-surface p-6">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                <User2 className="w-5 h-5 text-[#66a8ff]" />
+              </div>
+              <div>
+                <h2 className="font-unbounded text-lg text-white">Profile</h2>
+                <p className="text-sm text-gray-400">These details flow through your workspace and release defaults.</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSave} className="space-y-5">
+              {message && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+                  {message}
+                </div>
+              )}
+              {error && (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {error}
+                </div>
+              )}
+
+              <div className="grid md:grid-cols-2 gap-4">
+                <div>
+                  <Label htmlFor="legal_name" className="text-gray-300">Legal Name</Label>
+                  <Input id="legal_name" value={form.legal_name} onChange={(e) => updateField('legal_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                </div>
+                <div>
+                  <Label htmlFor="artist_name" className="text-gray-300">Artist Name</Label>
+                  <Input id="artist_name" value={form.artist_name} onChange={(e) => updateField('artist_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="label_name" className="text-gray-300">Label Name</Label>
+                <Input id="label_name" value={form.label_name} onChange={(e) => updateField('label_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                <p className="text-xs text-gray-500 mt-2">Label branding applies most strongly on Partner, Label, and Enterprise workflows.</p>
+              </div>
+
+              <Button type="submit" disabled={saving} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save Account Settings'}
+              </Button>
+            </form>
+          </section>
+
+          <div className="space-y-6">
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center">
+                  <Shield className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Security</h2>
+                  <p className="text-sm text-gray-400">Password changes are delivered through secure email reset.</p>
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                <p className="text-sm text-gray-400 mb-1">Signed in as</p>
+                <p className="text-white font-medium">{user?.email}</p>
+              </div>
+              <Button onClick={sendPasswordReset} disabled={passwordSending} variant="outline" className="mt-4 border-white/10 text-white hover:bg-white/5">
+                {passwordSending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Sending...</> : <><KeyRound className="w-4 h-4 mr-2" /> Send Password Reset</>}
+              </Button>
+            </section>
+
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                  <Building2 className="w-5 h-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Workspace Snapshot</h2>
+                  <p className="text-sm text-gray-400">Quick account context for ops and branding.</p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                {[
+                  ['Plan', user?.plan || 'artist'],
+                  ['Role', (user?.role || '').replace(/_/g, ' ') || 'label owner'],
+                  ['Artist Identity', user?.artist_name || 'Not set'],
+                  ['Label Identity', user?.label_name || 'Not set'],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3 flex items-center justify-between gap-4">
+                    <span className="text-sm text-gray-500">{label}</span>
+                    <span className="text-sm text-white text-right">{value}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-sm text-emerald-200 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+                Keep this page updated so your releases, branding previews, and operator context stay clean.
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </Layout>
+  );
+}

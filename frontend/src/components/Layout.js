@@ -4,7 +4,7 @@ import { adminAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -88,6 +88,7 @@ export function Layout({ children }) {
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
+      { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
@@ -240,6 +241,21 @@ export function Layout({ children }) {
                       <p className="text-xs text-gray-300 mt-1">Label: {user.label_name}</p>
                     )}
                   </div>
+                  <DropdownMenuSeparator className="bg-white/10" />
+                  <DropdownMenuItem
+                    onClick={() => navigate('/account')}
+                    className="text-gray-300 hover:text-white cursor-pointer"
+                  >
+                    <User2 className="w-4 h-4 mr-2" />
+                    Account
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => navigate('/billing')}
+                    className="text-gray-300 hover:text-white cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4 mr-2" />
+                    Billing
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator className="bg-white/10" />
                   <DropdownMenuItem 
                     onClick={handleLogout}

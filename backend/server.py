@@ -664,6 +664,10 @@ def get_user_available_funds(user: dict) -> float:
     return float(user.get("bank_balance", user.get("wallet_balance", 0.0)) or 0.0)
 
 
+def get_nonnegative_available_funds(user: dict) -> float:
+    return round(max(0.0, get_user_available_funds(user)), 2)
+
+
 def summarize_bank_transactions(transactions: List[dict]) -> dict:
     net_income = 0.0
     release_earnings = {}
@@ -773,24 +777,25 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         credited = round(sum(float(entry.get("amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "Credit").lower() == "credit" and float(entry.get("amount", 0) or 0) > 0), 2)
         debited = round(sum(abs(float(entry.get("amount", 0) or 0)) for entry in member_transactions if (entry.get("type") or "Credit").lower() != "credit" or float(entry.get("amount", 0) or 0) < 0), 2)
         latest_activity = member_transactions[0].get("created_at") if member_transactions else None
-        available_balance = get_user_available_funds(member)
+        available_balance = get_nonnegative_available_funds(member)
         pending_amount = pending_withdrawals_by_user.get(member_id, 0.0)
+        current_earnings = round(max(0.0, available_balance), 2)
 
         breakdown.append({
             "user_id": member_id,
             "name": member.get("artist_name") or member.get("name") or member.get("email") or "Unnamed artist",
             "email": member.get("email"),
             "role": member.get("role"),
-            "available_balance": round(available_balance, 2),
+            "available_balance": current_earnings,
             "total_credited": credited,
             "total_debited": debited,
-            "net_income": round(credited - debited, 2),
+            "net_income": current_earnings,
             "pending_withdrawals": pending_amount,
             "last_activity": latest_activity,
         })
         totals["artist_count"] += 1
-        totals["total_available_balance"] = round(totals["total_available_balance"] + available_balance, 2)
-        totals["total_net_income"] = round(totals["total_net_income"] + credited - debited, 2)
+        totals["total_available_balance"] = round(totals["total_available_balance"] + current_earnings, 2)
+        totals["total_net_income"] = round(totals["total_net_income"] + current_earnings, 2)
         totals["total_pending_withdrawals"] = round(totals["total_pending_withdrawals"] + pending_amount, 2)
 
     breakdown.sort(key=lambda item: (-item["net_income"], item["name"].lower()))
@@ -1799,6 +1804,18 @@ class UserProfileUpdate(BaseModel):
     label_name: Optional[str] = None
 
 
+class BillingSummaryResponse(BaseModel):
+    current_plan: Optional[str] = None
+    role: Optional[str] = None
+    recent_transactions: List[dict] = []
+    recommended_upgrades: List[dict] = []
+
+
+class AdminQueueUpdate(BaseModel):
+    priority: Optional[str] = None
+    admin_internal_notes: Optional[str] = None
+
+
 class MarketingSettings(BaseModel):
     theme_key: Optional[str] = "midnight"
     accent_color: Optional[str] = "#0070f3"
@@ -1961,6 +1978,13 @@ def serialize_release(release: dict) -> dict:
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
     serialized["workflow_status"] = normalize_release_workflow_status(serialized)
     return serialized
+
+
+def normalize_admin_priority(value: Optional[str]) -> str:
+    normalized = (value or "normal").strip().lower()
+    if normalized not in {"low", "normal", "high", "urgent"}:
+        raise HTTPException(status_code=400, detail="Invalid admin priority")
+    return normalized
 
 
 def normalize_release_workflow_status(release: dict) -> str:
@@ -2421,6 +2445,60 @@ async def check_payment_status(session_id: str, request: Request):
         "plan": txn.get("plan") if txn else None,
     }
 
+
+@api_router.get("/billing/summary")
+async def get_billing_summary(request: Request):
+    user = await get_current_user(request)
+
+    transactions = await db.payment_transactions.find(
+        {"user_id": user["_id"]},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(20)
+
+    recommended_upgrades = []
+    if user.get("plan") not in {"manager", "label"}:
+        recommended_upgrades.extend([
+            {
+                "plan": "manager",
+                "label": "Manager",
+                "price": "$5/year",
+                "description": "Multi-artist oversight, team workflows, and roster visibility.",
+            },
+            {
+                "plan": "label",
+                "label": "Label",
+                "price": "$10/year",
+                "description": "100% royalties, custom branding, team management, and split tools.",
+            },
+        ])
+    elif user.get("plan") == "manager":
+        recommended_upgrades.append({
+            "plan": "label",
+            "label": "Label",
+            "price": "$10/year",
+            "description": "Unlock custom branding, withdrawals, and stronger label controls.",
+        })
+
+    return {
+        "current_plan": user.get("plan"),
+        "role": user.get("role"),
+        "recent_transactions": [
+            {
+                "id": item.get("id"),
+                "session_id": item.get("session_id"),
+                "plan": item.get("plan"),
+                "payment_status": item.get("payment_status"),
+                "status": item.get("status"),
+                "amount_total": item.get("amount_total"),
+                "currency": item.get("currency") or "usd",
+                "created_at": item.get("created_at"),
+                "updated_at": item.get("updated_at"),
+            }
+            for item in transactions
+        ],
+        "recommended_upgrades": recommended_upgrades,
+    }
+
 @app.post("/api/webhook/stripe")
 async def stripe_webhook(request: Request):
     body = await request.body()
@@ -2638,6 +2716,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
         "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
         "internal_notes": (release_data.internal_notes or "").strip() or None,
+        "admin_priority": "normal",
+        "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
         "owner_approval_required": bool(user.get("team_id") and user.get("role") in {"label_manager", "artist"}),
         "rights_certified_at": datetime.now(timezone.utc).isoformat(),
@@ -2893,6 +2973,69 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
     await db.spotify_pre_save_sessions.delete_one({"state": state})
     release_ref = session.get("release_ref") or session["release_id"]
     return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}/pre-save/{release_ref}?spotify=connected"})
+
+
+@api_router.get("/audience/pre-saves")
+async def get_pre_save_audience(request: Request, release_id: Optional[str] = None):
+    user = await get_current_user(request)
+
+    release_query = get_release_scope_query(user)
+    release_query["status"] = {"$in": ["approved", "distributed", "takedown_requested"]}
+    if release_id:
+        release_query["id"] = release_id
+
+    releases = await db.releases.find(release_query, {"_id": 0, "id": 1, "title": 1, "release_date": 1, "primary_artists": 1}).to_list(500)
+    if not releases:
+        return {
+            "summary": {
+                "total_signups": 0,
+                "spotify_connected": 0,
+                "notified_live": 0,
+                "release_count": 0,
+            },
+            "releases": [],
+            "signups": [],
+        }
+
+    release_map = {item["id"]: item for item in releases}
+    release_ids = list(release_map.keys())
+    signups = await db.pre_save_signups.find(
+        {"release_id": {"$in": release_ids}},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(2000)
+
+    enriched_signups = []
+    spotify_connected = 0
+    notified_live = 0
+    for signup in signups:
+        related_release = release_map.get(signup.get("release_id"))
+        if not related_release:
+            continue
+        has_spotify = bool(signup.get("spotify_connected_at"))
+        was_notified = bool(signup.get("notified_live_at"))
+        if has_spotify:
+            spotify_connected += 1
+        if was_notified:
+            notified_live += 1
+        enriched_signups.append({
+            **signup,
+            "release_title": related_release.get("title"),
+            "release_date": related_release.get("release_date"),
+            "primary_artists": related_release.get("primary_artists", []),
+            "spotify_connected": has_spotify,
+            "notified_live": was_notified,
+        })
+
+    return {
+        "summary": {
+            "total_signups": len(enriched_signups),
+            "spotify_connected": spotify_connected,
+            "notified_live": notified_live,
+            "release_count": len(releases),
+        },
+        "releases": releases,
+        "signups": enriched_signups,
+    }
 
 
 @api_router.get("/releases/{release_id}/verification-request")
@@ -3680,8 +3823,8 @@ async def get_bank_summary(request: Request):
         team_artist_breakdown, team_artist_totals = await build_team_artist_bank_breakdown(user)
     
     return {
-        "wallet_balance": get_user_available_funds(user),
-        "bank_balance": get_user_available_funds(user),
+        "wallet_balance": get_nonnegative_available_funds(user),
+        "bank_balance": get_nonnegative_available_funds(user),
         "can_request_payout": user["role"] not in ["label_manager", "artist", "viewer"],
         "is_read_only": user["role"] in ["label_manager", "artist"],
         "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
@@ -4628,9 +4771,36 @@ async def get_admin_release_library(request: Request):
 async def get_admin_queue(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
-    
-    releases = await db.releases.find({"status": "pending"}, {"_id": 0}).sort("created_at", 1).to_list(100)
+
+    releases = await db.releases.find({"status": "pending"}, {"_id": 0}).to_list(250)
+    priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
+    releases.sort(
+        key=lambda release: (
+            priority_rank.get((release.get("admin_priority") or "normal").lower(), 2),
+            release.get("release_date") or "9999-12-31",
+            release.get("created_at") or "",
+        )
+    )
     return [serialize_release(release) for release in releases]
+
+
+@api_router.patch("/admin/releases/{release_id}/queue")
+async def update_admin_queue_settings(release_id: str, payload: AdminQueueUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0, "id": 1})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    update_doc = {"admin_queue_updated_at": datetime.now(timezone.utc).isoformat(), "admin_queue_updated_by": user["_id"]}
+    if payload.priority is not None:
+        update_doc["admin_priority"] = normalize_admin_priority(payload.priority)
+    if payload.admin_internal_notes is not None:
+        update_doc["admin_internal_notes"] = (payload.admin_internal_notes or "").strip() or None
+
+    await db.releases.update_one({"id": release_id}, {"$set": update_doc})
+    return {"message": "Queue settings updated"}
 
 
 @api_router.get("/admin/takedowns")

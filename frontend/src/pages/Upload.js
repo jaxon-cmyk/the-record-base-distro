@@ -31,8 +31,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { format } from 'date-fns';
 
 const genres = [
-  'Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Rock', 'Electronic', 'Country',
-  'Jazz', 'Classical', 'Reggae', 'Latin', 'World', 'Alternative', 'Indie'
+  'Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Rock', 'Electronic', 'Dance', 'House',
+  'Techno', 'Afrobeats', 'Amapiano', 'Drill', 'Trap', 'Country', 'Folk',
+  'Singer-Songwriter', 'Jazz', 'Blues', 'Classical', 'Opera', 'Soundtrack',
+  'Reggae', 'Dancehall', 'Ska', 'Latin', 'Regional Mexican', 'Salsa', 'Bachata',
+  'Reggaeton', 'Indie', 'Alternative', 'Punk', 'Metal', 'Gospel', 'Christian',
+  'Worship', 'Lo-Fi', 'Ambient', 'Experimental', 'World', 'K-Pop', 'J-Pop',
+  'Children\'s Music', 'Comedy', 'Spoken Word', 'Podcast', 'Instrumental', 'Other'
 ];
 
 const languages = [
@@ -227,6 +232,7 @@ export default function Upload() {
   // Step 1: Metadata
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('');
+  const [customGenre, setCustomGenre] = useState('');
   const [language, setLanguage] = useState('English');
   const [releaseDate, setReleaseDate] = useState(null);
   const [releaseTime, setReleaseTime] = useState('00:00');
@@ -283,16 +289,17 @@ export default function Upload() {
   const releaseTitleLabel = isSingleRelease ? 'Single Title *' : 'Album Release Title *';
   const releaseTitlePlaceholder = isSingleRelease ? 'Enter single title' : 'Enter album release title';
   const reviewTitleLabel = isSingleRelease ? 'Single Title' : 'Album Release Title';
+  const effectiveGenre = genre === 'Other' ? customGenre.trim() : genre;
   const readiness = useMemo(() => buildReadinessScore({
     title,
-    genre,
+    genre: effectiveGenre,
     releaseDate,
     primaryArtists,
     collaboratorTotal,
     artworkReady: Boolean(artworkFile || existingRelease?.artwork_path),
     tracks,
     rightsCertified,
-  }), [title, genre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified]);
+  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const hasInvalidAllCaps = (value) => {
@@ -340,6 +347,7 @@ export default function Upload() {
         setExistingRelease(data);
         setTitle(data.title || '');
         setGenre(data.genre || '');
+        setCustomGenre(genres.includes(data.genre || '') ? '' : (data.genre || ''));
         setLanguage(data.language || 'English');
         setReleaseTime(data.release_time || '00:00');
         setExplicit(Boolean(data.is_explicit || data.explicit));
@@ -725,7 +733,7 @@ export default function Upload() {
     switch (currentStep) {
       case 1:
         if (!title.trim()) { setError('Title is required'); return false; }
-        if (!genre) { setError('Genre is required'); return false; }
+        if (!effectiveGenre) { setError('Genre is required'); return false; }
         if (!releaseDate) { setError('Release date is required'); return false; }
         {
           const titleError = getMetadataValidationError('Song title', title);
@@ -839,7 +847,7 @@ export default function Upload() {
 
       const releaseData = {
         title,
-        genre,
+        genre: effectiveGenre,
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
@@ -865,7 +873,7 @@ export default function Upload() {
             .filter((credit) => credit.name && credit.roles.length > 0)
             .flatMap((credit) => credit.roles.map((role) => ({ name: credit.name, role }))),
           songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
-          genre: track.inheritedGenre || genre,
+          genre: track.inheritedGenre || effectiveGenre,
           language: track.inheritedLanguage || language,
           track_number: index + 1,
         })),
@@ -969,7 +977,10 @@ export default function Upload() {
             <div className="grid sm:grid-cols-2 gap-6">
               <div>
                 <Label className="text-gray-300">Genre *</Label>
-                <Select value={genre} onValueChange={setGenre}>
+                <Select value={genre} onValueChange={(value) => {
+                  setGenre(value);
+                  if (value !== 'Other') setCustomGenre('');
+                }}>
                   <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid="upload-genre">
                     <SelectValue placeholder="Select genre" />
                   </SelectTrigger>
@@ -981,6 +992,21 @@ export default function Upload() {
                     ))}
                   </SelectContent>
                 </Select>
+                {genre === 'Other' && (
+                  <div className="mt-3">
+                    <Label className="text-gray-400 text-sm">Custom Genre</Label>
+                    <Input
+                      value={customGenre}
+                      onChange={(e) => setCustomGenre(e.target.value)}
+                      placeholder="Enter any genre"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="upload-custom-genre"
+                    />
+                  </div>
+                )}
+                <p className="text-xs text-gray-500 mt-2">
+                  If your genre is not listed, choose `Other` and type exactly what fits your music.
+                </p>
               </div>
 
               <div>
@@ -2119,13 +2145,25 @@ export default function Upload() {
         ) : (
           <>
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
-            {isEditMode ? 'Edit Release' : 'New Release'}
-          </h1>
-          <p className="text-gray-400 mt-1">
-            {isEditMode ? 'Update release metadata, assets, and promo details' : 'Distribute your music to 150+ platforms'}
-          </p>
+        <div className="mb-8 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div>
+            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
+              {isEditMode ? 'Edit Release' : 'New Release'}
+            </h1>
+            <p className="text-gray-400 mt-1">
+              {isEditMode ? 'Update release metadata, assets, and promo details' : 'Distribute your music to 150+ platforms'}
+            </p>
+          </div>
+          {!isEditMode && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => navigate('/upload/bulk')}
+              className="border-white/10 text-white hover:bg-white/5"
+            >
+              Bulk Upload
+            </Button>
+          )}
         </div>
 
         {/* Progress Steps */}

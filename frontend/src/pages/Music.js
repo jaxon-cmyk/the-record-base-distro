@@ -146,12 +146,19 @@ export default function MusicCatalog() {
               Manage your releases and track their status
             </p>
           </div>
-          <Link to="/upload">
-            <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-release-btn">
-              <Disc className="w-4 h-4 mr-2" />
-              New Release
-            </Button>
-          </Link>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <Link to="/upload/bulk">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                Bulk Upload
+              </Button>
+            </Link>
+            <Link to="/upload">
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-release-btn">
+                <Disc className="w-4 h-4 mr-2" />
+                New Release
+              </Button>
+            </Link>
+          </div>
         </div>
 
         {/* Filters */}

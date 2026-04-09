@@ -74,7 +74,7 @@ export default function PaymentSuccess() {
             <p className="text-gray-400 mb-8">
               {plan === 'manager'
                 ? 'Your account has been upgraded. You now have manager-grade collaboration features, roster workflow support, and team access for coordinating artist releases.'
-                : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and full bank access.'}
+                : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and royalty split tools on top of the artist-access features included for every plan.'}
             </p>
             <Link to="/dashboard">
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-dashboard">

@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Music, Check, ArrowRight, Loader2, Sparkles, Briefcase, Building2, Users } from 'lucide-react';
+import { Music, Check, ArrowRight, Loader2, Sparkles, Building2, Users, X, Minus } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI } from '../lib/api';
@@ -26,6 +26,11 @@ const plans = [
       'Unlimited releases',
       '150+ streaming platforms',
       '90% royalties',
+      'Bank withdrawals',
+      'Release scheduling',
+      'Spotify for Artists registered artist account access',
+      'Apple Music official artist account access',
+      'YouTube Official Artist Channel access',
       'Auto-generated UPC & ISRC',
       'Standard store delivery',
       'Email support'
@@ -45,10 +50,8 @@ const plans = [
       'Everything in Artist',
       '95% royalties',
       'Priority store delivery',
-      'Spotify for Artists mapping',
-      'Apple Music mapping',
       'Priority support',
-      'Release scheduling'
+      'Faster release handling'
     ],
     cta: 'Apply Now',
     ctaAction: 'partner',
@@ -64,6 +67,7 @@ const plans = [
     description: 'Built for managers handling multiple artists, releases, and team coordination.',
     features: [
       'Multi-artist oversight',
+      'Bank withdrawals',
       'Team collaboration tools',
       'Shared release workflow',
       'Priority support',
@@ -87,7 +91,6 @@ const plans = [
       '100% royalties',
       'Custom label branding (℗ & ©)',
       'Team management (Staff & Artists)',
-      'The Bank (Withdrawals)',
       'Royalty split tools',
       'Dedicated support'
     ],
@@ -104,6 +107,7 @@ const plans = [
     description: 'For labels, agencies, and organizations that need custom support and scale.',
     features: [
       'Everything in Label',
+      'Bank withdrawals',
       'Large roster and team support',
       'Priority release operations',
       'Dedicated account help',
@@ -120,7 +124,7 @@ const plans = [
 const inquiryContent = {
   partner: {
     title: 'Apply for Partner',
-    intro: 'Tell us about your music career. Partner gives you 95% royalties, priority delivery, and profile mapping.',
+    intro: 'Tell us about your music career. Partner gives you 95% royalties, faster release handling, and priority support on top of the artist tools included with every plan.',
     icon: Sparkles,
     submitLabel: 'Submit Application',
     successTitle: 'Application Submitted',
@@ -183,8 +187,31 @@ const trustSections = [
   },
   {
     title: 'Release Review Standards',
-    body: 'Before delivery, we look at metadata quality, rights confirmation, artwork readiness, artist mapping, and track details so fewer releases stall later in store review.',
+    body: 'Before delivery, we look at metadata quality, rights confirmation, artwork readiness, artist profiles, and track details so fewer releases stall later in store review.',
   },
+];
+
+const proofStats = [
+  { value: '150+', label: 'Platforms Reached' },
+  { value: '24-48h', label: 'Fast Internal Turnaround' },
+  { value: '100%', label: 'Royalties On Label' },
+  { value: 'Roles + Teams', label: 'Built For Real Collaboration' },
+];
+
+const competitorColumns = [
+  { key: 'trb', label: 'The Record Base' },
+  { key: 'distrokid', label: 'DistroKid' },
+  { key: 'tunecore', label: 'TuneCore' },
+  { key: 'cdbaby', label: 'CD Baby' },
+];
+
+const competitorMatrix = [
+  { feature: 'Custom label branding', values: { trb: 'yes', distrokid: 'partial', tunecore: 'partial', cdbaby: 'no' } },
+  { feature: 'Team collaboration roles', values: { trb: 'yes', distrokid: 'partial', tunecore: 'partial', cdbaby: 'no' } },
+  { feature: 'Manager workflow', values: { trb: 'yes', distrokid: 'no', tunecore: 'partial', cdbaby: 'no' } },
+  { feature: 'Smart links and pre-save', values: { trb: 'yes', distrokid: 'yes', tunecore: 'partial', cdbaby: 'partial' } },
+  { feature: 'Royalty split workflow', values: { trb: 'yes', distrokid: 'partial', tunecore: 'partial', cdbaby: 'no' } },
+  { feature: 'Hands-on operational support', values: { trb: 'yes', distrokid: 'partial', tunecore: 'partial', cdbaby: 'partial' } },
 ];
 
 const initialInquiryState = {
@@ -474,7 +501,7 @@ export default function Pricing() {
           <div className="rounded-2xl border border-white/10 bg-surface overflow-hidden">
             <div className="px-6 py-5 border-b border-white/10">
               <h2 className="font-unbounded text-2xl font-bold text-white">Compare Plan Access</h2>
-              <p className="text-sm text-gray-400 mt-1">See exactly which workflow tools unlock at each stage.</p>
+              <p className="text-sm text-gray-400 mt-1">Every plan includes core artist access tools, with higher tiers adding team workflows, branding, and support.</p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[880px]">
@@ -493,7 +520,11 @@ export default function Pricing() {
                     ['Team access', ['-', '-', 'Included', 'Included', 'Included']],
                     ['Artist roster workspace', ['-', '-', 'Included', 'Included', 'Included']],
                     ['Custom branding', ['-', 'Profile branding', '-', 'Included', 'Included']],
-                    ['Bank withdrawals', ['-', '-', '-', 'Included', 'Included']],
+                    ['Bank withdrawals', ['Included', 'Included', 'Included', 'Included', 'Included']],
+                    ['Release scheduling', ['Included', 'Included', 'Included', 'Included', 'Included']],
+                    ['Spotify for Artists access', ['Included', 'Included', 'Included', 'Included', 'Included']],
+                    ['Apple Music official artist access', ['Included', 'Included', 'Included', 'Included', 'Included']],
+                    ['YouTube Official Artist Channel access', ['Included', 'Included', 'Included', 'Included', 'Included']],
                     ['Priority support', ['Email', 'Priority', 'Priority', 'Dedicated', 'White-glove']],
                     ['Onboarding help', ['Self-serve', 'Application', 'Manager-first', 'Self-serve', 'Tailored']],
                   ].map(([feature, values], index) => (
@@ -518,16 +549,52 @@ export default function Pricing() {
           <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-6">
             <div className="rounded-2xl border border-white/10 bg-surface p-6">
               <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">Why Teams Switch</p>
-              <h2 className="font-unbounded text-2xl text-white mb-3">The Record Base vs DistroKid</h2>
+              <h2 className="font-unbounded text-2xl text-white mb-3">The Record Base vs Everyone Else</h2>
               <p className="text-sm text-gray-400 mb-6">
-                DistroKid is a strong self-serve distributor. The Record Base is built for artists and labels who want more collaboration, more branding control, and more operational support.
+                Strong self-serve distributors do a lot well. The Record Base wins where teams care about branding, workflow clarity, and actual release operations.
               </p>
-              <div className="space-y-4">
+              <div className="rounded-xl border border-white/10 overflow-hidden">
+                <div className="grid grid-cols-[1.4fr_repeat(4,minmax(120px,1fr))] bg-white/5 text-xs uppercase tracking-[0.18em] text-gray-500">
+                  <div className="px-4 py-3">Capability</div>
+                  {competitorColumns.map((column) => (
+                    <div key={column.key} className="px-4 py-3 text-center">{column.label}</div>
+                  ))}
+                </div>
+                {competitorMatrix.map((row, index) => (
+                  <div key={row.feature} className={`grid grid-cols-[1.4fr_repeat(4,minmax(120px,1fr))] ${index % 2 === 0 ? 'bg-transparent' : 'bg-white/[0.03]'}`}>
+                    <div className="px-4 py-4 text-sm text-white">{row.feature}</div>
+                    {competitorColumns.map((column) => {
+                      const value = row.values[column.key];
+                      return (
+                        <div key={column.key} className="px-4 py-4 flex justify-center">
+                          {value === 'yes' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">
+                              <Check className="w-3 h-3" />
+                              Yes
+                            </span>
+                          ) : value === 'partial' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
+                              <Minus className="w-3 h-3" />
+                              Partial
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs text-red-300">
+                              <X className="w-3 h-3" />
+                              No
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3 mt-6">
                 {distrokidComparison.map((item) => (
                   <div key={item.area} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <p className="text-white font-medium mb-2">{item.area}</p>
                     <p className="text-sm text-blue-100 mb-1">The Record Base: {item.recordBase}</p>
-                    <p className="text-sm text-gray-400">DistroKid: {item.distrokid}</p>
+                    <p className="text-sm text-gray-400">Typical competitor setup: {item.distrokid}</p>
                   </div>
                 ))}
               </div>
@@ -535,6 +602,14 @@ export default function Pricing() {
 
             <div className="rounded-2xl border border-white/10 bg-surface p-6">
               <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">Proof And Policy</p>
+              <div className="grid sm:grid-cols-2 gap-4 mb-6">
+                {proofStats.map((stat) => (
+                  <div key={stat.label} className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-4">
+                    <p className="font-unbounded text-2xl text-white">{stat.value}</p>
+                    <p className="text-sm text-gray-400 mt-1">{stat.label}</p>
+                  </div>
+                ))}
+              </div>
               <div className="grid gap-4 mb-6">
                 {trustSections.map((section) => (
                   <div key={section.title} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
@@ -563,7 +638,7 @@ export default function Pricing() {
             {[
               {
                 title: 'For Artists',
-                body: 'Start on Artist, then move into Partner when your catalog and profile mapping needs grow.',
+                body: 'Start on Artist with release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access already included.',
                 icon: Music,
               },
               {
@@ -608,15 +683,15 @@ export default function Pricing() {
             {[
               {
                 q: 'Is the Artist plan really free?',
-                a: 'Yes. Artist is completely free and gives independent artists unlimited releases with standard delivery and 90% royalties.',
+                a: 'Yes. Artist is completely free and gives independent artists unlimited releases, standard delivery, 90% royalties, bank withdrawals, release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access.',
               },
               {
                 q: "What's the difference between Partner and Manager?",
-                a: 'Partner is for established artists who want better royalties and faster release support. Manager is for people overseeing multiple artists and team workflows.',
+                a: 'Partner is for established artists who want better royalties and faster release support. Manager is for people overseeing multiple artists and team workflows. Release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access are included on every plan.',
               },
               {
                 q: 'What does the Label plan include?',
-                a: 'Label gives you 100% royalties, custom branding, team management, bank access, and royalty split tools for a yearly Stripe subscription.',
+                a: 'Label gives you 100% royalties, custom branding, team management, and royalty split tools for a yearly Stripe subscription.',
               },
               {
                 q: 'How does Enterprise work?',

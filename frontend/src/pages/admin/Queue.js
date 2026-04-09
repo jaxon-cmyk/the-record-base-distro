@@ -4,12 +4,13 @@ import { adminAPI } from '../../lib/api';
 import { formatAcoustIdScore, getAcoustIdInsight } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../../components/ui/dialog';
 import { 
   ClipboardList, Search, Loader2, CheckCircle2, XCircle, 
-  Calendar, Music, User, Play, Trash2
+  Music, Trash2, Flag
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -32,6 +33,7 @@ export default function AdminQueue() {
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const [queueDrafts, setQueueDrafts] = useState({});
 
   useEffect(() => {
     loadQueue();
@@ -108,6 +110,37 @@ export default function AdminQueue() {
       loadQueue();
     } catch (err) {
       console.error('Failed to delete:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const updateQueueDraft = (releaseId, field, value) => {
+    setQueueDrafts((current) => ({
+      ...current,
+      [releaseId]: {
+        priority: current[releaseId]?.priority ?? releases.find((item) => item.id === releaseId)?.admin_priority ?? 'normal',
+        admin_internal_notes: current[releaseId]?.admin_internal_notes ?? releases.find((item) => item.id === releaseId)?.admin_internal_notes ?? '',
+        ...current[releaseId],
+        [field]: value,
+      },
+    }));
+  };
+
+  const saveQueueSettings = async (release) => {
+    const draft = queueDrafts[release.id] || {
+      priority: release.admin_priority || 'normal',
+      admin_internal_notes: release.admin_internal_notes || '',
+    };
+    setActionLoading(true);
+    try {
+      await adminAPI.updateQueueSettings(release.id, {
+        priority: draft.priority,
+        admin_internal_notes: draft.admin_internal_notes,
+      });
+      await loadQueue();
+    } catch (err) {
+      console.error('Failed to update queue settings:', err);
     } finally {
       setActionLoading(false);
     }
@@ -345,6 +378,49 @@ export default function AdminQueue() {
                       <p className="text-xs text-gray-400 mt-1">
                         {release.p_line} • {release.c_line}
                       </p>
+                    </div>
+
+                    <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Flag className="w-4 h-4 text-[#66a8ff]" />
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Priority Queue</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 mb-3">
+                        {['low', 'normal', 'high', 'urgent'].map((priority) => {
+                          const selectedPriority = queueDrafts[release.id]?.priority ?? release.admin_priority ?? 'normal';
+                          return (
+                            <button
+                              key={priority}
+                              type="button"
+                              onClick={() => updateQueueDraft(release.id, 'priority', priority)}
+                              className={`px-3 py-1 rounded-full text-xs border capitalize ${
+                                selectedPriority === priority
+                                  ? 'border-[#0070f3]/40 bg-[#0070f3]/10 text-[#66a8ff]'
+                                  : 'border-white/10 bg-white/5 text-gray-300'
+                              }`}
+                            >
+                              {priority}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <Textarea
+                        value={queueDrafts[release.id]?.admin_internal_notes ?? release.admin_internal_notes ?? ''}
+                        onChange={(event) => updateQueueDraft(release.id, 'admin_internal_notes', event.target.value)}
+                        placeholder="Internal admin-only notes, urgency context, delivery blockers, or handoff details..."
+                        className="bg-[#0d0d0d] border-white/10 text-white min-h-24 resize-none"
+                      />
+                      <div className="mt-3 flex justify-end">
+                        <Button
+                          type="button"
+                          onClick={() => saveQueueSettings(release)}
+                          disabled={actionLoading}
+                          variant="outline"
+                          className="border-white/10 text-white hover:bg-white/5"
+                        >
+                          Save Queue Settings
+                        </Button>
+                      </div>
                     </div>
                   </div>
 
