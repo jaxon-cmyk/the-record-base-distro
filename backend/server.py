@@ -703,6 +703,19 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
     return None
 
 
+def should_hold_for_internal_manual_review(reason: Optional[str], details: Optional[dict] = None) -> bool:
+    normalized_reason = (reason or "").strip().lower()
+    if "uploaded video could not be retrieved for inspection after multiple retries" in normalized_reason:
+        return True
+
+    raw_error = ((details or {}).get("youtube_probe") or {}).get("raw_error")
+    normalized_raw_error = (raw_error or "").strip().lower()
+    if "could not be retrieved for inspection after multiple retries" in normalized_raw_error:
+        return True
+
+    return False
+
+
 async def send_release_flagged_email(release: dict, reason: Optional[str], details: Optional[dict] = None) -> None:
     release_owner = await get_release_owner(release)
     if not release_owner or not release_owner.get("email"):
@@ -860,16 +873,20 @@ async def run_youtube_probe_check(audio_path: str) -> dict:
 
 
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
+    internal_manual_review = status == "FLAGGED" and should_hold_for_internal_manual_review(reason, details)
     update_payload = {
         "moderation_status": status,
-        "moderation_reason": reason,
+        "moderation_reason": "Queued for internal manual review." if internal_manual_review else reason,
         "moderation_checked_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     if details is not None:
         update_payload["moderation_details"] = details
+    if internal_manual_review:
+        update_payload["verification_status"] = "internal_review"
+        update_payload["verification_notes"] = reason
     await db.releases.update_one({"id": release_id}, {"$set": update_payload})
-    if status == "FLAGGED":
+    if status == "FLAGGED" and not internal_manual_review:
         release = await db.releases.find_one({"id": release_id})
         if release:
             await send_release_flagged_email(release, reason, details)
@@ -1009,6 +1026,11 @@ async def send_public_takedown_email(name: str, email: str, infringing_link: str
         </div>
     </div>
     """
+    return await send_notification_email(admin_email, subject, html)
+
+
+async def send_admin_alert_email(subject: str, html: str):
+    admin_email = os.environ.get("ADMIN_NOTIFICATION_EMAIL") or SENDER_EMAIL
     return await send_notification_email(admin_email, subject, html)
 
 
@@ -3127,6 +3149,7 @@ class SpotifyVerificationRequest(BaseModel):
 @api_router.post("/tools/youtube-oac-request")
 async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     user = await get_current_user(request)
+    release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     oac_doc = {
         "id": str(uuid.uuid4()),
         "type": "youtube_oac",
@@ -3139,11 +3162,30 @@ async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.special_access_requests.insert_one(oac_doc)
+    await send_admin_alert_email(
+        subject=f"New YouTube OAC Request: {(release or {}).get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New YouTube OAC Request</h2>
+            <p style="color: #9ca3af; font-size: 14px; margin: 0;">{user['email']} requested OAC support for <strong>{(release or {}).get('title', 'a release')}</strong>.</p>
+        </div>
+        """
+    )
+    await send_notification_email(
+        user["email"],
+        "YouTube OAC Request Received",
+        """
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">We received your YouTube OAC request and sent it to the admin queue.</p>
+        </div>
+        """
+    )
     return {"message": "YouTube OAC request submitted", "id": oac_doc["id"]}
 
 @api_router.post("/tools/spotify-verification-request")
 async def spotify_verification_request(data: SpotifyVerificationRequest, request: Request):
     user = await get_current_user(request)
+    release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     spotify_doc = {
         "id": str(uuid.uuid4()),
         "type": "spotify_verification",
@@ -3155,6 +3197,24 @@ async def spotify_verification_request(data: SpotifyVerificationRequest, request
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.special_access_requests.insert_one(spotify_doc)
+    await send_admin_alert_email(
+        subject=f"New Spotify Verification Request: {(release or {}).get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Spotify Verification Request</h2>
+            <p style="color: #9ca3af; font-size: 14px; margin: 0;">{user['email']} requested Spotify verification support for <strong>{(release or {}).get('title', 'a release')}</strong>.</p>
+        </div>
+        """
+    )
+    await send_notification_email(
+        user["email"],
+        "Spotify Verification Request Received",
+        """
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">We received your Spotify verification request and sent it to the admin queue.</p>
+        </div>
+        """
+    )
     return {"message": "Spotify verification request submitted", "id": spotify_doc["id"]}
 
 
@@ -3185,6 +3245,39 @@ async def create_fixer_request(data: FixerRequestCreate, request: Request):
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.special_access_requests.insert_one(fixer_doc)
+    await send_admin_alert_email(
+        subject=f"New Fixer Request: {release.get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Fixer Request</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{user['email']}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{release.get('title', 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Platform</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{fixer_doc['platform'].replace('_', ' ')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Issue Type</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{fixer_doc['issue_type'].replace('_', ' ')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Details</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0; white-space: pre-wrap;">{details}</p>
+            </div>
+        </div>
+        """
+    )
+    await send_notification_email(
+        user["email"],
+        f"Fixer Request Received: {release.get('title', 'Your release')}",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 20px;">We received your fixer request</h2>
+            <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+                We logged your request for <strong>{release.get('title', 'your release')}</strong> on {fixer_doc['platform'].replace('_', ' ')}.
+            </p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">Issue: {fixer_doc['issue_type'].replace('_', ' ')}</p>
+        </div>
+        """
+    )
     return {"message": "Fixer request submitted", "id": fixer_doc["id"]}
 
 
@@ -3217,6 +3310,38 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.special_access_requests.insert_one(request_doc)
+    request_labels = {
+        "content_id": "Content ID",
+        "spotify_promo": "Spotify Promo Campaign",
+        "playlist_pitch": "Spotify Playlist Prioritizing",
+    }
+    request_label = request_labels.get(request_type, "Special Access")
+    await send_admin_alert_email(
+        subject=f"New {request_label} Request: {release.get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New {request_label} Request</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{user['email']}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{release.get('title', 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Details</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0; white-space: pre-wrap;">{details}</p>
+            </div>
+        </div>
+        """
+    )
+    await send_notification_email(
+        user["email"],
+        f"{request_label} Request Received",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 20px;">We received your request</h2>
+            <p style="color: #9ca3af; font-size: 14px; margin: 0;">Your {request_label.lower()} request for <strong>{release.get('title', 'your release')}</strong> is now pending review.</p>
+        </div>
+        """
+    )
     return {"message": "Special access request submitted", "id": request_doc["id"]}
 
 
@@ -3266,6 +3391,24 @@ async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Reques
                 "updated_at": now,
             }}
         )
+        await send_admin_alert_email(
+            subject=f"Lyrics Resubmitted: {release.get('title', 'Untitled Release')}",
+            html=f"""
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+                <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">Lyrics Resubmitted</h2>
+                <p style="color: #9ca3af; font-size: 14px; margin: 0 0 12px 0;">{user['email']} updated lyrics for <strong>{release.get('title', 'Untitled Release')}</strong>{f' track {track_number}' if track_number is not None else ''}.</p>
+            </div>
+            """
+        )
+        await send_notification_email(
+            user["email"],
+            f"Lyrics Resubmitted: {release.get('title', 'Your release')}",
+            f"""
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">Your lyrics update is back in the review queue.</p>
+            </div>
+            """
+        )
         return {"message": "Lyrics submission updated", "id": existing["id"]}
 
     submission_doc = {
@@ -3283,6 +3426,31 @@ async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Reques
         "updated_at": now,
     }
     await db.lyrics_submissions.insert_one(submission_doc)
+    await send_admin_alert_email(
+        subject=f"New Lyrics Submission: {release.get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Lyrics Submission</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{user['email']}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{release.get('title', 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Target</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">{track_title or 'Release-level lyrics'}</p>
+            </div>
+        </div>
+        """
+    )
+    await send_notification_email(
+        user["email"],
+        f"Lyrics Submitted: {release.get('title', 'Your release')}",
+        f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">Your lyrics were submitted and are waiting for admin approval.</p>
+        </div>
+        """
+    )
     return {"message": "Lyrics submitted for review", "id": submission_doc["id"]}
 
 @api_router.get("/tools/vault")
@@ -4145,6 +4313,10 @@ async def update_admin_lyrics(submission_id: str, payload: AdminReviewUpdate, re
     if status not in {"approved", "rejected", "pending"}:
         raise HTTPException(status_code=400, detail="Invalid status")
 
+    submission = await db.lyrics_submissions.find_one({"id": submission_id}, {"_id": 0})
+    if not submission:
+        raise HTTPException(status_code=404, detail="Lyrics submission not found")
+
     result = await db.lyrics_submissions.update_one(
         {"id": submission_id},
         {"$set": {
@@ -4157,6 +4329,23 @@ async def update_admin_lyrics(submission_id: str, payload: AdminReviewUpdate, re
     )
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="Lyrics submission not found")
+
+    if submission.get("user_email"):
+        status_label = status.replace("_", " ").title()
+        notes_text = (payload.notes or "").strip()
+        await send_notification_email(
+            submission["user_email"],
+            f"Lyrics {status_label}: {submission.get('release_title', 'Your release')}",
+            f"""
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+                <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 20px;">Lyrics {status_label}</h2>
+                <p style="color: #9ca3af; font-size: 14px; margin: 0 0 16px 0;">
+                    Your lyrics submission for <strong>{submission.get('release_title', 'your release')}</strong>{f" ({submission.get('track_title')})" if submission.get('track_title') else ''} was marked <strong>{status}</strong>.
+                </p>
+                {f'<div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 16px;"><p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Admin Notes</p><p style="color: #ffffff; font-size: 14px; margin: 0; white-space: pre-wrap;">{notes_text}</p></div>' if notes_text else ''}
+            </div>
+            """
+        )
     return {"message": "Lyrics submission updated"}
 
 @api_router.patch("/admin/special-access/{request_id}")
