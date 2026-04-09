@@ -6,8 +6,12 @@ const { google } = require('googleapis');
 
 const SCOPES = ['https://www.googleapis.com/auth/youtube.force-ssl'];
 const DEFAULT_WAIT_MS = 120_000;
-const DEFAULT_CREDENTIALS_PATH = process.env.YT_CREDENTIALS_PATH || '/Users/jaxonwest/Downloads/credentials.json';
-const DEFAULT_TOKEN_PATH = process.env.YT_TOKEN_PATH || path.resolve(process.cwd(), 'token.json');
+const DEFAULT_INSPECTION_RETRIES = Number(process.env.YT_PROBE_INSPECTION_RETRIES || 4);
+const DEFAULT_INSPECTION_RETRY_DELAY_MS = Number(process.env.YT_PROBE_INSPECTION_RETRY_DELAY_MS || 30_000);
+const DEFAULT_CREDENTIALS_PATH =
+  process.env.YT_CREDENTIALS_PATH || path.resolve(__dirname, '..', 'backend', 'credentials.json');
+const DEFAULT_TOKEN_PATH =
+  process.env.YT_TOKEN_PATH || path.resolve(__dirname, '..', 'backend', 'token.json');
 const DEFAULT_REDIRECT_URI = process.env.YT_OAUTH_REDIRECT_URI || 'http://127.0.0.1:3005/oauth2callback';
 const JSON_ONLY = process.argv.includes('--json-only') || process.env.YT_PROBE_JSON_ONLY === '1';
 
@@ -155,6 +159,8 @@ async function uploadToProbe(audioFilePath, options = {}) {
   const credentialsPath = options.credentialsPath || DEFAULT_CREDENTIALS_PATH;
   const tokenPath = options.tokenPath || DEFAULT_TOKEN_PATH;
   const waitMs = Number(options.waitMs || DEFAULT_WAIT_MS);
+  const inspectionRetries = Number(options.inspectionRetries || DEFAULT_INSPECTION_RETRIES);
+  const inspectionRetryDelayMs = Number(options.inspectionRetryDelayMs || DEFAULT_INSPECTION_RETRY_DELAY_MS);
   const auth = await authorize(credentialsPath, tokenPath);
   const youtube = google.youtube({ version: 'v3', auth });
 
@@ -186,16 +192,32 @@ async function uploadToProbe(audioFilePath, options = {}) {
     log(`Waiting ${Math.round(waitMs / 1000)} seconds for Content ID processing...`);
     await wait(waitMs);
 
-    const videoResponse = await youtube.videos.list({
-      id: [videoId],
-      part: 'contentDetails,status',
-    });
+    let item = null;
+    for (let attempt = 0; attempt <= inspectionRetries; attempt += 1) {
+      const videoResponse = await youtube.videos.list({
+        id: [videoId],
+        part: 'contentDetails,status',
+      });
 
-    const item = videoResponse.data.items && videoResponse.data.items[0];
+      item = videoResponse.data.items && videoResponse.data.items[0];
+      if (item) {
+        break;
+      }
+
+      if (attempt < inspectionRetries) {
+        log(
+          `Probe video ${videoId} not retrievable yet. Retrying inspection in ${Math.round(
+            inspectionRetryDelayMs / 1000
+          )} seconds...`
+        );
+        await wait(inspectionRetryDelayMs);
+      }
+    }
+
     if (!item) {
       return {
         result: 'REJECTED',
-        reason: 'Uploaded video could not be retrieved for inspection.',
+        reason: 'Uploaded video could not be retrieved for inspection after multiple retries.',
         videoId,
       };
     }
