@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { UploadCloud, FileSpreadsheet, Loader2, CheckCircle2 } from 'lucide-react';
+import { UploadCloud, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle, Link2 } from 'lucide-react';
 
 const templateHeaders = ['title', 'primary_artist', 'genre', 'language', 'release_date', 'release_time', 'internal_notes'];
 
@@ -45,10 +45,63 @@ export default function BulkUpload() {
   const [rows, setRows] = useState([]);
   const [importing, setImporting] = useState(false);
   const [results, setResults] = useState({ created: 0, failed: [] });
+  const [artistLibrary, setArtistLibrary] = useState([]);
+  const [existingReleases, setExistingReleases] = useState([]);
+
+  useEffect(() => {
+    const loadContext = async () => {
+      try {
+        const [{ data: libraryData }, { data: releaseData }] = await Promise.all([
+          releasesAPI.getArtistLibrary(),
+          releasesAPI.getAll(undefined, true),
+        ]);
+        setArtistLibrary(Array.isArray(libraryData) ? libraryData : []);
+        setExistingReleases(Array.isArray(releaseData) ? releaseData : []);
+      } catch (err) {
+        console.error('Failed to load bulk upload context:', err);
+      }
+    };
+
+    loadContext();
+  }, []);
+
+  const rowAnalysis = useMemo(() => rows.map((row, index) => {
+    const issues = [];
+    if (!row.title) issues.push('Missing title');
+    if (!row.primary_artist) issues.push('Missing primary artist');
+    if (!row.genre) issues.push('Missing genre');
+    if (!row.language) issues.push('Missing language');
+    if (!row.release_date) issues.push('Missing release date');
+
+    const duplicateInCsv = rows.findIndex((candidate, candidateIndex) => (
+      candidateIndex !== index
+      && candidate.title === row.title
+      && candidate.primary_artist === row.primary_artist
+      && candidate.release_date === row.release_date
+    ));
+    if (duplicateInCsv >= 0) issues.push('Duplicate row in CSV');
+
+    const existingMatch = existingReleases.find((release) => (
+      (release.title || '').trim().toLowerCase() === (row.title || '').trim().toLowerCase()
+      && (release.release_date || '') === (row.release_date || '')
+      && (release.primary_artists || []).some((artist) => artist.trim().toLowerCase() === (row.primary_artist || '').trim().toLowerCase())
+    ));
+    if (existingMatch) issues.push('Looks like an existing release already matches this row');
+
+    const libraryMatch = artistLibrary.find((artist) => (artist.name || '').trim().toLowerCase() === (row.primary_artist || '').trim().toLowerCase()) || null;
+
+    return {
+      row,
+      issues,
+      isValid: issues.length === 0,
+      libraryMatch,
+      existingMatch,
+    };
+  }), [rows, artistLibrary, existingReleases]);
 
   const validRows = useMemo(
-    () => rows.filter((row) => row.title && row.primary_artist && row.genre && row.language && row.release_date),
-    [rows],
+    () => rowAnalysis.filter((item) => item.isValid),
+    [rowAnalysis],
   );
 
   const handleFile = async (event) => {
@@ -64,7 +117,8 @@ export default function BulkUpload() {
     const failures = [];
     let created = 0;
 
-    for (const [index, row] of validRows.entries()) {
+    for (const [index, item] of validRows.entries()) {
+      const row = item.row;
       try {
         await releasesAPI.create({
           title: row.title,
@@ -72,7 +126,14 @@ export default function BulkUpload() {
           language: row.language,
           release_date: row.release_date,
           release_time: row.release_time || '00:00',
-          primary_artists: [{ name: row.primary_artist, isNewArtist: false }],
+          primary_artists: [{
+            name: row.primary_artist,
+            isNewArtist: !item.libraryMatch,
+            spotifyUri: item.libraryMatch?.spotifyUri || '',
+            appleId: item.libraryMatch?.appleId || '',
+            instagram: item.libraryMatch?.instagram || '',
+            tiktok: item.libraryMatch?.tiktok || '',
+          }],
           featured_artists: [],
           tracks: [{ title: row.title }],
           rights_certified: true,
@@ -146,8 +207,7 @@ export default function BulkUpload() {
               </div>
             ) : (
               <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
-                {rows.map((row, index) => {
-                  const isValid = row.title && row.primary_artist && row.genre && row.language && row.release_date;
+                {rowAnalysis.map(({ row, isValid, issues, libraryMatch, existingMatch }, index) => {
                   return (
                     <div key={`${row.title}-${index}`} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                       <div className="flex items-start justify-between gap-4 mb-2">
@@ -156,10 +216,31 @@ export default function BulkUpload() {
                           <p className="text-sm text-gray-400">{row.primary_artist || 'Missing primary artist'}</p>
                         </div>
                         <span className={`px-3 py-1 rounded-full text-xs border ${isValid ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'}`}>
-                          {isValid ? 'Ready' : 'Needs Required Fields'}
+                          {isValid ? 'Ready' : 'Needs Attention'}
                         </span>
                       </div>
                       <p className="text-xs text-gray-500">{row.genre || 'No genre'} • {row.language || 'No language'} • {row.release_date || 'No date'}</p>
+                      {(libraryMatch || existingMatch || issues.length > 0) && (
+                        <div className="mt-3 space-y-2">
+                          {libraryMatch && (
+                            <div className="rounded-md border border-[#0070f3]/25 bg-[#0070f3]/10 px-3 py-2 text-xs text-blue-100 flex items-center gap-2">
+                              <Link2 className="w-3.5 h-3.5 shrink-0" />
+                              Matched saved artist profile for {libraryMatch.name}. Existing store links will be reused.
+                            </div>
+                          )}
+                          {existingMatch && (
+                            <div className="rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 flex items-center gap-2">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              Existing release match found: {existingMatch.title} ({existingMatch.release_date})
+                            </div>
+                          )}
+                          {issues.map((issue) => (
+                            <div key={issue} className="rounded-md border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                              {issue}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

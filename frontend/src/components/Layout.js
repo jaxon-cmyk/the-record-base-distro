@@ -142,11 +142,11 @@ export function Layout({ children }) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             {/* Logo */}
-            <Link to="/" className="flex items-center gap-2" data-testid="logo-link">
-              <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
+            <Link to="/" className="flex items-center gap-2 shrink-0 whitespace-nowrap" data-testid="logo-link">
+              <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
                 <Music className="w-5 h-5 text-white" />
               </div>
-              <span className="font-unbounded font-bold text-white text-lg hidden sm:block">
+              <span className="font-unbounded font-bold text-white text-lg hidden sm:block whitespace-nowrap leading-none">
                 The Record Base
               </span>
             </Link>

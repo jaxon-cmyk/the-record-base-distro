@@ -79,6 +79,36 @@ export default function Billing() {
                 </p>
               </div>
 
+              <div className="grid sm:grid-cols-2 gap-4 mb-6">
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Billing Status</p>
+                  <p className="text-white font-semibold capitalize">{summary?.billing_status || 'free'}</p>
+                  <p className="text-xs text-gray-400 mt-2">
+                    {summary?.has_paid_subscription ? 'Paid subscription data is being tracked on this account.' : 'This account is currently operating without an active paid subscription.'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Renewal Estimate</p>
+                  <p className="text-white font-semibold">{summary?.renewal_date ? new Date(summary.renewal_date).toLocaleDateString() : 'Not available yet'}</p>
+                  <p className="text-xs text-gray-400 mt-2">{summary?.payment_method_hint || 'Renewal timing appears after your first paid checkout succeeds.'}</p>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-4 mb-6">
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs text-gray-500 mb-1">Paid Invoices</p>
+                  <p className="font-unbounded text-2xl text-white">{summary?.invoice_count || 0}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs text-gray-500 mb-1">Pending Checkouts</p>
+                  <p className="font-unbounded text-2xl text-white">{summary?.pending_checkout_count || 0}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs text-gray-500 mb-1">Payment Rail</p>
+                  <p className="text-sm text-white">{summary?.payment_method_hint || 'No paid activity yet'}</p>
+                </div>
+              </div>
+
               <div className="space-y-4">
                 {(summary?.recommended_upgrades || []).length === 0 ? (
                   <div className="rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
@@ -116,6 +146,23 @@ export default function Billing() {
                   <p className="text-sm text-gray-400">Recent Stripe sessions and recorded billing events.</p>
                 </div>
               </div>
+
+              {summary?.latest_paid_transaction && (
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4 mb-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-emerald-300/80 mb-2">Latest Paid Invoice</p>
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-white font-medium capitalize">{summary.latest_paid_transaction.plan} subscription</p>
+                      <p className="text-sm text-gray-400">{summary.latest_paid_transaction.created_at ? new Date(summary.latest_paid_transaction.created_at).toLocaleString() : 'Paid recently'}</p>
+                    </div>
+                    <p className="font-unbounded text-2xl text-white">
+                      {typeof summary.latest_paid_transaction.amount_total === 'number'
+                        ? `$${(summary.latest_paid_transaction.amount_total / 100).toFixed(2)}`
+                        : 'Paid'}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {(summary?.recent_transactions || []).length === 0 ? (
                 <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">

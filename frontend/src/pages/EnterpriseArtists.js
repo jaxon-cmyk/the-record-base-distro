@@ -11,7 +11,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '../components/ui/select';
 import {
-  Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw,
+  Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw, AlertTriangle, CalendarClock, CheckCircle2,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -73,6 +73,13 @@ export default function EnterpriseArtists() {
     const matchesStatus = statusFilter === 'all' || artist.status === statusFilter;
     return matchesQuery && matchesStatus;
   }), [artists, query, statusFilter]);
+
+  const rosterSummary = useMemo(() => ({
+    total: artists.length,
+    ready: artists.filter((artist) => artist.readiness?.is_ready).length,
+    needsAttention: artists.filter((artist) => (artist.readiness?.missing_items || []).length > 0).length,
+    linkedReleases: artists.reduce((sum, artist) => sum + (artist.linked_release_count || 0), 0),
+  }), [artists]);
 
   const loadArtists = async () => {
     setLoading(true);
@@ -245,6 +252,26 @@ export default function EnterpriseArtists() {
             {success}
           </div>
         )}
+
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
+          {[
+            { label: 'Roster Size', value: rosterSummary.total, icon: Users, tone: 'bg-[#0070f3]/15 text-[#66a8ff]' },
+            { label: 'Ready Profiles', value: rosterSummary.ready, icon: CheckCircle2, tone: 'bg-emerald-500/15 text-emerald-300' },
+            { label: 'Needs Attention', value: rosterSummary.needsAttention, icon: AlertTriangle, tone: 'bg-amber-500/15 text-amber-200' },
+            { label: 'Linked Releases', value: rosterSummary.linkedReleases, icon: CalendarClock, tone: 'bg-white/10 text-white' },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.label} className="rounded-lg border border-white/10 bg-surface p-5">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-4 ${item.tone}`}>
+                  <Icon className="w-5 h-5" />
+                </div>
+                <p className="text-sm text-gray-500 mb-1">{item.label}</p>
+                <p className="font-unbounded text-2xl text-white">{item.value}</p>
+              </div>
+            );
+          })}
+        </div>
 
         <div className="grid xl:grid-cols-[430px_minmax(0,1fr)] gap-8">
           <motion.form
@@ -432,11 +459,50 @@ export default function EnterpriseArtists() {
                             {artist.website && <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Website</span>}
                           </div>
 
+                          <div className="grid md:grid-cols-3 gap-3 mb-3">
+                            <div className="rounded-lg border border-white/10 bg-[#0d0d0d] px-3 py-3">
+                              <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500 mb-1">Readiness</p>
+                              <p className="font-unbounded text-xl text-white">{artist.readiness?.score ?? 0}%</p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-[#0d0d0d] px-3 py-3">
+                              <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500 mb-1">Linked Releases</p>
+                              <p className="font-unbounded text-xl text-white">{artist.linked_release_count || 0}</p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-[#0d0d0d] px-3 py-3">
+                              <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500 mb-1">Latest Release</p>
+                              <p className="text-sm text-white">{artist.latest_release_date || 'None yet'}</p>
+                            </div>
+                          </div>
+
+                          {(artist.readiness?.missing_items || []).length > 0 && (
+                            <div className="mb-3 flex flex-wrap gap-2">
+                              {artist.readiness.missing_items.map((item) => (
+                                <span key={item} className="px-2 py-1 rounded-full text-[11px] border border-amber-500/30 bg-amber-500/10 text-amber-200">
+                                  Missing {item}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
                           {(artist.spotify_uri || artist.apple_id || artist.notes) && (
                             <div className="space-y-2 text-sm">
                               {artist.spotify_uri && <p className="text-gray-400"><span className="text-gray-500">Spotify:</span> {artist.spotify_uri}</p>}
                               {artist.apple_id && <p className="text-gray-400"><span className="text-gray-500">Apple:</span> {artist.apple_id}</p>}
                               {artist.notes && <p className="text-gray-400"><span className="text-gray-500">Notes:</span> {artist.notes}</p>}
+                            </div>
+                          )}
+
+                          {(artist.linked_releases_preview || []).length > 0 && (
+                            <div className="mt-3 rounded-lg border border-white/10 bg-[#0d0d0d] p-3">
+                              <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Linked Releases</p>
+                              <div className="space-y-2">
+                                {artist.linked_releases_preview.map((release) => (
+                                  <div key={release.id} className="flex items-center justify-between gap-4 text-sm">
+                                    <span className="text-white truncate">{release.title}</span>
+                                    <span className="text-gray-500 shrink-0">{release.release_date || release.status || 'Draft'}</span>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>

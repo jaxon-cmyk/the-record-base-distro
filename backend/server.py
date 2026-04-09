@@ -136,6 +136,25 @@ def normalize_roster_tags(tags: Optional[List[str]]) -> List[str]:
     return cleaned[:8]
 
 
+def compute_artist_profile_readiness(profile: dict) -> dict:
+    checks = [
+        {"label": "Artist name", "pass": bool((profile.get("name") or "").strip())},
+        {"label": "Spotify profile", "pass": bool((profile.get("spotify_uri") or "").strip()) or bool(profile.get("is_new_artist"))},
+        {"label": "Apple profile", "pass": bool((profile.get("apple_id") or "").strip()) or bool(profile.get("is_new_artist"))},
+        {"label": "Primary social", "pass": bool((profile.get("instagram") or "").strip() or (profile.get("tiktok") or "").strip() or (profile.get("youtube") or "").strip())},
+        {"label": "Notes", "pass": bool((profile.get("notes") or "").strip())},
+    ]
+    completed = sum(1 for check in checks if check["pass"])
+    score = round((completed / len(checks)) * 100)
+    missing = [check["label"] for check in checks if not check["pass"]]
+    return {
+        "score": score,
+        "checks": checks,
+        "missing_items": missing,
+        "is_ready": score >= 80,
+    }
+
+
 def extract_spotify_artist_id(value: Optional[str]) -> Optional[str]:
     trimmed = (value or "").strip()
     if not trimmed:
@@ -2479,9 +2498,33 @@ async def get_billing_summary(request: Request):
             "description": "Unlock custom branding, withdrawals, and stronger label controls.",
         })
 
+    latest_paid_transaction = next((item for item in transactions if item.get("payment_status") == "paid"), None)
+    renewal_date = None
+    if latest_paid_transaction and latest_paid_transaction.get("created_at"):
+        try:
+            renewal_date = (datetime.fromisoformat(latest_paid_transaction["created_at"]) + timedelta(days=365)).date().isoformat()
+        except Exception:
+            renewal_date = None
+
+    paid_transaction_count = sum(1 for item in transactions if item.get("payment_status") == "paid")
+    pending_transaction_count = sum(1 for item in transactions if item.get("payment_status") != "paid")
+
     return {
         "current_plan": user.get("plan"),
         "role": user.get("role"),
+        "has_paid_subscription": bool(user.get("plan") in {"manager", "label"}),
+        "billing_status": "active" if user.get("plan") in {"manager", "label"} and latest_paid_transaction else "free",
+        "renewal_date": renewal_date,
+        "invoice_count": paid_transaction_count,
+        "pending_checkout_count": pending_transaction_count,
+        "latest_paid_transaction": {
+            "id": latest_paid_transaction.get("id"),
+            "plan": latest_paid_transaction.get("plan"),
+            "amount_total": latest_paid_transaction.get("amount_total"),
+            "currency": latest_paid_transaction.get("currency") or "usd",
+            "created_at": latest_paid_transaction.get("created_at"),
+        } if latest_paid_transaction else None,
+        "payment_method_hint": "Stripe subscription checkout" if latest_paid_transaction else None,
         "recent_transactions": [
             {
                 "id": item.get("id"),
@@ -3221,7 +3264,42 @@ async def get_enterprise_artists(request: Request):
         {"owner_user_id": user["_id"]},
         {"_id": 0}
     ).sort("created_at", -1).to_list(500)
-    return artists
+
+    releases = await db.releases.find(
+        get_release_scope_query(user),
+        {"_id": 0, "id": 1, "title": 1, "release_date": 1, "status": 1, "assigned_artist_name": 1, "primary_artists": 1}
+    ).to_list(1000)
+
+    release_lookup = {}
+    for release in releases:
+        candidate_names = set((release.get("primary_artists") or []) + ([release.get("assigned_artist_name")] if release.get("assigned_artist_name") else []))
+        normalized_candidates = {normalize_artist_library_key(name) for name in candidate_names if normalize_artist_library_key(name)}
+        for key in normalized_candidates:
+            release_lookup.setdefault(key, []).append({
+                "id": release.get("id"),
+                "title": release.get("title"),
+                "release_date": release.get("release_date"),
+                "status": release.get("status"),
+            })
+
+    enriched = []
+    for artist in artists:
+        key = artist.get("key") or normalize_artist_library_key(artist.get("name"))
+        linked_releases = sorted(
+            release_lookup.get(key, []),
+            key=lambda item: (item.get("release_date") or "", item.get("title") or ""),
+            reverse=True,
+        )
+        readiness = compute_artist_profile_readiness(artist)
+        enriched.append({
+            **artist,
+            "linked_release_count": len(linked_releases),
+            "linked_releases_preview": linked_releases[:3],
+            "latest_release_date": linked_releases[0].get("release_date") if linked_releases else None,
+            "readiness": readiness,
+        })
+
+    return enriched
 
 
 @api_router.post("/enterprise/artists")
@@ -3781,7 +3859,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
             label = "Unknown"
         earnings_by_month[label] = round(earnings_by_month.get(label, 0.0) + amount, 2)
 
-    earnings_data = [{"label": label, "earnings": amount} for label, amount in earnings_by_month.items()]
+    earnings_data = [{"label": label, "earnings": max(0.0, amount)} for label, amount in earnings_by_month.items()]
+    display_earnings = round(max(0.0, total_earnings), 2)
 
     return {
         "total_releases": total_releases,
@@ -3789,8 +3868,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "pending_releases": pending_releases,
         "owner_review_releases": owner_review_releases,
         "total_streams": totals.get("total_streams", 0),
-        "total_revenue": round(total_earnings or totals.get("total_revenue", 0), 2),
-        "total_earnings": round(total_earnings, 2),
+        "total_revenue": display_earnings,
+        "total_earnings": display_earnings,
         "wallet_balance": user.get("wallet_balance", 0),
         "earnings_data": earnings_data,
         "roster_total": roster_total,
