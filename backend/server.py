@@ -374,6 +374,15 @@ def build_platform_links(release: dict) -> dict:
     return {key: value for key, value in links.items() if value}
 
 
+def is_release_live_by_date(release_date: Optional[str]) -> bool:
+    if not release_date:
+        return True
+    try:
+        return datetime.fromisoformat(release_date).date() <= datetime.now(timezone.utc).date()
+    except ValueError:
+        return False
+
+
 def spotify_is_configured() -> bool:
     return bool(SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET and SPOTIFY_REDIRECT_URI)
 
@@ -2647,14 +2656,10 @@ async def get_public_release_link(release_ref: str):
         raise HTTPException(status_code=404, detail="Release not available")
 
     release_date = release.get("release_date")
-    is_live = release.get("status") == "distributed"
+    release_day_reached = is_release_live_by_date(release_date)
+    is_live = release.get("status") == "distributed" and release_day_reached
     can_stream = is_live and bool(release.get("audio_path"))
-    pre_save_eligible = False
-    if release.get("status") == "approved" and release_date:
-        try:
-            pre_save_eligible = datetime.fromisoformat(release_date).date() > datetime.now(timezone.utc).date()
-        except ValueError:
-            pre_save_eligible = False
+    pre_save_eligible = release.get("status") in {"approved", "distributed"} and not release_day_reached
 
     return {
         "id": release["id"],
@@ -2679,11 +2684,13 @@ async def get_public_release_link(release_ref: str):
 
 @api_router.get("/public/releases/{release_id}/stream")
 async def stream_public_release_audio(release_id: str):
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0, "status": 1, "audio_path": 1})
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0, "status": 1, "audio_path": 1, "release_date": 1})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if release.get("status") != "distributed":
         raise HTTPException(status_code=403, detail="Audio streaming is only available after distribution")
+    if not is_release_live_by_date(release.get("release_date")):
+        raise HTTPException(status_code=403, detail="Audio streaming is only available on or after the release date")
 
     audio_path = release.get("audio_path")
     if not audio_path:
@@ -2720,15 +2727,15 @@ async def create_pre_save_signup(release_ref: str, payload: PreSaveSignupCreate)
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if release.get("status") != "approved":
-        raise HTTPException(status_code=400, detail="Pre-save is only available for approved upcoming releases")
+    if release.get("status") not in {"approved", "distributed"}:
+        raise HTTPException(status_code=400, detail="Pre-save is only available for upcoming releases")
 
     release_date = release.get("release_date")
     if not release_date:
         raise HTTPException(status_code=400, detail="Release date is required for pre-save")
 
     try:
-        if datetime.fromisoformat(release_date).date() <= datetime.now(timezone.utc).date():
+        if is_release_live_by_date(release_date):
             raise HTTPException(status_code=400, detail="Pre-save is only available before release day")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid release date")
@@ -2756,15 +2763,15 @@ async def start_spotify_pre_save(release_ref: str, payload: SpotifyPreSaveStartC
     release = await db.releases.find_one({"$or": [{"id": release_ref}, {"promo_slug": release_ref}]}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
-    if release.get("status") != "approved":
-        raise HTTPException(status_code=400, detail="Spotify pre-save is only available for approved upcoming releases")
+    if release.get("status") not in {"approved", "distributed"}:
+        raise HTTPException(status_code=400, detail="Spotify pre-save is only available for upcoming releases")
 
     release_date = release.get("release_date")
     if not release_date:
         raise HTTPException(status_code=400, detail="Release date is required for pre-save")
 
     try:
-        if datetime.fromisoformat(release_date).date() <= datetime.now(timezone.utc).date():
+        if is_release_live_by_date(release_date):
             raise HTTPException(status_code=400, detail="Spotify pre-save is only available before release day")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid release date")

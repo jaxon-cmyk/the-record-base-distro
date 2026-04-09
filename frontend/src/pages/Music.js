@@ -329,6 +329,18 @@ export default function MusicCatalog() {
                         </a>
                       )}
 
+                      {release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
+                        <a href={release.pre_save_url} target="_blank" rel="noreferrer">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-gray-400 hover:text-emerald-300 hover:bg-emerald-500/10"
+                          >
+                            <Link2 className="w-4 h-4" />
+                          </Button>
+                        </a>
+                      )}
+
                       {release.status !== 'takedown_requested' && !isViewer && (
                         <Button
                           size="sm"

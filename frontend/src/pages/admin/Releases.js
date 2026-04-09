@@ -285,6 +285,13 @@ export default function AdminReleases() {
                                     </Button>
                                   </a>
                                 )}
+                                {release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
+                                  <a href={release.pre_save_url} target="_blank" rel="noreferrer">
+                                    <Button variant="outline" className="border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10">
+                                      Open Pre-Save Page
+                                    </Button>
+                                  </a>
+                                )}
                               </div>
                             </div>
                           ))}
