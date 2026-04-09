@@ -240,6 +240,11 @@ export default function AdminQueue() {
                     <span className={`px-3 py-1 rounded-full text-xs font-medium ${moderationConfig[release.moderation_status]?.className || moderationConfig.PENDING.className}`}>
                       {moderationConfig[release.moderation_status]?.label || release.moderation_status}
                     </span>
+                    {release.edit_pending_review && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/30">
+                        Edited Release
+                      </span>
+                    )}
                     {release.moderation_reason && (
                       <span className="text-xs text-red-300">{release.moderation_reason}</span>
                     )}

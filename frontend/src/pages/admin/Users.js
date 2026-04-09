@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown
+  Building2, Headphones, UserCog, ChevronDown, Ban
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -58,6 +58,10 @@ export default function AdminUsers() {
   const [editRole, setEditRole] = useState('');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [banUserRecord, setBanUserRecord] = useState(null);
+  const [banDuration, setBanDuration] = useState('30');
+  const [banReason, setBanReason] = useState('');
+  const [banSaving, setBanSaving] = useState(false);
 
   useEffect(() => {
     loadUsers();
@@ -93,6 +97,49 @@ export default function AdminUsers() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const openBanDialog = (user) => {
+    setBanUserRecord(user);
+    setBanDuration(user?.banned_at ? 'permanent' : '30');
+    setBanReason(user?.banned_reason || 'Copyright or policy violation');
+  };
+
+  const handleBan = async () => {
+    if (!banUserRecord) return;
+    setBanSaving(true);
+    try {
+      await adminAPI.banUser(banUserRecord.id, {
+        duration_days: banDuration === 'permanent' ? null : Number(banDuration),
+        reason: banReason,
+      });
+      setBanUserRecord(null);
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to ban user:', err);
+    } finally {
+      setBanSaving(false);
+    }
+  };
+
+  const handleUnban = async (user) => {
+    setBanSaving(true);
+    try {
+      await adminAPI.unbanUser(user.id);
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to unban user:', err);
+    } finally {
+      setBanSaving(false);
+    }
+  };
+
+  const getBanLabel = (user) => {
+    if (!user?.banned_at) return null;
+    if (user.banned_until) {
+      return `Banned until ${new Date(user.banned_until).toLocaleDateString()}`;
+    }
+    return 'Banned permanently';
   };
 
   const filtered = users.filter(u => {
@@ -225,18 +272,44 @@ export default function AdminUsers() {
                       <td className="px-4 py-3 hidden sm:table-cell">{planBadge(u.plan)}</td>
                       <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
                       <td className="px-4 py-3 hidden lg:table-cell text-xs text-gray-500">
-                        {u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}
+                        <div>
+                          <p>{u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}</p>
+                          {u.banned_at && (
+                            <p className="text-red-300 mt-1">{getBanLabel(u)}</p>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => openEdit(u)}
-                          className="text-[#0070f3] hover:bg-[#0070f3]/10"
-                          data-testid={`edit-user-${u.id}`}
-                        >
-                          Edit
-                        </Button>
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openEdit(u)}
+                            className="text-[#0070f3] hover:bg-[#0070f3]/10"
+                            data-testid={`edit-user-${u.id}`}
+                          >
+                            Edit
+                          </Button>
+                          {u.banned_at ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleUnban(u)}
+                              className="text-emerald-300 hover:bg-emerald-500/10"
+                            >
+                              Unban
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openBanDialog(u)}
+                              className="text-red-300 hover:bg-red-500/10"
+                            >
+                              Ban
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </motion.tr>
                   );
@@ -318,6 +391,56 @@ export default function AdminUsers() {
                   data-testid="save-user-btn"
                 >
                   {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Check className="w-4 h-4 mr-2" /> Save Changes</>}
+                </Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!banUserRecord} onOpenChange={(open) => !open && setBanUserRecord(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">Ban Account</DialogTitle>
+            </DialogHeader>
+            {banUserRecord && (
+              <div className="space-y-5 mt-2">
+                <div className="p-3 rounded-lg bg-surface-elevated border border-white/5">
+                  <p className="text-white font-medium">{banUserRecord.name || banUserRecord.email}</p>
+                  <p className="text-gray-500 text-sm">{banUserRecord.email}</p>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Ban Duration</label>
+                  <Select value={banDuration} onValueChange={setBanDuration}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      <SelectItem value="7" className="text-white">7 days</SelectItem>
+                      <SelectItem value="30" className="text-white">30 days</SelectItem>
+                      <SelectItem value="90" className="text-white">90 days</SelectItem>
+                      <SelectItem value="365" className="text-white">1 year</SelectItem>
+                      <SelectItem value="permanent" className="text-white">Permanent</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Reason</label>
+                  <Input
+                    value={banReason}
+                    onChange={(e) => setBanReason(e.target.value)}
+                    placeholder="Copyright infringement, repeat abuse..."
+                    className="bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+
+                <Button
+                  onClick={handleBan}
+                  disabled={banSaving}
+                  className="w-full bg-red-500 hover:bg-red-600 text-white"
+                >
+                  {banSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Ban className="w-4 h-4 mr-2" /> Ban Account</>}
                 </Button>
               </div>
             )}

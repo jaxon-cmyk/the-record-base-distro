@@ -21,6 +21,7 @@ const statusConfig = {
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
   distributed: { label: 'Distributed', color: 'badge-approved', icon: CheckCircle2 },
+  store_rejected: { label: 'Rejected by Stores', color: 'badge-rejected', icon: XCircle },
   rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle },
   takedown_requested: { label: 'Takedown Pending', color: 'badge-pending', icon: Clock },
   deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
@@ -28,6 +29,7 @@ const statusConfig = {
 
 export default function MusicCatalog() {
   const { user } = useAuth();
+  const isViewer = user?.role === 'viewer';
   const location = useLocation();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -189,6 +191,7 @@ export default function MusicCatalog() {
               <SelectItem value="pending" className="text-white">Pending</SelectItem>
               <SelectItem value="approved" className="text-white">Approved</SelectItem>
               <SelectItem value="distributed" className="text-white">Distributed</SelectItem>
+              <SelectItem value="store_rejected" className="text-white">Rejected by Stores</SelectItem>
               <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
               <SelectItem value="takedown_requested" className="text-white">Takedown Pending</SelectItem>
             </SelectContent>
@@ -265,7 +268,7 @@ export default function MusicCatalog() {
                         {status.label}
                       </span>
 
-                      {release.status === 'draft' && (
+                      {release.status === 'draft' && !isViewer && (
                         <Button
                           size="sm"
                           onClick={() => handleSubmit(release.id)}
@@ -302,7 +305,7 @@ export default function MusicCatalog() {
                         </Button>
                       )}
 
-                      {release.status !== 'takedown_requested' && (
+                      {release.status !== 'takedown_requested' && !isViewer && (
                         <Link to={`/upload?releaseId=${release.id}`}>
                           <Button
                             size="sm"
@@ -326,7 +329,7 @@ export default function MusicCatalog() {
                         </a>
                       )}
 
-                      {release.status !== 'takedown_requested' && (
+                      {release.status !== 'takedown_requested' && !isViewer && (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -367,6 +370,14 @@ export default function MusicCatalog() {
                     <div className="mt-3 p-3 rounded bg-red-500/10 border border-red-500/30">
                       <p className="text-sm text-red-400">
                         <strong>Rejection reason:</strong> {release.rejection_reason}
+                      </p>
+                    </div>
+                  )}
+
+                  {release.status === 'store_rejected' && (
+                    <div className="mt-3 p-3 rounded bg-red-500/10 border border-red-500/30">
+                      <p className="text-sm text-red-400">
+                        <strong>Rejected by stores:</strong> {release.store_rejection_reason || 'This release was rejected by one or more stores.'}
                       </p>
                     </div>
                   )}

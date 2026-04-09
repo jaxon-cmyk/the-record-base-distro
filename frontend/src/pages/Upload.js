@@ -196,6 +196,7 @@ export default function Upload() {
   const [, setReleaseId] = useState(null);
   const [existingRelease, setExistingRelease] = useState(null);
   const [initializingEdit, setInitializingEdit] = useState(false);
+  const isViewer = user?.role === 'viewer';
   
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -874,11 +875,11 @@ export default function Upload() {
       if (isEditMode) {
         setUploadPhase('Changes saved');
         setUploadProgress(100);
-        setSuccessMessage('Release changes saved successfully.');
+        setSuccessMessage('Release changes saved and sent back into review.');
         setTimeout(() => {
           navigate('/music', {
             state: {
-              successMessage: 'Release changes saved successfully.'
+              successMessage: 'Release changes saved and sent back into review.'
             }
           });
         }, 1200);
@@ -2164,3 +2165,17 @@ export default function Upload() {
     </Layout>
   );
 }
+  if (isViewer) {
+    return (
+      <Layout>
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+          <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
+            <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
+            <p className="text-gray-400">
+              Viewer accounts can review releases, but they cannot upload, edit, or submit music.
+            </p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }

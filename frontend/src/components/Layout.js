@@ -50,6 +50,7 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
+  const isViewer = user?.role === 'viewer';
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
   const canAccessBank = user?.role !== 'viewer';
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
@@ -91,7 +92,9 @@ export function Layout({ children }) {
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle },
     ];
-    return baseItems;
+    return isViewer
+      ? baseItems.filter((item) => ['/dashboard', '/music', '/bank'].includes(item.path))
+      : baseItems;
   };
 
   const navItems = getNavItems();

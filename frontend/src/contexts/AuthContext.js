@@ -51,6 +51,13 @@ export function AuthProvider({ children }) {
       setUser(data);
       cacheUser(data);
     } catch (e) {
+      if (e?.response?.status === 403) {
+        localStorage.removeItem('token');
+        localStorage.removeItem(USER_CACHE_KEY);
+        setUser(false);
+        setError(formatApiErrorDetail(e.response?.data?.detail));
+        return;
+      }
       const cachedUser = getCachedUser();
       if (cachedUser) {
         setUser(cachedUser);

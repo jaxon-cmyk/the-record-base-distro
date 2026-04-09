@@ -245,6 +245,31 @@ def can_manage_team_members(user: dict) -> bool:
     return user.get("role") in {"label_owner", "label_manager", "owner", "admin"}
 
 
+def can_manage_artist_earnings(user: dict) -> bool:
+    return user.get("role") in {"label_owner", "label_manager", "owner", "admin"}
+
+
+def require_non_viewer(user: dict, detail: str = "Viewer accounts are read-only") -> None:
+    if user.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def get_active_ban_message(user: dict) -> Optional[str]:
+    banned_at = user.get("banned_at")
+    banned_until = user.get("banned_until")
+    if not banned_at:
+        return None
+    if banned_until:
+        try:
+            banned_until_dt = datetime.fromisoformat(banned_until)
+            if banned_until_dt <= datetime.now(timezone.utc):
+                return None
+            return f"Your account is banned until {banned_until_dt.strftime('%B %d, %Y at %I:%M %p UTC')}. {user.get('banned_reason') or 'Please contact support if you believe this is a mistake.'}"
+        except Exception:
+            return user.get("banned_reason") or "Your account is currently banned."
+    return user.get("banned_reason") or "Your account is currently banned."
+
+
 def has_artist_roster_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
@@ -418,6 +443,139 @@ def normalize_split_email(value: Optional[str]) -> str:
 
 def get_user_available_funds(user: dict) -> float:
     return float(user.get("bank_balance", user.get("wallet_balance", 0.0)) or 0.0)
+
+
+def summarize_bank_transactions(transactions: List[dict]) -> dict:
+    net_income = 0.0
+    release_earnings = {}
+    period_earnings = {}
+    release_ids = set()
+
+    for entry in transactions:
+        amount = float(entry.get("amount", 0) or 0)
+        entry_type = (entry.get("type") or "Credit").lower()
+        if entry_type == "credit" and amount > 0:
+            net_income = round(net_income + amount, 2)
+
+            release_id = entry.get("release_id")
+            period_label = (entry.get("period") or entry.get("source") or "Unassigned").strip()
+            if release_id:
+                release_ids.add(release_id)
+                bucket = release_earnings.setdefault(release_id, {
+                    "release_id": release_id,
+                    "release_title": "Unassigned release",
+                    "total_earnings": 0.0,
+                    "entries": 0,
+                    "latest_paid_at": entry.get("created_at"),
+                })
+                bucket["total_earnings"] = round(bucket["total_earnings"] + amount, 2)
+                bucket["entries"] += 1
+                if entry.get("created_at") and (not bucket.get("latest_paid_at") or entry["created_at"] > bucket["latest_paid_at"]):
+                    bucket["latest_paid_at"] = entry["created_at"]
+
+            period_bucket = period_earnings.setdefault(period_label, {
+                "period": period_label,
+                "total_earnings": 0.0,
+                "entries": 0,
+            })
+            period_bucket["total_earnings"] = round(period_bucket["total_earnings"] + amount, 2)
+            period_bucket["entries"] += 1
+
+    return {
+        "net_income": net_income,
+        "release_earnings": release_earnings,
+        "period_earnings": period_earnings,
+        "release_ids": release_ids,
+    }
+
+
+async def build_release_titles_map(release_ids: set[str]) -> dict:
+    if not release_ids:
+        return {}
+    releases = await db.releases.find(
+        {"id": {"$in": list(release_ids)}},
+        {"_id": 0, "id": 1, "title": 1, "primary_artists": 1},
+    ).to_list(len(release_ids))
+    titles = {}
+    for release in releases:
+        artist_text = ", ".join(release.get("primary_artists") or [])
+        titles[release["id"]] = f'{release.get("title", "Untitled Release")}{" • " + artist_text if artist_text else ""}'
+    return titles
+
+
+async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict]:
+    effective_team_id = get_effective_team_id(user)
+    if not effective_team_id:
+        return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
+
+    team_members = await db.users.find(
+        {"team_id": effective_team_id, "role": {"$in": ["artist", "label_manager"]}},
+        {"name": 1, "email": 1, "role": 1, "artist_name": 1, "bank_balance": 1, "wallet_balance": 1},
+    ).to_list(100)
+    if not team_members:
+        return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
+
+    member_ids = [str(member["_id"]) for member in team_members]
+    member_object_ids = [member["_id"] for member in team_members]
+    transactions = await db.transaction_history.find(
+        {"user_id": {"$in": member_ids + member_object_ids}},
+        {"_id": 0, "user_id": 1, "amount": 1, "type": 1, "created_at": 1, "description": 1, "source": 1},
+    ).sort("created_at", -1).to_list(2000)
+    withdrawals = await db.withdrawals.find(
+        {"user_id": {"$in": member_ids + member_object_ids}},
+        {"_id": 0, "user_id": 1, "amount": 1, "status": 1},
+    ).to_list(500)
+
+    transactions_by_user = {}
+    for entry in transactions:
+        transactions_by_user.setdefault(str(entry.get("user_id")), []).append(entry)
+
+    pending_withdrawals_by_user = {}
+    for withdrawal in withdrawals:
+        if withdrawal.get("status") != "pending":
+            continue
+        user_id = str(withdrawal.get("user_id"))
+        pending_withdrawals_by_user[user_id] = round(
+            pending_withdrawals_by_user.get(user_id, 0.0) + float(withdrawal.get("amount", 0) or 0),
+            2,
+        )
+
+    breakdown = []
+    totals = {
+        "artist_count": 0,
+        "total_available_balance": 0.0,
+        "total_net_income": 0.0,
+        "total_pending_withdrawals": 0.0,
+    }
+
+    for member in team_members:
+        member_id = str(member["_id"])
+        member_transactions = transactions_by_user.get(member_id, [])
+        credited = round(sum(float(entry.get("amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "Credit").lower() == "credit" and float(entry.get("amount", 0) or 0) > 0), 2)
+        debited = round(sum(abs(float(entry.get("amount", 0) or 0)) for entry in member_transactions if (entry.get("type") or "Credit").lower() != "credit" or float(entry.get("amount", 0) or 0) < 0), 2)
+        latest_activity = member_transactions[0].get("created_at") if member_transactions else None
+        available_balance = get_user_available_funds(member)
+        pending_amount = pending_withdrawals_by_user.get(member_id, 0.0)
+
+        breakdown.append({
+            "user_id": member_id,
+            "name": member.get("artist_name") or member.get("name") or member.get("email") or "Unnamed artist",
+            "email": member.get("email"),
+            "role": member.get("role"),
+            "available_balance": round(available_balance, 2),
+            "total_credited": credited,
+            "total_debited": debited,
+            "net_income": round(credited - debited, 2),
+            "pending_withdrawals": pending_amount,
+            "last_activity": latest_activity,
+        })
+        totals["artist_count"] += 1
+        totals["total_available_balance"] = round(totals["total_available_balance"] + available_balance, 2)
+        totals["total_net_income"] = round(totals["total_net_income"] + credited - debited, 2)
+        totals["total_pending_withdrawals"] = round(totals["total_pending_withdrawals"] + pending_amount, 2)
+
+    breakdown.sort(key=lambda item: (-item["net_income"], item["name"].lower()))
+    return breakdown, totals
 
 
 async def create_transaction_entry(
@@ -635,6 +793,40 @@ async def send_release_share_link_email(to_email: str, release: dict) -> None:
         </p>
         <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
             We&apos;ll keep this smart link updated as your release moves through the process.
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def send_payout_completed_email(*, to_email: str, user_name: Optional[str], amount: float, payment_method: str) -> None:
+    if not to_email:
+        return
+
+    recipient_name = (user_name or "").strip() or "there"
+    subject = "Your Payout Has Been Sent"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #10b981; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">$</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            Your Payout Has Been Sent
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            Hi {recipient_name}, your payout from The Record Base bank has been marked as paid.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Amount</p>
+            <p style="color: #ffffff; font-size: 16px; margin: 0 0 12px 0;">${amount:.2f}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Payout Method</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{payment_method}</p>
+        </div>
+        <p style="color: #ffffff; text-align: center; font-size: 14px; margin: 0 0 12px 0;">
+            You can check your bank section anytime to review your payout history.
+        </p>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            Thanks for using The Record Base.
         </p>
     </div>
     """
@@ -1236,6 +1428,9 @@ async def get_current_user(request: Request) -> dict:
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
+        ban_message = get_active_ban_message(user)
+        if ban_message:
+            raise HTTPException(status_code=403, detail=ban_message)
         user["_id"] = str(user["_id"])
         user.pop("password_hash", None)
         return user
@@ -1390,6 +1585,10 @@ class MarkDistributedRequest(BaseModel):
     isrc: Optional[str] = None
 
 
+class MarkStoreRejectedRequest(BaseModel):
+    reason: Optional[str] = None
+
+
 class PreSaveSignupCreate(BaseModel):
     email: EmailStr
 
@@ -1410,6 +1609,11 @@ class LyricsSubmissionCreate(BaseModel):
 class AdminReviewUpdate(BaseModel):
     status: str
     notes: Optional[str] = None
+
+
+class AdminBanUserRequest(BaseModel):
+    duration_days: Optional[int] = None
+    reason: Optional[str] = None
 
 
 class GenericSpecialAccessCreate(BaseModel):
@@ -1459,6 +1663,8 @@ def serialize_release(release: dict) -> dict:
 
 
 def normalize_release_workflow_status(release: dict) -> str:
+    if release.get("edit_pending_review"):
+        return "edited"
     if release.get("status") == "owner_review":
         return "owner_review"
     if release.get("status") == "pending":
@@ -1552,6 +1758,12 @@ class WithdrawalRequest(BaseModel):
     payment_method: str
     payment_details: str
 
+
+class BankAdjustmentRequest(BaseModel):
+    target_user_id: str
+    amount: float
+    reason: str
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
@@ -1626,6 +1838,10 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     if not user:
         await increment_login_attempts(identifier)
         raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    ban_message = get_active_ban_message(user)
+    if ban_message:
+        raise HTTPException(status_code=403, detail=ban_message)
     
     if not verify_password(credentials.password, user["password_hash"]):
         await increment_login_attempts(identifier)
@@ -2014,6 +2230,7 @@ async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Requ
 @api_router.post("/releases")
 async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot create releases")
     parent_label_name = get_release_brand_name(user)
     sublabel_name = (release_data.sublabel_name or "").strip() or None
     brand_name = sublabel_name if user.get("plan") in {"label", "enterprise"} and sublabel_name else parent_label_name
@@ -2617,8 +2834,9 @@ async def delete_enterprise_artist(artist_id: str, request: Request):
     return {"message": "Artist deleted"}
 
 @api_router.patch("/releases/{release_id}")
-async def update_release(release_id: str, update_data: ReleaseUpdate, request: Request):
+async def update_release(release_id: str, update_data: ReleaseUpdate, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot edit releases")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -2627,7 +2845,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         raise HTTPException(status_code=403, detail="Access denied")
     
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
-    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc).isoformat()
+    update_dict["updated_at"] = now
 
     if "primary_artists" in update_dict:
         normalized_primary = []
@@ -2707,13 +2926,53 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
             update_dict.get("primary_artists") or release.get("primary_artists") or [],
             release_id=release_id,
         )
-    
+
+    should_resubmit_for_review = release.get("status") != "draft"
+    if should_resubmit_for_review:
+        next_status = "owner_review" if release.get("owner_approval_required") else "pending"
+        update_dict.update({
+            "status": next_status,
+            "edit_pending_review": True,
+            "edit_submitted_at": now,
+            "edit_revision_count": int(release.get("edit_revision_count", 0) or 0) + 1,
+            "rejection_reason": None,
+            "rejected_at": None,
+            "rejected_by": None,
+            "store_rejection_reason": None,
+            "store_rejected_at": None,
+            "store_rejected_by": None,
+            "moderation_reason": None,
+            "moderation_checked_at": None,
+            "moderation_details": None,
+            "verification_status": None,
+            "verification_requested_at": None,
+            "verification_notes": None,
+            "verification_response_at": None,
+            "verification_response_message": None,
+            "is_exported": False,
+            "exported_at": None,
+            "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
+        })
+
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
+    updated_release = await db.releases.find_one({"id": release_id})
+    await sync_release_split_records(updated_release)
+
+    if should_resubmit_for_review and update_dict.get("moderation_status") == "PROCESSING" and updated_release.get("audio_path"):
+        background_tasks.add_task(run_release_moderation_pipeline, release_id)
+
+    if should_resubmit_for_review:
+        return {
+            "message": "Release edits saved and sent back into review",
+            "status": updated_release.get("status"),
+            "edit_pending_review": True,
+        }
     return {"message": "Release updated"}
 
 @api_router.post("/releases/{release_id}/submit")
 async def submit_release(release_id: str, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot submit releases")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -2756,6 +3015,7 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
         {"id": release_id},
         {"$set": {
             "status": "pending",
+            "edit_pending_review": False,
             "owner_reviewed_at": now,
             "owner_reviewed_by": user.get("_id"),
             "moderation_status": "PROCESSING",
@@ -2771,6 +3031,7 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
 @api_router.delete("/releases/{release_id}")
 async def delete_release(release_id: str, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot manage takedowns")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -2798,6 +3059,7 @@ async def delete_release(release_id: str, request: Request):
 @api_router.post("/releases/{release_id}/request-takedown")
 async def request_takedown(release_id: str, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot manage takedowns")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -2826,6 +3088,7 @@ async def request_takedown(release_id: str, request: Request):
 async def upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
     try:
         user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload artwork")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -2858,6 +3121,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
 async def upload_track_audio(release_id: str, track_number: int, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     try:
         user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload audio")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -2997,68 +3261,88 @@ async def get_bank_summary(request: Request):
     transactions = await db.transactions.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
     if not transactions:
         transactions = await db.transaction_history.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
-    net_income = round(sum(float(entry.get("amount", 0) or 0) for entry in transactions if entry.get("type", "Credit").lower() == "credit"), 2)
-
-    release_earnings = {}
-    period_earnings = {}
-    release_ids = set()
-    for entry in transactions:
-        amount = float(entry.get("amount", 0) or 0)
-        entry_type = (entry.get("type") or "Credit").lower()
-        if entry_type != "credit" or amount <= 0:
-            continue
-
-        release_id = entry.get("release_id")
-        period_label = (entry.get("period") or entry.get("source") or "Unassigned").strip()
-        if release_id:
-            release_ids.add(release_id)
-            bucket = release_earnings.setdefault(release_id, {
-                "release_id": release_id,
-                "release_title": "Unassigned release",
-                "total_earnings": 0.0,
-                "entries": 0,
-                "latest_paid_at": entry.get("created_at"),
-            })
-            bucket["total_earnings"] = round(bucket["total_earnings"] + amount, 2)
-            bucket["entries"] += 1
-            if entry.get("created_at") and (not bucket.get("latest_paid_at") or entry["created_at"] > bucket["latest_paid_at"]):
-                bucket["latest_paid_at"] = entry["created_at"]
-
-        period_bucket = period_earnings.setdefault(period_label, {
-            "period": period_label,
-            "total_earnings": 0.0,
-            "entries": 0,
-        })
-        period_bucket["total_earnings"] = round(period_bucket["total_earnings"] + amount, 2)
-        period_bucket["entries"] += 1
-
-    release_titles = {}
-    if release_ids:
-        releases = await db.releases.find({"id": {"$in": list(release_ids)}}, {"_id": 0, "id": 1, "title": 1, "primary_artists": 1}).to_list(len(release_ids))
-        for release in releases:
-            artist_text = ", ".join(release.get("primary_artists") or [])
-            release_titles[release["id"]] = f'{release.get("title", "Untitled Release")}{" • " + artist_text if artist_text else ""}'
-
-    for release_id, bucket in release_earnings.items():
+    transaction_summary = summarize_bank_transactions(transactions)
+    release_titles = await build_release_titles_map(transaction_summary["release_ids"])
+    for release_id, bucket in transaction_summary["release_earnings"].items():
         bucket["release_title"] = release_titles.get(release_id, bucket["release_title"])
 
-    release_breakdown = sorted(release_earnings.values(), key=lambda item: (-item["total_earnings"], item["release_title"].lower()))
-    period_breakdown = sorted(period_earnings.values(), key=lambda item: item["period"], reverse=True)
+    release_breakdown = sorted(transaction_summary["release_earnings"].values(), key=lambda item: (-item["total_earnings"], item["release_title"].lower()))
+    period_breakdown = sorted(transaction_summary["period_earnings"].values(), key=lambda item: item["period"], reverse=True)
+    team_artist_breakdown, team_artist_totals = ([], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0})
+    if can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES:
+        team_artist_breakdown, team_artist_totals = await build_team_artist_bank_breakdown(user)
     
     return {
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
         "can_request_payout": user["role"] not in ["label_manager", "artist", "viewer"],
         "is_read_only": user["role"] in ["label_manager", "artist"],
+        "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
         "splits": splits,
         "transaction_history": transactions,
         "transactions": transactions,
-        "net_income": net_income,
+        "net_income": transaction_summary["net_income"],
         "release_breakdown": release_breakdown,
         "period_breakdown": period_breakdown,
+        "team_artist_breakdown": team_artist_breakdown,
+        "team_artist_totals": team_artist_totals,
     }
+
+
+@api_router.post("/bank/adjustments")
+async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Request):
+    user = await get_current_user(request)
+    if not can_manage_artist_earnings(user):
+        raise HTTPException(status_code=403, detail="You do not have permission to adjust earnings")
+
+    try:
+        target_object_id = ObjectId(payload.target_user_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid artist account")
+
+    target_user = await db.users.find_one({"_id": target_object_id})
+    if not target_user:
+        raise HTTPException(status_code=404, detail="Artist account not found")
+
+    if user.get("role") not in INTERNAL_ROLES:
+        effective_team_id = get_effective_team_id(user)
+        if not effective_team_id or target_user.get("team_id") != effective_team_id:
+            raise HTTPException(status_code=403, detail="You can only adjust earnings for artists on your team")
+        if target_user.get("role") not in {"artist", "label_manager"}:
+            raise HTTPException(status_code=400, detail="Only artist or manager accounts can be adjusted")
+
+    amount = round(float(payload.amount or 0), 2)
+    if amount == 0:
+        raise HTTPException(status_code=400, detail="Adjustment amount must be greater than zero or less than zero")
+
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="A reason is required for earnings adjustments")
+
+    await db.users.update_one(
+        {"_id": target_object_id},
+        {"$inc": {"wallet_balance": amount, "bank_balance": amount}},
+    )
+    created_at = datetime.now(timezone.utc).isoformat()
+    await create_transaction_entry(
+        user_id=str(target_object_id),
+        release_id=None,
+        amount=amount,
+        source="Manual Adjustment",
+        entry_type="Credit" if amount > 0 else "Adjustment",
+        description=f"Manual adjustment: {reason}",
+        created_at=created_at,
+        extra={
+            "adjusted_by_user_id": user["_id"],
+            "adjusted_by_email": user.get("email"),
+            "adjustment_reason": reason,
+            "is_manual_adjustment": True,
+        },
+    )
+
+    return {"message": "Earnings adjustment applied"}
 
 @api_router.post("/bank/withdraw")
 async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
@@ -3320,6 +3604,7 @@ async def accept_team_invite(invite_id: str, request: Request):
 @api_router.post("/tickets")
 async def create_ticket(ticket_data: TicketCreate, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot contact support")
     created_at = datetime.now(timezone.utc).isoformat()
     ticket_doc = {
         "id": str(uuid.uuid4()),
@@ -3368,6 +3653,7 @@ async def create_public_takedown_request(payload: PublicTakedownRequestCreate):
 @api_router.get("/tickets")
 async def get_tickets(request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot access support")
     if user["role"] in INTERNAL_ROLES:
         tickets = await db.tickets.find({}, {"_id": 0}).sort("updated_at", -1).to_list(100)
     else:
@@ -3382,6 +3668,7 @@ async def get_tickets(request: Request):
 @api_router.get("/tickets/{ticket_id}")
 async def get_ticket(ticket_id: str, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot access support")
     ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -3396,6 +3683,7 @@ async def get_ticket(ticket_id: str, request: Request):
 @api_router.post("/tickets/{ticket_id}/reply")
 async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot contact support")
     ticket = await db.tickets.find_one({"id": ticket_id})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -3456,6 +3744,7 @@ class SpotifyVerificationRequest(BaseModel):
 @api_router.post("/tools/youtube-oac-request")
 async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     oac_doc = {
         "id": str(uuid.uuid4()),
@@ -3492,6 +3781,7 @@ async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
 @api_router.post("/tools/spotify-verification-request")
 async def spotify_verification_request(data: SpotifyVerificationRequest, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     spotify_doc = {
         "id": str(uuid.uuid4()),
@@ -3528,6 +3818,7 @@ async def spotify_verification_request(data: SpotifyVerificationRequest, request
 @api_router.post("/tools/fixer-request")
 async def create_fixer_request(data: FixerRequestCreate, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -3591,6 +3882,7 @@ async def create_fixer_request(data: FixerRequestCreate, request: Request):
 @api_router.post("/tools/special-access-request")
 async def create_generic_special_access_request(data: GenericSpecialAccessCreate, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -3655,6 +3947,7 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
 @api_router.get("/tools/lyrics")
 async def get_my_lyrics_submissions(request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     submissions = await db.lyrics_submissions.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
     return submissions
 
@@ -3662,6 +3955,7 @@ async def get_my_lyrics_submissions(request: Request):
 @api_router.post("/tools/lyrics")
 async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -3763,6 +4057,7 @@ async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Reques
 @api_router.get("/tools/vault")
 async def get_vault(request: Request):
     user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
     releases = await db.releases.find(
         {"user_id": user["_id"], "status": "approved"},
         {"_id": 0, "id": 1, "title": 1, "artwork_path": 1, "audio_path": 1}
@@ -3934,7 +4229,12 @@ async def approve_release(release_id: str, request: Request):
     approved_at = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {"status": "approved", "approved_by": user["_id"], "approved_at": approved_at}}
+        {"$set": {
+            "status": "approved",
+            "edit_pending_review": False,
+            "approved_by": user["_id"],
+            "approved_at": approved_at,
+        }}
     )
 
     release_owner = await get_release_owner(release)
@@ -3978,7 +4278,13 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
     
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {"status": "rejected", "rejected_by": user["_id"], "rejection_reason": reason, "rejected_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {
+            "status": "rejected",
+            "edit_pending_review": False,
+            "rejected_by": user["_id"],
+            "rejection_reason": reason,
+            "rejected_at": datetime.now(timezone.utc).isoformat(),
+        }}
     )
 
     release_owner = await get_release_owner(release)
@@ -4327,6 +4633,64 @@ async def update_user(user_id: str, request: Request):
     
     return {"message": "User updated", "updated_fields": list(update_fields.keys())}
 
+
+@api_router.post("/admin/users/{user_id}/ban")
+async def ban_user(user_id: str, payload: AdminBanUserRequest, request: Request):
+    admin = await get_current_user(request)
+    if admin["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.get("role") == "owner":
+        raise HTTPException(status_code=400, detail="Owner accounts cannot be banned")
+
+    duration_days = payload.duration_days
+    if duration_days is not None and duration_days <= 0:
+        raise HTTPException(status_code=400, detail="Ban duration must be greater than zero")
+
+    now = datetime.now(timezone.utc)
+    banned_until = None
+    if duration_days is not None:
+        banned_until = (now + timedelta(days=duration_days)).isoformat()
+
+    reason = (payload.reason or "").strip() or "Account banned due to a policy or copyright violation review."
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "banned_at": now.isoformat(),
+            "banned_until": banned_until,
+            "banned_reason": reason,
+            "banned_by": admin["_id"],
+            "updated_at": now.isoformat(),
+        }},
+    )
+    return {"message": "User banned", "banned_until": banned_until}
+
+
+@api_router.post("/admin/users/{user_id}/unban")
+async def unban_user(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    if admin["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "banned_at": None,
+            "banned_until": None,
+            "banned_reason": None,
+            "banned_by": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    return {"message": "User unbanned"}
+
 # CSV Export (Too Lost)
 @api_router.get("/admin/export/pending-count")
 async def export_pending_count(request: Request):
@@ -4363,6 +4727,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     distributed_at = datetime.now(timezone.utc).isoformat()
     update_fields = {
         "status": "distributed",
+        "edit_pending_review": False,
         "is_exported": True,
         "exported_at": distributed_at,
         "updated_at": distributed_at,
@@ -4379,6 +4744,32 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     return {"message": "Release marked as distributed", "exported_at": distributed_at}
+
+
+@api_router.post("/admin/releases/{release_id}/mark-store-rejected")
+async def mark_release_store_rejected(release_id: str, payload: MarkStoreRejectedRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    rejected_at = datetime.now(timezone.utc).isoformat()
+    rejection_reason = (payload.reason or "").strip() or "Rejected by stores."
+    await db.releases.update_one(
+        {"id": release_id},
+        {
+            "$set": {
+                "status": "store_rejected",
+                "store_rejection_reason": rejection_reason,
+                "store_rejected_at": rejected_at,
+                "store_rejected_by": user.get("_id"),
+                "updated_at": rejected_at,
+            }
+        },
+    )
+    return {"message": "Release marked as rejected by stores", "rejected_at": rejected_at}
 
 
 @api_router.get("/admin/releases/{release_id}/assets.zip")
@@ -4568,6 +4959,50 @@ async def get_admin_bank_summary(request: Request):
         "pending_count": len(pending_withdrawals),
         "total_platform_balance": round(float((total_funds[0] if total_funds else {}).get("total", 0) or 0), 2),
     }
+
+
+@api_router.post("/admin/withdrawals/{withdrawal_id}/complete")
+async def complete_withdrawal(withdrawal_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "bank")
+
+    withdrawal = await db.withdrawals.find_one({"id": withdrawal_id})
+    if not withdrawal:
+        raise HTTPException(status_code=404, detail="Withdrawal not found")
+    if withdrawal.get("status") != "pending":
+        raise HTTPException(status_code=400, detail="Withdrawal has already been processed")
+
+    completed_at = datetime.now(timezone.utc).isoformat()
+    amount = round(float(withdrawal.get("amount", 0) or 0), 2)
+    await db.withdrawals.update_one(
+        {"id": withdrawal_id},
+        {
+            "$set": {
+                "status": "completed",
+                "completed_at": completed_at,
+                "completed_by": user.get("email") or user.get("name") or "admin",
+            }
+        },
+    )
+
+    withdrawal_transaction_query = {
+        "user_id": withdrawal["user_id"],
+        "source": "Payout Request",
+        "type": "Withdrawal",
+        "status": "pending",
+        "amount": -abs(amount),
+    }
+    await db.transactions.update_many(withdrawal_transaction_query, {"$set": {"status": "completed"}})
+    await db.transaction_history.update_many(withdrawal_transaction_query, {"$set": {"status": "completed"}})
+
+    await send_payout_completed_email(
+        to_email=withdrawal.get("user_email") or "",
+        user_name=withdrawal.get("user_name"),
+        amount=amount,
+        payment_method=withdrawal.get("payment_method") or "Manual payout",
+    )
+
+    return {"message": "Withdrawal marked as completed"}
 
 @api_router.get("/admin/export/csv")
 async def export_csv(request: Request):

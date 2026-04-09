@@ -110,6 +110,7 @@ export const dashboardAPI = {
 export const bankAPI = {
   getSummary: () => api.get('/bank/summary'),
   withdraw: (data) => api.post('/bank/withdraw', data),
+  adjustEarnings: (data) => api.post('/bank/adjustments', data),
 };
 
 // Team
@@ -171,6 +172,7 @@ export const adminAPI = {
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),
   deleteRelease: (id) => api.delete(`/releases/${id}`),
   purgeRelease: (id) => api.delete(`/admin/releases/${id}/purge`),
+  markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
@@ -179,6 +181,7 @@ export const adminAPI = {
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
   replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
   getBankSummary: () => api.get('/admin/bank/summary'),
+  completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),
   uploadRoyaltyReport: (file) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -200,6 +203,8 @@ export const adminAPI = {
   deleteStaff: (id) => api.delete(`/admin/staff/${id}`),
   getUsers: () => api.get('/admin/users'),
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
+  banUser: (id, data) => api.post(`/admin/users/${id}/ban`, data),
+  unbanUser: (id) => api.post(`/admin/users/${id}/unban`),
   getLyrics: (status) => api.get('/admin/lyrics', { params: { status } }),
   updateLyrics: (id, data) => api.patch(`/admin/lyrics/${id}`, data),
 };

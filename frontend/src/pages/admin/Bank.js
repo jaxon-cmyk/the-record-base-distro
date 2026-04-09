@@ -11,6 +11,7 @@ export default function AdminBank() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [completingWithdrawalId, setCompletingWithdrawalId] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
@@ -73,6 +74,19 @@ export default function AdminBank() {
       setError(err.response?.data?.detail || 'Failed to load the sample royalty report.');
     } finally {
       setLoadingSample(false);
+    }
+  };
+
+  const handleCompleteWithdrawal = async (withdrawalId) => {
+    setCompletingWithdrawalId(withdrawalId);
+    setError('');
+    try {
+      await adminAPI.completeWithdrawal(withdrawalId);
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to mark payout as completed.');
+    } finally {
+      setCompletingWithdrawalId(null);
     }
   };
 
@@ -238,9 +252,26 @@ export default function AdminBank() {
                         <p className="text-sm text-gray-400">{withdrawal.payment_method}</p>
                         <p className="text-xs text-gray-500 mt-1">{withdrawal.payment_details}</p>
                       </div>
-                      <div className="text-right text-sm">
-                        <p className="text-amber-300 capitalize">{withdrawal.status}</p>
-                        <p className="text-gray-500">{new Date(withdrawal.created_at).toLocaleString()}</p>
+                      <div className="flex flex-col items-start md:items-end gap-3">
+                        <div className="text-right text-sm">
+                          <p className="text-amber-300 capitalize">{withdrawal.status}</p>
+                          <p className="text-gray-500">{new Date(withdrawal.created_at).toLocaleString()}</p>
+                        </div>
+                        <Button
+                          type="button"
+                          onClick={() => handleCompleteWithdrawal(withdrawal.id)}
+                          disabled={completingWithdrawalId === withdrawal.id}
+                          className="bg-emerald-500 hover:bg-emerald-600 text-white"
+                        >
+                          {completingWithdrawalId === withdrawal.id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Sending...
+                            </>
+                          ) : (
+                            'Mark Paid + Email'
+                          )}
+                        </Button>
                       </div>
                     </div>
                   ))}

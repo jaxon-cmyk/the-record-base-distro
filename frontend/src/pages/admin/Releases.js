@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -28,25 +28,69 @@ const categoryStyles = {
   },
 };
 
+const statusLabels = {
+  draft: 'Draft',
+  owner_review: 'Owner Review',
+  pending: 'Pending',
+  approved: 'Approved',
+  distributed: 'Distributed',
+  store_rejected: 'Rejected by Stores',
+  rejected: 'Rejected',
+  takedown_requested: 'Takedown Pending',
+  deleted: 'Deleted',
+};
+
 export default function AdminReleases() {
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [actionLoadingId, setActionLoadingId] = useState('');
+
+  const loadLibrary = useCallback(async () => {
+    try {
+      const { data } = await adminAPI.getReleaseLibrary();
+      setSections(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to load admin release library:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadLibrary = async () => {
-      try {
-        const { data } = await adminAPI.getReleaseLibrary();
-        setSections(Array.isArray(data) ? data : []);
-      } catch (err) {
-        console.error('Failed to load admin release library:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     loadLibrary();
-  }, []);
+  }, [loadLibrary]);
+
+  const handleMarkStoreRejected = async (release) => {
+    const reason = window.prompt('Why was this rejected by stores?', release.store_rejection_reason || 'Rejected by stores');
+    if (reason === null) return;
+
+    setActionLoadingId(release.id);
+    try {
+      await adminAPI.markStoreRejected(release.id, { reason });
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to mark release as store rejected:', err);
+    } finally {
+      setActionLoadingId('');
+    }
+  };
+
+  const handleDeleteRelease = async (release) => {
+    if (!window.confirm(`Delete "${release.title}" from the system? This permanently removes the release and its assets.`)) {
+      return;
+    }
+
+    setActionLoadingId(release.id);
+    try {
+      await adminAPI.purgeRelease(release.id);
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to delete release:', err);
+    } finally {
+      setActionLoadingId('');
+    }
+  };
 
   const filteredSections = useMemo(() => {
     if (!search.trim()) return sections;
@@ -157,7 +201,7 @@ export default function AdminReleases() {
                                 <div className="flex flex-wrap items-center gap-3 mb-1">
                                   <p className="text-white font-medium truncate">{release.title}</p>
                                   <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-white/10 text-gray-300">
-                                    {release.status}
+                                    {statusLabels[release.status] || release.status}
                                   </span>
                                   <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#0070f3]/10 text-[#66a8ff]">
                                     {release.label_name || 'The Record Base'}
@@ -180,6 +224,28 @@ export default function AdminReleases() {
                                     Edit Release
                                   </Button>
                                 </Link>
+                                <Button
+                                  variant="outline"
+                                  onClick={() => handleMarkStoreRejected(release)}
+                                  disabled={actionLoadingId === release.id}
+                                  className="border-red-500/20 text-red-300 hover:bg-red-500/10"
+                                >
+                                  {actionLoadingId === release.id ? (
+                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                  ) : null}
+                                  Rejected by Stores
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  onClick={() => handleDeleteRelease(release)}
+                                  disabled={actionLoadingId === release.id}
+                                  className="border-red-500/20 text-red-300 hover:bg-red-500/10"
+                                >
+                                  {actionLoadingId === release.id ? (
+                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                  ) : null}
+                                  Delete Release
+                                </Button>
                                 {release.smart_link_url && (
                                   <a href={release.smart_link_url} target="_blank" rel="noreferrer">
                                     <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">

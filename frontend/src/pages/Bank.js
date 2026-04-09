@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Layout } from '../components/Layout';
 import { bankAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -13,7 +13,7 @@ import {
 } from '../components/ui/dialog';
 import { 
   Wallet, ArrowDownToLine, Loader2, Clock, CheckCircle2, 
-  XCircle, DollarSign, PiggyBank
+  XCircle, DollarSign, PiggyBank, Users, ShieldAlert
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -26,20 +26,17 @@ export default function Bank() {
   const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentDetails, setPaymentDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [adjustUserId, setAdjustUserId] = useState('');
+  const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
   const [error, setError] = useState('');
 
   const canAccessBank = user?.role !== 'viewer';
   const canRequestPayout = Boolean(summary?.can_request_payout) && !['label_manager', 'artist', 'viewer'].includes(user?.role);
+  const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
 
-  useEffect(() => {
-    if (canAccessBank) {
-      loadSummary();
-    } else {
-      setLoading(false);
-    }
-  }, [canAccessBank]);
-
-  const loadSummary = async () => {
+  const loadSummary = useCallback(async () => {
     try {
       const { data } = await bankAPI.getSummary();
       setSummary(data);
@@ -48,7 +45,15 @@ export default function Bank() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (canAccessBank) {
+      loadSummary();
+    } else {
+      setLoading(false);
+    }
+  }, [canAccessBank, loadSummary]);
 
   const handleWithdraw = async () => {
     setError('');
@@ -82,11 +87,45 @@ export default function Bank() {
       setWithdrawAmount('');
       setPaymentMethod('');
       setPaymentDetails('');
-      loadSummary();
+      await loadSummary();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to request withdrawal');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAdjustment = async () => {
+    setError('');
+
+    const amount = parseFloat(adjustAmount);
+    if (!adjustUserId) {
+      setError('Please choose an artist account');
+      return;
+    }
+    if (Number.isNaN(amount) || amount === 0) {
+      setError('Enter a positive number to add earnings or a negative number to subtract earnings');
+      return;
+    }
+    if (!adjustReason.trim()) {
+      setError('Please include a reason for the earnings adjustment');
+      return;
+    }
+
+    setAdjusting(true);
+    try {
+      await bankAPI.adjustEarnings({
+        target_user_id: adjustUserId,
+        amount,
+        reason: adjustReason.trim(),
+      });
+      setAdjustAmount('');
+      setAdjustReason('');
+      await loadSummary();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to apply earnings adjustment');
+    } finally {
+      setAdjusting(false);
     }
   };
 
@@ -213,9 +252,15 @@ export default function Bank() {
           </div>
         ) : (
           <>
-            {summary?.is_read_only && (
+            {summary?.is_read_only && !canManageArtistEarnings && (
               <div className="mb-6 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4 text-sm text-blue-100">
                 This is your read-only earnings view. It shows the royalties credited to your account so you can verify your split history at any time.
+              </div>
+            )}
+
+            {summary?.is_read_only && canManageArtistEarnings && (
+              <div className="mb-6 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4 text-sm text-blue-100">
+                Your own payouts are read-only, but you can still review and manage earnings for artists on your team from here.
               </div>
             )}
 
@@ -272,6 +317,173 @@ export default function Bank() {
                 </p>
               </motion.div>
             </div>
+
+            {canManageArtistEarnings && (
+              <>
+                <div className="grid sm:grid-cols-3 gap-6 mb-8">
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="p-6 rounded-lg bg-surface border border-white/10"
+                  >
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className="w-10 h-10 rounded-lg bg-[#0070f3]/20 flex items-center justify-center">
+                        <Users className="w-5 h-5 text-[#0070f3]" />
+                      </div>
+                      <span className="text-gray-400">Managed Artists</span>
+                    </div>
+                    <p className="font-unbounded text-3xl font-bold text-white">
+                      {summary?.team_artist_totals?.artist_count || 0}
+                    </p>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.1 }}
+                    className="p-6 rounded-lg bg-surface border border-white/10"
+                  >
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                        <PiggyBank className="w-5 h-5 text-emerald-400" />
+                      </div>
+                      <span className="text-gray-400">Artist Net Earnings</span>
+                    </div>
+                    <p className="font-unbounded text-3xl font-bold text-white">
+                      ${(summary?.team_artist_totals?.total_net_income || 0).toFixed(2)}
+                    </p>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.2 }}
+                    className="p-6 rounded-lg bg-surface border border-white/10"
+                  >
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                        <Clock className="w-5 h-5 text-amber-400" />
+                      </div>
+                      <span className="text-gray-400">Artist Pending Payouts</span>
+                    </div>
+                    <p className="font-unbounded text-3xl font-bold text-white">
+                      ${(summary?.team_artist_totals?.total_pending_withdrawals || 0).toFixed(2)}
+                    </p>
+                  </motion.div>
+                </div>
+
+                <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
+                  <div className="flex items-center gap-3 mb-2">
+                    <ShieldAlert className="w-5 h-5 text-amber-300" />
+                    <h2 className="font-unbounded font-semibold text-white">Adjust Artist Earnings</h2>
+                  </div>
+                  <p className="text-sm text-gray-400 mb-6">
+                    Use a positive amount to add earnings or a negative amount to revoke or subtract earnings.
+                  </p>
+
+                  <div className="grid lg:grid-cols-3 gap-4">
+                    <div>
+                      <Label className="text-gray-300">Artist Account</Label>
+                      <Select value={adjustUserId} onValueChange={setAdjustUserId}>
+                        <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                          <SelectValue placeholder="Select artist" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface border-white/10">
+                          {(summary?.team_artist_breakdown || []).map((artist) => (
+                            <SelectItem key={artist.user_id} value={artist.user_id} className="text-white">
+                              {artist.name} ({artist.email})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div>
+                      <Label className="text-gray-300">Adjustment Amount</Label>
+                      <div className="relative mt-1">
+                        <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={adjustAmount}
+                          onChange={(e) => setAdjustAmount(e.target.value)}
+                          placeholder="-5.00 or 10.00"
+                          className="pl-10 bg-surface-elevated border-white/10 text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <Label className="text-gray-300">Reason</Label>
+                      <Input
+                        value={adjustReason}
+                        onChange={(e) => setAdjustReason(e.target.value)}
+                        placeholder="Import fix, clawback, manual credit..."
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <Button
+                    onClick={handleAdjustment}
+                    disabled={adjusting || !(summary?.team_artist_breakdown || []).length}
+                    className="mt-5 bg-emerald-500 hover:bg-emerald-600 text-white"
+                  >
+                    {adjusting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Applying...
+                      </>
+                    ) : (
+                      'Apply Earnings Adjustment'
+                    )}
+                  </Button>
+                </div>
+
+                <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
+                  <h2 className="font-unbounded font-semibold text-white mb-6">Artist Earnings Overview</h2>
+
+                  {(summary?.team_artist_breakdown || []).length === 0 ? (
+                    <div className="text-center py-10">
+                      <Users className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                      <p className="text-gray-400">No artist earnings are linked to your team yet</p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="text-left text-gray-500 border-b border-white/10">
+                            <th className="pb-3 font-medium">Artist</th>
+                            <th className="pb-3 font-medium">Role</th>
+                            <th className="pb-3 font-medium">Available</th>
+                            <th className="pb-3 font-medium">Credited</th>
+                            <th className="pb-3 font-medium">Pending Payouts</th>
+                            <th className="pb-3 font-medium">Last Activity</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(summary?.team_artist_breakdown || []).map((artist) => (
+                            <tr key={artist.user_id} className="border-b border-white/5 last:border-b-0">
+                              <td className="py-4 pr-4">
+                                <p className="text-white">{artist.name}</p>
+                                <p className="text-xs text-gray-500 mt-1">{artist.email}</p>
+                              </td>
+                              <td className="py-4 pr-4 text-gray-300 capitalize">{String(artist.role || '').replace('_', ' ')}</td>
+                              <td className="py-4 pr-4 text-white">${Number(artist.available_balance || 0).toFixed(2)}</td>
+                              <td className="py-4 pr-4 text-emerald-400 font-semibold">${Number(artist.total_credited || 0).toFixed(2)}</td>
+                              <td className="py-4 pr-4 text-amber-300">${Number(artist.pending_withdrawals || 0).toFixed(2)}</td>
+                              <td className="py-4 text-gray-400">
+                                {artist.last_activity ? new Date(artist.last_activity).toLocaleDateString() : 'N/A'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
 
             <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
               <h2 className="font-unbounded font-semibold text-white mb-6">Earnings By Release</h2>
