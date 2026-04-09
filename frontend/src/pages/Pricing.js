@@ -150,7 +150,7 @@ const initialInquiryState = {
 
 export default function Pricing() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [activeInquiry, setActiveInquiry] = useState(null);
   const [inquiryLoading, setInquiryLoading] = useState(false);
   const [inquirySuccess, setInquirySuccess] = useState(false);
@@ -224,6 +224,11 @@ export default function Pricing() {
     }
   };
 
+  const handleLogout = async () => {
+    await logout();
+    navigate('/');
+  };
+
   const handleInquirySubmit = async () => {
     if (!activeInquiry) return;
     if (!form.description.trim()) {
@@ -282,16 +287,36 @@ export default function Pricing() {
               </span>
             </Link>
             <div className="flex items-center gap-4">
-              <Link to="/login">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-login">
-                  Login
-                </Button>
-              </Link>
-              <Link to="/signup">
-                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="pricing-nav-signup">
-                  Get Started
-                </Button>
-              </Link>
+              {user ? (
+                <>
+                  <Link to="/dashboard">
+                    <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-dashboard">
+                      Dashboard
+                    </Button>
+                  </Link>
+                  <Button
+                    variant="ghost"
+                    className="text-gray-300 hover:text-white"
+                    onClick={handleLogout}
+                    data-testid="pricing-nav-logout"
+                  >
+                    Logout
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Link to="/login">
+                    <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-login">
+                      Login
+                    </Button>
+                  </Link>
+                  <Link to="/signup">
+                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="pricing-nav-signup">
+                      Get Started
+                    </Button>
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         </div>

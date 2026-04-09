@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { releasesAPI } from '../lib/api';
-import { ExternalLink, Loader2, Music, Play } from 'lucide-react';
+import { ExternalLink, Loader2, Music, Pause, Play } from 'lucide-react';
 
 function upsertMeta(property, content, isName = false) {
   const selector = isName ? `meta[name="${property}"]` : `meta[property="${property}"]`;
@@ -24,6 +24,8 @@ export default function SmartLinkPage() {
   const [release, setRelease] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const audioRef = useRef(null);
 
   useEffect(() => {
     const loadRelease = async () => {
@@ -57,6 +59,47 @@ export default function SmartLinkPage() {
     upsertMeta('twitter:image', release.artwork_url || '', true);
   }, [release]);
 
+  useEffect(() => {
+    if (!release?.audio_url) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      setIsPlaying(false);
+    }
+
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, [release?.audio_url]);
+
+  const togglePlayback = async () => {
+    if (!release?.audio_url || !release?.can_stream) return;
+
+    if (!audioRef.current) {
+      const audio = new Audio(release.audio_url);
+      audio.preload = 'none';
+      audio.addEventListener('ended', () => setIsPlaying(false));
+      audio.addEventListener('pause', () => setIsPlaying(false));
+      audio.addEventListener('play', () => setIsPlaying(true));
+      audioRef.current = audio;
+    }
+
+    if (audioRef.current.paused) {
+      try {
+        await audioRef.current.play();
+      } catch (_error) {
+        setIsPlaying(false);
+      }
+      return;
+    }
+
+    audioRef.current.pause();
+  };
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4 py-12">
       {loading ? (
@@ -85,13 +128,11 @@ export default function SmartLinkPage() {
           <p className="text-gray-400 mb-8">Released via {release.label_name || 'The Record Base'}</p>
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            {release.audio_url && (
-              <a href={release.audio_url} target="_blank" rel="noreferrer">
-                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                  <Play className="w-4 h-4 mr-2" />
-                  Listen Now
-                </Button>
-              </a>
+            {release.can_stream && release.audio_url && (
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" onClick={togglePlayback}>
+                {isPlaying ? <Pause className="w-4 h-4 mr-2" /> : <Play className="w-4 h-4 mr-2" />}
+                {isPlaying ? 'Pause' : 'Listen Now'}
+              </Button>
             )}
             {release.spotify_uri && (
               <a href={release.spotify_uri.replace('spotify:artist:', 'https://open.spotify.com/artist/')} target="_blank" rel="noreferrer">
@@ -104,6 +145,12 @@ export default function SmartLinkPage() {
               </a>
             )}
           </div>
+
+          {!release.can_stream && (
+            <p className="mt-4 text-sm text-gray-500">
+              Audio playback becomes available once this release has been distributed.
+            </p>
+          )}
 
           {Object.entries(release.platform_links || {}).length > 0 && (
             <div className="mt-8 text-left">

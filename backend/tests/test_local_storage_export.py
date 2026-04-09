@@ -85,7 +85,10 @@ def make_upload(filename: str, content: bytes) -> UploadFile:
 
 
 def make_request():
-    return SimpleNamespace(base_url="https://api.therecordbase.com/")
+    return SimpleNamespace(
+        base_url="https://api.therecordbase.com/",
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
 
 
 def run(coro):
@@ -95,16 +98,25 @@ def run(coro):
 def test_create_release_uses_record_base_branding_for_free_plan(monkeypatch):
     fake_db = FakeDB([])
     monkeypatch.setattr(server, "db", fake_db)
+    sent_email = {}
 
     async def fake_user(_request):
         return {
             "_id": "user-free",
             "team_id": None,
             "plan": "artist",
-            "label_name": "Should Not Leak"
+            "label_name": "Should Not Leak",
+            "email": "free@example.com",
         }
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    async def fake_share_email(to_email, release):
+        sent_email["to_email"] = to_email
+        sent_email["release_id"] = release["id"]
+        sent_email["promo_slug"] = release["promo_slug"]
+
+    monkeypatch.setattr(server, "send_release_share_link_email", fake_share_email)
 
     payload = server.ReleaseCreate(
         title="Free Plan Release",
@@ -128,6 +140,94 @@ def test_create_release_uses_record_base_branding_for_free_plan(monkeypatch):
     assert stored["apple_uri"] is None
     assert stored["explicit"] is True
     assert stored["is_explicit"] is True
+    assert sent_email["to_email"] == "free@example.com"
+    assert sent_email["release_id"] == result["id"]
+    assert sent_email["promo_slug"]
+
+
+def test_create_release_normalizes_pasted_store_profile_links(monkeypatch):
+    fake_db = FakeDB([])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {
+            "_id": "user-links",
+            "team_id": None,
+            "plan": "artist",
+            "label_name": None,
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.ReleaseCreate(
+        title="Linked Release",
+        genre="Pop",
+        language="English",
+        release_date="2026-04-07",
+        primary_artists=[{
+            "name": "Linked Artist",
+            "isNewArtist": False,
+            "spotifyUri": "https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx?si=abc123",
+            "appleId": "https://music.apple.com/us/artist/test-artist/id1452946818",
+        }],
+        spotify_uri="https://open.spotify.com/artist/2CIMQHirSU0MQqyYHq0eOx?si=xyz789",
+        apple_uri="https://music.apple.com/us/artist/test-artist/1452946818",
+        rights_certified=True,
+    )
+
+    result = run(server.create_release(payload, make_request()))
+    stored = fake_db.releases.docs[result["id"]]
+
+    assert stored["spotify_uri"] == "spotify:artist:2CIMQHirSU0MQqyYHq0eOx"
+    assert stored["apple_uri"] == "1452946818"
+    assert stored["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:2CIMQHirSU0MQqyYHq0eOx"
+    assert stored["primary_artists_full"][0]["appleId"] == "1452946818"
+
+
+def test_update_release_normalizes_pasted_store_profile_links(monkeypatch):
+    release = {
+        "id": "release-links",
+        "user_id": "user-links",
+        "team_id": None,
+        "title": "Old Title",
+        "genre": "Pop",
+        "language": "English",
+        "release_date": "2026-04-07",
+        "release_time": "00:00",
+        "primary_artists": ["Old Artist"],
+        "primary_artists_full": [{"name": "Old Artist", "isNewArtist": False}],
+        "featured_artists": [],
+        "featured_artists_full": [],
+        "spotify_uri": None,
+        "apple_uri": None,
+        "status": "draft",
+    }
+    fake_db = FakeDB([release])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "user-links", "role": "artist", "team_id": None, "plan": "artist"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.ReleaseUpdate(
+        primary_artists=[{
+            "name": "Updated Artist",
+            "isNewArtist": False,
+            "spotifyUri": "https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg",
+            "appleId": "https://music.apple.com/us/artist/updated-artist/id159260351",
+        }],
+        spotify_uri="https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg",
+        apple_uri="https://music.apple.com/us/artist/updated-artist/id159260351",
+    )
+
+    run(server.update_release("release-links", payload, make_request()))
+    stored = fake_db.releases.docs["release-links"]
+
+    assert stored["spotify_uri"] == "spotify:artist:0TnOYISbd1XYRBk9myaseg"
+    assert stored["apple_uri"] == "159260351"
+    assert stored["primary_artists_full"][0]["spotifyUri"] == "spotify:artist:0TnOYISbd1XYRBk9myaseg"
+    assert stored["primary_artists_full"][0]["appleId"] == "159260351"
 
 
 def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):

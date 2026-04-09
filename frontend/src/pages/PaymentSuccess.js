@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button';
 import { Music, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { paymentsAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
@@ -11,6 +12,7 @@ export default function PaymentSuccess() {
   const [status, setStatus] = useState('polling');
   const [attempts, setAttempts] = useState(0);
   const [plan, setPlan] = useState('label');
+  const { refreshUser } = useAuth();
 
   useEffect(() => {
     if (!sessionId) { setStatus('error'); return; }
@@ -20,6 +22,7 @@ export default function PaymentSuccess() {
         const { data } = await paymentsAPI.checkStatus(sessionId);
         if (data.payment_status === 'paid') {
           setPlan(data.plan || 'label');
+          await refreshUser();
           setStatus('success');
           return;
         }

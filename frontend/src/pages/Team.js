@@ -36,11 +36,16 @@ export default function Team() {
   const [inviteRole, setInviteRole] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [memberRoleDrafts, setMemberRoleDrafts] = useState({});
+  const [inviteRoleDrafts, setInviteRoleDrafts] = useState({});
+  const [updatingMemberId, setUpdatingMemberId] = useState('');
+  const [updatingInviteId, setUpdatingInviteId] = useState('');
 
   const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
   const canAccessTeamManagement = (isLabelPlan && !['artist', 'viewer'].includes(user?.role)) || isAdmin;
+  const canEditRoles = user && ['label_owner', 'label_manager', 'owner', 'admin'].includes(user.role);
 
   useEffect(() => {
     if (canAccessTeamManagement) {
@@ -54,6 +59,8 @@ export default function Team() {
     try {
       const { data } = await teamAPI.get();
       setTeamData(data);
+      setMemberRoleDrafts(Object.fromEntries((data.members || []).map((member) => [member.id, member.role || 'viewer'])));
+      setInviteRoleDrafts(Object.fromEntries((data.invites || []).map((invite) => [invite.id, invite.role || 'viewer'])));
     } catch (err) {
       console.error('Failed to load team:', err);
     } finally {
@@ -85,6 +92,38 @@ export default function Team() {
       setError(err.response?.data?.detail || 'Failed to send invite');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleMemberRoleUpdate = async (memberId) => {
+    const nextRole = memberRoleDrafts[memberId];
+    if (!nextRole) return;
+
+    setError('');
+    setUpdatingMemberId(memberId);
+    try {
+      await teamAPI.updateMember(memberId, { role: nextRole });
+      await loadTeam();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to update team member role');
+    } finally {
+      setUpdatingMemberId('');
+    }
+  };
+
+  const handleInviteRoleUpdate = async (inviteId) => {
+    const nextRole = inviteRoleDrafts[inviteId];
+    if (!nextRole) return;
+
+    setError('');
+    setUpdatingInviteId(inviteId);
+    try {
+      await teamAPI.updateInvite(inviteId, { role: nextRole });
+      await loadTeam();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to update invite role');
+    } finally {
+      setUpdatingInviteId('');
     }
   };
 
@@ -168,7 +207,7 @@ export default function Team() {
             </p>
           </div>
           
-          {isOwner && (
+          {canEditRoles && (
             <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
               <DialogTrigger asChild>
                 <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="invite-btn">
@@ -277,7 +316,7 @@ export default function Team() {
                 <div className="text-center py-12">
                   <Users className="w-16 h-16 text-gray-600 mx-auto mb-4" />
                   <p className="text-gray-400">No team members yet</p>
-                  {isOwner && (
+                  {canEditRoles && (
                     <p className="text-sm text-gray-500 mt-2">
                       Invite team members to collaborate on your releases
                     </p>
@@ -288,6 +327,7 @@ export default function Team() {
                   {teamData.members.map((member, i) => {
                     const role = roleConfig[member.role] || roleConfig.viewer;
                     const RoleIcon = role.icon;
+                    const canEditMember = canEditRoles && !member.is_owner && member.id !== user?.id;
 
                     return (
                       <motion.div
@@ -310,8 +350,37 @@ export default function Team() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          <RoleIcon className={`w-4 h-4 ${role.color}`} />
-                          <span className={`text-sm ${role.color}`}>{role.label}</span>
+                          {canEditMember ? (
+                            <>
+                              <Select
+                                value={memberRoleDrafts[member.id] || member.role}
+                                onValueChange={(value) => setMemberRoleDrafts((current) => ({ ...current, [member.id]: value }))}
+                              >
+                                <SelectTrigger className="w-40 bg-surface border-white/10 text-white">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="bg-surface border-white/10">
+                                  <SelectItem value="label_manager" className="text-white">Manager</SelectItem>
+                                  <SelectItem value="artist" className="text-white">Artist</SelectItem>
+                                  <SelectItem value="viewer" className="text-white">Viewer</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="border-white/10 text-white hover:bg-white/5"
+                                onClick={() => handleMemberRoleUpdate(member.id)}
+                                disabled={updatingMemberId === member.id || (memberRoleDrafts[member.id] || member.role) === member.role}
+                              >
+                                {updatingMemberId === member.id ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <RoleIcon className={`w-4 h-4 ${role.color}`} />
+                              <span className={`text-sm ${role.color}`}>{role.label}</span>
+                            </>
+                          )}
                           {member.is_owner && (
                             <span className="ml-2 px-2 py-0.5 rounded text-xs bg-amber-500/20 text-amber-400">
                               You
@@ -344,9 +413,37 @@ export default function Team() {
                           <p className="text-sm text-gray-400">{invite.email}</p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 text-amber-400">
-                        <Clock className="w-4 h-4" />
-                        <span className="text-sm">Pending</span>
+                      <div className="flex items-center gap-3">
+                        {canEditRoles ? (
+                          <>
+                            <Select
+                              value={inviteRoleDrafts[invite.id] || invite.role}
+                              onValueChange={(value) => setInviteRoleDrafts((current) => ({ ...current, [invite.id]: value }))}
+                            >
+                              <SelectTrigger className="w-40 bg-surface border-white/10 text-white">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="bg-surface border-white/10">
+                                <SelectItem value="label_manager" className="text-white">Manager</SelectItem>
+                                <SelectItem value="artist" className="text-white">Artist</SelectItem>
+                                <SelectItem value="viewer" className="text-white">Viewer</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="border-white/10 text-white hover:bg-white/5"
+                              onClick={() => handleInviteRoleUpdate(invite.id)}
+                              disabled={updatingInviteId === invite.id || (inviteRoleDrafts[invite.id] || invite.role) === invite.role}
+                            >
+                              {updatingInviteId === invite.id ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
+                            </Button>
+                          </>
+                        ) : null}
+                        <div className="flex items-center gap-2 text-amber-400">
+                          <Clock className="w-4 h-4" />
+                          <span className="text-sm">Pending</span>
+                        </div>
                       </div>
                     </div>
                   ))}

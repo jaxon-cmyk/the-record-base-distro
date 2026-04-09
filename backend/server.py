@@ -3,6 +3,7 @@ load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -10,7 +11,7 @@ import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
 from typing import List, Optional
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, unquote, urlparse
 import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
@@ -127,6 +128,75 @@ def normalize_roster_tags(tags: Optional[List[str]]) -> List[str]:
     return cleaned[:8]
 
 
+def extract_spotify_artist_id(value: Optional[str]) -> Optional[str]:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return None
+    if trimmed.startswith("spotify:artist:"):
+        artist_id = trimmed.split(":")[-1].strip()
+        return artist_id or None
+    if trimmed.lower().startswith(("http://", "https://")):
+        parsed = urlparse(trimmed)
+        segments = [unquote(segment) for segment in parsed.path.split("/") if segment]
+        if "artist" in segments:
+            artist_index = segments.index("artist")
+            if artist_index + 1 < len(segments):
+                artist_id = segments[artist_index + 1].strip()
+                return artist_id or None
+        return None
+    if ":" not in trimmed and "/" not in trimmed and " " not in trimmed:
+        return trimmed
+    return None
+
+
+def normalize_spotify_artist_uri(value: Optional[str]) -> Optional[str]:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return None
+    artist_id = extract_spotify_artist_id(trimmed)
+    if artist_id:
+        return f"spotify:artist:{artist_id}"
+    return trimmed
+
+
+def extract_apple_artist_id(value: Optional[str]) -> Optional[str]:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return None
+    if trimmed.lower().startswith(("http://", "https://")):
+        parsed = urlparse(trimmed)
+        segments = [unquote(segment) for segment in parsed.path.split("/") if segment]
+        if "artist" in segments:
+            artist_index = segments.index("artist")
+            for segment in segments[artist_index + 1:]:
+                candidate = segment.strip()
+                if candidate.lower().startswith("id") and candidate[2:].isdigit():
+                    return candidate[2:]
+                if candidate.isdigit():
+                    return candidate
+        return None
+    if trimmed.lower().startswith("id") and trimmed[2:].isdigit():
+        return trimmed[2:]
+    return trimmed
+
+
+def normalize_apple_artist_id(value: Optional[str]) -> Optional[str]:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return None
+    artist_id = extract_apple_artist_id(trimmed)
+    return artist_id or None
+
+
+def normalize_artist_profile_links(artist: dict) -> dict:
+    normalized = dict(artist)
+    if "spotifyUri" in normalized:
+        normalized["spotifyUri"] = normalize_spotify_artist_uri(normalized.get("spotifyUri"))
+    if "appleId" in normalized:
+        normalized["appleId"] = normalize_apple_artist_id(normalized.get("appleId"))
+    return normalized
+
+
 def normalize_plan_type(plan_type: Optional[str]) -> str:
     normalized = (plan_type or "").strip().lower()
     if normalized not in {"partner", "manager", "enterprise"}:
@@ -168,6 +238,10 @@ def has_team_access(user: dict) -> bool:
         or user.get("plan") in TEAM_ENABLED_PLANS
         or (user.get("plan") == "partner" and user.get("team_access_enabled"))
     )
+
+
+def can_manage_team_members(user: dict) -> bool:
+    return user.get("role") in {"label_owner", "label_manager", "owner", "admin"}
 
 
 def has_artist_roster_access(user: dict) -> bool:
@@ -527,6 +601,43 @@ async def send_takedown_requested_email(release: dict) -> None:
     </div>
     """
     await send_notification_email(admin_email, subject, html)
+
+
+async def send_release_share_link_email(to_email: str, release: dict) -> None:
+    if not to_email:
+        return
+
+    release_title = release.get("title", "Your release")
+    artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
+    release_urls = build_release_urls(release)
+    smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/s/{release.get('promo_slug') or release.get('id')}"
+    subject = f"Your Smart Link Is Ready: {release_title}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">L</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            Your Smart Link Is Ready
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            <strong>{release_title}</strong> by {artist_names} now has a shareable link.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Share this link</p>
+            <p style="margin: 0;">
+                <a href="{smart_link_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{smart_link_url}</a>
+            </p>
+        </div>
+        <p style="color: #ffffff; text-align: center; font-size: 14px; margin: 0 0 12px 0;">
+            Time to share this link now and start sending people to your release page.
+        </p>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            We&apos;ll keep this smart link updated as your release moves through the process.
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
 
 
 def remove_file_if_exists(file_path: Path) -> None:
@@ -1312,6 +1423,7 @@ class PublicReleaseLinkResponse(BaseModel):
     primary_artists: List[str]
     artwork_url: Optional[str] = None
     audio_url: Optional[str] = None
+    can_stream: bool = False
     spotify_uri: Optional[str] = None
     apple_uri: Optional[str] = None
     label_name: Optional[str] = None
@@ -1923,7 +2035,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     primary_artists = []
     for a in release_data.primary_artists:
         if isinstance(a, dict):
-            primary_artists.append(a)
+            primary_artists.append(normalize_artist_profile_links(a))
         else:
             primary_artists.append({"name": str(a), "isNewArtist": False})
     
@@ -1944,8 +2056,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     has_new_artist = bool(release_data.is_new_artist) or any(a.get("isNewArtist", False) for a in primary_artists)
     
     # Enforce: new artists have no store URIs
-    spotify_uri = None if has_new_artist else release_data.spotify_uri
-    apple_uri = None if has_new_artist else release_data.apple_uri
+    spotify_uri = None if has_new_artist else normalize_spotify_artist_uri(release_data.spotify_uri)
+    apple_uri = None if has_new_artist else normalize_apple_artist_id(release_data.apple_uri)
     
     release_doc = {
         "id": str(uuid.uuid4()),
@@ -2015,6 +2127,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     release_doc["promo_slug"] = await build_release_slug(release_doc["title"], primary_names, release_doc["id"])
     await db.releases.insert_one(release_doc)
     await sync_release_split_records(release_doc)
+    if user.get("email"):
+        await send_release_share_link_email(user["email"], release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
 
 @api_router.get("/releases")
@@ -2061,6 +2175,7 @@ async def get_public_release_link(release_ref: str):
         raise HTTPException(status_code=404, detail="Release not available")
 
     release_date = release.get("release_date")
+    can_stream = release.get("status") == "distributed" and bool(release.get("audio_path"))
     pre_save_eligible = False
     if release.get("status") == "approved" and release_date:
         try:
@@ -2073,7 +2188,8 @@ async def get_public_release_link(release_ref: str):
         "title": release.get("title", "Untitled Release"),
         "primary_artists": release.get("primary_artists", []),
         "artwork_url": build_public_upload_url(release.get("artwork_path")),
-        "audio_url": build_public_upload_url(release.get("audio_path")),
+        "audio_url": f"{PUBLIC_API_BASE_URL}/api/public/releases/{release['id']}/stream" if can_stream else None,
+        "can_stream": can_stream,
         "spotify_uri": release.get("spotify_uri"),
         "apple_uri": release.get("apple_uri"),
         "label_name": get_release_display_label(release),
@@ -2083,6 +2199,43 @@ async def get_public_release_link(release_ref: str):
         **build_release_urls(release),
         "platform_links": build_platform_links(release),
     }
+
+
+@api_router.get("/public/releases/{release_id}/stream")
+async def stream_public_release_audio(release_id: str):
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0, "status": 1, "audio_path": 1})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("status") != "distributed":
+        raise HTTPException(status_code=403, detail="Audio streaming is only available after distribution")
+
+    audio_path = release.get("audio_path")
+    if not audio_path:
+        raise HTTPException(status_code=404, detail="Audio not available")
+
+    path = Path(audio_path)
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Audio file not found")
+
+    extension = path.suffix.lower()
+    media_type = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+    }.get(extension, "application/octet-stream")
+
+    return FileResponse(
+        path,
+        media_type=media_type,
+        content_disposition_type="inline",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "X-Robots-Tag": "noindex, nofollow, noarchive",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
 
 
 @api_router.post("/public/releases/{release_ref}/pre-save")
@@ -2323,8 +2476,8 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         "owner_user_id": user["_id"],
         "key": key,
         "name": name,
-        "spotify_uri": (artist_data.spotify_uri or "").strip() or None,
-        "apple_id": (artist_data.apple_id or "").strip() or None,
+        "spotify_uri": normalize_spotify_artist_uri(artist_data.spotify_uri),
+        "apple_id": normalize_apple_artist_id(artist_data.apple_id),
         "instagram": (artist_data.instagram or "").strip() or None,
         "tiktok": (artist_data.tiktok or "").strip() or None,
         "youtube": (artist_data.youtube or "").strip() or None,
@@ -2359,9 +2512,9 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
         update_doc["name"] = name
         update_doc["key"] = normalize_artist_library_key(name)
     if artist_data.spotify_uri is not None:
-        update_doc["spotify_uri"] = artist_data.spotify_uri.strip() or None
+        update_doc["spotify_uri"] = normalize_spotify_artist_uri(artist_data.spotify_uri)
     if artist_data.apple_id is not None:
-        update_doc["apple_id"] = artist_data.apple_id.strip() or None
+        update_doc["apple_id"] = normalize_apple_artist_id(artist_data.apple_id)
     if artist_data.instagram is not None:
         update_doc["instagram"] = artist_data.instagram.strip() or None
     if artist_data.tiktok is not None:
@@ -2478,7 +2631,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     if "primary_artists" in update_dict:
         normalized_primary = []
         for artist in update_dict["primary_artists"] or []:
-            normalized_primary.append(artist if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False})
+            normalized_primary.append(normalize_artist_profile_links(artist) if isinstance(artist, dict) else {"name": str(artist), "isNewArtist": False})
         update_dict["primary_artists_full"] = normalized_primary
         update_dict["primary_artists"] = [artist.get("name", "").strip() for artist in normalized_primary if artist.get("name", "").strip()]
 
@@ -2539,9 +2692,9 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     if "internal_notes" in update_dict:
         update_dict["internal_notes"] = (update_dict.get("internal_notes") or "").strip() or None
     if "spotify_uri" in update_dict:
-        update_dict["spotify_uri"] = (update_dict.get("spotify_uri") or "").strip() or None
+        update_dict["spotify_uri"] = normalize_spotify_artist_uri(update_dict.get("spotify_uri"))
     if "apple_uri" in update_dict:
-        update_dict["apple_uri"] = (update_dict.get("apple_uri") or "").strip() or None
+        update_dict["apple_uri"] = normalize_apple_artist_id(update_dict.get("apple_uri"))
     if "upc" in update_dict:
         update_dict["upc"] = (update_dict.get("upc") or "").strip() or None
     if "isrc" in update_dict:
@@ -2919,12 +3072,19 @@ async def get_team(request: Request):
         return {"members": [], "invites": []}
     
     team_id = user.get("team_id") or user["_id"]
-    members = await db.users.find({"team_id": team_id}, {"_id": 0, "password_hash": 0}).to_list(50)
+    raw_members = await db.users.find({"team_id": team_id}, {"password_hash": 0}).to_list(50)
+    members = []
+    for member in raw_members:
+        serialized_member = dict(member)
+        if "_id" in serialized_member:
+            serialized_member["id"] = str(serialized_member["_id"])
+            serialized_member.pop("_id", None)
+        members.append(serialized_member)
     
     # Add owner
     if user["role"] == "label_owner":
         owner_data = {
-            "id": user["_id"],
+            "id": str(user["_id"]),
             "email": user["email"],
             "name": user["name"],
             "role": "label_owner",
@@ -2941,8 +3101,8 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     user = await get_current_user(request)
     if not has_team_access(user) and user["role"] not in ["owner", "admin"]:
         raise HTTPException(status_code=403, detail="Team access is not enabled for this account")
-    if user["role"] not in ["label_owner", "owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Only label owners can invite")
+    if not can_manage_team_members(user):
+        raise HTTPException(status_code=403, detail="Only team owners, managers, or admins can invite")
     
     if invite_data.role not in ["label_manager", "artist", "viewer"]:
         raise HTTPException(status_code=400, detail="Invalid role")
@@ -2972,6 +3132,70 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         "invite_link": invite_link,
         "email_sent": email_result.get("sent", False)
     }
+
+
+@api_router.patch("/team/members/{member_id}")
+async def update_team_member(member_id: str, request: Request):
+    user = await get_current_user(request)
+    if not can_manage_team_members(user):
+        raise HTTPException(status_code=403, detail="Only team owners, managers, or admins can edit team roles")
+
+    body = await request.json()
+    new_role = (body.get("role") or "").strip()
+    if new_role not in {"label_manager", "artist", "viewer"}:
+        raise HTTPException(status_code=400, detail="Invalid role")
+
+    team_id = user.get("team_id") or user.get("_id")
+    try:
+        member_object_id = ObjectId(member_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid team member id")
+
+    member = await db.users.find_one({"_id": member_object_id})
+    if not member:
+        raise HTTPException(status_code=404, detail="Team member not found")
+    if member.get("team_id") != team_id:
+        raise HTTPException(status_code=403, detail="This team member does not belong to your team")
+    if member.get("role") == "label_owner":
+        raise HTTPException(status_code=400, detail="Owner role cannot be changed here")
+    if str(member.get("_id")) == str(user.get("_id")) and user.get("role") in {"label_manager", "admin"}:
+        raise HTTPException(status_code=400, detail="You cannot change your own team role")
+
+    await db.users.update_one(
+        {"_id": member["_id"]},
+        {"$set": {"role": new_role}}
+    )
+
+    updated_member = await db.users.find_one({"_id": member["_id"]}, {"_id": 0, "password_hash": 0})
+    return {"message": "Team member updated", "member": updated_member}
+
+
+@api_router.patch("/team/invites/{invite_id}")
+async def update_team_invite(invite_id: str, request: Request):
+    user = await get_current_user(request)
+    if not can_manage_team_members(user):
+        raise HTTPException(status_code=403, detail="Only team owners, managers, or admins can edit invite roles")
+
+    body = await request.json()
+    new_role = (body.get("role") or "").strip()
+    if new_role not in {"label_manager", "artist", "viewer"}:
+        raise HTTPException(status_code=400, detail="Invalid role")
+
+    team_id = user.get("team_id") or user.get("_id")
+    invite = await db.team_invites.find_one({"id": invite_id})
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invite not found")
+    if invite.get("team_id") != team_id:
+        raise HTTPException(status_code=403, detail="This invite does not belong to your team")
+    if invite.get("status") != "pending":
+        raise HTTPException(status_code=400, detail="Only pending invites can be edited")
+
+    await db.team_invites.update_one(
+        {"id": invite_id},
+        {"$set": {"role": new_role, "updated_at": datetime.now(timezone.utc).isoformat()}}
+    )
+    updated_invite = await db.team_invites.find_one({"id": invite_id}, {"_id": 0})
+    return {"message": "Invite updated", "invite": updated_invite}
 
 
 @api_router.get("/team/invites/{invite_id}")

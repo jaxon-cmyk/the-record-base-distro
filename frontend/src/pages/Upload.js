@@ -73,6 +73,75 @@ const normalizeCreditEntry = (credit = {}) => ({
     : (credit.role ? [credit.role] : []),
 });
 
+const extractSpotifyArtistId = (value = '') => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('spotify:artist:')) {
+    return trimmed.split(':').pop() || '';
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const { pathname } = new URL(trimmed);
+      const segments = pathname.split('/').filter(Boolean);
+      const artistIndex = segments.indexOf('artist');
+      if (artistIndex >= 0 && segments[artistIndex + 1]) {
+        return decodeURIComponent(segments[artistIndex + 1]);
+      }
+    } catch (_error) {
+      return '';
+    }
+    return '';
+  }
+  if (!trimmed.includes(':') && !trimmed.includes('/') && !trimmed.includes(' ')) {
+    return trimmed;
+  }
+  return '';
+};
+
+const normalizeSpotifyArtistInput = (value = '') => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const artistId = extractSpotifyArtistId(trimmed);
+  return artistId ? `spotify:artist:${artistId}` : trimmed;
+};
+
+const extractAppleArtistId = (value = '') => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const { pathname } = new URL(trimmed);
+      const segments = pathname.split('/').filter(Boolean);
+      const artistIndex = segments.indexOf('artist');
+      if (artistIndex >= 0) {
+        for (const segment of segments.slice(artistIndex + 1)) {
+          if (/^id\d+$/i.test(segment)) return segment.replace(/^id/i, '');
+          if (/^\d+$/.test(segment)) return segment;
+        }
+      }
+    } catch (_error) {
+      return '';
+    }
+    return '';
+  }
+  if (/^id\d+$/i.test(trimmed)) return trimmed.replace(/^id/i, '');
+  return trimmed;
+};
+
+const normalizeAppleArtistInput = (value = '') => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return extractAppleArtistId(trimmed);
+};
+
+const getSpotifyVerificationUrl = (value = '') => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const artistId = extractSpotifyArtistId(trimmed);
+  return artistId ? `https://open.spotify.com/artist/${artistId}` : '';
+};
+
 const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
   name: artist.name || fallbackName || '',
   isNewArtist: Boolean(artist.isNewArtist),
@@ -608,9 +677,9 @@ export default function Upload() {
   };
 
   const verifySpotifyUri = (uri) => {
-    if (!uri) return;
-    const artistId = uri.replace('spotify:artist:', '');
-    window.open(`https://open.spotify.com/artist/${artistId}`, '_blank');
+    const url = getSpotifyVerificationUrl(uri);
+    if (!url) return;
+    window.open(url, '_blank');
   };
 
   const validateStep = () => {
@@ -712,8 +781,8 @@ export default function Upload() {
       const primaryData = primaryArtists.filter(a => a.name.trim()).map(a => ({
         name: a.name,
         isNewArtist: a.isNewArtist,
-        spotifyUri: a.isNewArtist ? null : (a.spotifyUri || null),
-        appleId: a.isNewArtist ? null : (a.appleId || null),
+        spotifyUri: a.isNewArtist ? null : (normalizeSpotifyArtistInput(a.spotifyUri) || null),
+        appleId: a.isNewArtist ? null : (normalizeAppleArtistInput(a.appleId) || null),
         instagram: a.showSocials ? (a.instagram || null) : null,
         tiktok: a.showSocials ? (a.tiktok || null) : null
       }));
@@ -1036,39 +1105,67 @@ export default function Upload() {
               </div>
 
               {isTransfer && (
-                <div className="grid sm:grid-cols-3 gap-4 mt-4 pt-4 border-t border-white/10">
-                  <div>
-                    <Label htmlFor="originalReleaseDate" className="text-gray-300">Original Release Date *</Label>
-                    <Input
-                      id="originalReleaseDate"
-                      type="date"
-                      value={originalReleaseDate}
-                      onChange={(e) => setOriginalReleaseDate(e.target.value)}
-                      className="mt-1 bg-surface border-white/10 text-white"
-                      data-testid="original-release-date"
-                    />
+                <div className="mt-4 pt-4 border-t border-white/10 space-y-5">
+                  <div className="rounded-lg border border-[#0070f3]/30 bg-[#0070f3]/10 p-4">
+                    <h4 className="text-white font-semibold mb-2">The Safe Transfer Guide (The Overlap Method)</h4>
+                    <div className="space-y-3 text-sm text-gray-300">
+                      <p>
+                        <strong className="text-white">1. Get your codes:</strong> Log into your current distributor
+                        {' '}(`DistroKid`, `TuneCore`, etc.) and copy the exact `ISRC` for each track and the `UPC`
+                        for the single or album.
+                      </p>
+                      <p>
+                        <strong className="text-white">2. Upload to The Record Base:</strong> Upload the exact same
+                        audio files, release title, and artist name here. Paste your original `ISRC`, `UPC`, and
+                        original release date below.
+                      </p>
+                      <p>
+                        <strong className="text-white">3. Wait for the overlap:</strong> Submit your release to us.
+                        Once it is approved and sent to stores, you may temporarily see two versions on Spotify. That
+                        is normal while stores link the releases together.
+                      </p>
+                      <p>
+                        <strong className="text-white">4. Delete the old version:</strong> Once our version is live and
+                        showing your streams, log into your previous distributor and request a takedown there. That is
+                        the safest time to complete the transfer.
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <Label htmlFor="originalUpc" className="text-gray-300">Original UPC *</Label>
-                    <Input
-                      id="originalUpc"
-                      value={originalUpc}
-                      onChange={(e) => setOriginalUpc(e.target.value)}
-                      placeholder="Match prior distributor UPC"
-                      className="mt-1 bg-surface border-white/10 text-white"
-                      data-testid="original-upc"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="originalIsrc" className="text-gray-300">Original ISRC *</Label>
-                    <Input
-                      id="originalIsrc"
-                      value={originalIsrc}
-                      onChange={(e) => setOriginalIsrc(e.target.value)}
-                      placeholder="Match prior distributor ISRC"
-                      className="mt-1 bg-surface border-white/10 text-white"
-                      data-testid="original-isrc"
-                    />
+
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div>
+                      <Label htmlFor="originalReleaseDate" className="text-gray-300">Original Release Date *</Label>
+                      <Input
+                        id="originalReleaseDate"
+                        type="date"
+                        value={originalReleaseDate}
+                        onChange={(e) => setOriginalReleaseDate(e.target.value)}
+                        className="mt-1 bg-surface border-white/10 text-white"
+                        data-testid="original-release-date"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="originalUpc" className="text-gray-300">Original UPC *</Label>
+                      <Input
+                        id="originalUpc"
+                        value={originalUpc}
+                        onChange={(e) => setOriginalUpc(e.target.value)}
+                        placeholder="Use the exact UPC from your old distributor"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                        data-testid="original-upc"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="originalIsrc" className="text-gray-300">Original ISRC *</Label>
+                      <Input
+                        id="originalIsrc"
+                        value={originalIsrc}
+                        onChange={(e) => setOriginalIsrc(e.target.value)}
+                        placeholder="Use the exact track ISRC from your old distributor"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                        data-testid="original-isrc"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -1239,7 +1336,7 @@ export default function Upload() {
                                         <Info className="w-3 h-3 text-gray-500" />
                                       </TooltipTrigger>
                                       <TooltipContent className="bg-surface border-white/10 max-w-xs">
-                                        <p className="text-sm">Find this by going to your Spotify Profile → Share → Copy Spotify URI</p>
+                                        <p className="text-sm">Paste the Spotify artist link people already copy, or a `spotify:artist:...` URI.</p>
                                       </TooltipContent>
                                     </Tooltip>
                                   </div>
@@ -1247,7 +1344,7 @@ export default function Upload() {
                                     <Input
                                       value={artist.spotifyUri}
                                       onChange={(e) => updatePrimaryArtist(i, 'spotifyUri', e.target.value)}
-                                      placeholder="spotify:artist:..."
+                                      placeholder="Spotify artist link or URI"
                                       className="flex-1 bg-surface border-white/10 text-white font-mono text-sm"
                                       data-testid={`spotify-uri-${i}`}
                                     />
@@ -1267,11 +1364,11 @@ export default function Upload() {
 
                                 {/* Apple Music ID */}
                                 <div>
-                                  <Label className="text-gray-400 text-sm">Apple Music Artist ID</Label>
+                                  <Label className="text-gray-400 text-sm">Apple Music Artist Link or ID</Label>
                                   <Input
                                     value={artist.appleId}
                                     onChange={(e) => updatePrimaryArtist(i, 'appleId', e.target.value)}
-                                    placeholder="Apple Music Artist ID"
+                                    placeholder="Apple Music artist link or ID"
                                     className="mt-1 bg-surface border-white/10 text-white text-sm"
                                     data-testid={`apple-id-${i}`}
                                   />
