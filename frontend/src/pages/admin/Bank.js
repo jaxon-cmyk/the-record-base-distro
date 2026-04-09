@@ -10,6 +10,7 @@ export default function AdminBank() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
@@ -49,6 +50,32 @@ export default function AdminBank() {
     }
   };
 
+  const handleLoadSample = async (shouldDownload = false) => {
+    setLoadingSample(true);
+    setError('');
+    try {
+      const { data, headers } = await adminAPI.getRoyaltyReportSample();
+      const contentType = headers['content-type'] || 'text/csv';
+      const file = new File([data], 'jaxon_fake_earnings_report.csv', { type: contentType });
+      setSelectedFile(file);
+
+      if (shouldDownload) {
+        const url = window.URL.createObjectURL(data);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load the sample royalty report.');
+    } finally {
+      setLoadingSample(false);
+    }
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -81,6 +108,33 @@ export default function AdminBank() {
               <p className="text-sm text-gray-400 mb-5">
                 Drop Too Lost/Distributor CSV here to process royalties.
               </p>
+              <div className="mb-5 flex flex-col sm:flex-row gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleLoadSample(false)}
+                  disabled={loadingSample || uploading}
+                  className="border-white/10 bg-surface-elevated text-white hover:bg-white/5"
+                >
+                  {loadingSample ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Loading Test CSV...
+                    </>
+                  ) : (
+                    'Use Test Earnings Report'
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleLoadSample(true)}
+                  disabled={loadingSample || uploading}
+                  className="border-white/10 bg-surface-elevated text-white hover:bg-white/5"
+                >
+                  Download Test CSV
+                </Button>
+              </div>
 
               <button
                 type="button"
@@ -129,6 +183,10 @@ export default function AdminBank() {
                   )}
                 </Button>
               </div>
+
+              <p className="mt-4 text-xs text-gray-500">
+                The test earnings report uses placeholder ISRC and UPC values. Swap those for a real release tied to `jaxon@therecordbase.com` before processing if you want the import to credit Jaxon.
+              </p>
 
               {result && (
                 <div className="mt-5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-4 text-sm text-emerald-200">

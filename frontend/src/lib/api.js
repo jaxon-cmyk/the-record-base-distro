@@ -186,6 +186,7 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  getRoyaltyReportSample: () => api.get('/admin/upload-report/sample', { responseType: 'blob' }),
   downloadAssetsZipUrl: (id) => `${API_URL}/admin/releases/${id}/assets.zip`,
   exportPendingCount: () => api.get('/admin/export/pending-count'),
   getPendingSubmissions: () => api.get('/admin/export/pending'),

@@ -85,6 +85,7 @@ def get_paid_plan_config(plan: str) -> dict:
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
+ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "cMGHrkOUyA")
@@ -4535,6 +4536,21 @@ async def upload_distributor_report(request: Request, file: UploadFile = File(..
     user = await get_current_user(request)
     require_admin_panel_access(user, "bank")
     return await process_royalty_report_file(file)
+
+
+@api_router.get("/admin/upload-report/sample")
+async def download_sample_royalty_report(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "bank")
+
+    if not ROYALTY_REPORT_SAMPLE_PATH.exists():
+        raise HTTPException(status_code=404, detail="Sample royalty report not found")
+
+    return FileResponse(
+        ROYALTY_REPORT_SAMPLE_PATH,
+        media_type="text/csv",
+        filename=ROYALTY_REPORT_SAMPLE_PATH.name,
+    )
 
 
 @api_router.get("/admin/bank/summary")
