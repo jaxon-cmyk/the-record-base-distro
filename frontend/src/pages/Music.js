@@ -366,6 +366,18 @@ export default function MusicCatalog() {
                         </Button>
                       )}
 
+                      {release.status === 'distributed' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled
+                          className="border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-300"
+                        >
+                          <CheckCircle2 className="w-4 h-4 mr-2" />
+                          Sent to Stores
+                        </Button>
+                      )}
+
                       <Link to={`/music/${release.id}/command-center`}>
                         <Button
                           size="sm"

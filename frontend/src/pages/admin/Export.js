@@ -256,7 +256,7 @@ export default function AdminExport() {
     setActionLoading(release.id);
     try {
       await adminAPI.markDistributed(release.id, values);
-      setSuccessMessage(`${release.title} marked as distributed.`);
+      setSuccessMessage(`${release.title} marked as distributed and sent to stores.`);
       if (selectedRelease?.id === release.id) {
         setSelectedRelease(null);
       }
@@ -290,7 +290,7 @@ export default function AdminExport() {
       await Promise.all(
         eligibleReleaseIds.map((releaseId) => adminAPI.markDistributed(releaseId, formState[releaseId] || { upc: '', isrc: '' }))
       );
-      setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length !== 1 ? 's' : ''} marked as distributed.`);
+      setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length !== 1 ? 's' : ''} marked as distributed and sent to stores.`);
       setSelectedIds([]);
       await loadPageData();
       window.setTimeout(() => setSuccessMessage(''), 2500);

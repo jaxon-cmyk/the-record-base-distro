@@ -166,6 +166,7 @@ export default function EnterpriseArtists() {
     try {
       const { data } = await enterpriseArtistsAPI.getAll();
       setArtists(data);
+      setError('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load artist roster.');
     } finally {

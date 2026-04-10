@@ -347,6 +347,8 @@ def get_active_ban_message(user: dict) -> Optional[str]:
 def has_artist_roster_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
+    if user.get("role") in {"label_owner", "label_manager"}:
+        return True
     if user.get("role") in {"artist", "viewer"}:
         return False
     return bool(user.get("plan") in {"manager", "label", "enterprise"})

@@ -438,6 +438,8 @@ export default function Upload() {
 
         setFeaturedArtists((data.featured_artists_full || []).map((artist) => ({
           name: artist.name || '',
+          spotifyUri: artist.spotifyUri || '',
+          appleId: artist.appleId || '',
           showSocials: Boolean(artist.instagram || artist.tiktok),
           instagram: artist.instagram || '',
           tiktok: artist.tiktok || '',
@@ -811,13 +813,7 @@ export default function Upload() {
     if (!savedArtist) return;
 
     const updated = [...featuredArtists];
-    updated[index] = {
-      name: savedArtist.name || '',
-      showSocials: !!(savedArtist.instagram || savedArtist.tiktok),
-      instagram: savedArtist.instagram || '',
-      tiktok: savedArtist.tiktok || '',
-      libraryKey: savedArtist.key,
-    };
+    updated[index] = buildArtistPrefill(savedArtist);
     setFeaturedArtists(updated);
   };
 
@@ -989,6 +985,8 @@ export default function Upload() {
         if (typeof a === 'string') return { name: a };
         return {
           name: a.name,
+          spotifyUri: normalizeSpotifyArtistInput(a.spotifyUri) || null,
+          appleId: normalizeAppleArtistInput(a.appleId) || null,
           instagram: a.showSocials ? (a.instagram || null) : null,
           tiktok: a.showSocials ? (a.tiktok || null) : null
         };
@@ -1727,7 +1725,7 @@ export default function Upload() {
                           onChange={(e) => {
                             const updated = [...featuredArtists];
                             if (typeof updated[i] === 'string') {
-                              updated[i] = { name: e.target.value, showSocials: false, instagram: '', tiktok: '', libraryKey: '' };
+                              updated[i] = { name: e.target.value, spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' };
                             } else {
                               updated[i] = { ...updated[i], name: e.target.value, libraryKey: '' };
                             }
@@ -1750,6 +1748,42 @@ export default function Upload() {
                       {/* Featured artist social toggle */}
                       {(typeof artist === 'object' ? artist.name : artist)?.trim() && (
                         <div>
+                          <div className="grid sm:grid-cols-2 gap-3 mb-3">
+                            <div>
+                              <Label className="text-gray-400 text-xs">Spotify Artist URI</Label>
+                              <Input
+                                value={typeof artist === 'object' ? (artist.spotifyUri || '') : ''}
+                                onChange={(e) => {
+                                  const updated = [...featuredArtists];
+                                  const currentArtist = typeof updated[i] === 'string'
+                                    ? { name: updated[i], spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }
+                                    : updated[i];
+                                  updated[i] = { ...currentArtist, spotifyUri: e.target.value, libraryKey: '' };
+                                  setFeaturedArtists(updated);
+                                }}
+                                placeholder="Spotify artist link or URI"
+                                className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                data-testid={`featured-spotify-uri-${i}`}
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-gray-400 text-xs">Apple Music Artist Link or ID</Label>
+                              <Input
+                                value={typeof artist === 'object' ? (artist.appleId || '') : ''}
+                                onChange={(e) => {
+                                  const updated = [...featuredArtists];
+                                  const currentArtist = typeof updated[i] === 'string'
+                                    ? { name: updated[i], spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }
+                                    : updated[i];
+                                  updated[i] = { ...currentArtist, appleId: e.target.value, libraryKey: '' };
+                                  setFeaturedArtists(updated);
+                                }}
+                                placeholder="Apple Music artist link or ID"
+                                className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                data-testid={`featured-apple-id-${i}`}
+                              />
+                            </div>
+                          </div>
                           <div className="flex items-center justify-between mb-2">
                             <span className="text-xs text-gray-400 flex items-center gap-1">
                               <Instagram className="w-3 h-3" /> Add socials?
@@ -1759,7 +1793,7 @@ export default function Upload() {
                               onCheckedChange={(v) => {
                                 const updated = [...featuredArtists];
                                 if (typeof updated[i] === 'string') {
-                                  updated[i] = { name: updated[i], showSocials: v, instagram: '', tiktok: '', libraryKey: '' };
+                                  updated[i] = { name: updated[i], spotifyUri: '', appleId: '', showSocials: v, instagram: '', tiktok: '', libraryKey: '' };
                                 } else {
                                   updated[i] = { ...updated[i], showSocials: v, libraryKey: '' };
                                 }
@@ -1802,7 +1836,7 @@ export default function Upload() {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setFeaturedArtists([...featuredArtists, { name: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }])}
+                    onClick={() => setFeaturedArtists([...featuredArtists, { name: '', spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }])}
                     className="text-[#0070f3]"
                   >
                     <Plus className="w-4 h-4 mr-1" /> Add Featured
