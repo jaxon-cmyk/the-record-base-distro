@@ -77,15 +77,9 @@ export default function AdminReleases() {
   };
 
   const handleMarkAcceptedByStores = async (release) => {
-    const upc = window.prompt('UPC for this release', release.upc || '');
-    if (upc === null) return;
-
-    const isrc = window.prompt('ISRC for this release', release.isrc || '');
-    if (isrc === null) return;
-
     setActionLoadingId(release.id);
     try {
-      await adminAPI.markDistributed(release.id, { upc, isrc });
+      await adminAPI.markStoreAccepted(release.id);
       await loadLibrary();
     } catch (err) {
       console.error('Failed to mark release as accepted by stores:', err);

@@ -6733,6 +6733,41 @@ async def mark_release_store_rejected(release_id: str, payload: MarkStoreRejecte
     return {"message": "Release marked as rejected by stores", "rejected_at": rejected_at}
 
 
+@api_router.post("/admin/releases/{release_id}/mark-store-accepted")
+async def mark_release_store_accepted(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("status") != "store_rejected":
+        raise HTTPException(status_code=400, detail="Only store-rejected releases can be accepted by stores")
+
+    accepted_at = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "status": "distributed",
+        "edit_pending_review": False,
+        "is_exported": True,
+        "exported_at": release.get("exported_at") or accepted_at,
+        "store_rejection_reason": None,
+        "store_rejected_at": None,
+        "store_rejected_by": None,
+        "updated_at": accepted_at,
+    }
+
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = {**release, **update_fields}
+    await log_activity_event(
+        action="release_marked_store_accepted",
+        message=f'Restored "{release.get("title", "Untitled Release")}" to distributed after store acceptance.',
+        actor=user,
+        release=updated_release,
+        metadata={"status": "distributed"},
+    )
+    return {"message": "Release marked as accepted by stores", "accepted_at": accepted_at}
+
+
 @api_router.get("/admin/releases/{release_id}/assets.zip")
 async def download_release_assets_zip(release_id: str, request: Request):
     user = await get_current_user(request)

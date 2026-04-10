@@ -199,6 +199,7 @@ export const adminAPI = {
   purgeRelease: (id) => api.delete(`/admin/releases/${id}/purge`),
   updateQueueSettings: (id, data) => api.patch(`/admin/releases/${id}/queue`, data),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
+  markStoreAccepted: (id) => api.post(`/admin/releases/${id}/mark-store-accepted`),
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
