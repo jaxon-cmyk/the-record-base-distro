@@ -379,6 +379,10 @@ export default function AdminExport() {
     if (!selectedRelease) return [];
     return (selectedRelease.tracks || []).map((track) => ({
       ...track,
+      artistsText: [
+        ...(track.primary_artists || []),
+        ...(track.featured_artists || []).map((artist) => `feat. ${artist}`),
+      ].filter(Boolean).join(', ') || '—',
       creditsText: formatCreditsList(track.credits),
       songwritersText: (track.songwriter_names || []).join(', ') || '—',
       summaryText: formatTrackSummary(track),
@@ -705,7 +709,11 @@ export default function AdminExport() {
                             </div>
                           </div>
 
-                          <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <div className="rounded-lg border border-white/10 bg-black/10 p-3">
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Artists</p>
+                              <p className="text-sm text-white whitespace-pre-wrap break-words">{track.artistsText}</p>
+                            </div>
                             <div className="rounded-lg border border-white/10 bg-black/10 p-3">
                               <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Songwriters</p>
                               <p className="text-sm text-white whitespace-pre-wrap break-words">{track.songwritersText}</p>

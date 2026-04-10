@@ -65,6 +65,7 @@ const createEmptyTrack = (trackNumber = 1) => ({
   audioFile: null,
   credits: [],
   songwriterNames: [],
+  guestContributors: [],
   inheritedGenre: '',
   inheritedLanguage: '',
   inheritedPrimaryArtists: [],
@@ -379,11 +380,11 @@ export default function Upload() {
     if (letters.length < 5) return false;
     return letters === letters.toUpperCase() && letters !== letters.toLowerCase();
   };
-  const getMetadataValidationError = (label, value) => {
+  const getMetadataValidationError = (label, value, options = {}) => {
     const trimmed = (value || '').trim();
     if (!trimmed) return '';
     if (containsEmoji(trimmed)) return `${label} cannot contain emojis`;
-    if (hasInvalidAllCaps(trimmed)) return `${label} cannot be written in all caps`;
+    if (!options.allowAllCaps && hasInvalidAllCaps(trimmed)) return `${label} cannot be written in all caps`;
     if (forbiddenTitlePhrases.some((phrase) => trimmed.toLowerCase().includes(phrase))) {
       return `${label} cannot contain words like "Exclusive," "New," or "Produced by"`;
     }
@@ -454,22 +455,10 @@ export default function Upload() {
           libraryKey: '',
         })));
 
-        setFeaturedArtists([
-          ...(data.featured_artists_full || []).map((artist) => createContributorEntry({
-            name: artist.name || '',
-            roleType: 'featured',
-            spotifyUri: artist.spotifyUri || '',
-            appleId: artist.appleId || '',
-            showSocials: Boolean(artist.instagram || artist.tiktok),
-            instagram: artist.instagram || '',
-            tiktok: artist.tiktok || '',
-            libraryKey: '',
-          })),
-          ...(data.remixers || []).map((name) => createContributorEntry({
+        setFeaturedArtists((data.remixers || []).map((name) => createContributorEntry({
             name: name || '',
             roleType: 'remixer',
-          })),
-        ]);
+          })));
 
         setCollaboratorSplits((data.collaborator_splits || []).map((split) => ({
           email: split.email || '',
@@ -491,6 +480,20 @@ export default function Upload() {
               return [...acc, { name: credit.name || '', roles: credit.role ? [credit.role] : [] }];
             }, []) : [],
             songwriterNames: track.songwriter_names || [],
+            guestContributors: (
+              (track.featured_artists_full || []).length > 0
+                ? (track.featured_artists_full || [])
+                : ((data.tracks || []).length === 1 ? (data.featured_artists_full || []) : [])
+            ).map((artist) => createContributorEntry({
+              name: artist.name || '',
+              roleType: 'featured',
+              spotifyUri: artist.spotifyUri || '',
+              appleId: artist.appleId || '',
+              showSocials: Boolean(artist.instagram || artist.tiktok),
+              instagram: artist.instagram || '',
+              tiktok: artist.tiktok || '',
+              libraryKey: '',
+            })),
             inheritedGenre: track.genre || data.genre || '',
             inheritedLanguage: track.language || data.language || '',
             inheritedPrimaryArtists: data.primary_artists || [],
@@ -809,6 +812,27 @@ export default function Upload() {
     setTracks(updatedTracks);
   };
 
+  const addTrackContributor = (trackIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].guestContributors = [...(updatedTracks[trackIndex].guestContributors || []), createContributorEntry()];
+    setTracks(updatedTracks);
+  };
+
+  const updateTrackContributor = (trackIndex, contributorIndex, updates) => {
+    const updatedTracks = [...tracks];
+    const contributors = [...(updatedTracks[trackIndex].guestContributors || [])];
+    const current = normalizeContributorEntry(contributors[contributorIndex]);
+    contributors[contributorIndex] = { ...current, ...updates };
+    updatedTracks[trackIndex].guestContributors = contributors;
+    setTracks(updatedTracks);
+  };
+
+  const removeTrackContributor = (trackIndex, contributorIndex) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[trackIndex].guestContributors = (updatedTracks[trackIndex].guestContributors || []).filter((_, idx) => idx !== contributorIndex);
+    setTracks(updatedTracks);
+  };
+
   const copyCreditsFromTrackOne = (trackIndex) => {
     if (trackIndex === 0 || !tracks[0]) return;
       const updatedTracks = [...tracks];
@@ -920,7 +944,7 @@ export default function Upload() {
           return false;
         }
         for (const artist of primaryArtists) {
-          const artistError = getMetadataValidationError('Artist name', artist.name);
+          const artistError = getMetadataValidationError('Artist name', artist.name, { allowAllCaps: true });
           if (artistError) {
             setError(artistError);
             return false;
@@ -1009,24 +1033,50 @@ export default function Upload() {
         tiktok: a.showSocials ? (a.tiktok || null) : null
       }));
       
-      const contributorEntries = featuredArtists
+      const releaseContributors = featuredArtists
         .map((artist) => normalizeContributorEntry(artist))
         .filter((artist) => artist.name?.trim());
 
-      const featuredData = contributorEntries
-        .filter((artist) => artist.roleType !== 'remixer')
-        .map((artist) => ({
-          name: artist.name,
-          spotifyUri: normalizeSpotifyArtistInput(artist.spotifyUri) || null,
-          appleId: normalizeAppleArtistInput(artist.appleId) || null,
-          instagram: artist.showSocials ? (artist.instagram || null) : null,
-          tiktok: artist.showSocials ? (artist.tiktok || null) : null
-        }));
-
-      const remixerData = contributorEntries
+      const remixerData = releaseContributors
         .filter((artist) => artist.roleType === 'remixer')
         .map((artist) => artist.name.trim())
         .filter(Boolean);
+
+      const trackPayload = tracks.map((track, index) => {
+        const trackContributors = (track.guestContributors || [])
+          .map((artist) => normalizeContributorEntry(artist))
+          .filter((artist) => artist.name?.trim());
+
+        return {
+          title: track.title,
+          isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
+          featured_artists: trackContributors
+            .filter((artist) => artist.roleType !== 'remixer')
+            .map((artist) => ({
+              name: artist.name.trim(),
+              spotifyUri: normalizeSpotifyArtistInput(artist.spotifyUri) || null,
+              appleId: normalizeAppleArtistInput(artist.appleId) || null,
+              instagram: artist.showSocials ? (artist.instagram || null) : null,
+              tiktok: artist.showSocials ? (artist.tiktok || null) : null,
+            })),
+          credits: (track.credits || [])
+            .map(normalizeCreditEntry)
+            .filter((credit) => credit.name && credit.roles.length > 0)
+            .flatMap((credit) => credit.roles.map((role) => ({ name: credit.name, role }))),
+          songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
+          genre: track.inheritedGenre || effectiveGenre,
+          language: track.inheritedLanguage || language,
+          track_number: index + 1,
+        };
+      });
+
+      const featuredData = trackPayload
+        .flatMap((track) => track.featured_artists || [])
+        .reduce((acc, artist) => {
+          const key = (artist.name || '').trim().toLowerCase();
+          if (!key || acc.some((entry) => (entry.name || '').trim().toLowerCase() === key)) return acc;
+          return [...acc, artist];
+        }, []);
       
       const hasNewArtist = primaryData.some(a => a.isNewArtist);
       const primarySpotifyUri = primaryData.find(a => a.spotifyUri)?.spotifyUri || null;
@@ -1052,18 +1102,7 @@ export default function Upload() {
         apple_uri: hasNewArtist ? null : primaryAppleId,
         upc: (upc || (isTransfer ? originalUpc.trim() : '')) || null,
         generate_codes: false,
-        tracks: tracks.map((track, index) => ({
-          title: track.title,
-          isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
-          credits: (track.credits || [])
-            .map(normalizeCreditEntry)
-            .filter((credit) => credit.name && credit.roles.length > 0)
-            .flatMap((credit) => credit.roles.map((role) => ({ name: credit.name, role }))),
-          songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
-          genre: track.inheritedGenre || effectiveGenre,
-          language: track.inheritedLanguage || language,
-          track_number: index + 1,
-        })),
+        tracks: trackPayload,
         collaborator_splits: collaboratorSplits
           .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
           .map((split) => ({
@@ -1728,13 +1767,13 @@ export default function Upload() {
                 </div>
               </div>
 
-              {/* Guest Contributors */}
+              {/* Release Remixers */}
               <div>
-                <Label className="text-gray-300">Guest Contributors</Label>
-                <p className="text-xs text-gray-500 mb-2">Add a contributor, then choose whether they should be treated as a featured artist or a remixer.</p>
+                <Label className="text-gray-300">Release Remixers</Label>
+                <p className="text-xs text-gray-500 mb-2">Featured artists are assigned per track below. Use this area for release-level remixers.</p>
                 <div className="space-y-3 mt-2">
                   {featuredArtists.map((artist, i) => {
-                    const currentArtist = normalizeContributorEntry(artist);
+                    const currentArtist = { ...normalizeContributorEntry(artist), roleType: 'remixer' };
 
                     return (
                       <div key={i} className="p-3 rounded-lg bg-surface-elevated border border-white/5">
@@ -1770,22 +1809,9 @@ export default function Upload() {
                             className="bg-surface border-white/10 text-white"
                             data-testid={`featured-artist-${i}`}
                           />
-                          <Select
-                            value={currentArtist.roleType || 'featured'}
-                            onValueChange={(value) => {
-                              const updated = [...featuredArtists];
-                              updated[i] = { ...currentArtist, roleType: value, libraryKey: '' };
-                              setFeaturedArtists(updated);
-                            }}
-                          >
-                            <SelectTrigger className="bg-surface border-white/10 text-white">
-                              <SelectValue placeholder="Contributor type" />
-                            </SelectTrigger>
-                            <SelectContent className="bg-surface border-white/10">
-                              <SelectItem value="featured" className="text-white">Featured</SelectItem>
-                              <SelectItem value="remixer" className="text-white">Remixer</SelectItem>
-                            </SelectContent>
-                          </Select>
+                          <div className="rounded-md border border-white/10 bg-black/10 px-3 py-2 text-sm text-gray-300 flex items-center">
+                            Remixer
+                          </div>
                           <Button
                             type="button"
                             variant="ghost"
@@ -1796,80 +1822,6 @@ export default function Upload() {
                             <X className="w-4 h-4" />
                           </Button>
                         </div>
-                        {currentArtist.name?.trim() && currentArtist.roleType !== 'remixer' && (
-                          <div>
-                            <div className="grid sm:grid-cols-2 gap-3 mb-3">
-                              <div>
-                                <Label className="text-gray-400 text-xs">Spotify Artist URI</Label>
-                                <Input
-                                  value={currentArtist.spotifyUri || ''}
-                                  onChange={(e) => {
-                                    const updated = [...featuredArtists];
-                                    updated[i] = { ...currentArtist, spotifyUri: e.target.value, libraryKey: '' };
-                                    setFeaturedArtists(updated);
-                                  }}
-                                  placeholder="Spotify artist link or URI"
-                                  className="mt-1 bg-surface border-white/10 text-white text-sm"
-                                  data-testid={`featured-spotify-uri-${i}`}
-                                />
-                              </div>
-                              <div>
-                                <Label className="text-gray-400 text-xs">Apple Music Artist Link or ID</Label>
-                                <Input
-                                  value={currentArtist.appleId || ''}
-                                  onChange={(e) => {
-                                    const updated = [...featuredArtists];
-                                    updated[i] = { ...currentArtist, appleId: e.target.value, libraryKey: '' };
-                                    setFeaturedArtists(updated);
-                                  }}
-                                  placeholder="Apple Music artist link or ID"
-                                  className="mt-1 bg-surface border-white/10 text-white text-sm"
-                                  data-testid={`featured-apple-id-${i}`}
-                                />
-                              </div>
-                            </div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-xs text-gray-400 flex items-center gap-1">
-                                <Instagram className="w-3 h-3" /> Add socials?
-                              </span>
-                              <Switch
-                                checked={currentArtist.showSocials || false}
-                                onCheckedChange={(v) => {
-                                  const updated = [...featuredArtists];
-                                  updated[i] = { ...currentArtist, showSocials: v, libraryKey: '' };
-                                  setFeaturedArtists(updated);
-                                }}
-                                data-testid={`featured-socials-toggle-${i}`}
-                              />
-                            </div>
-                            {currentArtist.showSocials && (
-                              <div className="grid grid-cols-2 gap-2">
-                                <Input
-                                  value={currentArtist.instagram || ''}
-                                  onChange={(e) => {
-                                    const updated = [...featuredArtists];
-                                    updated[i] = { ...currentArtist, instagram: e.target.value, libraryKey: '' };
-                                    setFeaturedArtists(updated);
-                                  }}
-                                  placeholder="@instagram"
-                                  className="bg-surface border-white/10 text-white text-sm"
-                                  data-testid={`featured-instagram-${i}`}
-                                />
-                                <Input
-                                  value={currentArtist.tiktok || ''}
-                                  onChange={(e) => {
-                                    const updated = [...featuredArtists];
-                                    updated[i] = { ...currentArtist, tiktok: e.target.value, libraryKey: '' };
-                                    setFeaturedArtists(updated);
-                                  }}
-                                  placeholder="@tiktok"
-                                  className="bg-surface border-white/10 text-white text-sm"
-                                  data-testid={`featured-tiktok-${i}`}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        )}
                       </div>
                     );
                   })}
@@ -1880,7 +1832,7 @@ export default function Upload() {
                     onClick={() => setFeaturedArtists([...featuredArtists, createContributorEntry()])}
                     className="text-[#0070f3]"
                   >
-                    <Plus className="w-4 h-4 mr-1" /> Add Contributor
+                    <Plus className="w-4 h-4 mr-1" /> Add Remixer
                   </Button>
                 </div>
               </div>
@@ -2277,6 +2229,95 @@ export default function Upload() {
                       </Button>
                     </div>
                   </div>
+
+                  <div>
+                    <Label className="text-gray-300">Track Guest Artists</Label>
+                    <p className="text-xs text-gray-500 mt-1 mb-2">Featured artists belong to the specific track they appear on.</p>
+                    <div className="space-y-3 mt-2">
+                      {(track.guestContributors || []).map((artist, contributorIndex) => {
+                        const currentArtist = normalizeContributorEntry(artist);
+                        return (
+                          <div key={`track-contributor-${trackIndex}-${contributorIndex}`} className="rounded-lg border border-white/10 bg-surface p-3 space-y-3">
+                            <div className="grid sm:grid-cols-[1.4fr_0.8fr_auto] gap-2">
+                              <Input
+                                value={currentArtist.name || ''}
+                                onChange={(e) => updateTrackContributor(trackIndex, contributorIndex, { name: e.target.value, libraryKey: '' })}
+                                placeholder="Artist name"
+                                className="bg-surface border-white/10 text-white"
+                              />
+                              <Select
+                                value={currentArtist.roleType || 'featured'}
+                                onValueChange={(value) => updateTrackContributor(trackIndex, contributorIndex, { roleType: value, libraryKey: '' })}
+                              >
+                                <SelectTrigger className="bg-surface border-white/10 text-white">
+                                  <SelectValue placeholder="Artist type" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-surface border-white/10">
+                                  <SelectItem value="featured" className="text-white">Featured</SelectItem>
+                                  <SelectItem value="remixer" className="text-white">Remixer</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <Button type="button" variant="ghost" size="icon" onClick={() => removeTrackContributor(trackIndex, contributorIndex)} className="text-gray-400 hover:text-red-400">
+                                <X className="w-4 h-4" />
+                              </Button>
+                            </div>
+                            {currentArtist.roleType !== 'remixer' && currentArtist.name?.trim() && (
+                              <>
+                                <div className="grid sm:grid-cols-2 gap-3">
+                                  <div>
+                                    <Label className="text-gray-400 text-xs">Spotify Artist URI</Label>
+                                    <Input
+                                      value={currentArtist.spotifyUri || ''}
+                                      onChange={(e) => updateTrackContributor(trackIndex, contributorIndex, { spotifyUri: e.target.value, libraryKey: '' })}
+                                      placeholder="Spotify artist link or URI"
+                                      className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                    />
+                                  </div>
+                                  <div>
+                                    <Label className="text-gray-400 text-xs">Apple Music Artist Link or ID</Label>
+                                    <Input
+                                      value={currentArtist.appleId || ''}
+                                      onChange={(e) => updateTrackContributor(trackIndex, contributorIndex, { appleId: e.target.value, libraryKey: '' })}
+                                      placeholder="Apple Music artist link or ID"
+                                      className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs text-gray-400 flex items-center gap-1">
+                                    <Instagram className="w-3 h-3" /> Add socials?
+                                  </span>
+                                  <Switch
+                                    checked={currentArtist.showSocials || false}
+                                    onCheckedChange={(value) => updateTrackContributor(trackIndex, contributorIndex, { showSocials: value, libraryKey: '' })}
+                                  />
+                                </div>
+                                {currentArtist.showSocials && (
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <Input
+                                      value={currentArtist.instagram || ''}
+                                      onChange={(e) => updateTrackContributor(trackIndex, contributorIndex, { instagram: e.target.value, libraryKey: '' })}
+                                      placeholder="@instagram"
+                                      className="bg-surface border-white/10 text-white text-sm"
+                                    />
+                                    <Input
+                                      value={currentArtist.tiktok || ''}
+                                      onChange={(e) => updateTrackContributor(trackIndex, contributorIndex, { tiktok: e.target.value, libraryKey: '' })}
+                                      placeholder="@tiktok"
+                                      className="bg-surface border-white/10 text-white text-sm"
+                                    />
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                      <Button type="button" variant="ghost" size="sm" onClick={() => addTrackContributor(trackIndex)} className="text-[#0070f3]">
+                        <Plus className="w-4 h-4 mr-1" /> Add Track Artist
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -2336,61 +2377,72 @@ export default function Upload() {
               </div>
 
               <div className="space-y-3">
-                {tracks.map((track, trackIndex) => (
-                  <div
-                    key={`review-track-${trackIndex}`}
-                    className="rounded-lg border border-white/10 bg-surface px-4 py-3"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                      <div>
-                        <p className="text-white font-medium">
-                          {trackIndex + 1}. {getDisplayTrackTitle(track, trackIndex)}
-                        </p>
-                        <p className="text-xs text-gray-400 mt-1">
-                          {track.inheritedPrimaryArtists.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'} • {track.inheritedLanguage || language || 'Language'}
-                        </p>
-                      </div>
+                {tracks.map((track, trackIndex) => {
+                  const trackArtistNames = [
+                    ...(track.inheritedPrimaryArtists || []),
+                    ...((track.guestContributors || [])
+                      .map((artist) => normalizeContributorEntry(artist))
+                      .filter((artist) => artist.roleType !== 'remixer' && artist.name?.trim())
+                      .map((artist) => artist.name.trim())),
+                  ];
+                  const uniqueTrackArtistNames = [...new Set(trackArtistNames.filter(Boolean))];
+
+                  return (
+                    <div
+                      key={`review-track-${trackIndex}`}
+                      className="rounded-lg border border-white/10 bg-surface px-4 py-3"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                        <div>
+                          <p className="text-white font-medium">
+                            {trackIndex + 1}. {getDisplayTrackTitle(track, trackIndex)}
+                          </p>
+                          <p className="text-xs text-gray-400 mt-1">
+                            {uniqueTrackArtistNames.join(', ') || 'Primary Artist'} • {track.inheritedGenre || genre || 'Genre'} • {track.inheritedLanguage || language || 'Language'}
+                          </p>
+                        </div>
                       <div className="text-sm text-gray-400 sm:text-right">
                         <p>ISRC: <span className="text-white">{track.isrc?.trim() || 'Distributor generated'}</span></p>
                         <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Missing file')}</span></p>
                       </div>
-                    </div>
-
-                    {(track.credits?.length > 0 || track.songwriterNames?.length > 0) && (
-                      <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm">
-                        <div>
-                          <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Credits</p>
-                          {track.credits?.length > 0 ? (
-                            <div className="space-y-1">
-                              {track.credits.map((credit, creditIndex) => (
-                                <p key={`review-credit-${trackIndex}-${creditIndex}`} className="text-gray-300">
-                                  <span className="text-white">{credit.name || 'Unnamed'}</span>
-                                  {(normalizeCreditEntry(credit).roles.length > 0 || credit.role) ? ` • ${normalizeCreditEntry(credit).roles.join(', ') || credit.role}` : ''}
-                                </p>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-gray-500">No credits added</p>
-                          )}
-                        </div>
-                        <div>
-                          <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Songwriters</p>
-                          {track.songwriterNames?.length > 0 ? (
-                            <div className="space-y-1">
-                              {track.songwriterNames.map((name, songwriterIndex) => (
-                                <p key={`review-songwriter-${trackIndex}-${songwriterIndex}`} className="text-gray-300">
-                                  <span className="text-white">{name || 'Unnamed'}</span>
-                                </p>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-gray-500">No songwriters added</p>
-                          )}
-                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {(track.credits?.length > 0 || track.songwriterNames?.length > 0) && (
+                        <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm">
+                          <div>
+                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Credits</p>
+                            {track.credits?.length > 0 ? (
+                              <div className="space-y-1">
+                                {track.credits.map((credit, creditIndex) => (
+                                  <p key={`review-credit-${trackIndex}-${creditIndex}`} className="text-gray-300">
+                                    <span className="text-white">{credit.name || 'Unnamed'}</span>
+                                    {(normalizeCreditEntry(credit).roles.length > 0 || credit.role) ? ` • ${normalizeCreditEntry(credit).roles.join(', ') || credit.role}` : ''}
+                                  </p>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-gray-500">No credits added</p>
+                            )}
+                          </div>
+                          <div>
+                            <p className="text-gray-500 uppercase tracking-[0.2em] text-[11px] mb-2">Songwriters</p>
+                            {track.songwriterNames?.length > 0 ? (
+                              <div className="space-y-1">
+                                {track.songwriterNames.map((name, songwriterIndex) => (
+                                  <p key={`review-songwriter-${trackIndex}-${songwriterIndex}`} className="text-gray-300">
+                                    <span className="text-white">{name || 'Unnamed'}</span>
+                                  </p>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-gray-500">No songwriters added</p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

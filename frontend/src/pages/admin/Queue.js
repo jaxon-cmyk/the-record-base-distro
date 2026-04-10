@@ -178,6 +178,10 @@ export default function AdminQueue() {
               ? 'YouTube Content ID Insight'
               : acoustIdInsight.source === 'free_ai'
                 ? 'Free AI Check'
+                : acoustIdInsight.source === 'audio_qc'
+                  ? 'Audio QC Insight'
+                  : acoustIdInsight.source === 'similarity'
+                    ? 'Similarity Insight'
                 : 'AcoustID Insight'}
         </p>
         {acoustIdInsight.track_number && (
@@ -225,6 +229,23 @@ export default function AdminQueue() {
                 ))}
               </ul>
             )}
+          </>
+        ) : acoustIdInsight.source === 'audio_qc' ? (
+          <>
+            <p className="text-sm text-white">Audio QC found a playback or mastering issue to review.</p>
+            <p className="text-xs text-amber-200 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
+            {Array.isArray(acoustIdInsight.findings) && acoustIdInsight.findings.length > 1 && (
+              <ul className="mt-2 space-y-1 text-xs text-gray-300">
+                {acoustIdInsight.findings.slice(1).map((finding) => (
+                  <li key={finding}>• {finding}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : acoustIdInsight.source === 'similarity' ? (
+          <>
+            <p className="text-sm text-white">Cross-track duplicate or similarity risk was detected.</p>
+            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
           </>
         ) : (
           <>

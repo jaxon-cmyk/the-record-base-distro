@@ -29,6 +29,8 @@ import asyncio
 import smtplib
 import subprocess
 import base64
+import hashlib
+import shutil
 import resend
 import stripe
 from email.message import EmailMessage
@@ -95,6 +97,8 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstri
 ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "cMGHrkOUyA")
 YOUTUBE_PROBE_SCRIPT = Path(os.environ.get("YOUTUBE_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "youtube-copyright-probe.js"))
 ACOUSTID_PROBE_SCRIPT = Path(os.environ.get("ACOUSTID_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "acoustid-probe.js"))
+FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
+FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
 SPOTIFY_REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", f"{PUBLIC_API_BASE_URL}/api/public/spotify/callback").strip()
@@ -991,6 +995,18 @@ def normalize_credit_entries(raw_credits: Optional[List[dict]]) -> List[dict]:
     return normalized
 
 
+def normalize_featured_artist_entries(raw_artists: Optional[List[dict | str]]) -> List[dict]:
+    normalized = []
+    for artist in raw_artists or []:
+        if isinstance(artist, dict):
+            normalized.append(normalize_artist_profile_links(artist))
+        else:
+            name = str(artist or "").strip()
+            if name:
+                normalized.append({"name": name})
+    return [artist for artist in normalized if artist.get("name")]
+
+
 def get_owner_split_percent(release: dict) -> float:
     collaborator_total = round(sum(float(split.get("share_percent", 0) or 0) for split in release.get("collaborator_splits", [])), 4)
     return max(0.0, round(100.0 - collaborator_total, 4))
@@ -1047,6 +1063,12 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "credits": normalize_credit_entries(track.get("credits") or []),
             "songwriter_names": [name.strip() for name in (track.get("songwriter_names") or []) if str(name).strip()],
             "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "featured_artists_full": normalize_featured_artist_entries(track.get("featured_artists") or []),
+            "featured_artists": [
+                artist.get("name", "").strip()
+                for artist in normalize_featured_artist_entries(track.get("featured_artists") or [])
+                if artist.get("name", "").strip()
+            ],
             "genre": track.get("genre") or genre,
             "language": track.get("language") or language,
         })
@@ -1064,6 +1086,12 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "credits": normalize_credit_entries(release_data.credits or []),
             "songwriter_names": [name.strip() for name in (release_data.songwriter_names or []) if str(name).strip()],
             "primary_artists": [artist.get("name", "") for artist in primary_artists if artist.get("name")],
+            "featured_artists_full": normalize_featured_artist_entries(release_data.featured_artists or []),
+            "featured_artists": [
+                artist.get("name", "").strip()
+                for artist in normalize_featured_artist_entries(release_data.featured_artists or [])
+                if artist.get("name", "").strip()
+            ],
             "genre": genre,
             "language": language,
         })
@@ -1678,8 +1706,10 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
         (
             track for track in track_results
             if extract_acoustid_match_details((track.get("acoustid") or {}))
+            or not (track.get("audio_qc") or {}).get("passed", True)
             or not (track.get("youtube_probe") or {}).get("passed", True)
             or not (track.get("free_ai") or {}).get("passed", True)
+            or track.get("similarity_warning")
         ),
         None,
     )
@@ -1707,6 +1737,18 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "track_title": (highlighted_track or {}).get("title"),
         }
 
+    audio_qc_result = (highlighted_track or {}).get("audio_qc") or details.get("audio_qc") or {}
+    if audio_qc_result and audio_qc_result.get("passed") is False:
+        return {
+            "source": "audio_qc",
+            "status": "flagged",
+            "reason": audio_qc_result.get("reason"),
+            "findings": audio_qc_result.get("findings") or [],
+            "warnings": audio_qc_result.get("warnings") or [],
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+        }
+
     youtube_result = (highlighted_track or {}).get("youtube_probe") or details.get("youtube_probe") or {}
     youtube_raw = youtube_result.get("raw") or {}
     youtube_reason = youtube_result.get("reason") or youtube_raw.get("reason")
@@ -1730,6 +1772,15 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "warnings": free_ai_result.get("warnings") or [],
             "track_number": (highlighted_track or {}).get("track_number"),
             "track_title": (highlighted_track or {}).get("title"),
+        }
+
+    cross_track_findings = details.get("cross_track_findings") or []
+    if cross_track_findings:
+        return {
+            "source": "similarity",
+            "status": "flagged",
+            "reason": cross_track_findings[0],
+            "findings": cross_track_findings,
         }
 
     raw_error = acoustid_result.get("raw_error")
@@ -1816,7 +1867,7 @@ def run_free_ai_metadata_check(release: dict, track_target: dict) -> dict:
         ("release title", release.get("title") or ""),
         ("track title", track_target.get("title") or ""),
     ]
-    fields_to_check.extend(("artist name", name or "") for name in extract_artist_names(release))
+    artist_names = [name or "" for name in extract_artist_names(release)]
 
     for label, raw_value in fields_to_check:
         value = (raw_value or "").strip()
@@ -1832,6 +1883,18 @@ def run_free_ai_metadata_check(release: dict, track_target: dict) -> dict:
             if phrase in normalized:
                 flagged_reasons.append(f'{label.title()} contains "{phrase}"')
 
+    for raw_value in artist_names:
+        value = (raw_value or "").strip()
+        if not value:
+            continue
+        normalized = value.lower()
+
+        if contains_moderation_emoji(value):
+            flagged_reasons.append('Artist Name contains emoji characters')
+        for phrase in forbidden_phrases:
+            if phrase in normalized:
+                flagged_reasons.append(f'Artist Name contains "{phrase}"')
+
     if "remix" in ((track_target.get("title") or "").lower()) and not (release.get("remixers") or []):
         warnings.append('Track title includes "remix" but no remixer is listed')
 
@@ -1846,6 +1909,304 @@ def run_free_ai_metadata_check(release: dict, track_target: dict) -> dict:
         "findings": unique_reasons,
         "checker": "free_metadata_ai",
     }
+
+
+def resolve_media_binary(binary_name: str, env_path: str = "") -> Optional[str]:
+    if env_path:
+        return env_path
+    discovered = shutil.which(binary_name)
+    if discovered:
+        return discovered
+
+    common_paths = [
+        f"/usr/bin/{binary_name}",
+        f"/usr/local/bin/{binary_name}",
+    ]
+    for candidate in common_paths:
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+async def run_media_command(*args: str) -> dict:
+    process = await asyncio.create_subprocess_exec(
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    return {
+        "returncode": process.returncode,
+        "stdout": stdout.decode(errors="ignore"),
+        "stderr": stderr.decode(errors="ignore"),
+    }
+
+
+async def run_ffprobe_json(audio_path: str) -> dict:
+    ffprobe_path = resolve_media_binary("ffprobe", FFPROBE_BINARY_PATH)
+    if not ffprobe_path:
+        return {"passed": False, "reason": "ffprobe is not installed."}
+
+    result = await run_media_command(
+        ffprobe_path,
+        "-v", "error",
+        "-print_format", "json",
+        "-show_format",
+        "-show_streams",
+        audio_path,
+    )
+    if result["returncode"] != 0:
+        return {"passed": False, "reason": "ffprobe could not inspect the audio file.", "raw_error": result["stderr"]}
+
+    try:
+        return {"passed": True, "payload": json.loads(result["stdout"] or "{}")}
+    except json.JSONDecodeError:
+        return {"passed": False, "reason": "ffprobe returned invalid JSON.", "raw_error": result["stdout"]}
+
+
+def parse_decibel_value(stderr: str, label: str) -> Optional[float]:
+    match = re.search(rf"{re.escape(label)}:\s*(-?\d+(?:\.\d+)?)\s*dB", stderr)
+    return float(match.group(1)) if match else None
+
+
+def parse_silence_segments(stderr: str) -> List[dict]:
+    starts = [float(value) for value in re.findall(r"silence_start:\s*([0-9.]+)", stderr)]
+    ends = [
+        (float(end), float(duration))
+        for end, duration in re.findall(r"silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)", stderr)
+    ]
+    segments = []
+    for index, start in enumerate(starts):
+        if index >= len(ends):
+            continue
+        end, duration = ends[index]
+        segments.append({"start": start, "end": end, "duration": duration})
+    return segments
+
+
+def parse_astats_rms(stderr: str) -> dict:
+    channel_values = {}
+    current_channel = None
+
+    for raw_line in stderr.splitlines():
+        line = raw_line.strip()
+        channel_match = re.search(r"Channel:\s*(\d+)", line)
+        if channel_match:
+            current_channel = int(channel_match.group(1))
+            continue
+        rms_match = re.search(r"RMS level dB:\s*(-?\d+(?:\.\d+)?)", line)
+        if rms_match and current_channel is not None and current_channel not in channel_values:
+            channel_values[current_channel] = float(rms_match.group(1))
+
+    overall_match = re.search(r"Overall[\s\S]*?RMS level dB:\s*(-?\d+(?:\.\d+)?)", stderr)
+    peak_match = re.search(r"Overall[\s\S]*?Peak level dB:\s*(-?\d+(?:\.\d+)?)", stderr)
+    return {
+        "channels": channel_values,
+        "overall_rms_db": float(overall_match.group(1)) if overall_match else None,
+        "overall_peak_db": float(peak_match.group(1)) if peak_match else None,
+    }
+
+
+def compute_audio_file_sha1(audio_path: str) -> str:
+    hasher = hashlib.sha1()
+    with open(audio_path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def extract_best_acoustid_candidate(result: Optional[dict]) -> Optional[dict]:
+    raw = (result or {}).get("raw") or {}
+    candidates = raw.get("results") or []
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda item: float(item.get("score", 0) or 0))
+    recording = (best.get("recordings") or [{}])[0]
+    artists = [artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name")]
+    return {
+        "score": float(best.get("score", 0) or 0),
+        "recording_id": recording.get("id"),
+        "title": recording.get("title") or "Unknown track",
+        "artist_text": ", ".join(artists),
+    }
+
+
+async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
+    findings = []
+    warnings = []
+    audio_path = track_target["audio_path"]
+
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        return {"passed": False, "reason": "ffmpeg is not installed.", "findings": ["ffmpeg is not installed."], "warnings": []}
+
+    probe_result = await run_ffprobe_json(audio_path)
+    if not probe_result.get("passed"):
+        return {
+            "passed": False,
+            "reason": probe_result.get("reason"),
+            "findings": [probe_result.get("reason") or "ffprobe inspection failed."],
+            "warnings": [],
+            "raw_error": probe_result.get("raw_error"),
+        }
+
+    payload = probe_result["payload"]
+    audio_stream = next((stream for stream in payload.get("streams", []) if stream.get("codec_type") == "audio"), {})
+    duration = float((audio_stream.get("duration") or payload.get("format", {}).get("duration") or 0) or 0)
+    sample_rate = int(float(audio_stream.get("sample_rate") or 0) or 0)
+    channels = int(audio_stream.get("channels") or 0)
+    bit_rate = int(float(audio_stream.get("bit_rate") or payload.get("format", {}).get("bit_rate") or 0) or 0)
+
+    decode_result = await run_media_command(
+        ffmpeg_path,
+        "-v", "error",
+        "-i", audio_path,
+        "-f", "null",
+        "-",
+    )
+    if decode_result["returncode"] != 0:
+        findings.append("File integrity check failed during audio decode")
+
+    silence_result = await run_media_command(
+        ffmpeg_path,
+        "-hide_banner",
+        "-i", audio_path,
+        "-af", "silencedetect=noise=-45dB:d=1.5",
+        "-f", "null",
+        "-",
+    )
+    silence_segments = parse_silence_segments(silence_result["stderr"])
+    intro_silence = next((segment for segment in silence_segments if segment["start"] <= 0.15), None)
+    outro_silence = next((segment for segment in silence_segments if duration and segment["end"] >= duration - 0.2), None)
+    internal_silences = [
+        segment for segment in silence_segments
+        if segment is not intro_silence and segment is not outro_silence and segment["duration"] >= 1.5
+    ]
+    if intro_silence and intro_silence["duration"] >= 2.0:
+        findings.append(f'Long intro silence detected ({intro_silence["duration"]:.1f}s)')
+    if outro_silence and outro_silence["duration"] >= 2.0:
+        findings.append(f'Long outro silence detected ({outro_silence["duration"]:.1f}s)')
+    if internal_silences:
+        findings.append(f'Internal silence detected ({max(segment["duration"] for segment in internal_silences):.1f}s)')
+
+    volume_result = await run_media_command(
+        ffmpeg_path,
+        "-hide_banner",
+        "-i", audio_path,
+        "-af", "volumedetect",
+        "-f", "null",
+        "-",
+    )
+    mean_volume = parse_decibel_value(volume_result["stderr"], "mean_volume")
+    max_volume = parse_decibel_value(volume_result["stderr"], "max_volume")
+    if mean_volume is not None and mean_volume <= -24:
+        findings.append(f"Very low average volume detected ({mean_volume:.1f} dB)")
+    if max_volume is not None and max_volume >= -0.5:
+        findings.append(f"Possible clipping/distortion detected (peak {max_volume:.1f} dB)")
+    if mean_volume is not None and max_volume is not None and (max_volume - mean_volume) < 5:
+        warnings.append("Low dynamic range detected")
+
+    astats_result = await run_media_command(
+        ffmpeg_path,
+        "-hide_banner",
+        "-i", audio_path,
+        "-af", "astats=metadata=1:reset=0",
+        "-f", "null",
+        "-",
+    )
+    astats = parse_astats_rms(astats_result["stderr"])
+    channel_rms = list(astats["channels"].values())
+    if channels == 1:
+        warnings.append("Mono audio detected")
+    elif channels >= 2 and len(channel_rms) >= 2:
+        imbalance = abs(channel_rms[0] - channel_rms[1])
+        if imbalance >= 6:
+            findings.append(f"Stereo channel imbalance detected ({imbalance:.1f} dB)")
+
+    tail_result = await run_media_command(
+        ffmpeg_path,
+        "-hide_banner",
+        "-sseof", "-0.35",
+        "-i", audio_path,
+        "-af", "volumedetect",
+        "-f", "null",
+        "-",
+    )
+    tail_peak = parse_decibel_value(tail_result["stderr"], "max_volume")
+    if not outro_silence and tail_peak is not None and tail_peak > -5:
+        warnings.append("Abrupt cutoff risk at track ending")
+
+    if sample_rate and sample_rate < 44100:
+        findings.append(f"Low sample rate detected ({sample_rate} Hz)")
+    if channels <= 0:
+        findings.append("Audio channel information is missing")
+    if duration and duration < 15:
+        warnings.append("Very short track duration")
+    if bit_rate and bit_rate < 96000:
+        warnings.append(f"Low bitrate detected ({bit_rate} bps)")
+
+    unique_findings = list(dict.fromkeys(findings))
+    unique_warnings = list(dict.fromkeys(warnings))
+    return {
+        "passed": len(unique_findings) == 0,
+        "reason": unique_findings[0] if unique_findings else None,
+        "findings": unique_findings,
+        "warnings": unique_warnings,
+        "metrics": {
+            "duration_seconds": duration,
+            "sample_rate_hz": sample_rate,
+            "channels": channels,
+            "bit_rate": bit_rate,
+            "mean_volume_db": mean_volume,
+            "max_volume_db": max_volume,
+            "tail_peak_db": tail_peak,
+        },
+    }
+
+
+def evaluate_cross_track_audio_risks(track_results: List[dict]) -> List[str]:
+    findings = []
+    seen_hashes = {}
+    seen_recordings = {}
+
+    for track in track_results:
+        audio_hash = track.get("audio_hash")
+        if audio_hash:
+            prior = seen_hashes.get(audio_hash)
+            if prior:
+                findings.append(
+                    f'Track {track["track_number"]} appears to duplicate Track {prior["track_number"]} exactly'
+                )
+            else:
+                seen_hashes[audio_hash] = track
+
+        candidate = extract_best_acoustid_candidate(track.get("acoustid"))
+        if not candidate:
+            continue
+
+        score = candidate.get("score") or 0
+        recording_id = candidate.get("recording_id")
+        if score >= 0.65 and score < 0.8:
+            artist_text = candidate.get("artist_text")
+            track["similarity_warning"] = (
+                f'Possible copyrighted similarity: "{candidate["title"]}"'
+                f'{f" by {artist_text}" if artist_text else ""} (score {score:.2f})'
+            )
+            findings.append(track["similarity_warning"])
+
+        if recording_id:
+            prior = seen_recordings.get(recording_id)
+            if prior and prior["track_number"] != track["track_number"]:
+                findings.append(
+                    f'Track {track["track_number"]} and Track {prior["track_number"]} fingerprint to the same external recording'
+                )
+            else:
+                seen_recordings[recording_id] = track
+
+    return list(dict.fromkeys(findings))
 
 
 async def send_release_flagged_email(release: dict, reason: Optional[str], details: Optional[dict] = None) -> None:
@@ -2047,16 +2408,22 @@ async def run_release_moderation_pipeline(release_id: str):
         first_acoustid_result = None
         first_youtube_result = None
         first_free_ai_result = None
+        first_audio_qc_result = None
 
         for target in audio_targets:
             free_ai_result = run_free_ai_metadata_check(release, target)
+            audio_qc_result = await run_audio_qc_check(release, target)
             first_free_ai_result = first_free_ai_result or free_ai_result
+            first_audio_qc_result = first_audio_qc_result or audio_qc_result
+            audio_hash = compute_audio_file_sha1(target["audio_path"])
 
             if not free_ai_result["passed"]:
                 track_results.append({
                     "track_number": target["track_number"],
                     "title": target["title"],
+                    "audio_hash": audio_hash,
                     "free_ai": free_ai_result,
+                    "audio_qc": audio_qc_result,
                     "acoustid": None,
                     "youtube_probe": None,
                 })
@@ -2067,6 +2434,32 @@ async def run_release_moderation_pipeline(release_id: str):
                     {
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
+                        "acoustid": first_acoustid_result,
+                        "youtube_probe": first_youtube_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
+
+            if not audio_qc_result["passed"]:
+                track_results.append({
+                    "track_number": target["track_number"],
+                    "title": target["title"],
+                    "audio_hash": audio_hash,
+                    "free_ai": free_ai_result,
+                    "audio_qc": audio_qc_result,
+                    "acoustid": None,
+                    "youtube_probe": None,
+                })
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed audio QC: {audio_qc_result["reason"]}.',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
                         "acoustid": first_acoustid_result,
                         "youtube_probe": first_youtube_result,
                         "tracks": track_results,
@@ -2080,7 +2473,9 @@ async def run_release_moderation_pipeline(release_id: str):
                 track_results.append({
                     "track_number": target["track_number"],
                     "title": target["title"],
+                    "audio_hash": audio_hash,
                     "free_ai": free_ai_result,
+                    "audio_qc": audio_qc_result,
                     "acoustid": acoustid_result,
                     "youtube_probe": None,
                 })
@@ -2091,6 +2486,7 @@ async def run_release_moderation_pipeline(release_id: str):
                     {
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
                         "acoustid": first_acoustid_result,
                         "youtube_probe": first_youtube_result,
                         "tracks": track_results,
@@ -2103,7 +2499,9 @@ async def run_release_moderation_pipeline(release_id: str):
             track_results.append({
                 "track_number": target["track_number"],
                 "title": target["title"],
+                "audio_hash": audio_hash,
                 "free_ai": free_ai_result,
+                "audio_qc": audio_qc_result,
                 "acoustid": acoustid_result,
                 "youtube_probe": youtube_result,
             })
@@ -2115,12 +2513,31 @@ async def run_release_moderation_pipeline(release_id: str):
                     {
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
                         "acoustid": first_acoustid_result,
                         "youtube_probe": first_youtube_result,
                         "tracks": track_results,
                     },
                 )
                 return
+
+        cross_track_findings = evaluate_cross_track_audio_risks(track_results)
+        if cross_track_findings:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                cross_track_findings[0],
+                {
+                    "levenshtein": levenshtein_result,
+                    "free_ai": first_free_ai_result,
+                    "audio_qc": first_audio_qc_result,
+                    "acoustid": first_acoustid_result,
+                    "youtube_probe": first_youtube_result,
+                    "cross_track_findings": cross_track_findings,
+                    "tracks": track_results,
+                },
+            )
+            return
 
         await set_release_moderation_state(
             release_id,
@@ -2129,8 +2546,10 @@ async def run_release_moderation_pipeline(release_id: str):
             {
                 "levenshtein": levenshtein_result,
                 "free_ai": first_free_ai_result,
+                "audio_qc": first_audio_qc_result,
                 "acoustid": first_acoustid_result,
                 "youtube_probe": first_youtube_result,
+                "cross_track_findings": [],
                 "tracks": track_results,
             },
         )
@@ -3443,18 +3862,19 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         else:
             primary_artists.append({"name": str(a), "isNewArtist": False})
     
-    featured_artists = []
-    for a in (release_data.featured_artists or []):
-        if isinstance(a, dict):
-            featured_artists.append(a)
-        else:
-            featured_artists.append({"name": str(a)})
+    tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
+    primary_track = tracks[0]
+    featured_artists = normalize_featured_artist_entries(release_data.featured_artists or [])
+    for track in tracks:
+        for artist in track.get("featured_artists_full", []):
+            key = (artist.get("name", "") or "").strip().lower()
+            if not key or any((existing.get("name", "") or "").strip().lower() == key for existing in featured_artists):
+                continue
+            featured_artists.append(artist)
     
     # Extract artist name lists for CSV/display
     primary_names = [a.get("name", "") for a in primary_artists]
     featured_names = [a.get("name", "") for a in featured_artists]
-    tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
-    primary_track = tracks[0]
     
     # Determine new artist status from any primary artist
     has_new_artist = bool(release_data.is_new_artist) or any(a.get("isNewArtist", False) for a in primary_artists)
@@ -4770,6 +5190,15 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         )
         if update_dict["tracks"]:
             update_dict["isrc"] = update_dict.get("isrc") or update_dict["tracks"][0].get("isrc") or release.get("isrc")
+            merged_featured = normalize_featured_artist_entries(update_dict.get("featured_artists_full") or release.get("featured_artists_full") or [])
+            for track in update_dict["tracks"]:
+                for artist in track.get("featured_artists_full", []):
+                    key = (artist.get("name", "") or "").strip().lower()
+                    if not key or any((existing.get("name", "") or "").strip().lower() == key for existing in merged_featured):
+                        continue
+                    merged_featured.append(artist)
+            update_dict["featured_artists_full"] = merged_featured
+            update_dict["featured_artists"] = [artist.get("name", "").strip() for artist in merged_featured if artist.get("name", "").strip()]
 
     if "is_explicit" in update_dict:
         update_dict["explicit"] = bool(update_dict["is_explicit"])

@@ -1,6 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai'].includes(insight.source)) {
+  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai', 'audio_qc', 'similarity'].includes(insight.source)) {
     return null;
   }
   return insight;
@@ -25,12 +25,14 @@ function formatCheckSummary(result, fallback) {
 
 export function getModerationChecks(release) {
   const details = release?.moderation_details || {};
+  const crossTrackFindings = Array.isArray(details.cross_track_findings) ? details.cross_track_findings : [];
   const tracks = Array.isArray(details.tracks) && details.tracks.length > 0
     ? details.tracks
     : [{
       track_number: 1,
       title: release?.title || 'Track 1',
       free_ai: details.free_ai,
+      audio_qc: details.audio_qc,
       acoustid: details.acoustid,
       youtube_probe: details.youtube_probe,
     }];
@@ -41,6 +43,12 @@ export function getModerationChecks(release) {
       label: `Track ${track.track_number} Free AI Check`,
       status: formatCheckStatus(track.free_ai),
       summary: formatCheckSummary(track.free_ai, 'Metadata heuristic scan passed.'),
+    },
+    {
+      key: `audio-qc-${track.track_number}`,
+      label: `Track ${track.track_number} Audio QC`,
+      status: formatCheckStatus(track.audio_qc),
+      summary: formatCheckSummary(track.audio_qc, 'Audio quality checks passed.'),
     },
     {
       key: `acoustid-${track.track_number}`,
@@ -54,5 +62,14 @@ export function getModerationChecks(release) {
       status: formatCheckStatus(track.youtube_probe),
       summary: formatCheckSummary(track.youtube_probe, 'No Content ID claim detected in probe window.'),
     },
-  ]));
+  ])).concat(
+    crossTrackFindings.length > 0
+      ? [{
+        key: 'cross-track-similarity',
+        label: 'Cross-Track Similarity',
+        status: 'flagged',
+        summary: crossTrackFindings[0],
+      }]
+      : []
+  );
 }
