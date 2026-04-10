@@ -69,13 +69,9 @@ const releaseLevelFields = [
   'primary_artist_apple_ids',
   'primary_artist_instagrams',
   'primary_artist_tiktoks',
-  'producers',
-  'remixers',
   'upc',
   'assigned_artist_name',
   'internal_notes',
-  'collaborator_emails',
-  'collaborator_percents',
 ];
 
 function parseCsv(text) {
@@ -157,6 +153,24 @@ function buildPaddedList(value, targetLength) {
   return Array.from({ length: targetLength }, (_, index) => items[index] || '');
 }
 
+function getFirstNonEmptyValue(rows, field) {
+  return rows.find((row) => (row[field] || '').trim())?.[field] || '';
+}
+
+function collectUniqueCellValues(rows, field) {
+  const values = new Map();
+
+  rows.forEach((row) => {
+    listFromCell(row[field]).forEach((value) => {
+      const key = value.trim().toLowerCase();
+      if (!key || values.has(key)) return;
+      values.set(key, value);
+    });
+  });
+
+  return Array.from(values.values());
+}
+
 function collectFeaturedArtists(rows) {
   const featuredByName = new Map();
 
@@ -185,6 +199,63 @@ function collectFeaturedArtists(rows) {
   });
 
   return Array.from(featuredByName.values());
+}
+
+function collectCollaboratorSplits(rows) {
+  const splitsByEmail = new Map();
+  const issues = [];
+
+  rows.forEach((row) => {
+    const emails = listFromCell(row.collaborator_emails);
+    const percents = listFromCell(row.collaborator_percents);
+    const paddedPercents = buildPaddedList(row.collaborator_percents, emails.length);
+
+    if (percents.length > emails.length) {
+      issues.push(`Row ${row.__rowNumber} has more collaborator percents than collaborator emails`);
+    }
+
+    emails.forEach((email, index) => {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail) return;
+
+      const percentValue = paddedPercents[index];
+      const numericPercent = percentValue === '' ? 0 : Number(percentValue);
+      if (Number.isNaN(numericPercent)) {
+        issues.push(`Row ${row.__rowNumber} has an invalid collaborator percent for ${email}`);
+        return;
+      }
+
+      const existing = splitsByEmail.get(normalizedEmail);
+      if (existing) {
+        if (
+          percentValue !== ''
+          && existing.rawPercent !== ''
+          && Number(existing.rawPercent) !== numericPercent
+        ) {
+          issues.push(`Collaborator percent for ${email} must match across rows for the same release`);
+        }
+        if (existing.rawPercent === '' && percentValue !== '') {
+          existing.rawPercent = percentValue;
+          existing.share_percent = numericPercent;
+        }
+        return;
+      }
+
+      splitsByEmail.set(normalizedEmail, {
+        email: normalizedEmail,
+        rawPercent: percentValue,
+        share_percent: numericPercent,
+      });
+    });
+  });
+
+  return {
+    splits: Array.from(splitsByEmail.values()).map(({ email, share_percent }) => ({
+      email,
+      share_percent,
+    })),
+    issues,
+  };
 }
 
 function parseTrackCredits(value = '') {
@@ -374,37 +445,42 @@ function aggregateReleaseRows(rows) {
   return Array.from(grouped.values()).map((group) => {
     const issues = [];
     const { firstRow } = group;
-    const primaryArtists = listFromCell(firstRow.primary_artists);
+    const mergedRow = {
+      ...firstRow,
+      ...Object.fromEntries(templateHeaders.map((field) => [field, getFirstNonEmptyValue(group.rows, field)])),
+    };
+    const primaryArtists = listFromCell(mergedRow.primary_artists);
     const featuredArtists = collectFeaturedArtists(group.rows);
-    const collaboratorEmails = listFromCell(firstRow.collaborator_emails);
-    const collaboratorPercents = listFromCell(firstRow.collaborator_percents);
+    const producers = collectUniqueCellValues(group.rows, 'producers');
+    const remixers = collectUniqueCellValues(group.rows, 'remixers');
+    const { splits: collaboratorSplits, issues: collaboratorIssues } = collectCollaboratorSplits(group.rows);
+    issues.push(...collaboratorIssues);
 
-    if (!firstRow.release_title) issues.push('Missing release title');
-    if (!firstRow.genre) issues.push('Missing genre');
-    if (!firstRow.language) issues.push('Missing language');
-    if (!firstRow.release_date) issues.push('Missing release date');
+    if (!mergedRow.release_title) issues.push('Missing release title');
+    if (!mergedRow.genre) issues.push('Missing genre');
+    if (!mergedRow.language) issues.push('Missing language');
+    if (!mergedRow.release_date) issues.push('Missing release date');
     if (primaryArtists.length === 0) issues.push('Missing primary artists');
 
-    const primaryArtistFlags = listFromCell(firstRow.primary_artist_is_new);
-    const primarySpotifyUris = listFromCell(firstRow.primary_artist_spotify_uris);
-    const primaryAppleIds = listFromCell(firstRow.primary_artist_apple_ids);
-    const primaryInstagrams = listFromCell(firstRow.primary_artist_instagrams);
-    const primaryTiktoks = listFromCell(firstRow.primary_artist_tiktoks);
+    const primaryArtistFlags = listFromCell(mergedRow.primary_artist_is_new);
+    const primarySpotifyUris = listFromCell(mergedRow.primary_artist_spotify_uris);
+    const primaryAppleIds = listFromCell(mergedRow.primary_artist_apple_ids);
+    const primaryInstagrams = listFromCell(mergedRow.primary_artist_instagrams);
+    const primaryTiktoks = listFromCell(mergedRow.primary_artist_tiktoks);
 
     if (primaryArtistFlags.length > primaryArtists.length) issues.push('Primary artist status columns should line up with primary artists');
     if (primarySpotifyUris.length > primaryArtists.length) issues.push('Primary artist Spotify links should line up with primary artists');
     if (primaryAppleIds.length > primaryArtists.length) issues.push('Primary artist Apple IDs should line up with primary artists');
     if (primaryInstagrams.length > primaryArtists.length) issues.push('Primary artist Instagram handles should line up with primary artists');
     if (primaryTiktoks.length > primaryArtists.length) issues.push('Primary artist TikTok handles should line up with primary artists');
-    if (collaboratorEmails.length !== collaboratorPercents.length) issues.push('Collaborator emails and percents must have the same count');
 
-    const splitTotal = collaboratorPercents.reduce((sum, item) => sum + (Number(item) || 0), 0);
+    const splitTotal = collaboratorSplits.reduce((sum, item) => sum + (Number(item.share_percent) || 0), 0);
     if (splitTotal > 100) issues.push('Collaborator percents cannot exceed 100%');
 
-    if (parseBoolean(firstRow.is_transfer)) {
-      if (!firstRow.original_release_date) issues.push('Transfer releases need an original release date');
-      if (!firstRow.original_upc) issues.push('Transfer releases need an original UPC');
-      if (!firstRow.original_isrc) issues.push('Transfer releases need an original ISRC');
+    if (parseBoolean(mergedRow.is_transfer)) {
+      if (!mergedRow.original_release_date) issues.push('Transfer releases need an original release date');
+      if (!mergedRow.original_upc) issues.push('Transfer releases need an original UPC');
+      if (!mergedRow.original_isrc) issues.push('Transfer releases need an original ISRC');
     }
 
     releaseLevelFields.forEach((field) => {
@@ -440,8 +516,8 @@ function aggregateReleaseRows(rows) {
         trackNumber,
         title: row.track_title,
         isrc: row.track_isrc || null,
-        genre: row.track_genre || firstRow.genre,
-        language: row.track_language || firstRow.language || 'English',
+        genre: row.track_genre || mergedRow.genre,
+        language: row.track_language || mergedRow.language || 'English',
         songwriterNames: listFromCell(row.track_songwriter_names),
         credits: parseTrackCredits(row.track_credit_entries || '').filter((credit) => !credit.__invalid),
       };
@@ -453,19 +529,21 @@ function aggregateReleaseRows(rows) {
     if (duplicateTrackNumbers >= 0) issues.push('Track numbers must be unique inside a release');
 
     const sortedTracks = [...tracks].sort((a, b) => a.trackNumber - b.trackNumber);
+    const uniqueIssues = Array.from(new Set(issues));
 
     return {
       key: group.key,
-      row: firstRow,
-      issues: Array.from(new Set(issues)),
-      isValid: issues.length === 0,
+      row: mergedRow,
+      issues: uniqueIssues,
+      isValid: uniqueIssues.length === 0,
       primaryArtistName: primaryArtists[0] || '',
       trackCount: sortedTracks.length,
       tracks: sortedTracks,
       primaryArtists,
-      collaboratorEmails,
-      collaboratorPercents,
+      collaboratorSplits,
       featuredArtists,
+      producers,
+      remixers,
     };
   });
 }
@@ -478,9 +556,6 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
   const primaryAppleIds = buildPaddedList(row.primary_artist_apple_ids, primaryArtistNames.length);
   const primaryInstagrams = buildPaddedList(row.primary_artist_instagrams, primaryArtistNames.length);
   const primaryTiktoks = buildPaddedList(row.primary_artist_tiktoks, primaryArtistNames.length);
-
-  const collaboratorEmails = listFromCell(row.collaborator_emails);
-  const collaboratorPercents = buildPaddedList(row.collaborator_percents, collaboratorEmails.length);
 
   const matchedPrimary = primaryArtistNames.length === 1 ? libraryMatch : null;
   const primaryArtists = primaryArtistNames.map((name, index) => ({
@@ -506,8 +581,8 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
     original_isrc: row.original_isrc || null,
     primary_artists: primaryArtists,
     featured_artists: item.featuredArtists,
-    producers: listFromCell(row.producers),
-    remixers: listFromCell(row.remixers),
+    producers: item.producers,
+    remixers: item.remixers,
     spotify_uri: primaryArtists.find((artist) => artist.spotifyUri)?.spotifyUri || null,
     apple_uri: primaryArtists.find((artist) => artist.appleId)?.appleId || null,
     upc: row.upc || null,
@@ -523,10 +598,7 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
       genre: track.genre,
       language: track.language,
     })),
-    collaborator_splits: collaboratorEmails.map((email, index) => ({
-      email: email.toLowerCase(),
-      share_percent: Number(collaboratorPercents[index] || 0),
-    })).filter((split) => split.email && split.share_percent > 0),
+    collaborator_splits: item.collaboratorSplits.filter((split) => split.email && split.share_percent > 0),
     is_new_artist: primaryArtists.some((artist) => artist.isNewArtist),
   };
 }
