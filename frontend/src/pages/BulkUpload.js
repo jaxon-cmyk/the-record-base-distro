@@ -69,9 +69,6 @@ const releaseLevelFields = [
   'primary_artist_apple_ids',
   'primary_artist_instagrams',
   'primary_artist_tiktoks',
-  'featured_artists',
-  'featured_artist_instagrams',
-  'featured_artist_tiktoks',
   'producers',
   'remixers',
   'upc',
@@ -158,6 +155,36 @@ function parseBoolean(value = '') {
 function buildPaddedList(value, targetLength) {
   const items = listFromCell(value);
   return Array.from({ length: targetLength }, (_, index) => items[index] || '');
+}
+
+function collectFeaturedArtists(rows) {
+  const featuredByName = new Map();
+
+  rows.forEach((row) => {
+    const names = listFromCell(row.featured_artists);
+    const instagrams = buildPaddedList(row.featured_artist_instagrams, names.length);
+    const tiktoks = buildPaddedList(row.featured_artist_tiktoks, names.length);
+
+    names.forEach((name, index) => {
+      const key = name.trim().toLowerCase();
+      if (!key) return;
+
+      const existing = featuredByName.get(key);
+      if (existing) {
+        if (!existing.instagram && instagrams[index]) existing.instagram = instagrams[index];
+        if (!existing.tiktok && tiktoks[index]) existing.tiktok = tiktoks[index];
+        return;
+      }
+
+      featuredByName.set(key, {
+        name,
+        instagram: instagrams[index] || null,
+        tiktok: tiktoks[index] || null,
+      });
+    });
+  });
+
+  return Array.from(featuredByName.values());
 }
 
 function parseTrackCredits(value = '') {
@@ -348,7 +375,7 @@ function aggregateReleaseRows(rows) {
     const issues = [];
     const { firstRow } = group;
     const primaryArtists = listFromCell(firstRow.primary_artists);
-    const featuredArtists = listFromCell(firstRow.featured_artists);
+    const featuredArtists = collectFeaturedArtists(group.rows);
     const collaboratorEmails = listFromCell(firstRow.collaborator_emails);
     const collaboratorPercents = listFromCell(firstRow.collaborator_percents);
 
@@ -363,16 +390,12 @@ function aggregateReleaseRows(rows) {
     const primaryAppleIds = listFromCell(firstRow.primary_artist_apple_ids);
     const primaryInstagrams = listFromCell(firstRow.primary_artist_instagrams);
     const primaryTiktoks = listFromCell(firstRow.primary_artist_tiktoks);
-    const featuredInstagrams = listFromCell(firstRow.featured_artist_instagrams);
-    const featuredTiktoks = listFromCell(firstRow.featured_artist_tiktoks);
 
     if (primaryArtistFlags.length > primaryArtists.length) issues.push('Primary artist status columns should line up with primary artists');
     if (primarySpotifyUris.length > primaryArtists.length) issues.push('Primary artist Spotify links should line up with primary artists');
     if (primaryAppleIds.length > primaryArtists.length) issues.push('Primary artist Apple IDs should line up with primary artists');
     if (primaryInstagrams.length > primaryArtists.length) issues.push('Primary artist Instagram handles should line up with primary artists');
     if (primaryTiktoks.length > primaryArtists.length) issues.push('Primary artist TikTok handles should line up with primary artists');
-    if (featuredInstagrams.length > featuredArtists.length) issues.push('Featured artist Instagram handles should line up with featured artists');
-    if (featuredTiktoks.length > featuredArtists.length) issues.push('Featured artist TikTok handles should line up with featured artists');
     if (collaboratorEmails.length !== collaboratorPercents.length) issues.push('Collaborator emails and percents must have the same count');
 
     const splitTotal = collaboratorPercents.reduce((sum, item) => sum + (Number(item) || 0), 0);
@@ -396,11 +419,20 @@ function aggregateReleaseRows(rows) {
     const tracks = group.rows.map((row, index) => {
       const trackNumber = Number(row.track_number || index + 1);
       const trackCreditsValid = validateCreditEntries(row.track_credit_entries || '');
+      const rowFeaturedArtists = listFromCell(row.featured_artists);
+      const rowFeaturedInstagrams = listFromCell(row.featured_artist_instagrams);
+      const rowFeaturedTiktoks = listFromCell(row.featured_artist_tiktoks);
       if (!row.track_title) {
         issues.push(`Row ${row.__rowNumber} is missing a track title`);
       }
       if (!trackCreditsValid) {
         issues.push(`Row ${row.__rowNumber} has invalid track credits. Use "Name (Role)" entries separated by semicolons`);
+      }
+      if (rowFeaturedInstagrams.length > rowFeaturedArtists.length) {
+        issues.push(`Row ${row.__rowNumber} has more featured artist Instagram handles than featured artists`);
+      }
+      if (rowFeaturedTiktoks.length > rowFeaturedArtists.length) {
+        issues.push(`Row ${row.__rowNumber} has more featured artist TikTok handles than featured artists`);
       }
 
       return {
@@ -447,10 +479,6 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
   const primaryInstagrams = buildPaddedList(row.primary_artist_instagrams, primaryArtistNames.length);
   const primaryTiktoks = buildPaddedList(row.primary_artist_tiktoks, primaryArtistNames.length);
 
-  const featuredArtistNames = listFromCell(row.featured_artists);
-  const featuredInstagrams = buildPaddedList(row.featured_artist_instagrams, featuredArtistNames.length);
-  const featuredTiktoks = buildPaddedList(row.featured_artist_tiktoks, featuredArtistNames.length);
-
   const collaboratorEmails = listFromCell(row.collaborator_emails);
   const collaboratorPercents = buildPaddedList(row.collaborator_percents, collaboratorEmails.length);
 
@@ -462,12 +490,6 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
     appleId: primaryArtistIsNew[index] ? null : (primaryAppleIds[index] || matchedPrimary?.appleId || null),
     instagram: primaryInstagrams[index] || matchedPrimary?.instagram || null,
     tiktok: primaryTiktoks[index] || matchedPrimary?.tiktok || null,
-  }));
-
-  const featuredArtists = featuredArtistNames.map((name, index) => ({
-    name,
-    instagram: featuredInstagrams[index] || null,
-    tiktok: featuredTiktoks[index] || null,
   }));
 
   return {
@@ -483,7 +505,7 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
     original_upc: row.original_upc || null,
     original_isrc: row.original_isrc || null,
     primary_artists: primaryArtists,
-    featured_artists: featuredArtists,
+    featured_artists: item.featuredArtists,
     producers: listFromCell(row.producers),
     remixers: listFromCell(row.remixers),
     spotify_uri: primaryArtists.find((artist) => artist.spotifyUri)?.spotifyUri || null,
