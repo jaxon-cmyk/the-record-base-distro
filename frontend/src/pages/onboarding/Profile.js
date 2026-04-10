@@ -7,6 +7,7 @@ import { Music, ArrowRight, Loader2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { onboardingAPI } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { hasBrandingAccess } from '../../lib/entitlements';
 
 export default function OnboardingProfile() {
   const [legalName, setLegalName] = useState('');
@@ -17,7 +18,7 @@ export default function OnboardingProfile() {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
 
-  const canSetLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan);
+  const canSetLabelBranding = hasBrandingAccess(user);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

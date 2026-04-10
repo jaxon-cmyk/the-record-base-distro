@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { getEffectivePlan } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import {
@@ -666,10 +667,11 @@ export default function BulkUpload() {
     setImporting(true);
     const failures = [];
     let created = 0;
+    const effectivePlan = getEffectivePlan(user);
 
     for (const item of validRows) {
       try {
-        await releasesAPI.create(buildReleasePayload(item, item.libraryMatch, user?.plan));
+        await releasesAPI.create(buildReleasePayload(item, item.libraryMatch, effectivePlan));
         created += 1;
       } catch (err) {
         failures.push({

@@ -28,6 +28,7 @@ import {
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess } from '../lib/entitlements';
 import { format } from 'date-fns';
 
 const genres = [
@@ -346,8 +347,8 @@ export default function Upload() {
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
-  const canUseReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
-  const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) || ['label_owner', 'label_manager'].includes(user?.role)) && !['artist', 'viewer'].includes(user?.role);
+  const canUseReleaseBranding = hasBrandingAccess(user);
+  const hasArtistRosterAccess = hasRosterAccess(user);
   const activeBrandName = canUseReleaseBranding && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);

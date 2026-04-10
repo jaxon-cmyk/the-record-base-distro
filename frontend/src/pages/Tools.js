@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Layout } from '../components/Layout';
-import { toolsAPI, releasesAPI } from '../lib/api';
+import { toolsAPI, releasesAPI, billingAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { motion } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
+import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import {
   Archive, Captions, CheckCircle2, Copy, ExternalLink, FileSearch, Loader2,
   Music, Sparkles, Wrench, Youtube
@@ -59,6 +60,7 @@ export default function Tools() {
   const isViewer = user?.role === 'viewer';
   const [activeTab, setActiveTab] = useState('special-access');
   const [releases, setReleases] = useState([]);
+  const [billingSummary, setBillingSummary] = useState(null);
   const [vault, setVault] = useState([]);
   const [lyricsSubmissions, setLyricsSubmissions] = useState([]);
   const [loadingVault, setLoadingVault] = useState(false);
@@ -101,6 +103,12 @@ export default function Tools() {
         ]);
         setReleases(Array.isArray(releaseData) ? releaseData : []);
         setLyricsSubmissions(Array.isArray(lyricData) ? lyricData : []);
+        try {
+          const { data: billingData } = await billingAPI.getSummary();
+          setBillingSummary(billingData || null);
+        } catch (billingErr) {
+          console.error('Failed to load billing summary:', billingErr);
+        }
       } catch (err) {
         console.error('Failed to load tools data:', err);
       }
@@ -137,7 +145,19 @@ export default function Tools() {
     () => releaseOptions.find((release) => release.id === lyricsRelease) || null,
     [lyricsRelease, releaseOptions],
   );
-  const canManageReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
+  const accountPlan = getEffectivePlan(user);
+  const serverPlan = getEffectivePlan({
+    active_paid_plan: billingSummary?.active_paid_plan,
+    plan: billingSummary?.current_plan,
+    current_plan: billingSummary?.current_plan,
+  });
+  const effectivePlan = serverPlan || accountPlan;
+  const canManageReleaseBranding = hasBrandingAccess({
+    ...user,
+    plan: effectivePlan,
+    active_paid_plan: billingSummary?.active_paid_plan || user?.active_paid_plan,
+    has_paid_subscription: billingSummary?.has_paid_subscription ?? user?.has_paid_subscription,
+  });
   const selectedTheme = marketingThemePresets.find((theme) => theme.key === promoThemeKey) || marketingThemePresets[0];
 
   useEffect(() => {
@@ -572,7 +592,7 @@ export default function Tools() {
                         <h3 className="font-unbounded text-lg text-white">Per-release presentation</h3>
                       </div>
                       {!canManageReleaseBranding && (
-                        <span className="text-xs text-amber-300">Label plan+ only</span>
+                        <span className="text-xs text-amber-300">Label or Enterprise only</span>
                       )}
                     </div>
                     <div className="grid grid-cols-3 gap-3">

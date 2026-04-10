@@ -36,6 +36,7 @@ const plans = [
     description: 'Run your own label',
     features: ['100% royalties', 'Custom branding (℗ & ©)', 'Team management', 'Royalty split tools'],
     ctaLabel: 'Select Label',
+    ctaHref: '/pricing',
   },
   {
     id: 'manager',
@@ -70,11 +71,16 @@ export default function OnboardingPlan() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
+  const hasPaidAccess = (planId) => user?.has_paid_subscription && user?.active_paid_plan === planId;
 
   const handleContinue = async () => {
     if (!selectedPlan) {
       setError('Please select a plan');
+      return;
+    }
+    if (['label', 'manager'].includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
+      setError('Please complete payment from the Pricing page before selecting this plan.');
       return;
     }
     
@@ -139,7 +145,8 @@ export default function OnboardingPlan() {
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
-              const isDisabled = !!plan.disabled;
+              const requiresPaidAccess = ['label', 'manager'].includes(plan.id) && !hasPaidAccess(plan.id);
+              const isDisabled = !!plan.disabled || requiresPaidAccess;
               
               return (
                 <div
@@ -193,7 +200,7 @@ export default function OnboardingPlan() {
                           type="button"
                           className="w-full bg-amber-500 text-black hover:bg-amber-400 font-semibold"
                         >
-                          {plan.ctaLabel}
+                          {requiresPaidAccess ? 'Go to Pricing' : plan.ctaLabel}
                         </Button>
                       </Link>
                     ) : (

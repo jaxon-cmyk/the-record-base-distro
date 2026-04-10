@@ -15,6 +15,7 @@ import { Label } from '../components/ui/label';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts';
+import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess } from '../lib/entitlements';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -25,8 +26,9 @@ export default function Dashboard() {
   const [labelSaving, setLabelSaving] = useState(false);
   const [labelFeedback, setLabelFeedback] = useState('');
 
-  const canManageLabelBranding = ['label', 'partner', 'enterprise'].includes(user?.plan) && !['label_manager', 'artist', 'viewer'].includes(user?.role);
-  const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) || ['label_owner', 'label_manager'].includes(user?.role)) && !['artist', 'viewer'].includes(user?.role);
+  const canManageLabelBranding = hasBrandingAccess(user);
+  const hasArtistRosterAccess = canViewRoster(user);
+  const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
     artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
     partner: ['Paid team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
@@ -110,7 +112,7 @@ export default function Dashboard() {
       color: 'text-cyan-300',
       bgColor: 'bg-cyan-500/20'
     }] : []),
-    ...((user?.plan === 'manager' || user?.plan === 'label' || user?.plan === 'enterprise') ? [{
+    ...((['manager', 'label', 'enterprise'].includes(effectivePlan)) ? [{
       label: 'Owner Review',
       value: stats?.owner_review_releases || 0,
       icon: ShieldCheck,
@@ -433,7 +435,7 @@ export default function Dashboard() {
                 </motion.div>
               )}
 
-              {nextUnlocks[user?.plan] && (
+              {nextUnlocks[effectivePlan] && (
                 <motion.div
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -450,7 +452,7 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <div className="space-y-3 mb-4">
-                    {nextUnlocks[user?.plan].map((item) => (
+                    {nextUnlocks[effectivePlan].map((item) => (
                       <div key={item} className="rounded-lg border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-gray-300">
                         {item}
                       </div>

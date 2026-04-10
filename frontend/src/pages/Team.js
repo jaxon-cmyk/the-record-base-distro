@@ -17,6 +17,7 @@ import {
   Music, Eye, Mail, Clock, Lock, Wallet
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { hasTeamAccess } from '../lib/entitlements';
 
 const roleConfig = {
   label_owner: { label: 'Owner', icon: Crown, color: 'text-amber-400' },
@@ -43,7 +44,7 @@ export default function Team() {
 
   const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
-  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
+  const isLabelPlan = hasTeamAccess(user) || isAdmin;
   const canAccessTeamManagement = (isLabelPlan && !['artist', 'viewer'].includes(user?.role)) || isAdmin;
   const canEditRoles = user && ['label_owner', 'label_manager', 'owner', 'admin'].includes(user.role);
 

@@ -187,6 +187,8 @@ export const toolsAPI = {
 export const adminAPI = {
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: () => api.get('/admin/queue'),
+  generateQueueAiSummary: (releaseId, forceRefresh = false) =>
+    api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
   getTakedowns: () => api.get('/admin/takedowns'),
   getTakedownSummary: () => api.get('/admin/takedowns/summary'),
   getPublicTakedownRequests: () => api.get('/admin/public-takedown-requests'),

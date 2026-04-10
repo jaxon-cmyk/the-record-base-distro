@@ -1,0 +1,49 @@
+const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
+const SELF_SERVE_PAID_PLANS = new Set(['label', 'manager']);
+const TEAM_ENABLED_PLANS = new Set(['label', 'manager', 'enterprise']);
+const BRANDING_ENABLED_PLANS = new Set(['label', 'partner', 'enterprise']);
+
+export function getEffectivePlan(user) {
+  const value = [user?.active_paid_plan, user?.plan, user?.current_plan, user?.subscription_plan, user?.plan_type]
+    .find((plan) => typeof plan === 'string' && plan.trim());
+  const plan = (value || '').trim().toLowerCase();
+  if (SELF_SERVE_PAID_PLANS.has(plan) && !user?.has_paid_subscription) {
+    return 'artist';
+  }
+  return plan;
+}
+
+export function hasPaidSubscription(user) {
+  return Boolean(user?.has_paid_subscription && getEffectivePlan(user) && SELF_SERVE_PAID_PLANS.has(getEffectivePlan(user)));
+}
+
+export function hasBrandingAccess(user) {
+  const plan = getEffectivePlan(user);
+  if (!BRANDING_ENABLED_PLANS.has(plan)) return false;
+  if (SELF_SERVE_PAID_PLANS.has(plan)) {
+    return hasPaidSubscription(user) && user?.active_paid_plan === plan;
+  }
+  return true;
+}
+
+export function hasTeamAccess(user) {
+  const plan = getEffectivePlan(user);
+  if (user?.team_id) return true;
+  if (['label_owner', 'label_manager'].includes(user?.role)) return true;
+  if (!TEAM_ENABLED_PLANS.has(plan)) return false;
+  if (SELF_SERVE_PAID_PLANS.has(plan)) {
+    return hasPaidSubscription(user) && user?.active_paid_plan === plan;
+  }
+  return Boolean(user?.team_access_enabled || plan === 'enterprise');
+}
+
+export function hasArtistRosterAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role)) return true;
+  if (['label_owner', 'label_manager'].includes(user?.role)) return true;
+  const plan = getEffectivePlan(user);
+  if (!TEAM_ENABLED_PLANS.has(plan)) return false;
+  if (SELF_SERVE_PAID_PLANS.has(plan)) {
+    return hasPaidSubscription(user) && user?.active_paid_plan === plan;
+  }
+  return true;
+}

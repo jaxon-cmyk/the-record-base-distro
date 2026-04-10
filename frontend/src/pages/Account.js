@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
 import { authAPI, planInquiryAPI } from '../lib/api';
+import { getEffectivePlan } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -163,7 +164,7 @@ export default function Account() {
               </div>
               <div className="space-y-3">
                 {[
-                  ['Plan', user?.plan || 'artist'],
+                  ['Plan', getEffectivePlan(user) || 'artist'],
                   ['Role', (user?.role || '').replace(/_/g, ' ') || 'label owner'],
                   ['Artist Identity', user?.artist_name || 'Not set'],
                   ['Label Identity', user?.label_name || 'Not set'],

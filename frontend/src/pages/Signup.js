@@ -13,6 +13,7 @@ export default function Signup() {
   const inviteId = searchParams.get('invite');
   const initialPlan = location.state?.plan || '';
   const redirectPath = location.state?.from?.pathname;
+  const paidPlans = new Set(['label', 'manager']);
   
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -40,6 +41,8 @@ export default function Signup() {
         navigate(`/invite/${inviteId}`);
       } else if (redirectPath) {
         navigate(redirectPath);
+      } else if (paidPlans.has(initialPlan)) {
+        navigate('/pricing');
       } else {
         navigate('/onboarding/plan', { state: { selectedPlan: initialPlan } });
       }

@@ -69,11 +69,11 @@ export default function Billing() {
 
               <div className="rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/10 p-5 mb-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Active</p>
-                <h3 className="font-unbounded text-3xl text-white capitalize">{summary?.current_plan || user?.plan || 'artist'}</h3>
+                <h3 className="font-unbounded text-3xl text-white capitalize">{summary?.active_paid_plan || user?.active_paid_plan || 'artist'}</h3>
                 <p className="text-sm text-blue-100 mt-3">
-                  {summary?.current_plan === 'label'
+                  {summary?.active_paid_plan === 'label'
                     ? 'You already have the full branded label workflow.'
-                    : summary?.current_plan === 'manager'
+                    : summary?.active_paid_plan === 'manager'
                     ? 'You have team-friendly oversight and roster workflow support.'
                     : 'You can upgrade here when you are ready for stronger collaboration and branding tools.'}
                 </p>

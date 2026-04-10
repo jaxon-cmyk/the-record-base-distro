@@ -10,7 +10,7 @@ import {
 } from '../../components/ui/dialog';
 import { 
   ClipboardList, Search, Loader2, CheckCircle2, XCircle, 
-  Music, Trash2, Flag, Play
+  Music, Trash2, Flag, Play, Sparkles, RefreshCw
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -34,6 +34,7 @@ export default function AdminQueue() {
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [queueDrafts, setQueueDrafts] = useState({});
+  const [aiSummaryLoading, setAiSummaryLoading] = useState({});
 
   useEffect(() => {
     loadQueue();
@@ -112,6 +113,31 @@ export default function AdminQueue() {
       console.error('Failed to delete:', err);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleGenerateAiSummary = async (releaseId, forceRefresh = false) => {
+    setAiSummaryLoading((current) => ({ ...current, [releaseId]: true }));
+    try {
+      const { data } = await adminAPI.generateQueueAiSummary(releaseId, forceRefresh);
+      setReleases((current) =>
+        current.map((release) =>
+          release.id === releaseId
+            ? {
+                ...release,
+                admin_ai_summary: data.admin_ai_summary,
+                admin_ai_summary_provider: data.admin_ai_summary_provider,
+                admin_ai_summary_model: data.admin_ai_summary_model,
+                admin_ai_summary_updated_at: data.admin_ai_summary_updated_at,
+                admin_ai_summary_source_version: data.admin_ai_summary_source_version,
+              }
+            : release
+        )
+      );
+    } catch (err) {
+      console.error('Failed to generate AI summary:', err);
+    } finally {
+      setAiSummaryLoading((current) => ({ ...current, [releaseId]: false }));
     }
   };
 
@@ -477,6 +503,53 @@ export default function AdminQueue() {
                     )}
 
                     {renderModerationChecks(release)}
+
+                    <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-[#66a8ff]" />
+                          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">AI Summary</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!!aiSummaryLoading[release.id]}
+                            onClick={() => handleGenerateAiSummary(release.id, false)}
+                            className="border-white/10 text-white hover:bg-white/5"
+                          >
+                            {aiSummaryLoading[release.id] ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Generate'}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={!!aiSummaryLoading[release.id]}
+                            onClick={() => handleGenerateAiSummary(release.id, true)}
+                            className="text-gray-400 hover:text-white hover:bg-white/5"
+                            title="Refresh summary"
+                          >
+                            <RefreshCw className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </div>
+
+                      {release.admin_ai_summary ? (
+                        <>
+                          <p className="text-sm text-white whitespace-pre-wrap break-words">{release.admin_ai_summary}</p>
+                          <p className="text-[11px] text-gray-500 mt-3">
+                            {release.admin_ai_summary_provider ? `Provider: ${release.admin_ai_summary_provider}` : null}
+                            {release.admin_ai_summary_updated_at ? ` • Updated: ${new Date(release.admin_ai_summary_updated_at).toLocaleString()}` : null}
+                          </p>
+                          <p className="text-[11px] text-gray-500 mt-1">
+                            Summaries avoid lyrics and long verbatim excerpts.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-sm text-gray-400">No summary yet.</p>
+                      )}
+                    </div>
 
                     <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
                       <div className="flex items-center gap-2 mb-3">

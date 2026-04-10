@@ -8,7 +8,7 @@ import { Label } from '../components/ui/label';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
-import {
+import { 
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger
 } from '../components/ui/dialog';
 import {
@@ -16,6 +16,7 @@ import {
   XCircle, DollarSign, PiggyBank, Users
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { getEffectivePlan } from '../lib/entitlements';
 
 export default function Bank() {
   const { user } = useAuth();
@@ -29,7 +30,7 @@ export default function Bank() {
   const [error, setError] = useState('');
 
   const canAccessBank = user?.role !== 'viewer';
-  const canRequestPayout = Boolean(summary?.can_request_payout) && !['label_manager', 'artist', 'viewer'].includes(user?.role);
+  const canRequestPayout = Boolean(summary?.can_request_payout) && ['manager', 'label', 'enterprise'].includes(getEffectivePlan(user));
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
 
   const loadSummary = useCallback(async () => {

@@ -14,6 +14,7 @@ import {
   Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw, AlertTriangle, CalendarClock, CheckCircle2, Download,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { hasArtistRosterAccess } from '../lib/entitlements';
 
 const initialForm = {
   name: '',
@@ -135,13 +136,13 @@ export default function EnterpriseArtists() {
   const [form, setForm] = useState(initialForm);
   const fileInputRef = useRef(null);
 
-  const hasArtistRosterAccess = ((['manager', 'label', 'enterprise'].includes(user?.plan) || ['label_owner', 'label_manager'].includes(user?.role)) && !['artist', 'viewer'].includes(user?.role)) || ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
+  const canAccessRoster = hasArtistRosterAccess(user);
 
   useEffect(() => {
-    if (hasArtistRosterAccess) {
+    if (canAccessRoster) {
       loadArtists();
     }
-  }, [hasArtistRosterAccess]);
+  }, [canAccessRoster]);
 
   const filteredArtists = useMemo(() => artists.filter((artist) => {
     const haystack = [
@@ -281,7 +282,7 @@ export default function EnterpriseArtists() {
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {!hasArtistRosterAccess ? (
+        {!canAccessRoster ? (
           <div className="max-w-lg mx-auto text-center py-20">
             <div className="w-20 h-20 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-6">
               <Lock className="w-10 h-10 text-red-300" />

@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { SiteFooter } from './SiteFooter';
+import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
 
 const adminNavItems = [
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue },
@@ -57,11 +58,11 @@ export function Layout({ children }) {
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
   const isViewer = user?.role === 'viewer';
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
-  const hasTeamManagerRole = ['label_owner', 'label_manager'].includes(user?.role);
   const canAccessBank = user?.role !== 'viewer';
-  const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
-  const hasArtistRosterAccess = ((['manager', 'label', 'enterprise'].includes(user?.plan) || hasTeamManagerRole) && !isRestrictedTeamRole) || isAdmin;
+  const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
+  const isLabelPlan = hasTeamAccess(user) || isAdmin;
   const canAccessTeamManagement = (isLabelPlan && !isRestrictedTeamRole) || isAdmin;
+  const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
 
   useEffect(() => {
     if (!isAdmin) {
@@ -178,9 +179,9 @@ export function Layout({ children }) {
       setAccessDeniedModalOpen(true);
       return false;
     }
-    if (item.requiresRoster && !hasArtistRosterAccess) {
+    if (item.requiresRoster && !canAccessArtistRoster) {
       e.preventDefault();
-      if (['manager', 'label', 'enterprise'].includes(user?.plan) || isAdmin || !!user?.team_id) {
+      if (canAccessArtistRoster || isAdmin || !!user?.team_id) {
         setAccessDeniedMessage('Your current account role does not include artist roster access. Ask your owner or admin if you need this panel.');
         setAccessDeniedModalOpen(true);
       } else {
@@ -216,7 +217,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
+                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !canAccessArtistRoster) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link
@@ -357,8 +358,8 @@ export function Layout({ children }) {
                   <div className="px-3 py-2">
                     <p className="text-sm text-white font-medium">{user?.name}</p>
                     <p className="text-xs text-gray-400">{user?.email}</p>
-                    <p className="text-xs text-[#0070f3] mt-1 capitalize">{user?.plan || user?.role?.replace('_', ' ')} Plan</p>
-                    {['label', 'enterprise'].includes(user?.plan) && user?.label_name && (
+                    <p className="text-xs text-[#0070f3] mt-1 capitalize">{displayPlan || user?.role?.replace('_', ' ')} Plan</p>
+                    {['label', 'enterprise'].includes(displayPlan) && user?.label_name && (
                       <p className="text-xs text-gray-300 mt-1">Label: {user.label_name}</p>
                     )}
                   </div>
@@ -408,7 +409,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !hasArtistRosterAccess) || (item.requiresBank && !canAccessBank);
+                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !canAccessArtistRoster) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link

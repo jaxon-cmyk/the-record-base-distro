@@ -111,7 +111,7 @@ def ensure_upload_dirs() -> None:
 
 
 def get_release_brand_name(user: dict) -> str:
-    if user.get("plan") in BRANDING_ENABLED_PLANS and user.get("label_name"):
+    if has_branding_access(user) and user.get("label_name"):
         return user["label_name"]
     return "The Record Base"
 
@@ -312,11 +312,16 @@ async def create_plan_inquiry(user: dict, inquiry: "PlanInquiryCreate") -> dict:
 
 
 def has_team_access(user: dict) -> bool:
-    return bool(
-        user.get("team_id")
-        or user.get("plan") in TEAM_ENABLED_PLANS
-        or (user.get("plan") == "partner" and user.get("team_access_enabled"))
-    )
+    plan = get_user_plan(user)
+    if user.get("team_id"):
+        return True
+    if user.get("role") in {"label_owner", "label_manager"}:
+        return True
+    if plan not in TEAM_ENABLED_PLANS:
+        return False
+    if plan in SELF_SERVE_PAID_PLANS:
+        return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
+    return bool(user.get("team_access_enabled") or plan == "enterprise")
 
 
 def can_manage_team_members(user: dict) -> bool:
@@ -324,7 +329,16 @@ def can_manage_team_members(user: dict) -> bool:
 
 
 def can_manage_artist_earnings(user: dict) -> bool:
-    return user.get("role") in {"label_owner", "label_manager", "owner", "admin"}
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if user.get("role") in {"label_owner", "label_manager"}:
+        return True
+    plan = get_user_plan(user)
+    if plan not in {"manager", "label", "enterprise"}:
+        return False
+    if plan in SELF_SERVE_PAID_PLANS:
+        return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
+    return True
 
 
 def require_non_viewer(user: dict, detail: str = "Viewer accounts are read-only") -> None:
@@ -353,9 +367,12 @@ def has_artist_roster_access(user: dict) -> bool:
         return True
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
-    if user.get("role") in {"artist", "viewer"}:
+    plan = get_user_plan(user)
+    if plan not in {"manager", "label", "enterprise"}:
         return False
-    return bool(user.get("plan") in {"manager", "label", "enterprise"})
+    if plan in SELF_SERVE_PAID_PLANS:
+        return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
+    return True
 
 
 def get_effective_team_id(user: dict) -> Optional[str]:
@@ -2822,6 +2839,10 @@ async def get_current_user(request: Request) -> dict:
             raise HTTPException(status_code=403, detail=ban_message)
         user["_id"] = str(user["_id"])
         user.pop("password_hash", None)
+        subscription = await get_active_paid_subscription(user)
+        user["active_paid_plan"] = subscription.get("plan") if subscription else None
+        user["has_paid_subscription"] = bool(subscription)
+        user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
         return user
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
@@ -2834,6 +2855,69 @@ EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
+SELF_SERVE_PAID_PLANS = {"label", "manager"}
+PAID_SUBSCRIPTION_DAYS = 365
+
+
+def get_user_plan(user: dict) -> str:
+    for field in ("active_paid_plan", "plan", "current_plan", "subscription_plan", "plan_type"):
+        value = (user.get(field) or "").strip().lower()
+        if value:
+            return value
+    return ""
+
+
+def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+async def get_active_paid_subscription(user: dict) -> Optional[dict]:
+    user_id = str(user.get("_id") or "").strip()
+    if not user_id:
+        return None
+
+    paid_transactions = await db.payment_transactions.find(
+        {"user_id": user_id, "payment_status": "paid"},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(25)
+
+    now = datetime.now(timezone.utc)
+    for txn in paid_transactions:
+        plan = (txn.get("plan") or "").strip().lower()
+        if plan not in SELF_SERVE_PAID_PLANS:
+            continue
+
+        created_at = parse_iso_datetime(txn.get("created_at"))
+        if not created_at:
+            continue
+
+        expires_at = created_at + timedelta(days=PAID_SUBSCRIPTION_DAYS)
+        if expires_at <= now:
+            continue
+
+        return {
+            **txn,
+            "plan": plan,
+            "expires_at": expires_at.isoformat(),
+        }
+
+    return None
+
+
+def has_branding_access(user: dict) -> bool:
+    plan = get_user_plan(user)
+    if plan not in BRANDING_ENABLED_PLANS:
+        return False
+    if plan in SELF_SERVE_PAID_PLANS:
+        return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
+    return True
+
+
 ADMIN_PANEL_ROLE_ACCESS = {
     "queue": {"owner", "admin", "qc_officer"},
     "release_manager": {"owner", "admin", "qc_officer"},
@@ -2872,7 +2956,7 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str
     name: str
-    role: str = "label_owner"
+    role: str = "artist"
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -3099,6 +3183,160 @@ def normalize_release_workflow_status(release: dict) -> str:
         return "team_review" if release.get("owner_approval_required") else "pending"
     return release.get("status", "draft")
 
+
+def build_admin_queue_ai_summary_source(release: dict) -> dict:
+    tracks = release.get("tracks") or []
+    collaborators = release.get("collaborator_splits") or []
+    moderation_insight = build_release_moderation_insight(release)
+
+    return {
+        "release_id": release.get("id"),
+        "title": release.get("title"),
+        "primary_artists": extract_artist_names(release),
+        "genre": release.get("genre"),
+        "language": release.get("language"),
+        "release_date": release.get("release_date"),
+        "track_count": len(tracks),
+        "track_titles_sample": [track.get("title") for track in tracks if track.get("title")][:8],
+        "explicit": bool(release.get("is_explicit") or release.get("explicit")),
+        "rights_certified": bool(release.get("rights_certified")),
+        "workflow_status": normalize_release_workflow_status(release),
+        "moderation_status": release.get("moderation_status"),
+        "moderation_reason": release.get("moderation_reason"),
+        "moderation_insight": moderation_insight,
+        "verification_status": release.get("verification_status"),
+        "is_transfer": bool(release.get("is_transfer")),
+        "collaborator_split_count": len(collaborators) if isinstance(collaborators, list) else 0,
+        "admin_priority": normalize_admin_priority(release.get("admin_priority") or "normal"),
+    }
+
+
+def normalize_admin_queue_ai_summary_text(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    cleaned = re.sub(r"\s+\n", "\n", str(value)).strip()
+    cleaned = re.sub(r"\n{4,}", "\n\n", cleaned).strip()
+    cleaned = cleaned.replace("```", "")
+    cleaned = re.sub(r"\"([^\"]{121,})\"", lambda m: f"\"{m.group(1)[:120].rstrip()}…\"", cleaned)
+    lines = []
+    for line in cleaned.splitlines():
+        if len(line) > 320:
+            lines.append(line[:320].rstrip() + "…")
+        else:
+            lines.append(line)
+    cleaned = "\n".join(lines).strip()
+    if len(cleaned) > 1200:
+        cleaned = cleaned[:1200].rstrip() + "…"
+    return cleaned or None
+
+
+def build_admin_queue_ai_summary_fallback(source: dict) -> str:
+    title = source.get("title") or "Untitled release"
+    artists = source.get("primary_artists") or []
+    artist_text = ", ".join([item for item in artists if item]) or "Unknown artist"
+    track_count = int(source.get("track_count") or 0)
+    release_date = source.get("release_date") or "—"
+    moderation_status = source.get("moderation_status") or "PENDING"
+    moderation_reason = source.get("moderation_reason") or ""
+    priority = (source.get("admin_priority") or "normal").capitalize()
+
+    lines = []
+    lines.append(f"{title} — {artist_text}.")
+    lines.append(f"Tracks: {track_count} • Release date: {release_date} • Priority: {priority}")
+    lines.append(
+        "Compliance: "
+        + ("Explicit" if source.get("explicit") else "Clean")
+        + (" • Rights certified" if source.get("rights_certified") else " • Rights NOT certified")
+    )
+    lines.append(f"Moderation: {moderation_status}" + (f" ({moderation_reason})" if moderation_reason else ""))
+
+    insight = source.get("moderation_insight") or {}
+    if isinstance(insight, dict):
+        insight_reason = (insight.get("reason") or insight.get("error") or "").strip()
+        if insight_reason:
+            lines.append(f"Insight: {insight_reason[:220]}{'…' if len(insight_reason) > 220 else ''}")
+
+    if source.get("verification_status") in {"requested", "responded", "internal_review"}:
+        lines.append(f"Verification: {source.get('verification_status')}")
+
+    return "\n".join([line for line in lines if line]).strip()
+
+
+async def generate_admin_queue_ai_summary(release: dict) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    source = build_admin_queue_ai_summary_source(release)
+
+    model = (os.environ.get("ADMIN_QUEUE_AI_MODEL") or "").strip()
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    enabled = os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true").lower() not in {"0", "false", "no"}
+
+    if not enabled:
+        summary = build_admin_queue_ai_summary_fallback(source)
+        return {
+            "admin_ai_summary": normalize_admin_queue_ai_summary_text(summary),
+            "admin_ai_summary_provider": "disabled",
+            "admin_ai_summary_model": None,
+            "admin_ai_summary_updated_at": now,
+            "admin_ai_summary_source_version": 1,
+        }
+
+    if not api_key or not model:
+        summary = build_admin_queue_ai_summary_fallback(source)
+        return {
+            "admin_ai_summary": normalize_admin_queue_ai_summary_text(summary),
+            "admin_ai_summary_provider": "fallback",
+            "admin_ai_summary_model": None,
+            "admin_ai_summary_updated_at": now,
+            "admin_ai_summary_source_version": 1,
+            "admin_ai_summary_note": "Set OPENAI_API_KEY and ADMIN_QUEUE_AI_MODEL to enable LLM summaries.",
+        }
+
+    try:
+        from openai import OpenAI  # type: ignore
+
+        client = OpenAI(api_key=api_key)
+        system_prompt = (
+            "Write a concise internal admin summary of a music release queue item based only on the provided JSON.\n"
+            "Rules:\n"
+            "- Do not include lyrics or any copyrighted excerpts.\n"
+            "- Do not quote or reproduce long strings from the input (max 10 consecutive words).\n"
+            "- Do not invent facts; if unknown, say unknown.\n"
+            "- Keep it under ~6 short lines.\n"
+            "Output format:\n"
+            "Line 1: one-sentence overview.\n"
+            "Line 2+: short bullets starting with '-'."
+        )
+        user_prompt = json.dumps(source, ensure_ascii=False)
+
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.2,
+            max_tokens=260,
+        )
+        text = (completion.choices[0].message.content or "").strip()
+        summary = normalize_admin_queue_ai_summary_text(text) or build_admin_queue_ai_summary_fallback(source)
+        return {
+            "admin_ai_summary": summary,
+            "admin_ai_summary_provider": "openai",
+            "admin_ai_summary_model": model,
+            "admin_ai_summary_updated_at": now,
+            "admin_ai_summary_source_version": 1,
+        }
+    except Exception as e:
+        summary = build_admin_queue_ai_summary_fallback(source)
+        return {
+            "admin_ai_summary": normalize_admin_queue_ai_summary_text(summary),
+            "admin_ai_summary_provider": "fallback_error",
+            "admin_ai_summary_model": model or None,
+            "admin_ai_summary_updated_at": now,
+            "admin_ai_summary_source_version": 1,
+            "admin_ai_summary_error": str(e)[:220],
+        }
+
 class TeamMemberInvite(BaseModel):
     email: EmailStr
     role: str  # label_manager, artist, viewer
@@ -3301,7 +3539,7 @@ async def register(user_data: UserRegister, response: Response):
         "email": email,
         "password_hash": hashed,
         "name": user_data.name,
-        "role": user_data.role if user_data.role in EXTERNAL_ROLES else "label_owner",
+        "role": "artist",
         "label_name": None,
         "artist_name": None,
         "legal_name": None,
@@ -3330,6 +3568,8 @@ async def register(user_data: UserRegister, response: Response):
         "onboarding_complete": False,
         "team_access_enabled": False,
         "created_at": user_doc["created_at"],
+        "has_paid_subscription": False,
+        "active_paid_plan": None,
         "token": access_token
     }
 
@@ -3367,6 +3607,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     
     response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
     response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+    subscription = await get_active_paid_subscription({"_id": user_id})
     
     return {
         "id": user_id,
@@ -3377,6 +3618,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
         "plan": user.get("plan"),
+        "active_paid_plan": subscription.get("plan") if subscription else None,
+        "has_paid_subscription": bool(subscription),
+        "subscription_expires_at": subscription.get("expires_at") if subscription else None,
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -3413,6 +3657,9 @@ async def get_me(request: Request):
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
         "plan": user.get("plan"),
+        "active_paid_plan": user.get("active_paid_plan"),
+        "has_paid_subscription": user.get("has_paid_subscription", False),
+        "subscription_expires_at": user.get("subscription_expires_at"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -3584,6 +3831,8 @@ async def check_payment_status(session_id: str, request: Request):
     
     # Update payment transaction
     txn = await db.payment_transactions.find_one({"session_id": session_id})
+    if txn and str(txn.get("user_id")) != str(user["_id"]):
+        raise HTTPException(status_code=403, detail="This checkout session does not belong to the current account")
     if txn and txn.get("payment_status") != "paid":
         await db.payment_transactions.update_one(
             {"session_id": session_id},
@@ -3598,9 +3847,12 @@ async def check_payment_status(session_id: str, request: Request):
 
         # Upgrade user to label plan if paid (only once)
         if payment_status == "paid":
+            plan = (txn.get("plan") or "label").strip().lower()
+            if plan not in SELF_SERVE_PAID_PLANS:
+                plan = "label"
             await db.users.update_one(
-                {"_id": ObjectId(user["_id"])},
-                {"$set": {"plan": txn.get("plan", "label"), "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                {"_id": ObjectId(txn["user_id"])},
+                {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
             )
     
     return {
@@ -3621,8 +3873,9 @@ async def get_billing_summary(request: Request):
         {"_id": 0}
     ).sort("created_at", -1).to_list(20)
 
+    account_plan = user.get("active_paid_plan") or "artist"
     recommended_upgrades = []
-    if user.get("plan") not in {"manager", "label"}:
+    if account_plan not in {"manager", "label"}:
         recommended_upgrades.extend([
             {
                 "plan": "manager",
@@ -3637,7 +3890,7 @@ async def get_billing_summary(request: Request):
                 "description": "100% royalties, custom branding, team management, and split tools.",
             },
         ])
-    elif user.get("plan") == "manager":
+    elif account_plan == "manager":
         recommended_upgrades.append({
             "plan": "label",
             "label": "Label",
@@ -3646,7 +3899,13 @@ async def get_billing_summary(request: Request):
         })
 
     paid_transactions = [item for item in transactions if item.get("payment_status") == "paid"]
-    latest_paid_transaction = paid_transactions[0] if paid_transactions else None
+    latest_paid_transaction = next(
+        (
+            item for item in paid_transactions
+            if (item.get("plan") or "").strip().lower() == (user.get("active_paid_plan") or "").strip().lower()
+        ),
+        None,
+    )
     renewal_date = None
     if latest_paid_transaction and latest_paid_transaction.get("created_at"):
         try:
@@ -3657,10 +3916,11 @@ async def get_billing_summary(request: Request):
     paid_transaction_count = len(paid_transactions)
 
     return {
-        "current_plan": user.get("plan"),
+        "current_plan": account_plan,
+        "active_paid_plan": user.get("active_paid_plan"),
         "role": user.get("role"),
-        "has_paid_subscription": bool(latest_paid_transaction),
-        "billing_status": "active" if latest_paid_transaction else "free",
+        "has_paid_subscription": bool(user.get("has_paid_subscription")),
+        "billing_status": "active" if user.get("has_paid_subscription") else "free",
         "renewal_date": renewal_date,
         "invoice_count": paid_transaction_count,
         "latest_paid_transaction": {
@@ -3705,6 +3965,9 @@ async def stripe_webhook(request: Request):
         if webhook_response.payment_status == "paid":
             metadata = webhook_response.metadata or {}
             user_id = metadata.get("user_id")
+            plan = (metadata.get("plan") or "label").strip().lower()
+            if plan not in SELF_SERVE_PAID_PLANS:
+                plan = "label"
             
             # Update transaction
             await db.payment_transactions.update_one(
@@ -3720,7 +3983,7 @@ async def stripe_webhook(request: Request):
             if user_id:
                 await db.users.update_one(
                     {"_id": ObjectId(user_id)},
-                    {"$set": {"plan": "label", "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                    {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
                 )
 
         return {"status": "ok"}
@@ -3741,10 +4004,13 @@ async def set_plan(plan_data: OnboardingPlan, request: Request):
 @api_router.post("/onboarding/profile")
 async def set_profile(profile_data: OnboardingProfile, request: Request):
     user = await get_current_user(request)
+    label_name = profile_data.label_name or profile_data.artist_name
+    if not has_branding_access(user):
+        label_name = profile_data.artist_name
     update_data = {
         "legal_name": profile_data.legal_name,
         "artist_name": profile_data.artist_name,
-        "label_name": profile_data.label_name or profile_data.artist_name,
+        "label_name": label_name,
         "onboarding_complete": True
     }
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
@@ -3767,10 +4033,10 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
     if not update_data:
         raise HTTPException(status_code=400, detail="No profile fields provided")
 
-    if "label_name" in update_data and user.get("plan") not in BRANDING_ENABLED_PLANS:
+    if "label_name" in update_data and not has_branding_access(user):
         raise HTTPException(status_code=403, detail="Only partner, label, and enterprise users can set a custom label name")
 
-    if "artist_name" in update_data and user.get("plan") not in BRANDING_ENABLED_PLANS and "label_name" not in update_data:
+    if "artist_name" in update_data and not has_branding_access(user) and "label_name" not in update_data:
         update_data["label_name"] = update_data["artist_name"]
 
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
@@ -3838,7 +4104,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     require_non_viewer(user, "Viewer accounts cannot create releases")
     parent_label_name = get_release_brand_name(user)
     sublabel_name = (release_data.sublabel_name or "").strip() or None
-    brand_name = sublabel_name if user.get("plan") in {"label", "enterprise"} and sublabel_name else parent_label_name
+    brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
     
     upc = (release_data.upc or "").strip() or None
@@ -5209,7 +5475,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     if "sublabel_name" in update_dict:
         parent_label_name = release.get("parent_label_name") or get_release_brand_name(user)
         sublabel_name = (update_dict.get("sublabel_name") or "").strip() or None
-        brand_name = sublabel_name if user.get("plan") in {"label", "enterprise"} and sublabel_name else parent_label_name
+        brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
         update_dict["sublabel_name"] = sublabel_name
         update_dict["label_name"] = brand_name
         update_dict["p_line"] = f"℗ {datetime.now().year} {brand_name}"
@@ -5644,8 +5910,11 @@ async def get_bank_summary(request: Request):
     return {
         "wallet_balance": get_nonnegative_available_funds(user),
         "bank_balance": get_nonnegative_available_funds(user),
-        "can_request_payout": user["role"] not in ["label_manager", "artist", "viewer"],
-        "is_read_only": user["role"] in ["label_manager", "artist"],
+        "can_request_payout": bool(
+            user.get("role") in INTERNAL_ROLES
+            or can_manage_artist_earnings(user)
+        ),
+        "is_read_only": not can_manage_artist_earnings(user),
         "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
@@ -5712,7 +5981,7 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
 @api_router.post("/bank/withdraw")
 async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     user = await get_current_user(request)
-    if user["role"] in ["label_manager", "artist", "viewer"]:
+    if user["role"] == "viewer" or not can_manage_artist_earnings(user):
         raise HTTPException(status_code=403, detail="Access denied")
     
     available_funds = get_user_available_funds(user)
@@ -6657,6 +6926,38 @@ async def get_admin_queue(request: Request):
         )
     )
     return [serialize_release(release) for release in releases]
+
+
+class AdminReleaseAiSummaryRequest(BaseModel):
+    force_refresh: bool = False
+
+
+@api_router.post("/admin/releases/{release_id}/ai-summary")
+async def generate_admin_release_ai_summary(
+    release_id: str,
+    request: Request,
+    payload: AdminReleaseAiSummaryRequest = AdminReleaseAiSummaryRequest(),
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    if not payload.force_refresh and release.get("admin_ai_summary"):
+        return {
+            "release_id": release_id,
+            "admin_ai_summary": release.get("admin_ai_summary"),
+            "admin_ai_summary_provider": release.get("admin_ai_summary_provider"),
+            "admin_ai_summary_model": release.get("admin_ai_summary_model"),
+            "admin_ai_summary_updated_at": release.get("admin_ai_summary_updated_at"),
+            "admin_ai_summary_source_version": release.get("admin_ai_summary_source_version"),
+        }
+
+    summary_doc = await generate_admin_queue_ai_summary(release)
+    await db.releases.update_one({"id": release_id}, {"$set": summary_doc})
+    return {"release_id": release_id, **summary_doc}
 
 
 @api_router.patch("/admin/releases/{release_id}/queue")
