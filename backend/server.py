@@ -1511,6 +1511,13 @@ def serialize_release_approval_request(approval: dict) -> dict:
     return serialized
 
 
+def serialize_artist_profile(artist: dict) -> dict:
+    serialized = dict(artist)
+    serialized.pop("_id", None)
+    serialized.pop("owner_user_id", None)
+    return serialized
+
+
 async def get_release_team_members(release: dict) -> List[dict]:
     team_id = release.get("team_id")
     user_ids = {str(release.get("user_id") or "")}
@@ -4318,7 +4325,7 @@ async def get_enterprise_artists(request: Request):
         )
         readiness = compute_artist_profile_readiness(artist)
         enriched.append({
-            **artist,
+            **serialize_artist_profile(artist),
             "public_slug": artist.get("public_slug") or build_artist_profile_slug(artist.get("name"), artist.get("key")),
             "linked_release_count": len(linked_releases),
             "linked_releases_preview": linked_releases[:3],
@@ -4376,7 +4383,7 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
         metadata={"artist_id": artist_doc["id"], "public_slug": public_slug},
     )
     artist_doc.pop("_id", None)
-    return artist_doc
+    return serialize_artist_profile(artist_doc)
 
 
 @api_router.patch("/enterprise/artists/{artist_id}")
@@ -4436,7 +4443,7 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
         team_id=get_effective_team_id(user),
         metadata={"artist_id": updated["id"], "public_slug": updated.get("public_slug")},
     )
-    return updated
+    return serialize_artist_profile(updated)
 
 
 @api_router.post("/enterprise/artists/import")
@@ -4507,7 +4514,7 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
         "created": created,
         "updated": updated,
         "skipped": skipped,
-        "artists": artists,
+        "artists": [serialize_artist_profile(artist) for artist in artists],
     }
 
 
