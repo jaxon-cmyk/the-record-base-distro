@@ -242,6 +242,15 @@ export default function AdminReleases() {
                                     Edit Release
                                   </Button>
                                 </Link>
+                                {release.status === 'distributed' && (
+                                  <Button
+                                    variant="outline"
+                                    disabled
+                                    className="border-emerald-500/20 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/10"
+                                  >
+                                    Sent to Stores
+                                  </Button>
+                                )}
                                 {release.status === 'store_rejected' ? (
                                   <Button
                                     variant="outline"

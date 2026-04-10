@@ -40,12 +40,50 @@ function buildSplitSummary(release) {
   return lines.join(', ');
 }
 
+function formatDateTime(value) {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString();
+}
+
+function formatArtistMappings(artists = []) {
+  return artists
+    .filter((artist) => artist?.name)
+    .map((artist) => {
+      const parts = [];
+      if (artist.isNewArtist) parts.push('New artist');
+      if (artist.spotifyUri) parts.push(`Spotify: ${artist.spotifyUri}`);
+      if (artist.appleId) parts.push(`Apple: ${artist.appleId}`);
+      if (artist.instagram) parts.push(`IG: ${artist.instagram}`);
+      if (artist.tiktok) parts.push(`TikTok: ${artist.tiktok}`);
+      return `${artist.name}${parts.length ? ` • ${parts.join(' • ')}` : ''}`;
+    })
+    .join('\n');
+}
+
+function formatCreditsList(credits = []) {
+  if (!Array.isArray(credits) || credits.length === 0) return '—';
+  return credits
+    .filter((credit) => credit?.name && credit?.role)
+    .map((credit) => `${credit.name} (${credit.role})`)
+    .join(', ');
+}
+
+function formatTrackSummary(track) {
+  const parts = [];
+  if (track?.genre) parts.push(`Genre: ${track.genre}`);
+  if (track?.language) parts.push(`Language: ${track.language}`);
+  if (track?.isrc) parts.push(`ISRC: ${sanitizeDisplayCode(track.isrc)}`);
+  return parts.join(' • ') || '—';
+}
+
 function MetadataRow({ label, value, onCopy }) {
   return (
     <div className="flex items-start justify-between gap-4 py-3 border-b border-white/5 last:border-b-0">
       <div className="min-w-0">
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">{label}</p>
-        <p className="text-white break-words">{value || '—'}</p>
+        <p className="text-white break-words whitespace-pre-wrap">{value || '—'}</p>
       </div>
       <Button
         type="button"
@@ -56,6 +94,24 @@ function MetadataRow({ label, value, onCopy }) {
       >
         <Clipboard className="w-4 h-4" />
       </Button>
+    </div>
+  );
+}
+
+function MetadataSection({ title, rows, onCopy }) {
+  const visibleRows = rows.filter(([, value]) => value !== undefined && value !== null && value !== '');
+  if (visibleRows.length === 0) return null;
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-surface-elevated overflow-hidden">
+      <div className="px-4 py-3 border-b border-white/10">
+        <h3 className="font-unbounded text-sm text-white">{title}</h3>
+      </div>
+      <div className="px-4">
+        {visibleRows.map(([label, value]) => (
+          <MetadataRow key={`${title}-${label}`} label={label} value={value} onCopy={() => onCopy(label, value)} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -231,6 +287,105 @@ export default function AdminExport() {
     ];
   }, [selectedRelease]);
 
+  const detailSections = useMemo(() => {
+    if (!selectedRelease) return [];
+
+    const artists = extractArtistsForDisplay(selectedRelease);
+    const releaseUrls = [
+      selectedRelease.smart_link_url,
+      selectedRelease.pre_save_url,
+      selectedRelease.spotify_release_url,
+      selectedRelease.apple_music_url,
+    ].filter(Boolean);
+
+    return [
+      {
+        title: 'Release Details',
+        rows: [
+          ['Title', selectedRelease.title],
+          ['Primary Artists', selectedRelease.primary_artists?.join(', ')],
+          ['Featured Artists', selectedRelease.featured_artists?.join(', ')],
+          ['Artist Display', artists],
+          ['Genre', selectedRelease.genre],
+          ['Language', selectedRelease.language],
+          ['Release Date', selectedRelease.release_date],
+          ['Release Time', selectedRelease.release_time],
+          ['Status', selectedRelease.status],
+          ['Workflow Status', selectedRelease.workflow_status],
+          ['Explicit', selectedRelease.is_explicit || selectedRelease.explicit ? 'YES' : 'NO'],
+          ['UPC', sanitizeDisplayCode(selectedRelease.upc)],
+          ['Release-level ISRC', sanitizeDisplayCode(selectedRelease.isrc)],
+          ['Label Name', selectedRelease.label_name],
+          ['Parent Label', selectedRelease.parent_label_name],
+          ['Sublabel / Imprint', selectedRelease.sublabel_name],
+          ['Assigned Artist', selectedRelease.assigned_artist_name],
+          ['Release URLs', releaseUrls.join('\n')],
+        ],
+      },
+      {
+        title: 'Artist Mapping',
+        rows: [
+          ['Primary Artist Mappings', formatArtistMappings(selectedRelease.primary_artists_full)],
+          ['Featured Artist Mappings', formatArtistMappings(selectedRelease.featured_artists_full)],
+          ['Release Spotify URI', selectedRelease.spotify_uri],
+          ['Release Apple URI', selectedRelease.apple_uri],
+          ['Instagram / TikTok', buildCombinedSocials(selectedRelease)],
+          ['Producers', (selectedRelease.producers || []).join(', ')],
+          ['Remixers', (selectedRelease.remixers || []).join(', ')],
+          ['Is New Artist Release', selectedRelease.is_new_artist ? 'YES' : 'NO'],
+        ],
+      },
+      {
+        title: 'Transfer And Rights',
+        rows: [
+          ['Transfer Release', selectedRelease.is_transfer ? 'YES' : 'NO'],
+          ['Original Release Date', selectedRelease.original_release_date],
+          ['Original UPC', sanitizeDisplayCode(selectedRelease.original_upc)],
+          ['Original ISRC', sanitizeDisplayCode(selectedRelease.original_isrc)],
+          ['P-Line', selectedRelease.p_line],
+          ['C-Line', selectedRelease.c_line],
+          ['Rights Certified', selectedRelease.rights_certified ? `YES${selectedRelease.rights_certified_at ? ` • ${selectedRelease.rights_certified_at}` : ''}` : 'NO'],
+          ['Rights Certification IP', selectedRelease.rights_certified_ip],
+          ['Created At', formatDateTime(selectedRelease.created_at)],
+          ['Updated At', formatDateTime(selectedRelease.updated_at)],
+        ],
+      },
+      {
+        title: 'Splits And Notes',
+        rows: [
+          ['Collaborator Splits', buildSplitSummary(selectedRelease)],
+          ['Owner Split Percent', selectedRelease.owner_split_percent !== undefined ? `${Number(selectedRelease.owner_split_percent || 0).toFixed(2)}%` : '100.00%'],
+          ['Release Credits', formatCreditsList(selectedRelease.credits)],
+          ['Release Songwriters', (selectedRelease.songwriter_names || []).join(', ')],
+          ['Internal Notes', selectedRelease.internal_notes],
+        ],
+      },
+      {
+        title: 'Assets And Delivery',
+        rows: [
+          ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
+          ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
+          ['Artwork Path', selectedRelease.artwork_path],
+          ['Exported', selectedRelease.is_exported ? 'YES' : 'NO'],
+          ['Exported At', formatDateTime(selectedRelease.exported_at)],
+          ['Moderation Status', selectedRelease.moderation_status],
+          ['Moderation Reason', selectedRelease.moderation_reason],
+        ],
+      },
+    ];
+  }, [selectedRelease]);
+
+  const trackRows = useMemo(() => {
+    if (!selectedRelease) return [];
+    return (selectedRelease.tracks || []).map((track) => ({
+      ...track,
+      creditsText: formatCreditsList(track.credits),
+      songwritersText: (track.songwriter_names || []).join(', ') || '—',
+      summaryText: formatTrackSummary(track),
+      audioUrl: buildTrackUploadUrl(track),
+    }));
+  }, [selectedRelease]);
+
   const handleCopy = async (label, value) => {
     try {
       await navigator.clipboard.writeText(value || '');
@@ -240,6 +395,12 @@ export default function AdminExport() {
       console.error(`Failed to copy ${label}:`, err);
     }
   };
+
+  function extractArtistsForDisplay(release) {
+    const primary = (release?.primary_artists_full || []).map((artist) => artist?.name).filter(Boolean);
+    const featured = (release?.featured_artists_full || []).map((artist) => artist?.name).filter(Boolean);
+    return [...new Set([...primary, ...featured])].join(', ');
+  }
 
   const updateCode = (releaseId, field, value) => {
     setFormState((current) => ({
@@ -490,9 +651,11 @@ export default function AdminExport() {
 
                 {renderAcoustIdInsight(selectedRelease)}
 
-                <div className="rounded-xl border border-white/10 bg-surface-elevated px-4">
-                  {metadataRows.map(([label, value]) => (
-                    <MetadataRow key={label} label={label} value={value} onCopy={() => handleCopy(label, value)} />
+                <MetadataSection title="Quick Copy" rows={metadataRows} onCopy={handleCopy} />
+
+                <div className="grid gap-4">
+                  {detailSections.map((section) => (
+                    <MetadataSection key={section.title} title={section.title} rows={section.rows} onCopy={handleCopy} />
                   ))}
                 </div>
 
@@ -517,51 +680,68 @@ export default function AdminExport() {
                   </a>
                 </div>
 
-                {(selectedRelease.tracks || []).length > 0 && (
+                {trackRows.length > 0 && (
                   <div className="rounded-xl border border-white/10 bg-surface-elevated overflow-hidden">
                     <div className="px-4 py-3 border-b border-white/10">
-                      <h3 className="font-unbounded text-sm text-white">Tracklist</h3>
+                      <h3 className="font-unbounded text-sm text-white">Track Details</h3>
                     </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="text-left text-gray-500 border-b border-white/10">
-                            <th className="px-4 py-3">#</th>
-                            <th className="px-4 py-3">Title</th>
-                            <th className="px-4 py-3">ISRC</th>
-                            <th className="px-4 py-3">Asset</th>
-                            <th className="px-4 py-3">Copy</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {selectedRelease.tracks.map((track) => (
-                            <tr key={track.id || track.track_number} className="border-b border-white/5 last:border-b-0">
-                              <td className="px-4 py-3 text-gray-300">{track.track_number}</td>
-                              <td className="px-4 py-3 text-white">{track.title}</td>
-                              <td className="px-4 py-3 text-gray-300">{sanitizeDisplayCode(track.isrc)}</td>
-                              <td className="px-4 py-3">
-                                {buildTrackUploadUrl(track) ? (
-                                  <a href={buildTrackUploadUrl(track)} target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white">
-                                    Download
-                                  </a>
-                                ) : (
-                                  <span className="text-gray-500">No file</span>
-                                )}
-                              </td>
-                              <td className="px-4 py-3">
-                                <div className="flex items-center gap-2">
-                                  <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} Title`, track.title)} className="text-gray-300 hover:text-white">
-                                    <Clipboard className="w-4 h-4" />
-                                  </Button>
-                                  <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} ISRC`, sanitizeDisplayCode(track.isrc))} className="text-gray-300 hover:text-white">
-                                    <Clipboard className="w-4 h-4" />
-                                  </Button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                    <div className="divide-y divide-white/5">
+                      {trackRows.map((track) => (
+                        <div key={track.id || track.track_number} className="p-4 space-y-3">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                            <div>
+                              <p className="text-white font-medium">
+                                {track.track_number}. {track.title}
+                              </p>
+                              <p className="text-sm text-gray-400">{track.summaryText}</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} Title`, track.title)} className="text-gray-300 hover:text-white">
+                                <Clipboard className="w-4 h-4" />
+                              </Button>
+                              <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} ISRC`, sanitizeDisplayCode(track.isrc))} className="text-gray-300 hover:text-white">
+                                <Clipboard className="w-4 h-4" />
+                              </Button>
+                            </div>
+                          </div>
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="rounded-lg border border-white/10 bg-black/10 p-3">
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Songwriters</p>
+                              <p className="text-sm text-white whitespace-pre-wrap break-words">{track.songwritersText}</p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-black/10 p-3">
+                              <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Credits</p>
+                              <p className="text-sm text-white whitespace-pre-wrap break-words">{track.creditsText}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 text-sm">
+                            {track.audioUrl ? (
+                              <a href={track.audioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center text-[#66a8ff] hover:text-white">
+                                <Download className="w-4 h-4 mr-2" />
+                                Download Audio
+                              </a>
+                            ) : (
+                              <span className="text-gray-500">No audio file</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(`Track ${track.track_number} Credits`, track.creditsText)}
+                              className="text-gray-400 hover:text-white"
+                            >
+                              Copy Credits
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(`Track ${track.track_number} Songwriters`, track.songwritersText)}
+                              className="text-gray-400 hover:text-white"
+                            >
+                              Copy Songwriters
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
