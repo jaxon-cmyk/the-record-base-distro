@@ -57,9 +57,10 @@ export function Layout({ children }) {
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
   const isViewer = user?.role === 'viewer';
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
+  const hasTeamManagerRole = ['label_owner', 'label_manager'].includes(user?.role);
   const canAccessBank = user?.role !== 'viewer';
   const isLabelPlan = ['label', 'manager', 'enterprise'].includes(user?.plan) || (user?.plan === 'partner' && user?.team_access_enabled) || isAdmin || !!user?.team_id;
-  const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) && !isRestrictedTeamRole) || isAdmin;
+  const hasArtistRosterAccess = ((['manager', 'label', 'enterprise'].includes(user?.plan) || hasTeamManagerRole) && !isRestrictedTeamRole) || isAdmin;
   const canAccessTeamManagement = (isLabelPlan && !isRestrictedTeamRole) || isAdmin;
 
   useEffect(() => {

@@ -360,6 +360,44 @@ def get_effective_team_id(user: dict) -> Optional[str]:
     return None
 
 
+def get_artist_profile_scope_query(user: dict) -> dict:
+    if user.get("role") in INTERNAL_ROLES:
+        return {}
+
+    effective_team_id = get_effective_team_id(user)
+    clauses = []
+
+    if user.get("_id"):
+        clauses.append({"owner_user_id": user["_id"]})
+
+    if effective_team_id:
+        clauses.append({"team_id": effective_team_id})
+        if ObjectId.is_valid(str(effective_team_id)):
+            clauses.append({"owner_user_id": ObjectId(str(effective_team_id))})
+
+    unique_clauses = []
+    seen = set()
+    for clause in clauses:
+        key = tuple(sorted((field, str(value)) for field, value in clause.items()))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_clauses.append(clause)
+
+    if not unique_clauses:
+        return {"owner_user_id": user.get("_id")}
+    if len(unique_clauses) == 1:
+        return unique_clauses[0]
+    return {"$or": unique_clauses}
+
+
+def get_artist_profile_owner_id(user: dict):
+    effective_team_id = get_effective_team_id(user)
+    if effective_team_id and ObjectId.is_valid(str(effective_team_id)):
+        return ObjectId(str(effective_team_id))
+    return user.get("_id")
+
+
 def get_release_scope_query(user: dict) -> dict:
     if user.get("role") in INTERNAL_ROLES:
         return {"user_id": user["_id"]}
@@ -4104,7 +4142,7 @@ async def get_artist_library(request: Request):
 
     if has_artist_roster_access(user):
         artist_profiles = await db.artist_profiles.find(
-            {"owner_user_id": user["_id"]},
+            get_artist_profile_scope_query(user),
             {"_id": 0, "id": 1, "name": 1, "spotify_uri": 1, "apple_id": 1, "instagram": 1, "tiktok": 1, "is_new_artist": 1, "status": 1, "tags": 1}
         ).sort("name", 1).to_list(500)
         for profile in artist_profiles:
@@ -4240,7 +4278,7 @@ async def get_enterprise_artists(request: Request):
         raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
 
     artists = await db.artist_profiles.find(
-        {"owner_user_id": user["_id"]},
+        get_artist_profile_scope_query(user),
         {"_id": 0}
     ).sort("created_at", -1).to_list(500)
 
@@ -4305,7 +4343,8 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
     now = datetime.now(timezone.utc).isoformat()
     artist_doc = {
         "id": str(uuid.uuid4()),
-        "owner_user_id": user["_id"],
+        "owner_user_id": get_artist_profile_owner_id(user),
+        "team_id": get_effective_team_id(user),
         "key": key,
         "public_slug": public_slug,
         "name": name,
@@ -4344,7 +4383,7 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
     if not has_artist_roster_access(user):
         raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
 
-    existing = await db.artist_profiles.find_one({"id": artist_id, "owner_user_id": user["_id"]})
+    existing = await db.artist_profiles.find_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]})
     if not existing:
         raise HTTPException(status_code=404, detail="Artist profile not found")
 
@@ -4386,8 +4425,8 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
         update_doc["mailing_list_intro"] = artist_data.mailing_list_intro.strip() or None
 
     update_doc["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await db.artist_profiles.update_one({"id": artist_id, "owner_user_id": user["_id"]}, {"$set": update_doc})
-    updated = await db.artist_profiles.find_one({"id": artist_id, "owner_user_id": user["_id"]}, {"_id": 0})
+    await db.artist_profiles.update_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]}, {"$set": update_doc})
+    updated = await db.artist_profiles.find_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]}, {"_id": 0})
     await log_activity_event(
         action="artist_profile_updated",
         message=f'Updated artist profile "{updated.get("name", "Artist")}".',
@@ -4427,7 +4466,7 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
             continue
 
         key = normalize_artist_library_key(name)
-        existing = await db.artist_profiles.find_one({"owner_user_id": user["_id"], "key": key})
+        existing = await db.artist_profiles.find_one({"$and": [{"key": key}, get_artist_profile_scope_query(user)]})
         doc = {
             "name": name,
             "key": key,
@@ -4454,13 +4493,14 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
         else:
             doc.update({
                 "id": str(uuid.uuid4()),
-                "owner_user_id": user["_id"],
+                "owner_user_id": get_artist_profile_owner_id(user),
+                "team_id": get_effective_team_id(user),
                 "created_at": now,
             })
             await db.artist_profiles.insert_one(doc)
             created += 1
 
-    artists = await db.artist_profiles.find({"owner_user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    artists = await db.artist_profiles.find(get_artist_profile_scope_query(user), {"_id": 0}).sort("created_at", -1).to_list(500)
     return {
         "created": created,
         "updated": updated,
@@ -4475,7 +4515,7 @@ async def delete_enterprise_artist(artist_id: str, request: Request):
     if not has_artist_roster_access(user):
         raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
 
-    result = await db.artist_profiles.delete_one({"id": artist_id, "owner_user_id": user["_id"]})
+    result = await db.artist_profiles.delete_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Artist profile not found")
     return {"message": "Artist deleted"}
@@ -4711,6 +4751,17 @@ async def delete_release(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
+    local_only_statuses = {"draft", "owner_review", "pending", "approved", "rejected", "store_rejected"}
+    if release.get("status") in local_only_statuses:
+        cleanup_release_files(release)
+        await db.releases.delete_one({"id": release_id})
+        await db.royalty_splits.delete_many({"release_id": release_id})
+        await db.release_comments.delete_many({"release_id": release_id})
+        await db.release_approval_requests.delete_many({"release_id": release_id})
+        await db.activity_events.delete_many({"release_id": release_id})
+        await db.pre_save_signups.delete_many({"release_id": release_id})
+        return {"message": "Draft release deleted"}
+
     if release.get("status") == "takedown_requested":
         return {"message": "Takedown already requested", "status": "takedown_requested", "takedown_date": release.get("takedown_date")}
 
@@ -4738,6 +4789,9 @@ async def request_takedown(release_id: str, request: Request):
 
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
+
+    if release.get("status") in {"draft", "owner_review", "pending", "approved", "rejected", "store_rejected"}:
+        raise HTTPException(status_code=400, detail="Only distributed releases can be sent to the takedown queue")
 
     if release.get("status") == "takedown_requested":
         return {"message": "Takedown already requested"}
@@ -4883,7 +4937,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     approved_releases = await db.releases.count_documents({**query, "status": "approved"})
     pending_releases = await db.releases.count_documents({**query, "status": "pending"})
     owner_review_releases = await db.releases.count_documents({**query, "status": "owner_review"})
-    roster_query = {"owner_user_id": user["_id"]} if user["role"] not in INTERNAL_ROLES or owned_only else {}
+    roster_query = get_artist_profile_scope_query(user) if user["role"] not in INTERNAL_ROLES or owned_only else {}
     roster_total = await db.artist_profiles.count_documents(roster_query)
     roster_ready = await db.artist_profiles.count_documents({**roster_query, "status": "ready"})
     roster_active = await db.artist_profiles.count_documents({**roster_query, "status": "active"})
@@ -6006,7 +6060,10 @@ async def get_admin_takedowns(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "takedowns")
 
-    releases = await db.releases.find({"status": "takedown_requested"}).sort("takedown_date", 1).to_list(200)
+    releases = await db.releases.find({
+        "status": "takedown_requested",
+        "exported_at": {"$nin": [None, ""]},
+    }).sort("takedown_date", 1).to_list(200)
     return [serialize_release(release) for release in releases]
 
 
@@ -6015,7 +6072,10 @@ async def get_admin_takedown_summary(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "takedowns")
 
-    release_count = await db.releases.count_documents({"status": "takedown_requested"})
+    release_count = await db.releases.count_documents({
+        "status": "takedown_requested",
+        "exported_at": {"$nin": [None, ""]},
+    })
     public_count = await db.public_takedown_requests.count_documents({"status": "open"})
     return {
         "release_count": release_count,

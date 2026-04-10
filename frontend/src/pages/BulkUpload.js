@@ -9,10 +9,13 @@ import {
   UploadCloud, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle, Link2,
 } from 'lucide-react';
 
-const delimiterHelp = 'Use `|` for multiple values in one cell. For per-track sub-values, use `;`.';
+const csvPattern = /[",\n]/;
+const multiValueHelp = 'Use `;` inside a cell for multiple people or values. Each CSV row represents one track.';
+const creditHelp = 'Track credits accept `Name (Role)` or `Name:Role`, separated with `;`.';
 
 const templateHeaders = [
-  'title',
+  'release_key',
+  'release_title',
   'genre',
   'language',
   'release_date',
@@ -39,12 +42,43 @@ const templateHeaders = [
   'internal_notes',
   'collaborator_emails',
   'collaborator_percents',
-  'track_titles',
-  'track_isrcs',
-  'track_genres',
-  'track_languages',
+  'track_number',
+  'track_title',
+  'track_isrc',
+  'track_genre',
+  'track_language',
   'track_songwriter_names',
   'track_credit_entries',
+];
+
+const releaseLevelFields = [
+  'release_title',
+  'genre',
+  'language',
+  'release_date',
+  'release_time',
+  'explicit',
+  'sublabel_name',
+  'is_transfer',
+  'original_release_date',
+  'original_upc',
+  'original_isrc',
+  'primary_artists',
+  'primary_artist_is_new',
+  'primary_artist_spotify_uris',
+  'primary_artist_apple_ids',
+  'primary_artist_instagrams',
+  'primary_artist_tiktoks',
+  'featured_artists',
+  'featured_artist_instagrams',
+  'featured_artist_tiktoks',
+  'producers',
+  'remixers',
+  'upc',
+  'assigned_artist_name',
+  'internal_notes',
+  'collaborator_emails',
+  'collaborator_percents',
 ];
 
 function parseCsv(text) {
@@ -96,15 +130,22 @@ function parseCsv(text) {
 
   const [headerRow, ...dataRows] = rows;
   const headers = headerRow.map((item) => item.trim().toLowerCase());
-  return dataRows.map((row) => headers.reduce((acc, header, index) => {
+  return dataRows.map((row, rowIndex) => headers.reduce((acc, header, index) => {
     acc[header] = (row[index] || '').trim();
+    acc.__rowNumber = rowIndex + 2;
     return acc;
   }, {}));
 }
 
-function splitCell(value = '') {
+function csvEscape(value = '') {
+  const stringValue = `${value ?? ''}`;
+  if (!csvPattern.test(stringValue)) return stringValue;
+  return `"${stringValue.replace(/"/g, '""')}"`;
+}
+
+function listFromCell(value = '') {
   return value
-    .split('|')
+    .split(';')
     .map((item) => item.trim())
     .filter(Boolean);
 }
@@ -115,47 +156,51 @@ function parseBoolean(value = '') {
 }
 
 function buildPaddedList(value, targetLength) {
-  const items = splitCell(value);
+  const items = listFromCell(value);
   return Array.from({ length: targetLength }, (_, index) => items[index] || '');
 }
 
-function buildTrackSongwriters(value, trackCount) {
-  const trackGroups = buildPaddedList(value, trackCount);
-  return trackGroups.map((group) => group
-    .split(';')
-    .map((item) => item.trim())
-    .filter(Boolean));
-}
-
-function buildTrackCredits(value, trackCount) {
-  const trackGroups = buildPaddedList(value, trackCount);
-  return trackGroups.map((group) => group
-    .split(';')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .flatMap((entry) => {
-      const [namePart, rolesPart] = entry.split(':');
-      const name = (namePart || '').trim();
-      const roles = (rolesPart || '')
-        .split('+')
+function parseTrackCredits(value = '') {
+  return listFromCell(value).flatMap((entry) => {
+    const bracketMatch = entry.match(/^(.*?)\s*\((.*?)\)$/);
+    if (bracketMatch) {
+      const name = bracketMatch[1].trim();
+      const roles = bracketMatch[2]
+        .split(/[,+]/)
         .map((role) => role.trim())
         .filter(Boolean);
-
       if (!name || roles.length === 0) return [];
       return roles.map((role) => ({ name, role }));
-    }));
+    }
+
+    const colonMatch = entry.match(/^(.*?):(.*)$/);
+    if (colonMatch) {
+      const name = colonMatch[1].trim();
+      const roles = colonMatch[2]
+        .split(/[,+]/)
+        .map((role) => role.trim())
+        .filter(Boolean);
+      if (!name || roles.length === 0) return [];
+      return roles.map((role) => ({ name, role }));
+    }
+
+    return [{ __invalid: entry }];
+  });
 }
 
-function csvEscape(value = '') {
-  const stringValue = `${value ?? ''}`;
-  if (!/[",\n]/.test(stringValue)) return stringValue;
-  return `"${stringValue.replace(/"/g, '""')}"`;
+function validateCreditEntries(value = '') {
+  return parseTrackCredits(value).every((credit) => !credit.__invalid);
 }
 
-function downloadTemplate() {
-  const sampleRows = [
+function buildGroupKey(row) {
+  return (row.release_key || `${row.release_title}__${row.release_date}__${row.primary_artists}`).trim().toLowerCase();
+}
+
+function buildTemplateRows() {
+  return [
     templateHeaders,
     [
+      'midnight-test-2026',
       'Midnight Test',
       'Hip-Hop/Rap',
       'English',
@@ -183,14 +228,16 @@ function downloadTemplate() {
       'Priority summer single',
       'collab@example.com',
       '20',
+      '1',
       'Midnight Test',
       '',
-      'Hip-Hop/Rap',
-      'English',
-      'Jaxon West;Avery Lane',
-      'Jaxon West:Primary Artist+Composer;Avery Lane:Producer',
+      '',
+      '',
+      'Jaxon West; Avery Lane',
+      'Jaxon West (Primary Artist); Avery Lane (Producer)',
     ],
     [
+      'late-night-radio-2026',
       'Late Night Radio',
       'R&B/Soul',
       'English',
@@ -202,12 +249,12 @@ function downloadTemplate() {
       '2024-08-02',
       '123456789012',
       'USABC2400001',
-      'Holy House Records|Jaxon West',
-      'false|true',
-      'spotify:artist:abc123|',
-      '1616161616|',
-      '@holyhouse|@jaxonwest',
-      '@holyhousemusic|@jaxonwestmusic',
+      'Holy House Records; Jaxon West',
+      'false; true',
+      'spotify:artist:abc123;',
+      '1616161616;',
+      '@holyhouse; @jaxonwest',
+      '@holyhousemusic; @jaxonwestmusic',
       'Night Guest',
       '@nightguest',
       '@nightguestmusic',
@@ -216,16 +263,58 @@ function downloadTemplate() {
       '890123456789',
       'Holy House Records',
       'Needs clean metadata pass before final submit',
-      'writer1@example.com|producer@example.com',
-      '15|10',
-      'Late Night Radio|Static Bloom',
-      'USABC2400001|USABC2400002',
-      'R&B/Soul|R&B/Soul',
-      'English|English',
-      'Jaxon West;Jordan Keys|Jaxon West;Jordan Keys',
-      'Jaxon West:Primary Artist+Composer;Jordan Keys:Producer|Jaxon West:Primary Artist;Jordan Keys:Composer',
+      'writer1@example.com; producer@example.com',
+      '15; 10',
+      '1',
+      'Late Night Radio',
+      'USABC2400001',
+      '',
+      '',
+      'Jaxon West; Jordan Keys',
+      'Jaxon West (Primary Artist); Jordan Keys (Producer, Composer)',
     ],
-  ]
+    [
+      'late-night-radio-2026',
+      'Late Night Radio',
+      'R&B/Soul',
+      'English',
+      '2026-05-22',
+      '00:00',
+      'true',
+      'Holy House',
+      'true',
+      '2024-08-02',
+      '123456789012',
+      'USABC2400001',
+      'Holy House Records; Jaxon West',
+      'false; true',
+      'spotify:artist:abc123;',
+      '1616161616;',
+      '@holyhouse; @jaxonwest',
+      '@holyhousemusic; @jaxonwestmusic',
+      'Night Guest',
+      '@nightguest',
+      '@nightguestmusic',
+      'Jordan Keys',
+      'DJ Echo',
+      '890123456789',
+      'Holy House Records',
+      'Needs clean metadata pass before final submit',
+      'writer1@example.com; producer@example.com',
+      '15; 10',
+      '2',
+      'Static Bloom',
+      'USABC2400002',
+      '',
+      '',
+      'Jaxon West; Jordan Keys',
+      'Jaxon West (Primary Artist); Jordan Keys (Composer)',
+    ],
+  ];
+}
+
+function downloadTemplate() {
+  const sampleRows = buildTemplateRows()
     .map((row) => row.map(csvEscape).join(','))
     .join('\n');
 
@@ -240,27 +329,130 @@ function downloadTemplate() {
   URL.revokeObjectURL(url);
 }
 
-function buildReleasePayload(row, libraryMatch, userPlan) {
-  const primaryArtistNames = splitCell(row.primary_artists);
+function aggregateReleaseRows(rows) {
+  const grouped = new Map();
+
+  rows.forEach((row) => {
+    const key = buildGroupKey(row);
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        key,
+        rows: [],
+        firstRow: row,
+      });
+    }
+    grouped.get(key).rows.push(row);
+  });
+
+  return Array.from(grouped.values()).map((group) => {
+    const issues = [];
+    const { firstRow } = group;
+    const primaryArtists = listFromCell(firstRow.primary_artists);
+    const featuredArtists = listFromCell(firstRow.featured_artists);
+    const collaboratorEmails = listFromCell(firstRow.collaborator_emails);
+    const collaboratorPercents = listFromCell(firstRow.collaborator_percents);
+
+    if (!firstRow.release_title) issues.push('Missing release title');
+    if (!firstRow.genre) issues.push('Missing genre');
+    if (!firstRow.language) issues.push('Missing language');
+    if (!firstRow.release_date) issues.push('Missing release date');
+    if (primaryArtists.length === 0) issues.push('Missing primary artists');
+
+    const primaryArtistFlags = listFromCell(firstRow.primary_artist_is_new);
+    const primarySpotifyUris = listFromCell(firstRow.primary_artist_spotify_uris);
+    const primaryAppleIds = listFromCell(firstRow.primary_artist_apple_ids);
+    const primaryInstagrams = listFromCell(firstRow.primary_artist_instagrams);
+    const primaryTiktoks = listFromCell(firstRow.primary_artist_tiktoks);
+    const featuredInstagrams = listFromCell(firstRow.featured_artist_instagrams);
+    const featuredTiktoks = listFromCell(firstRow.featured_artist_tiktoks);
+
+    if (primaryArtistFlags.length > primaryArtists.length) issues.push('Primary artist status columns should line up with primary artists');
+    if (primarySpotifyUris.length > primaryArtists.length) issues.push('Primary artist Spotify links should line up with primary artists');
+    if (primaryAppleIds.length > primaryArtists.length) issues.push('Primary artist Apple IDs should line up with primary artists');
+    if (primaryInstagrams.length > primaryArtists.length) issues.push('Primary artist Instagram handles should line up with primary artists');
+    if (primaryTiktoks.length > primaryArtists.length) issues.push('Primary artist TikTok handles should line up with primary artists');
+    if (featuredInstagrams.length > featuredArtists.length) issues.push('Featured artist Instagram handles should line up with featured artists');
+    if (featuredTiktoks.length > featuredArtists.length) issues.push('Featured artist TikTok handles should line up with featured artists');
+    if (collaboratorEmails.length !== collaboratorPercents.length) issues.push('Collaborator emails and percents must have the same count');
+
+    const splitTotal = collaboratorPercents.reduce((sum, item) => sum + (Number(item) || 0), 0);
+    if (splitTotal > 100) issues.push('Collaborator percents cannot exceed 100%');
+
+    if (parseBoolean(firstRow.is_transfer)) {
+      if (!firstRow.original_release_date) issues.push('Transfer releases need an original release date');
+      if (!firstRow.original_upc) issues.push('Transfer releases need an original UPC');
+      if (!firstRow.original_isrc) issues.push('Transfer releases need an original ISRC');
+    }
+
+    releaseLevelFields.forEach((field) => {
+      const normalizedValues = Array.from(new Set(group.rows
+        .map((row) => (row[field] || '').trim())
+        .filter(Boolean)));
+      if (normalizedValues.length > 1) {
+        issues.push(`Release column \`${field}\` should match on every row for the same release`);
+      }
+    });
+
+    const tracks = group.rows.map((row, index) => {
+      const trackNumber = Number(row.track_number || index + 1);
+      const trackCreditsValid = validateCreditEntries(row.track_credit_entries || '');
+      if (!row.track_title) {
+        issues.push(`Row ${row.__rowNumber} is missing a track title`);
+      }
+      if (!trackCreditsValid) {
+        issues.push(`Row ${row.__rowNumber} has invalid track credits. Use "Name (Role)" entries separated by semicolons`);
+      }
+
+      return {
+        rowNumber: row.__rowNumber,
+        trackNumber,
+        title: row.track_title,
+        isrc: row.track_isrc || null,
+        genre: row.track_genre || firstRow.genre,
+        language: row.track_language || firstRow.language || 'English',
+        songwriterNames: listFromCell(row.track_songwriter_names),
+        credits: parseTrackCredits(row.track_credit_entries || '').filter((credit) => !credit.__invalid),
+      };
+    });
+
+    const duplicateTrackNumbers = tracks.findIndex((track, index) => (
+      tracks.findIndex((candidate) => candidate.trackNumber === track.trackNumber) !== index
+    ));
+    if (duplicateTrackNumbers >= 0) issues.push('Track numbers must be unique inside a release');
+
+    const sortedTracks = [...tracks].sort((a, b) => a.trackNumber - b.trackNumber);
+
+    return {
+      key: group.key,
+      row: firstRow,
+      issues: Array.from(new Set(issues)),
+      isValid: issues.length === 0,
+      primaryArtistName: primaryArtists[0] || '',
+      trackCount: sortedTracks.length,
+      tracks: sortedTracks,
+      primaryArtists,
+      collaboratorEmails,
+      collaboratorPercents,
+      featuredArtists,
+    };
+  });
+}
+
+function buildReleasePayload(item, libraryMatch, userPlan) {
+  const { row, tracks } = item;
+  const primaryArtistNames = listFromCell(row.primary_artists);
   const primaryArtistIsNew = buildPaddedList(row.primary_artist_is_new, primaryArtistNames.length).map(parseBoolean);
   const primarySpotifyUris = buildPaddedList(row.primary_artist_spotify_uris, primaryArtistNames.length);
   const primaryAppleIds = buildPaddedList(row.primary_artist_apple_ids, primaryArtistNames.length);
   const primaryInstagrams = buildPaddedList(row.primary_artist_instagrams, primaryArtistNames.length);
   const primaryTiktoks = buildPaddedList(row.primary_artist_tiktoks, primaryArtistNames.length);
 
-  const featuredArtistNames = splitCell(row.featured_artists);
+  const featuredArtistNames = listFromCell(row.featured_artists);
   const featuredInstagrams = buildPaddedList(row.featured_artist_instagrams, featuredArtistNames.length);
   const featuredTiktoks = buildPaddedList(row.featured_artist_tiktoks, featuredArtistNames.length);
 
-  const collaboratorEmails = splitCell(row.collaborator_emails);
+  const collaboratorEmails = listFromCell(row.collaborator_emails);
   const collaboratorPercents = buildPaddedList(row.collaborator_percents, collaboratorEmails.length);
-
-  const trackTitles = splitCell(row.track_titles);
-  const trackIsrcs = buildPaddedList(row.track_isrcs, trackTitles.length);
-  const trackGenres = buildPaddedList(row.track_genres, trackTitles.length);
-  const trackLanguages = buildPaddedList(row.track_languages, trackTitles.length);
-  const trackSongwriters = buildTrackSongwriters(row.track_songwriter_names, trackTitles.length);
-  const trackCredits = buildTrackCredits(row.track_credit_entries, trackTitles.length);
 
   const matchedPrimary = primaryArtistNames.length === 1 ? libraryMatch : null;
   const primaryArtists = primaryArtistNames.map((name, index) => ({
@@ -279,7 +471,7 @@ function buildReleasePayload(row, libraryMatch, userPlan) {
   }));
 
   return {
-    title: row.title,
+    title: row.release_title,
     genre: row.genre,
     language: row.language || 'English',
     release_date: row.release_date,
@@ -292,22 +484,22 @@ function buildReleasePayload(row, libraryMatch, userPlan) {
     original_isrc: row.original_isrc || null,
     primary_artists: primaryArtists,
     featured_artists: featuredArtists,
-    producers: splitCell(row.producers),
-    remixers: splitCell(row.remixers),
+    producers: listFromCell(row.producers),
+    remixers: listFromCell(row.remixers),
     spotify_uri: primaryArtists.find((artist) => artist.spotifyUri)?.spotifyUri || null,
     apple_uri: primaryArtists.find((artist) => artist.appleId)?.appleId || null,
     upc: row.upc || null,
     rights_certified: true,
     internal_notes: row.internal_notes || null,
     assigned_artist_name: ['manager', 'label', 'enterprise'].includes(userPlan) ? (row.assigned_artist_name || primaryArtistNames[0] || null) : null,
-    tracks: trackTitles.map((title, index) => ({
-      title,
-      isrc: trackIsrcs[index] || null,
-      songwriter_names: trackSongwriters[index] || [],
-      credits: trackCredits[index] || [],
-      track_number: index + 1,
-      genre: trackGenres[index] || row.genre,
-      language: trackLanguages[index] || row.language || 'English',
+    tracks: tracks.map((track) => ({
+      title: track.title,
+      isrc: track.isrc,
+      songwriter_names: track.songwriterNames,
+      credits: track.credits,
+      track_number: track.trackNumber,
+      genre: track.genre,
+      language: track.language,
     })),
     collaborator_splits: collaboratorEmails.map((email, index) => ({
       email: email.toLowerCase(),
@@ -343,95 +535,30 @@ export default function BulkUpload() {
     loadContext();
   }, []);
 
-  const rowAnalysis = useMemo(() => rows.map((row, index) => {
-    const issues = [];
-    const primaryArtists = splitCell(row.primary_artists);
-    const primaryArtistFlags = splitCell(row.primary_artist_is_new);
-    const primarySpotifyUris = splitCell(row.primary_artist_spotify_uris);
-    const primaryAppleIds = splitCell(row.primary_artist_apple_ids);
-    const primaryInstagrams = splitCell(row.primary_artist_instagrams);
-    const primaryTiktoks = splitCell(row.primary_artist_tiktoks);
-    const featuredArtists = splitCell(row.featured_artists);
-    const featuredInstagrams = splitCell(row.featured_artist_instagrams);
-    const featuredTiktoks = splitCell(row.featured_artist_tiktoks);
-    const collaboratorEmails = splitCell(row.collaborator_emails);
-    const collaboratorPercents = splitCell(row.collaborator_percents);
-    const trackTitles = splitCell(row.track_titles);
-    const trackIsrcs = splitCell(row.track_isrcs);
-    const trackGenres = splitCell(row.track_genres);
-    const trackLanguages = splitCell(row.track_languages);
-    const trackSongwriterGroups = splitCell(row.track_songwriter_names);
-    const trackCreditGroups = splitCell(row.track_credit_entries);
-
-    if (!row.title) issues.push('Missing title');
-    if (!row.genre) issues.push('Missing genre');
-    if (!row.language) issues.push('Missing language');
-    if (!row.release_date) issues.push('Missing release date');
-    if (primaryArtists.length === 0) issues.push('Missing primary artists');
-    if (trackTitles.length === 0) issues.push('Missing track titles');
-
-    if (primaryArtistFlags.length > primaryArtists.length) issues.push('Too many primary artist new/existing flags');
-    if (primarySpotifyUris.length > primaryArtists.length) issues.push('Too many Spotify artist links');
-    if (primaryAppleIds.length > primaryArtists.length) issues.push('Too many Apple artist links');
-    if (primaryInstagrams.length > primaryArtists.length) issues.push('Too many primary artist Instagram handles');
-    if (primaryTiktoks.length > primaryArtists.length) issues.push('Too many primary artist TikTok handles');
-    if (featuredInstagrams.length > featuredArtists.length) issues.push('Too many featured artist Instagram handles');
-    if (featuredTiktoks.length > featuredArtists.length) issues.push('Too many featured artist TikTok handles');
-    if (trackIsrcs.length > trackTitles.length) issues.push('Too many track ISRC values');
-    if (trackGenres.length > trackTitles.length) issues.push('Too many track genre values');
-    if (trackLanguages.length > trackTitles.length) issues.push('Too many track language values');
-    if (trackSongwriterGroups.length > trackTitles.length) issues.push('Too many track songwriter groups');
-    if (trackCreditGroups.length > trackTitles.length) issues.push('Too many track credit groups');
-
-    if (parseBoolean(row.is_transfer)) {
-      if (!row.original_release_date) issues.push('Transfer release is missing original release date');
-      if (!row.original_upc) issues.push('Transfer release is missing original UPC');
-      if (!row.original_isrc) issues.push('Transfer release is missing original ISRC');
-    }
-
-    if (collaboratorEmails.length !== collaboratorPercents.length) {
-      issues.push('Collaborator emails and percents must have the same number of entries');
-    }
-    const splitTotal = collaboratorPercents.reduce((sum, item) => sum + (Number(item) || 0), 0);
-    if (splitTotal > 100) issues.push('Collaborator percents exceed 100%');
-
-    const badCreditEntry = trackCreditGroups.some((group) => group
-      .split(';')
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .some((entry) => !entry.includes(':') || entry.endsWith(':')));
-    if (badCreditEntry) issues.push('Track credit entries must use Name:Role or Name:Role1+Role2 format');
-
-    const duplicateInCsv = rows.findIndex((candidate, candidateIndex) => (
-      candidateIndex !== index
-      && candidate.title === row.title
-      && candidate.release_date === row.release_date
-      && candidate.primary_artists === row.primary_artists
-    ));
-    if (duplicateInCsv >= 0) issues.push('Duplicate row in CSV');
-
-    const primaryArtistName = primaryArtists[0] || '';
+  const releaseAnalysis = useMemo(() => aggregateReleaseRows(rows).map((item) => {
     const existingMatch = existingReleases.find((release) => (
-      (release.title || '').trim().toLowerCase() === (row.title || '').trim().toLowerCase()
-      && (release.release_date || '') === (row.release_date || '')
-      && (release.primary_artists || []).some((artist) => artist.trim().toLowerCase() === primaryArtistName.trim().toLowerCase())
+      (release.title || '').trim().toLowerCase() === (item.row.release_title || '').trim().toLowerCase()
+      && (release.release_date || '') === (item.row.release_date || '')
+      && (release.primary_artists || []).some((artist) => artist.trim().toLowerCase() === item.primaryArtistName.trim().toLowerCase())
     ));
-    if (existingMatch) issues.push('Looks like an existing release already matches this row');
 
-    const libraryMatch = artistLibrary.find((artist) => (artist.name || '').trim().toLowerCase() === primaryArtistName.trim().toLowerCase()) || null;
+    const libraryMatch = artistLibrary.find((artist) => (
+      (artist.name || '').trim().toLowerCase() === item.primaryArtistName.trim().toLowerCase()
+    )) || null;
+
+    const issues = [...item.issues];
+    if (existingMatch) issues.push('Looks like an existing release already matches this import');
 
     return {
-      row,
-      issues,
-      isValid: issues.length === 0,
-      libraryMatch,
+      ...item,
+      issues: Array.from(new Set(issues)),
+      isValid: !existingMatch && item.issues.length === 0,
       existingMatch,
-      primaryArtistName,
-      trackCount: trackTitles.length,
+      libraryMatch,
     };
   }), [rows, artistLibrary, existingReleases]);
 
-  const validRows = useMemo(() => rowAnalysis.filter((item) => item.isValid), [rowAnalysis]);
+  const validRows = useMemo(() => releaseAnalysis.filter((item) => item.isValid), [releaseAnalysis]);
 
   const handleFile = async (event) => {
     const file = event.target.files?.[0];
@@ -447,13 +574,12 @@ export default function BulkUpload() {
     let created = 0;
 
     for (const item of validRows) {
-      const row = item.row;
       try {
-        await releasesAPI.create(buildReleasePayload(row, item.libraryMatch, user?.plan));
+        await releasesAPI.create(buildReleasePayload(item, item.libraryMatch, user?.plan));
         created += 1;
       } catch (err) {
         failures.push({
-          row: row.title,
+          row: item.row.release_title,
           error: err.response?.data?.detail || 'Failed to create draft',
         });
       }
@@ -469,7 +595,7 @@ export default function BulkUpload() {
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Bulk Upload</h1>
-            <p className="text-gray-400 mt-1">Create release drafts from a CSV that mirrors the full metadata side of the upload process.</p>
+            <p className="text-gray-400 mt-1">Import one row per track, grouped by release, so your CSV behaves like a real release operations sheet.</p>
           </div>
           <Button onClick={downloadTemplate} variant="outline" className="border-white/10 text-white hover:bg-white/5">
             <FileSpreadsheet className="w-4 h-4 mr-2" />
@@ -482,15 +608,16 @@ export default function BulkUpload() {
             <div className="rounded-xl border border-dashed border-[#0070f3]/35 bg-[#0070f3]/5 p-6 text-center">
               <UploadCloud className="w-10 h-10 text-[#66a8ff] mx-auto mb-4" />
               <h2 className="font-unbounded text-lg text-white mb-2">Upload Your CSV</h2>
-              <p className="text-sm text-gray-400 mb-3">The template now covers release metadata, artist mapping, transfer data, splits, and track-level credits.</p>
-              <p className="text-xs text-gray-500 mb-5">{delimiterHelp}</p>
+              <p className="text-sm text-gray-400 mb-3">Use one row per track. Repeat release fields on each row and keep all tracks for the same release under the same `release_key`.</p>
+              <p className="text-xs text-gray-500 mb-2">{multiValueHelp}</p>
+              <p className="text-xs text-gray-500 mb-5">{creditHelp}</p>
               <Input type="file" accept=".csv" onChange={handleFile} className="bg-surface-elevated border-white/10 text-white" />
             </div>
 
             <div className="mt-6 space-y-3 text-sm text-gray-300">
               <p>Bulk upload still creates draft releases only.</p>
-              <p>Artwork, audio files, and file replacements still happen in the normal upload editor after draft creation.</p>
-              <p>Use `Name:Role1+Role2` inside `track_credit_entries`, then separate multiple credits on the same track with `;`.</p>
+              <p>Artwork, audio files, and replacements still happen in the normal upload editor after the draft is created.</p>
+              <p>This format is now row-based instead of nested inside cells, which makes it much easier to manage in Excel, Sheets, or exported ops files.</p>
             </div>
 
             <div className="mt-6 rounded-lg border border-white/10 bg-surface-elevated p-4">
@@ -509,7 +636,7 @@ export default function BulkUpload() {
             <div className="flex items-center justify-between gap-4 mb-5">
               <div>
                 <h2 className="font-unbounded text-lg text-white">Preview</h2>
-                <p className="text-sm text-gray-400">{validRows.length} valid row{validRows.length === 1 ? '' : 's'} ready to import.</p>
+                <p className="text-sm text-gray-400">{validRows.length} valid release{validRows.length === 1 ? '' : 's'} ready to import.</p>
               </div>
               <div className="flex gap-3">
                 <Button onClick={runImport} disabled={validRows.length === 0 || importing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
@@ -524,22 +651,22 @@ export default function BulkUpload() {
             {rows.length === 0 ? (
               <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
                 <p className="text-white font-medium mb-2">No CSV loaded yet</p>
-                <p className="text-sm text-gray-400">Upload the updated template once you are ready to stage multiple releases.</p>
+                <p className="text-sm text-gray-400">Upload the updated template when you are ready to stage multiple releases.</p>
               </div>
             ) : (
               <div className="space-y-3 max-h-[30rem] overflow-y-auto pr-1">
-                {rowAnalysis.map((item, index) => (
-                  <div key={`${item.row.title}-${index}`} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                {releaseAnalysis.map((item, index) => (
+                  <div key={`${item.key}-${index}`} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <div className="flex items-start justify-between gap-4 mb-2">
                       <div>
-                        <p className="text-white font-medium">{item.row.title || `Row ${index + 1}`}</p>
+                        <p className="text-white font-medium">{item.row.release_title || `Release ${index + 1}`}</p>
                         <p className="text-sm text-gray-400">{item.primaryArtistName || 'Missing primary artist'} • {item.trackCount} track{item.trackCount === 1 ? '' : 's'}</p>
                       </div>
                       <span className={`px-3 py-1 rounded-full text-xs border ${item.isValid ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'}`}>
                         {item.isValid ? 'Ready' : 'Needs Attention'}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500">{item.row.genre || 'No genre'} • {item.row.language || 'No language'} • {item.row.release_date || 'No date'} • {item.row.explicit || 'explicit not set'}</p>
+                    <p className="text-xs text-gray-500">{item.row.genre || 'No genre'} • {item.row.language || 'No language'} • {item.row.release_date || 'No date'} • key: {item.row.release_key || 'auto-grouped'}</p>
                     {(item.libraryMatch || item.existingMatch || item.issues.length > 0) && (
                       <div className="mt-3 space-y-2">
                         {item.libraryMatch && (

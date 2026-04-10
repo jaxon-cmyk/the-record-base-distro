@@ -328,7 +328,7 @@ export default function Upload() {
   
   const [artistLibrary, setArtistLibrary] = useState([]);
   const canUseReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
-  const hasArtistRosterAccess = ['manager', 'label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
+  const hasArtistRosterAccess = (['manager', 'label', 'enterprise'].includes(user?.plan) || ['label_owner', 'label_manager'].includes(user?.role)) && !['artist', 'viewer'].includes(user?.role);
   const activeBrandName = canUseReleaseBranding && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
@@ -489,6 +489,36 @@ export default function Upload() {
       inheritedPrimaryArtists: primaryNames,
     })));
   }, [genre, language, primaryArtists]);
+
+  useEffect(() => {
+    if (!isTransfer) return;
+    const normalizedOriginalUpc = originalUpc.trim();
+    if (!normalizedOriginalUpc) return;
+
+    setUpc((current) => {
+      const trimmedCurrent = (current || '').trim();
+      if (trimmedCurrent && trimmedCurrent !== normalizedOriginalUpc) {
+        return current;
+      }
+      return normalizedOriginalUpc;
+    });
+  }, [isTransfer, originalUpc]);
+
+  useEffect(() => {
+    if (!isTransfer || tracks.length !== 1) return;
+    const normalizedOriginalIsrc = originalIsrc.trim();
+    if (!normalizedOriginalIsrc) return;
+
+    setTracks((current) => {
+      if (current.length !== 1) return current;
+      const firstTrack = current[0];
+      const currentIsrc = (firstTrack?.isrc || '').trim();
+      if (currentIsrc && currentIsrc !== normalizedOriginalIsrc) {
+        return current;
+      }
+      return [{ ...firstTrack, isrc: normalizedOriginalIsrc }];
+    });
+  }, [isTransfer, originalIsrc, tracks.length]);
 
   useEffect(() => {
     if (isEditMode || artistLibrary.length === 0 || primaryArtists.length === 0) return;
@@ -986,11 +1016,11 @@ export default function Upload() {
         remixers: remixers.filter(a => a.trim()),
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
         apple_uri: hasNewArtist ? null : primaryAppleId,
-        upc: upc || null,
+        upc: (upc || (isTransfer ? originalUpc.trim() : '')) || null,
         generate_codes: false,
         tracks: tracks.map((track, index) => ({
           title: track.title,
-          isrc: track.isrc || null,
+          isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
           credits: (track.credits || [])
             .map(normalizeCreditEntry)
             .filter((credit) => credit.name && credit.roles.length > 0)
@@ -1370,6 +1400,7 @@ export default function Upload() {
                         className="mt-1 bg-surface border-white/10 text-white"
                         data-testid="original-upc"
                       />
+                      <p className="mt-1 text-xs text-gray-500">This will auto-fill the release UPC field unless you already set a different UPC.</p>
                     </div>
                     <div>
                       <Label htmlFor="originalIsrc" className="text-gray-300">Original ISRC *</Label>
@@ -1381,6 +1412,7 @@ export default function Upload() {
                         className="mt-1 bg-surface border-white/10 text-white"
                         data-testid="original-isrc"
                       />
+                      <p className="mt-1 text-xs text-gray-500">For single-track transfers, this auto-fills the track ISRC field too.</p>
                     </div>
                   </div>
                 </div>

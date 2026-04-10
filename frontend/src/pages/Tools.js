@@ -137,7 +137,7 @@ export default function Tools() {
     () => releaseOptions.find((release) => release.id === lyricsRelease) || null,
     [lyricsRelease, releaseOptions],
   );
-  const canManageReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer', 'label_manager'].includes(user?.role);
+  const canManageReleaseBranding = ['label', 'enterprise'].includes(user?.plan) && !['artist', 'viewer'].includes(user?.role);
   const selectedTheme = marketingThemePresets.find((theme) => theme.key === promoThemeKey) || marketingThemePresets[0];
 
   useEffect(() => {
