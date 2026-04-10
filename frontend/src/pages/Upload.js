@@ -174,9 +174,28 @@ const validateArtworkFile = (file) => {
 const validateAudioFile = (file) => {
   if (!file) return '';
   const extension = file.name.split('.').pop()?.toLowerCase();
-  if (!['wav', 'mp3', 'flac'].includes(extension || '')) return 'Audio must be WAV, MP3, or FLAC.';
+  if (!['wav', 'mp3', 'flac', 'm4a'].includes(extension || '')) return 'Audio must be WAV, MP3, FLAC, or M4A.';
   if (file.size > MAX_AUDIO_BYTES) return 'Audio must be 200MB or smaller.';
   return '';
+};
+
+const createContributorEntry = (overrides = {}) => ({
+  name: '',
+  roleType: 'featured',
+  spotifyUri: '',
+  appleId: '',
+  showSocials: false,
+  instagram: '',
+  tiktok: '',
+  libraryKey: '',
+  ...overrides,
+});
+
+const normalizeContributorEntry = (artist) => {
+  if (typeof artist === 'string') {
+    return createContributorEntry({ name: artist });
+  }
+  return createContributorEntry(artist || {});
 };
 
 const matchAudioFilesToTracks = (files, currentTracks) => {
@@ -307,7 +326,6 @@ export default function Upload() {
   }]);
   const [featuredArtists, setFeaturedArtists] = useState([]);
   const [producers] = useState([]);
-  const [remixers] = useState([]);
   
   // Step 3: Codes
   const [upc, setUpc] = useState('');
@@ -436,15 +454,22 @@ export default function Upload() {
           libraryKey: '',
         })));
 
-        setFeaturedArtists((data.featured_artists_full || []).map((artist) => ({
-          name: artist.name || '',
-          spotifyUri: artist.spotifyUri || '',
-          appleId: artist.appleId || '',
-          showSocials: Boolean(artist.instagram || artist.tiktok),
-          instagram: artist.instagram || '',
-          tiktok: artist.tiktok || '',
-          libraryKey: '',
-        })));
+        setFeaturedArtists([
+          ...(data.featured_artists_full || []).map((artist) => createContributorEntry({
+            name: artist.name || '',
+            roleType: 'featured',
+            spotifyUri: artist.spotifyUri || '',
+            appleId: artist.appleId || '',
+            showSocials: Boolean(artist.instagram || artist.tiktok),
+            instagram: artist.instagram || '',
+            tiktok: artist.tiktok || '',
+            libraryKey: '',
+          })),
+          ...(data.remixers || []).map((name) => createContributorEntry({
+            name: name || '',
+            roleType: 'remixer',
+          })),
+        ]);
 
         setCollaboratorSplits((data.collaborator_splits || []).map((split) => ({
           email: split.email || '',
@@ -813,7 +838,10 @@ export default function Upload() {
     if (!savedArtist) return;
 
     const updated = [...featuredArtists];
-    updated[index] = buildArtistPrefill(savedArtist);
+    updated[index] = createContributorEntry({
+      ...normalizeContributorEntry(updated[index]),
+      ...buildArtistPrefill(savedArtist),
+    });
     setFeaturedArtists(updated);
   };
 
@@ -981,16 +1009,24 @@ export default function Upload() {
         tiktok: a.showSocials ? (a.tiktok || null) : null
       }));
       
-      const featuredData = featuredArtists.filter(a => typeof a === 'string' ? a.trim() : a.name?.trim()).map(a => {
-        if (typeof a === 'string') return { name: a };
-        return {
-          name: a.name,
-          spotifyUri: normalizeSpotifyArtistInput(a.spotifyUri) || null,
-          appleId: normalizeAppleArtistInput(a.appleId) || null,
-          instagram: a.showSocials ? (a.instagram || null) : null,
-          tiktok: a.showSocials ? (a.tiktok || null) : null
-        };
-      });
+      const contributorEntries = featuredArtists
+        .map((artist) => normalizeContributorEntry(artist))
+        .filter((artist) => artist.name?.trim());
+
+      const featuredData = contributorEntries
+        .filter((artist) => artist.roleType !== 'remixer')
+        .map((artist) => ({
+          name: artist.name,
+          spotifyUri: normalizeSpotifyArtistInput(artist.spotifyUri) || null,
+          appleId: normalizeAppleArtistInput(artist.appleId) || null,
+          instagram: artist.showSocials ? (artist.instagram || null) : null,
+          tiktok: artist.showSocials ? (artist.tiktok || null) : null
+        }));
+
+      const remixerData = contributorEntries
+        .filter((artist) => artist.roleType === 'remixer')
+        .map((artist) => artist.name.trim())
+        .filter(Boolean);
       
       const hasNewArtist = primaryData.some(a => a.isNewArtist);
       const primarySpotifyUri = primaryData.find(a => a.spotifyUri)?.spotifyUri || null;
@@ -1011,7 +1047,7 @@ export default function Upload() {
         primary_artists: primaryData,
         featured_artists: featuredData,
         producers: producers.filter(a => a.trim()),
-        remixers: remixers.filter(a => a.trim()),
+        remixers: remixerData,
         spotify_uri: hasNewArtist ? null : primarySpotifyUri,
         apple_uri: hasNewArtist ? null : primaryAppleId,
         upc: (upc || (isTransfer ? originalUpc.trim() : '')) || null,
@@ -1692,154 +1728,159 @@ export default function Upload() {
                 </div>
               </div>
 
-              {/* Featured Artists */}
+              {/* Guest Contributors */}
               <div>
-                <Label className="text-gray-300">Featured Artist(s)</Label>
-                <p className="text-xs text-gray-500 mb-2">Add featured artists for this release</p>
+                <Label className="text-gray-300">Guest Contributors</Label>
+                <p className="text-xs text-gray-500 mb-2">Add a contributor, then choose whether they should be treated as a featured artist or a remixer.</p>
                 <div className="space-y-3 mt-2">
-                  {featuredArtists.map((artist, i) => (
-                    <div key={i} className="p-3 rounded-lg bg-surface-elevated border border-white/5">
-                      {featuredArtistLibrary.length > 0 && (
-                        <div className="mb-3">
-                          <Label className="text-gray-400 text-xs">Use a used artist</Label>
+                  {featuredArtists.map((artist, i) => {
+                    const currentArtist = normalizeContributorEntry(artist);
+
+                    return (
+                      <div key={i} className="p-3 rounded-lg bg-surface-elevated border border-white/5">
+                        {featuredArtistLibrary.length > 0 && (
+                          <div className="mb-3">
+                            <Label className="text-gray-400 text-xs">Use a used artist</Label>
+                            <Select
+                              value={currentArtist.libraryKey || undefined}
+                              onValueChange={(value) => applySavedFeaturedArtist(i, value)}
+                            >
+                              <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-featured-artist-${i}`}>
+                                <SelectValue placeholder="Choose from previously used artists" />
+                              </SelectTrigger>
+                              <SelectContent className="bg-surface border-white/10">
+                                {featuredArtistLibrary.map((savedArtist) => (
+                                  <SelectItem key={savedArtist.key} value={savedArtist.key} className="text-white">
+                                    {savedArtist.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+                        <div className="grid sm:grid-cols-[1.4fr_0.8fr_auto] gap-2 mb-2">
+                          <Input
+                            value={currentArtist.name || ''}
+                            onChange={(e) => {
+                              const updated = [...featuredArtists];
+                              updated[i] = { ...currentArtist, name: e.target.value, libraryKey: '' };
+                              setFeaturedArtists(updated);
+                            }}
+                            placeholder="Contributor name"
+                            className="bg-surface border-white/10 text-white"
+                            data-testid={`featured-artist-${i}`}
+                          />
                           <Select
-                            value={typeof artist === 'object' ? artist.libraryKey || undefined : undefined}
-                            onValueChange={(value) => applySavedFeaturedArtist(i, value)}
+                            value={currentArtist.roleType || 'featured'}
+                            onValueChange={(value) => {
+                              const updated = [...featuredArtists];
+                              updated[i] = { ...currentArtist, roleType: value, libraryKey: '' };
+                              setFeaturedArtists(updated);
+                            }}
                           >
-                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white" data-testid={`used-featured-artist-${i}`}>
-                              <SelectValue placeholder="Choose from previously used artists" />
+                            <SelectTrigger className="bg-surface border-white/10 text-white">
+                              <SelectValue placeholder="Contributor type" />
                             </SelectTrigger>
                             <SelectContent className="bg-surface border-white/10">
-                              {featuredArtistLibrary.map((savedArtist) => (
-                                <SelectItem key={savedArtist.key} value={savedArtist.key} className="text-white">
-                                  {savedArtist.name}
-                                </SelectItem>
-                              ))}
+                              <SelectItem value="featured" className="text-white">Featured</SelectItem>
+                              <SelectItem value="remixer" className="text-white">Remixer</SelectItem>
                             </SelectContent>
                           </Select>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setFeaturedArtists(featuredArtists.filter((_, idx) => idx !== i))}
+                            className="text-gray-400 hover:text-red-400 shrink-0"
+                          >
+                            <X className="w-4 h-4" />
+                          </Button>
                         </div>
-                      )}
-                      <div className="flex gap-2 mb-2">
-                        <Input
-                          value={typeof artist === 'string' ? artist : (artist.name || '')}
-                          onChange={(e) => {
-                            const updated = [...featuredArtists];
-                            if (typeof updated[i] === 'string') {
-                              updated[i] = { name: e.target.value, spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' };
-                            } else {
-                              updated[i] = { ...updated[i], name: e.target.value, libraryKey: '' };
-                            }
-                            setFeaturedArtists(updated);
-                          }}
-                          placeholder="Featured artist name"
-                          className="bg-surface border-white/10 text-white"
-                          data-testid={`featured-artist-${i}`}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setFeaturedArtists(featuredArtists.filter((_, idx) => idx !== i))}
-                          className="text-gray-400 hover:text-red-400 shrink-0"
-                        >
-                          <X className="w-4 h-4" />
-                        </Button>
+                        {currentArtist.name?.trim() && currentArtist.roleType !== 'remixer' && (
+                          <div>
+                            <div className="grid sm:grid-cols-2 gap-3 mb-3">
+                              <div>
+                                <Label className="text-gray-400 text-xs">Spotify Artist URI</Label>
+                                <Input
+                                  value={currentArtist.spotifyUri || ''}
+                                  onChange={(e) => {
+                                    const updated = [...featuredArtists];
+                                    updated[i] = { ...currentArtist, spotifyUri: e.target.value, libraryKey: '' };
+                                    setFeaturedArtists(updated);
+                                  }}
+                                  placeholder="Spotify artist link or URI"
+                                  className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                  data-testid={`featured-spotify-uri-${i}`}
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-gray-400 text-xs">Apple Music Artist Link or ID</Label>
+                                <Input
+                                  value={currentArtist.appleId || ''}
+                                  onChange={(e) => {
+                                    const updated = [...featuredArtists];
+                                    updated[i] = { ...currentArtist, appleId: e.target.value, libraryKey: '' };
+                                    setFeaturedArtists(updated);
+                                  }}
+                                  placeholder="Apple Music artist link or ID"
+                                  className="mt-1 bg-surface border-white/10 text-white text-sm"
+                                  data-testid={`featured-apple-id-${i}`}
+                                />
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-xs text-gray-400 flex items-center gap-1">
+                                <Instagram className="w-3 h-3" /> Add socials?
+                              </span>
+                              <Switch
+                                checked={currentArtist.showSocials || false}
+                                onCheckedChange={(v) => {
+                                  const updated = [...featuredArtists];
+                                  updated[i] = { ...currentArtist, showSocials: v, libraryKey: '' };
+                                  setFeaturedArtists(updated);
+                                }}
+                                data-testid={`featured-socials-toggle-${i}`}
+                              />
+                            </div>
+                            {currentArtist.showSocials && (
+                              <div className="grid grid-cols-2 gap-2">
+                                <Input
+                                  value={currentArtist.instagram || ''}
+                                  onChange={(e) => {
+                                    const updated = [...featuredArtists];
+                                    updated[i] = { ...currentArtist, instagram: e.target.value, libraryKey: '' };
+                                    setFeaturedArtists(updated);
+                                  }}
+                                  placeholder="@instagram"
+                                  className="bg-surface border-white/10 text-white text-sm"
+                                  data-testid={`featured-instagram-${i}`}
+                                />
+                                <Input
+                                  value={currentArtist.tiktok || ''}
+                                  onChange={(e) => {
+                                    const updated = [...featuredArtists];
+                                    updated[i] = { ...currentArtist, tiktok: e.target.value, libraryKey: '' };
+                                    setFeaturedArtists(updated);
+                                  }}
+                                  placeholder="@tiktok"
+                                  className="bg-surface border-white/10 text-white text-sm"
+                                  data-testid={`featured-tiktok-${i}`}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      {/* Featured artist social toggle */}
-                      {(typeof artist === 'object' ? artist.name : artist)?.trim() && (
-                        <div>
-                          <div className="grid sm:grid-cols-2 gap-3 mb-3">
-                            <div>
-                              <Label className="text-gray-400 text-xs">Spotify Artist URI</Label>
-                              <Input
-                                value={typeof artist === 'object' ? (artist.spotifyUri || '') : ''}
-                                onChange={(e) => {
-                                  const updated = [...featuredArtists];
-                                  const currentArtist = typeof updated[i] === 'string'
-                                    ? { name: updated[i], spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }
-                                    : updated[i];
-                                  updated[i] = { ...currentArtist, spotifyUri: e.target.value, libraryKey: '' };
-                                  setFeaturedArtists(updated);
-                                }}
-                                placeholder="Spotify artist link or URI"
-                                className="mt-1 bg-surface border-white/10 text-white text-sm"
-                                data-testid={`featured-spotify-uri-${i}`}
-                              />
-                            </div>
-                            <div>
-                              <Label className="text-gray-400 text-xs">Apple Music Artist Link or ID</Label>
-                              <Input
-                                value={typeof artist === 'object' ? (artist.appleId || '') : ''}
-                                onChange={(e) => {
-                                  const updated = [...featuredArtists];
-                                  const currentArtist = typeof updated[i] === 'string'
-                                    ? { name: updated[i], spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }
-                                    : updated[i];
-                                  updated[i] = { ...currentArtist, appleId: e.target.value, libraryKey: '' };
-                                  setFeaturedArtists(updated);
-                                }}
-                                placeholder="Apple Music artist link or ID"
-                                className="mt-1 bg-surface border-white/10 text-white text-sm"
-                                data-testid={`featured-apple-id-${i}`}
-                              />
-                            </div>
-                          </div>
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs text-gray-400 flex items-center gap-1">
-                              <Instagram className="w-3 h-3" /> Add socials?
-                            </span>
-                            <Switch
-                              checked={(typeof artist === 'object' && artist.showSocials) || false}
-                              onCheckedChange={(v) => {
-                                const updated = [...featuredArtists];
-                                if (typeof updated[i] === 'string') {
-                                  updated[i] = { name: updated[i], spotifyUri: '', appleId: '', showSocials: v, instagram: '', tiktok: '', libraryKey: '' };
-                                } else {
-                                  updated[i] = { ...updated[i], showSocials: v, libraryKey: '' };
-                                }
-                                setFeaturedArtists(updated);
-                              }}
-                              data-testid={`featured-socials-toggle-${i}`}
-                            />
-                          </div>
-                          {typeof artist === 'object' && artist.showSocials && (
-                            <div className="grid grid-cols-2 gap-2">
-                              <Input
-                                value={artist.instagram || ''}
-                                onChange={(e) => {
-                                  const updated = [...featuredArtists];
-                                  updated[i] = { ...updated[i], instagram: e.target.value, libraryKey: '' };
-                                  setFeaturedArtists(updated);
-                                }}
-                                placeholder="@instagram"
-                                className="bg-surface border-white/10 text-white text-sm"
-                                data-testid={`featured-instagram-${i}`}
-                              />
-                              <Input
-                                value={artist.tiktok || ''}
-                                onChange={(e) => {
-                                  const updated = [...featuredArtists];
-                                  updated[i] = { ...updated[i], tiktok: e.target.value, libraryKey: '' };
-                                  setFeaturedArtists(updated);
-                                }}
-                                placeholder="@tiktok"
-                                className="bg-surface border-white/10 text-white text-sm"
-                                data-testid={`featured-tiktok-${i}`}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setFeaturedArtists([...featuredArtists, { name: '', spotifyUri: '', appleId: '', showSocials: false, instagram: '', tiktok: '', libraryKey: '' }])}
+                    onClick={() => setFeaturedArtists([...featuredArtists, createContributorEntry()])}
                     className="text-[#0070f3]"
                   >
-                    <Plus className="w-4 h-4 mr-1" /> Add Featured
+                    <Plus className="w-4 h-4 mr-1" /> Add Contributor
                   </Button>
                 </div>
               </div>
@@ -2045,7 +2086,7 @@ export default function Upload() {
                   <input
                     ref={bulkAudioRef}
                     type="file"
-                    accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
+                    accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.flac,.m4a"
                     multiple
                     onChange={(e) => applyBulkAudioFiles(e.target.files)}
                     className="hidden"
@@ -2066,7 +2107,7 @@ export default function Upload() {
                 className="rounded-lg border border-dashed border-white/10 bg-surface-elevated px-4 py-5 text-center"
               >
                 <p className="text-sm text-white">Drop multiple audio files here to auto-match them by track title or number.</p>
-                <p className="text-xs text-gray-500 mt-1">Supported: WAV, MP3, FLAC up to 200MB each.</p>
+                <p className="text-xs text-gray-500 mt-1">Supported: WAV, MP3, FLAC, M4A up to 200MB each.</p>
               </div>
 
               {tracks.map((track, trackIndex) => (
@@ -2125,7 +2166,7 @@ export default function Upload() {
                     }}>
                       <input
                         type="file"
-                        accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
+                        accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,audio/mp4,audio/x-m4a,.wav,.mp3,.flac,.m4a"
                         onChange={(e) => handleTrackAudioChange(trackIndex, e.target.files?.[0])}
                         className="hidden"
                       />
@@ -2143,7 +2184,7 @@ export default function Upload() {
                         <div className="text-center">
                           <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
                           <p className="text-gray-300">Click or drop track audio</p>
-                          <p className="text-xs text-gray-500 mt-1">WAV, MP3, or FLAC</p>
+                          <p className="text-xs text-gray-500 mt-1">WAV, MP3, FLAC, or M4A</p>
                         </div>
                       )}
                     </label>

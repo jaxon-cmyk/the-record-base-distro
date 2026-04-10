@@ -1673,7 +1673,21 @@ def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]
 
 def build_release_moderation_insight(release: dict) -> Optional[dict]:
     details = release.get("moderation_details") or {}
-    acoustid_result = details.get("acoustid") or {}
+    track_results = details.get("tracks") or []
+    highlighted_track = next(
+        (
+            track for track in track_results
+            if extract_acoustid_match_details((track.get("acoustid") or {}))
+            or not (track.get("youtube_probe") or {}).get("passed", True)
+            or not (track.get("free_ai") or {}).get("passed", True)
+        ),
+        None,
+    )
+    acoustid_result = (
+        (highlighted_track or {}).get("acoustid")
+        or details.get("acoustid")
+        or {}
+    )
     match_details = extract_acoustid_match_details(acoustid_result)
 
     if match_details:
@@ -1689,6 +1703,33 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "link": match_details.get("link"),
             "claimant": None,
             "claimant_note": "AcoustID provides recording metadata, not a legal rights claimant.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+        }
+
+    youtube_result = (highlighted_track or {}).get("youtube_probe") or details.get("youtube_probe") or {}
+    youtube_raw = youtube_result.get("raw") or {}
+    youtube_reason = youtube_result.get("reason") or youtube_raw.get("reason")
+    if youtube_reason and youtube_result.get("passed") is False:
+        return {
+            "source": "youtube_probe",
+            "status": "rejected",
+            "reason": youtube_reason,
+            "video_id": (youtube_raw or {}).get("videoId"),
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+        }
+
+    free_ai_result = (highlighted_track or {}).get("free_ai") or details.get("free_ai") or {}
+    if free_ai_result and free_ai_result.get("passed") is False:
+        return {
+            "source": "free_ai",
+            "status": "flagged",
+            "reason": free_ai_result.get("reason"),
+            "findings": free_ai_result.get("findings") or [],
+            "warnings": free_ai_result.get("warnings") or [],
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
         }
 
     raw_error = acoustid_result.get("raw_error")
@@ -1721,6 +1762,90 @@ def should_hold_for_internal_manual_review(reason: Optional[str], details: Optio
         return True
 
     return False
+
+
+def get_release_audio_targets(release: dict) -> List[dict]:
+    tracks = release.get("tracks") or []
+    targets = []
+    for index, track in enumerate(tracks, start=1):
+        audio_path = track.get("audio_path")
+        if not audio_path:
+            continue
+        targets.append({
+            "track_number": index,
+            "title": track.get("title") or f"Track {index}",
+            "audio_path": audio_path,
+        })
+
+    if targets:
+        return targets
+
+    if release.get("audio_path"):
+        return [{
+            "track_number": 1,
+            "title": release.get("title") or "Track 1",
+            "audio_path": release.get("audio_path"),
+        }]
+
+    return []
+
+
+def format_track_context(track_target: dict) -> str:
+    track_number = track_target.get("track_number")
+    title = track_target.get("title") or f"Track {track_number}"
+    return f'Track {track_number}: "{title}"'
+
+
+def contains_moderation_emoji(value: str) -> bool:
+    return bool(re.search(r"[\U0001F300-\U0001FAFF]", value or ""))
+
+
+def is_invalid_all_caps(value: str) -> bool:
+    letters = "".join(re.findall(r"[A-Za-z]", value or ""))
+    if len(letters) < 5:
+        return False
+    return letters == letters.upper() and letters != letters.lower()
+
+
+def run_free_ai_metadata_check(release: dict, track_target: dict) -> dict:
+    flagged_reasons = []
+    warnings = []
+    forbidden_phrases = ["exclusive", "free download", "type beat", "prod by", "produced by"]
+
+    fields_to_check = [
+        ("release title", release.get("title") or ""),
+        ("track title", track_target.get("title") or ""),
+    ]
+    fields_to_check.extend(("artist name", name or "") for name in extract_artist_names(release))
+
+    for label, raw_value in fields_to_check:
+        value = (raw_value or "").strip()
+        if not value:
+            continue
+        normalized = value.lower()
+
+        if contains_moderation_emoji(value):
+            flagged_reasons.append(f'{label.title()} contains emoji characters')
+        if is_invalid_all_caps(value):
+            flagged_reasons.append(f'{label.title()} appears to be in all caps')
+        for phrase in forbidden_phrases:
+            if phrase in normalized:
+                flagged_reasons.append(f'{label.title()} contains "{phrase}"')
+
+    if "remix" in ((track_target.get("title") or "").lower()) and not (release.get("remixers") or []):
+        warnings.append('Track title includes "remix" but no remixer is listed')
+
+    unique_reasons = list(dict.fromkeys(flagged_reasons))
+    unique_warnings = list(dict.fromkeys(warnings))
+    reason = unique_reasons[0] if unique_reasons else None
+
+    return {
+        "passed": len(unique_reasons) == 0,
+        "reason": reason,
+        "warnings": unique_warnings,
+        "findings": unique_reasons,
+        "checker": "free_metadata_ai",
+    }
 
 
 async def send_release_flagged_email(release: dict, reason: Optional[str], details: Optional[dict] = None) -> None:
@@ -1902,7 +2027,8 @@ async def set_release_moderation_state(release_id: str, status: str, reason: Opt
 async def run_release_moderation_pipeline(release_id: str):
     try:
         release = await db.releases.find_one({"id": release_id})
-        if not release or not release.get("audio_path"):
+        audio_targets = get_release_audio_targets(release or {})
+        if not release or not audio_targets:
             return
 
         await set_release_moderation_state(release_id, "PROCESSING", None)
@@ -1917,29 +2043,84 @@ async def run_release_moderation_pipeline(release_id: str):
             )
             return
 
-        acoustid_result = await run_acoustid_check(release["audio_path"])
-        if not acoustid_result["passed"]:
-            await set_release_moderation_state(
-                release_id,
-                "FLAGGED",
-                format_moderation_failure_reason(release, acoustid_result["reason"], acoustid_result),
-                {"levenshtein": levenshtein_result, "acoustid": acoustid_result},
-            )
-            return
+        track_results = []
+        first_acoustid_result = None
+        first_youtube_result = None
+        first_free_ai_result = None
 
-        youtube_result = await run_youtube_probe_check(release["audio_path"])
-        if not youtube_result["passed"]:
-            await set_release_moderation_state(
-                release_id,
-                "FLAGGED",
-                format_moderation_failure_reason(release, youtube_result["reason"], youtube_result),
-                {
-                    "levenshtein": levenshtein_result,
+        for target in audio_targets:
+            free_ai_result = run_free_ai_metadata_check(release, target)
+            first_free_ai_result = first_free_ai_result or free_ai_result
+
+            if not free_ai_result["passed"]:
+                track_results.append({
+                    "track_number": target["track_number"],
+                    "title": target["title"],
+                    "free_ai": free_ai_result,
+                    "acoustid": None,
+                    "youtube_probe": None,
+                })
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed free AI check: {free_ai_result["reason"]}.',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "acoustid": first_acoustid_result,
+                        "youtube_probe": first_youtube_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
+
+            acoustid_result = await run_acoustid_check(target["audio_path"])
+            first_acoustid_result = first_acoustid_result or acoustid_result
+            if not acoustid_result["passed"]:
+                track_results.append({
+                    "track_number": target["track_number"],
+                    "title": target["title"],
+                    "free_ai": free_ai_result,
                     "acoustid": acoustid_result,
-                    "youtube_probe": youtube_result,
-                },
-            )
-            return
+                    "youtube_probe": None,
+                })
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, acoustid_result["reason"], acoustid_result)}',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "acoustid": first_acoustid_result,
+                        "youtube_probe": first_youtube_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
+
+            youtube_result = await run_youtube_probe_check(target["audio_path"])
+            first_youtube_result = first_youtube_result or youtube_result
+            track_results.append({
+                "track_number": target["track_number"],
+                "title": target["title"],
+                "free_ai": free_ai_result,
+                "acoustid": acoustid_result,
+                "youtube_probe": youtube_result,
+            })
+            if not youtube_result["passed"]:
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed moderation: {youtube_result["reason"] or "YouTube Content ID probe failed."}',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "acoustid": first_acoustid_result,
+                        "youtube_probe": first_youtube_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
 
         await set_release_moderation_state(
             release_id,
@@ -1947,8 +2128,10 @@ async def run_release_moderation_pipeline(release_id: str):
             None,
             {
                 "levenshtein": levenshtein_result,
-                "acoustid": acoustid_result,
-                "youtube_probe": youtube_result,
+                "free_ai": first_free_ai_result,
+                "acoustid": first_acoustid_result,
+                "youtube_probe": first_youtube_result,
+                "tracks": track_results,
             },
         )
     except Exception as e:
@@ -3755,6 +3938,8 @@ async def stream_public_release_audio(release_id: str):
     media_type = {
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
+        ".flac": "audio/flac",
+        ".m4a": "audio/mp4",
     }.get(extension, "application/octet-stream")
 
     return FileResponse(
@@ -4720,8 +4905,8 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
 
     if user["role"] not in INTERNAL_ROLES:
         effective_team_id = get_effective_team_id(user)
-        if user.get("role") not in {"label_owner", "label_manager"} or effective_team_id != release.get("team_id"):
-            raise HTTPException(status_code=403, detail="Only team owners and managers can approve this release")
+        if user.get("role") != "label_owner" or effective_team_id != release.get("team_id"):
+            raise HTTPException(status_code=403, detail="Only the team owner can approve this release")
 
     now = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
@@ -4881,7 +5066,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
 
         extension = validate_upload_file(
             file,
-            allowed_extensions={"wav", "mp3", "flac"},
+            allowed_extensions={"wav", "mp3", "flac", "m4a"},
             max_bytes=200 * 1024 * 1024,
             label="Audio file",
         )
@@ -4917,7 +5102,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }}
         )
-        if track_number == 1 and not release.get("owner_approval_required"):
+        if not release.get("owner_approval_required"):
             background_tasks.add_task(run_release_moderation_pipeline, release_id)
 
         return {"message": "Track audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}

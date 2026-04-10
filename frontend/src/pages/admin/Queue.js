@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
-import { formatAcoustIdScore, getAcoustIdInsight } from '../../lib/moderation';
+import { formatAcoustIdScore, getAcoustIdInsight, getModerationChecks } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
@@ -10,7 +10,7 @@ import {
 } from '../../components/ui/dialog';
 import { 
   ClipboardList, Search, Loader2, CheckCircle2, XCircle, 
-  Music, Trash2, Flag
+  Music, Trash2, Flag, Play
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -172,8 +172,19 @@ export default function AdminQueue() {
     return (
       <div className="mb-4 rounded-lg border border-white/10 bg-surface-elevated p-3">
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
-          {acoustIdInsight.source === 'pipeline' ? 'Moderation Insight' : 'AcoustID Insight'}
+          {acoustIdInsight.source === 'pipeline'
+            ? 'Moderation Insight'
+            : acoustIdInsight.source === 'youtube_probe'
+              ? 'YouTube Content ID Insight'
+              : acoustIdInsight.source === 'free_ai'
+                ? 'Free AI Check'
+                : 'AcoustID Insight'}
         </p>
+        {acoustIdInsight.track_number && (
+          <p className="text-xs text-gray-400 mb-2">
+            Track {acoustIdInsight.track_number}{acoustIdInsight.track_title ? ` • ${acoustIdInsight.track_title}` : ''}
+          </p>
+        )}
         {acoustIdInsight.status === 'matched' ? (
           <>
             <p className="text-sm text-white">
@@ -198,6 +209,23 @@ export default function AdminQueue() {
               </a>
             )}
           </>
+        ) : acoustIdInsight.source === 'youtube_probe' ? (
+          <>
+            <p className="text-sm text-white">YouTube probe found a possible Content ID issue.</p>
+            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
+          </>
+        ) : acoustIdInsight.source === 'free_ai' ? (
+          <>
+            <p className="text-sm text-white">The free metadata checker found a release risk to review.</p>
+            <p className="text-xs text-amber-200 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
+            {Array.isArray(acoustIdInsight.findings) && acoustIdInsight.findings.length > 1 && (
+              <ul className="mt-2 space-y-1 text-xs text-gray-300">
+                {acoustIdInsight.findings.slice(1).map((finding) => (
+                  <li key={finding}>• {finding}</li>
+                ))}
+              </ul>
+            )}
+          </>
         ) : (
           <>
             <p className="text-sm text-white">
@@ -208,6 +236,38 @@ export default function AdminQueue() {
             <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error}</p>
           </>
         )}
+      </div>
+    );
+  };
+
+  const renderModerationChecks = (release) => {
+    const checks = getModerationChecks(release);
+    if (checks.length === 0) {
+      return null;
+    }
+
+    return (
+      <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-3">
+        <p className="text-xs text-gray-500 mb-2 uppercase tracking-[0.2em]">Moderation Checks</p>
+        <div className="space-y-2">
+          {checks.map((check) => (
+            <div key={check.key} className="rounded border border-white/5 bg-black/10 px-3 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm text-white">{check.label}</p>
+                <span className={`text-[11px] uppercase tracking-[0.18em] ${
+                  check.status === 'flagged'
+                    ? 'text-red-300'
+                    : check.status === 'pending'
+                      ? 'text-amber-200'
+                      : 'text-emerald-300'
+                }`}>
+                  {check.status === 'flagged' ? 'Flagged' : check.status === 'pending' ? 'Pending' : 'Passed'}
+                </span>
+              </div>
+              <p className="text-xs text-gray-400 mt-1">{check.summary}</p>
+            </div>
+          ))}
+        </div>
       </div>
     );
   };
@@ -259,7 +319,9 @@ export default function AdminQueue() {
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredReleases.map((release, i) => (
+            {filteredReleases.map((release, i) => {
+              const previewTrack = (release.tracks || []).find((track) => track.audio_url);
+              return (
               <motion.div
                 key={release.id}
                 initial={{ opacity: 0, y: 10 }}
@@ -380,6 +442,21 @@ export default function AdminQueue() {
                       </p>
                     </div>
 
+                    {previewTrack?.audio_url && (
+                      <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
+                        <div className="flex items-center gap-2 mb-2">
+                          <Play className="w-4 h-4 text-[#66a8ff]" />
+                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Preview Audio</p>
+                        </div>
+                        <p className="text-xs text-gray-400 mb-2">
+                          Track {previewTrack.track_number || 1}{previewTrack.title ? ` • ${previewTrack.title}` : ''}
+                        </p>
+                        <audio controls preload="none" src={previewTrack.audio_url} className="w-full h-10" />
+                      </div>
+                    )}
+
+                    {renderModerationChecks(release)}
+
                     <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-4">
                       <div className="flex items-center gap-2 mb-3">
                         <Flag className="w-4 h-4 text-[#66a8ff]" />
@@ -484,7 +561,8 @@ export default function AdminQueue() {
                   </div>
                 </div>
               </motion.div>
-            ))}
+              );
+            })}
           </div>
         )}
 

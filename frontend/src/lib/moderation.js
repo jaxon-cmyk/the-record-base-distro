@@ -1,6 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'pipeline'].includes(insight.source)) {
+  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai'].includes(insight.source)) {
     return null;
   }
   return insight;
@@ -11,4 +11,48 @@ export function formatAcoustIdScore(score) {
     return null;
   }
   return score.toFixed(2);
+}
+
+function formatCheckStatus(result) {
+  if (!result) return 'pending';
+  return result.passed === false ? 'flagged' : 'passed';
+}
+
+function formatCheckSummary(result, fallback) {
+  if (!result) return fallback;
+  return result.reason || fallback;
+}
+
+export function getModerationChecks(release) {
+  const details = release?.moderation_details || {};
+  const tracks = Array.isArray(details.tracks) && details.tracks.length > 0
+    ? details.tracks
+    : [{
+      track_number: 1,
+      title: release?.title || 'Track 1',
+      free_ai: details.free_ai,
+      acoustid: details.acoustid,
+      youtube_probe: details.youtube_probe,
+    }];
+
+  return tracks.flatMap((track) => ([
+    {
+      key: `free-ai-${track.track_number}`,
+      label: `Track ${track.track_number} Free AI Check`,
+      status: formatCheckStatus(track.free_ai),
+      summary: formatCheckSummary(track.free_ai, 'Metadata heuristic scan passed.'),
+    },
+    {
+      key: `acoustid-${track.track_number}`,
+      label: `Track ${track.track_number} AcoustID`,
+      status: formatCheckStatus(track.acoustid),
+      summary: formatCheckSummary(track.acoustid, 'Fingerprint scan passed.'),
+    },
+    {
+      key: `youtube-${track.track_number}`,
+      label: `Track ${track.track_number} YouTube Content ID`,
+      status: formatCheckStatus(track.youtube_probe),
+      summary: formatCheckSummary(track.youtube_probe, 'No Content ID claim detected in probe window.'),
+    },
+  ]));
 }
