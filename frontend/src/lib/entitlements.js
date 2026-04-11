@@ -2,6 +2,13 @@ const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']
 const SELF_SERVE_PAID_PLANS = new Set(['label', 'manager']);
 const TEAM_ENABLED_PLANS = new Set(['label', 'manager', 'enterprise']);
 const BRANDING_ENABLED_PLANS = new Set(['label', 'partner', 'enterprise']);
+const PLAN_SORT_ORDER = ['enterprise', 'label', 'manager', 'partner', 'artist'];
+
+export function getPlanSortRank(plan) {
+  const normalized = (plan || '').toString().trim().toLowerCase();
+  const rank = PLAN_SORT_ORDER.indexOf(normalized);
+  return rank === -1 ? PLAN_SORT_ORDER.length : rank;
+}
 
 export function getEffectivePlan(user) {
   const value = [user?.active_paid_plan, user?.plan, user?.current_plan, user?.subscription_plan, user?.plan_type]

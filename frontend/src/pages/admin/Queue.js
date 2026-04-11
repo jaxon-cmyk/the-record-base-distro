@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { getPlanSortRank } from '../../lib/entitlements';
 import { formatAcoustIdScore, getAcoustIdInsight, getModerationChecks } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -18,6 +19,8 @@ const sanitizeDisplayCode = (value) => {
   if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
   return value;
 };
+
+const formatPlanLabel = (plan) => (plan || 'unknown').replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
 
 const moderationConfig = {
   CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
@@ -172,10 +175,34 @@ export default function AdminQueue() {
     }
   };
 
-  const filteredReleases = releases.filter((r) =>
-    r.title.toLowerCase().includes(search.toLowerCase()) ||
-    r.primary_artists?.some((a) => a.toLowerCase().includes(search.toLowerCase()))
-  );
+  const filteredReleases = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const priorityRank = { urgent: 0, high: 1, normal: 2, low: 3 };
+
+    return [...releases]
+      .filter((release) => {
+        if (!query) return true;
+        return release.title.toLowerCase().includes(query) ||
+          release.primary_artists?.some((artist) => artist.toLowerCase().includes(query)) ||
+          release.owner?.plan?.toLowerCase().includes(query) ||
+          release.label_name?.toLowerCase().includes(query);
+      })
+      .sort((left, right) => {
+        const leftRank = getPlanSortRank(left.owner?.plan);
+        const rightRank = getPlanSortRank(right.owner?.plan);
+        if (leftRank !== rightRank) return leftRank - rightRank;
+
+        const leftPriority = priorityRank[(left.admin_priority || 'normal').toLowerCase()] ?? 2;
+        const rightPriority = priorityRank[(right.admin_priority || 'normal').toLowerCase()] ?? 2;
+        if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+
+        const leftReleaseDate = left.release_date || '9999-12-31';
+        const rightReleaseDate = right.release_date || '9999-12-31';
+        if (leftReleaseDate !== rightReleaseDate) return leftReleaseDate.localeCompare(rightReleaseDate);
+
+        return (left.created_at || '').localeCompare(right.created_at || '');
+      });
+  }, [releases, search]);
 
   const buildSplitSummary = (release) => {
     const collaboratorSplits = Array.isArray(release?.collaborator_splits) ? release.collaborator_splits : [];
@@ -422,6 +449,16 @@ export default function AdminQueue() {
                     <h3 className="font-unbounded font-semibold text-white text-lg mb-1">
                       {release.title}
                     </h3>
+                    <div className="flex flex-wrap items-center gap-2 mb-3">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20">
+                        {formatPlanLabel(release.owner?.plan)}
+                      </span>
+                      {release.owner?.role && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-white/5 text-gray-400 border border-white/10">
+                          {release.owner.role.replace(/_/g, ' ')}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[#0070f3] mb-2">
                       {release.primary_artists?.join(', ')}
                     </p>

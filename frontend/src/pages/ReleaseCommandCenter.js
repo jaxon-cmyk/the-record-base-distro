@@ -9,8 +9,8 @@ import {
   ArrowRight, CheckCircle2, Copy, Download, Loader2, Mail, MessageSquare, Radio, Send, Sparkles, Users, Workflow,
 } from 'lucide-react';
 
-function downloadJson(filename, data) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+function downloadText(filename, text, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([text], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -19,6 +19,50 @@ function downloadJson(filename, data) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+function formatCampaignKitMarkdown(release, campaignKit) {
+  const title = release?.title || 'Untitled Release';
+  const artists = release?.primary_artists?.join(', ') || 'Unknown artist';
+  const lines = [
+    `# ${title} Campaign Kit`,
+    '',
+    `**Artists:** ${artists}`,
+  ];
+
+  if (campaignKit?.headline) {
+    lines.push('', `## Headline`, campaignKit.headline);
+  }
+  if (campaignKit?.fan_message) {
+    lines.push('', `## Fan Message`, campaignKit.fan_message);
+  }
+  if (campaignKit?.instagram_caption) {
+    lines.push('', `## Instagram Caption`, campaignKit.instagram_caption);
+  }
+  if (campaignKit?.tiktok_hook) {
+    lines.push('', `## TikTok Hook`, campaignKit.tiktok_hook);
+  }
+  if (campaignKit?.fan_email_subject || campaignKit?.fan_email_body) {
+    lines.push(
+      '',
+      `## Fan Email`,
+      campaignKit.fan_email_subject ? `**Subject:** ${campaignKit.fan_email_subject}` : '',
+      campaignKit.fan_email_body ? campaignKit.fan_email_body : '',
+    );
+  }
+  if (Array.isArray(campaignKit?.release_day_checklist) && campaignKit.release_day_checklist.length > 0) {
+    lines.push('', `## Release Day Checklist`, ...campaignKit.release_day_checklist.map((item) => `- ${item}`));
+  }
+  if (campaignKit?.smart_link_url || campaignKit?.pre_save_url) {
+    lines.push(
+      '',
+      `## Links`,
+      campaignKit.smart_link_url ? `- Smart Link: ${campaignKit.smart_link_url}` : '',
+      campaignKit.pre_save_url ? `- Pre-Save: ${campaignKit.pre_save_url}` : '',
+    );
+  }
+
+  return lines.filter(Boolean).join('\n');
 }
 
 export default function ReleaseCommandCenter() {
@@ -83,7 +127,8 @@ export default function ReleaseCommandCenter() {
   const exportCampaignKit = async () => {
     try {
       const { data: response } = await releasesAPI.getCampaignKit(releaseId);
-      downloadJson(`${release?.title || 'release'}-campaign-kit.json`, response);
+      const markdown = formatCampaignKitMarkdown(release, response);
+      downloadText(`${release?.title || 'release'}-campaign-kit.md`, markdown, 'text/markdown;charset=utf-8');
     } catch (err) {
       console.error('Failed to export campaign kit:', err);
     }
@@ -172,7 +217,7 @@ export default function ReleaseCommandCenter() {
                 </Link>
                 <Button onClick={exportCampaignKit} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                   <Download className="w-4 h-4 mr-2" />
-                  Export Campaign Kit
+                  Export Campaign Kit (.md)
                 </Button>
               </div>
             </div>

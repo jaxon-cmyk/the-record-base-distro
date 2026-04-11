@@ -2868,6 +2868,20 @@ TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
 SELF_SERVE_PAID_PLANS = {"label", "manager"}
 PAID_SUBSCRIPTION_DAYS = 365
+ADMIN_PLAN_ORDER = {
+    "enterprise": 0,
+    "label": 1,
+    "manager": 2,
+    "partner": 3,
+    "artist": 4,
+}
+ADMIN_PLAN_LABELS = {
+    "enterprise": "Enterprise",
+    "label": "Label",
+    "manager": "Manager",
+    "partner": "Partner",
+    "artist": "Artist",
+}
 
 
 def get_user_plan(user: dict) -> str:
@@ -2876,6 +2890,24 @@ def get_user_plan(user: dict) -> str:
         if value:
             return value
     return ""
+
+
+def get_admin_plan(user: Optional[dict], release: Optional[dict] = None) -> str:
+    plan = get_user_plan(user or {})
+    if not plan and user and (user.get("role") or "").strip().lower() in {"label_owner", "label_manager"}:
+        plan = "label"
+    if plan not in ADMIN_PLAN_ORDER:
+        plan = "artist"
+    return plan
+
+
+def get_admin_plan_rank(user: Optional[dict], release: Optional[dict] = None) -> int:
+    return ADMIN_PLAN_ORDER.get(get_admin_plan(user, release), len(ADMIN_PLAN_ORDER))
+
+
+def get_admin_plan_label(plan: Optional[str]) -> str:
+    normalized = (plan or "").strip().lower()
+    return ADMIN_PLAN_LABELS.get(normalized, (normalized or "Unknown").title())
 
 
 def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
@@ -6858,15 +6890,17 @@ async def get_admin_release_library(request: Request):
     for owner in owners:
         if not owner:
             continue
+        owner_plan = get_admin_plan(owner)
         owner_map[str(owner["_id"])] = {
             "id": str(owner["_id"]),
             "email": owner.get("email"),
             "name": owner.get("name"),
             "artist_name": owner.get("artist_name"),
             "label_name": owner.get("label_name"),
-            "plan": owner.get("plan"),
+            "plan": owner_plan,
             "role": owner.get("role"),
             "team_id": owner.get("team_id"),
+            "plan_rank": get_admin_plan_rank(owner),
         }
 
     grouped = {
@@ -6883,9 +6917,10 @@ async def get_admin_release_library(request: Request):
             "name": "Unknown account",
             "artist_name": None,
             "label_name": release.get("label_name"),
-            "plan": None,
+            "plan": "artist",
             "role": None,
             "team_id": release.get("team_id"),
+            "plan_rank": ADMIN_PLAN_ORDER["artist"],
         })
         category, title = classify_release_admin_bucket(owner, release)
         key = f"{category}:{title}:{owner.get('id')}"
@@ -6910,14 +6945,21 @@ async def get_admin_release_library(request: Request):
     sections = []
     for category_key, category_label in ordered_categories:
         groups = list(grouped[category_key].values())
-        groups.sort(key=lambda group: (group["title"] or "").lower())
+        groups.sort(key=lambda group: (
+            group.get("owner", {}).get("plan_rank", len(ADMIN_PLAN_ORDER)),
+            (group["title"] or "").lower(),
+        ))
         for group in groups:
             group["releases"].sort(key=lambda release: release.get("created_at") or "", reverse=True)
-        sections.append({
-            "category": category_key,
-            "label": category_label,
-            "groups": groups,
-        })
+        if groups:
+            sections.append({
+                "category": category_key,
+                "label": category_label,
+                "groups": groups,
+                "plan_rank": min(group.get("owner", {}).get("plan_rank", len(ADMIN_PLAN_ORDER)) for group in groups),
+            })
+
+    sections.sort(key=lambda section: (section.get("plan_rank", len(ADMIN_PLAN_ORDER)), section["label"].lower()))
 
     return sections
 
@@ -6928,15 +6970,45 @@ async def get_admin_queue(request: Request):
     require_admin_panel_access(user, "queue")
 
     releases = await db.releases.find({"status": "pending"}, {"_id": 0}).to_list(250)
+    user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
+    owners = []
+    for user_id in user_ids:
+        try:
+            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+        except Exception:
+            continue
+
+    owner_map = {}
+    for owner in owners:
+        if not owner:
+            continue
+        owner_map[str(owner["_id"])] = {
+            "id": str(owner["_id"]),
+            "email": owner.get("email"),
+            "name": owner.get("name"),
+            "artist_name": owner.get("artist_name"),
+            "label_name": owner.get("label_name"),
+            "plan": get_admin_plan(owner),
+            "role": owner.get("role"),
+            "team_id": owner.get("team_id"),
+            "plan_rank": get_admin_plan_rank(owner),
+        }
+
     priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
     releases.sort(
         key=lambda release: (
+            owner_map.get(release.get("user_id"), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
             priority_rank.get((release.get("admin_priority") or "normal").lower(), 2),
             release.get("release_date") or "9999-12-31",
             release.get("created_at") or "",
         )
     )
-    return [serialize_release(release) for release in releases]
+    serialized_releases = []
+    for release in releases:
+        serialized = serialize_release(release)
+        serialized["owner"] = owner_map.get(release.get("user_id"))
+        serialized_releases.append(serialized)
+    return serialized_releases
 
 
 class AdminReleaseAiSummaryRequest(BaseModel):

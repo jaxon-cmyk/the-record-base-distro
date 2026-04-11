@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { getPlanSortRank } from '../../lib/entitlements';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { motion } from 'framer-motion';
@@ -39,6 +40,21 @@ const statusLabels = {
   takedown_requested: 'Takedown Pending',
   deleted: 'Deleted',
 };
+
+const getGroupPlan = (group) => group?.owner?.plan || group?.owner?.subscription_plan || group?.owner?.current_plan || 'artist';
+
+const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
+  const leftRank = left?.plan_rank ?? Math.min(...(left?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
+  const rightRank = right?.plan_rank ?? Math.min(...(right?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
+  return leftRank - rightRank || (left?.label || '').localeCompare(right?.label || '');
+}).map((section) => ({
+  ...section,
+  groups: [...(section.groups || [])].sort((left, right) => {
+    const leftRank = getPlanSortRank(getGroupPlan(left));
+    const rightRank = getPlanSortRank(getGroupPlan(right));
+    return leftRank - rightRank || (left?.title || '').localeCompare(right?.title || '');
+  }),
+}));
 
 export default function AdminReleases() {
   const [sections, setSections] = useState([]);
@@ -105,10 +121,11 @@ export default function AdminReleases() {
   };
 
   const filteredSections = useMemo(() => {
-    if (!search.trim()) return sections;
+    const sourceSections = sortSectionsByPlan(sections);
+    if (!search.trim()) return sourceSections;
     const searchValue = search.toLowerCase();
 
-    return sections
+    return sortSectionsByPlan(sourceSections
       .map((section) => ({
         ...section,
         groups: section.groups
@@ -130,7 +147,7 @@ export default function AdminReleases() {
           }))
           .filter((group) => group.releases.length > 0),
       }))
-      .filter((section) => section.groups.length > 0);
+      .filter((section) => section.groups.length > 0));
   }, [sections, search]);
 
   return (
