@@ -129,12 +129,12 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/team" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredAccess="team_management">
               <Team />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/artists" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredAccess="artist_roster">
               <EnterpriseArtists />
             </ProtectedRoute>
           } />

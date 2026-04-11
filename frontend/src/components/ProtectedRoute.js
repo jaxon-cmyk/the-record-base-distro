@@ -1,8 +1,9 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
+import { hasArtistRosterAccess, hasTeamAccess } from '../lib/entitlements';
 
-export function ProtectedRoute({ children, requiredRoles }) {
+export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   const { user, loading } = useAuth();
   const location = useLocation();
 
@@ -30,6 +31,14 @@ export function ProtectedRoute({ children, requiredRoles }) {
     if (!requiredRoles.includes(user.role)) {
       return <Navigate to="/dashboard" replace />;
     }
+  }
+
+  if (requiredAccess === 'artist_roster' && !hasArtistRosterAccess(user)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  if (requiredAccess === 'team_management' && !hasTeamAccess(user)) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return children;

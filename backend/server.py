@@ -2024,6 +2024,11 @@ def parse_astats_rms(stderr: str) -> dict:
     }
 
 
+def parse_astats_peak_count(stderr: str) -> Optional[int]:
+    match = re.search(r"Peak count:\s*(\d+)", stderr)
+    return int(match.group(1)) if match else None
+
+
 def compute_audio_file_sha1(audio_path: str) -> str:
     hasher = hashlib.sha1()
     with open(audio_path, "rb") as handle:
@@ -2122,7 +2127,11 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
     if mean_volume is not None and mean_volume <= -24:
         findings.append(f"Very low average volume detected ({mean_volume:.1f} dB)")
     if max_volume is not None and max_volume >= -0.5:
-        findings.append(f"Possible clipping/distortion detected (peak {max_volume:.1f} dB)")
+        clipping_reason = f"Possible clipping/distortion detected (peak {max_volume:.1f} dB)"
+        if peak_count and peak_count > 0:
+            findings.append(clipping_reason)
+        else:
+            warnings.append(clipping_reason)
     if mean_volume is not None and max_volume is not None and (max_volume - mean_volume) < 5:
         warnings.append("Low dynamic range detected")
 
@@ -2135,6 +2144,7 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
         "-",
     )
     astats = parse_astats_rms(astats_result["stderr"])
+    peak_count = parse_astats_peak_count(astats_result["stderr"])
     channel_rms = list(astats["channels"].values())
     if channels == 1:
         warnings.append("Mono audio detected")
@@ -2179,6 +2189,7 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
             "bit_rate": bit_rate,
             "mean_volume_db": mean_volume,
             "max_volume_db": max_volume,
+            "peak_count": peak_count,
             "tail_peak_db": tail_peak,
         },
     }
