@@ -209,6 +209,7 @@ export const adminAPI = {
   getQueue: () => api.get('/admin/queue'),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
+  generateCareerListing: (data) => api.post('/admin/careers/listings/generate', data),
   getTakedowns: () => api.get('/admin/takedowns'),
   getTakedownSummary: () => api.get('/admin/takedowns/summary'),
   getPublicTakedownRequests: () => api.get('/admin/public-takedown-requests'),

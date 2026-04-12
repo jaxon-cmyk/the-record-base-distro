@@ -8,6 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
@@ -78,6 +79,8 @@ export default function AdminCareers() {
   const [savingApplication, setSavingApplication] = useState(false);
   const [selectedApplicationIds, setSelectedApplicationIds] = useState([]);
   const [listingForm, setListingForm] = useState(emptyListingForm);
+  const [listingGenerating, setListingGenerating] = useState(false);
+  const [listingGenerationError, setListingGenerationError] = useState('');
 
   const loadData = async () => {
     try {
@@ -178,6 +181,49 @@ export default function AdminCareers() {
       console.error('Failed to save listing:', err);
     } finally {
       setSavingListing(false);
+    }
+  };
+
+  const generateListingDraft = async () => {
+    setListingGenerating(true);
+    setListingGenerationError('');
+    try {
+      const { data } = await adminAPI.generateCareerListing({
+        title: listingForm.title,
+        department: listingForm.department,
+        location: listingForm.location,
+        employment_type: listingForm.employment_type,
+        summary: listingForm.summary,
+        description: listingForm.description,
+        responsibilities_text: listingForm.responsibilitiesText,
+        requirements_text: listingForm.requirementsText,
+        salary_range: listingForm.salary_range || null,
+      });
+
+      const draft = data?.career_listing_draft || data?.draft || data;
+      if (draft) {
+        setListingForm((current) => ({
+          ...current,
+          title: draft.title ?? current.title,
+          department: draft.department ?? current.department,
+          location: draft.location ?? current.location,
+          employment_type: draft.employment_type ?? current.employment_type,
+          summary: draft.summary ?? current.summary,
+          description: draft.description ?? current.description,
+          responsibilitiesText: Array.isArray(draft.responsibilities)
+            ? draft.responsibilities.join('\n')
+            : current.responsibilitiesText,
+          requirementsText: Array.isArray(draft.requirements)
+            ? draft.requirements.join('\n')
+            : current.requirementsText,
+          salary_range: draft.salary_range ?? current.salary_range,
+        }));
+      }
+    } catch (err) {
+      console.error('Failed to generate career listing draft:', err);
+      setListingGenerationError(err.response?.data?.detail || 'Could not generate a listing draft right now.');
+    } finally {
+      setListingGenerating(false);
     }
   };
 
@@ -504,11 +550,34 @@ export default function AdminCareers() {
 
       <Dialog open={listingDialogOpen} onOpenChange={setListingDialogOpen}>
         <DialogContent className="bg-surface border-white/10 max-w-3xl">
-          <DialogHeader>
-            <DialogTitle className="text-white font-unbounded">
-              {editingListing ? 'Edit Listing' : 'New Listing'}
-            </DialogTitle>
+          <DialogHeader className="space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <DialogTitle className="text-white font-unbounded">
+                  {editingListing ? 'Edit Listing' : 'New Listing'}
+                </DialogTitle>
+                <DialogDescription className="text-gray-400">
+                  Draft or refine the role details, then save the listing when it looks right.
+                </DialogDescription>
+              </div>
+              <Button
+                type="button"
+                onClick={generateListingDraft}
+                disabled={listingGenerating}
+                variant="outline"
+                className="shrink-0 border-white/10 text-white hover:bg-white/10"
+              >
+                {listingGenerating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
+                Generate Listing
+              </Button>
+            </div>
           </DialogHeader>
+
+          {listingGenerationError && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+              {listingGenerationError}
+            </div>
+          )}
 
           <div className="space-y-4 mt-4">
             <div className="grid sm:grid-cols-2 gap-4">
@@ -652,10 +721,13 @@ export default function AdminCareers() {
 
       <Dialog open={appDialogOpen} onOpenChange={setAppDialogOpen}>
         <DialogContent className="bg-surface border-white/10 max-w-2xl">
-          <DialogHeader>
+          <DialogHeader className="space-y-1.5">
             <DialogTitle className="text-white font-unbounded">
               {selectedApplication?.full_name || 'Application'}
             </DialogTitle>
+            <DialogDescription className="text-gray-400">
+              Review the applicant details and update the status when needed.
+            </DialogDescription>
           </DialogHeader>
 
           {selectedApplication && (

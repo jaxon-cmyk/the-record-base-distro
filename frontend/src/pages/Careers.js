@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowRight, Briefcase, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, BadgeCheck, Briefcase, Crown, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
@@ -41,6 +41,158 @@ const valueCards = [
     icon: Users,
   },
 ];
+
+function ExecutivePlaceholder({ abbreviation }) {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.26),rgba(10,10,10,0.96)_60%)]">
+      <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.08),transparent_35%,transparent_65%,rgba(0,112,243,0.16))]" />
+      <div className="absolute -left-10 top-8 h-40 w-40 rounded-full bg-white/5 blur-3xl" />
+      <div className="absolute -right-8 bottom-8 h-44 w-44 rounded-full bg-[#0070f3]/15 blur-3xl" />
+      <div className="relative flex h-44 w-44 items-center justify-center rounded-full border border-white/15 bg-white/5 shadow-[0_0_70px_rgba(0,112,243,0.18)]">
+        <span className="font-unbounded text-4xl font-black tracking-[0.18em] text-white">
+          {abbreviation}
+        </span>
+      </div>
+      <div className="absolute bottom-5 inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-gray-200">
+        Vacant
+      </div>
+    </div>
+  );
+}
+
+function ExecutiveCard({ member }) {
+  const MemberIcon = member.icon;
+
+  return (
+    <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/40 pointer-events-none" />
+      <div className="relative aspect-[4/5] shrink-0">
+        {member.vacant ? (
+          <ExecutivePlaceholder abbreviation={member.abbreviation} />
+        ) : member.image ? (
+          <img
+            src={member.image}
+            alt={`${member.name}, ${member.title} at The Record Base`}
+            className="h-full w-full object-cover object-[center_15%] transition-transform duration-500 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,112,243,0.34),_rgba(10,10,10,0.98)_65%)]" />
+        )}
+      </div>
+      <div className="relative flex flex-1 flex-col gap-3 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          {member.vacant ? (
+            <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+              {member.title}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+              <MemberIcon className="h-3.5 w-3.5" />
+              {member.title}
+            </span>
+          )}
+          {member.vacant && (
+            <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
+              Vacant Seat
+            </span>
+          )}
+        </div>
+        <h3 className="font-unbounded text-xl font-bold text-white leading-tight">{member.name}</h3>
+        {member.supportRole && (
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+            {member.supportRole}
+          </p>
+        )}
+        <p className="text-sm font-semibold text-white leading-6">{member.message}</p>
+        <p className="text-sm text-gray-400 leading-6">{member.description}</p>
+      </div>
+    </div>
+  );
+}
+
+const staffMembers = [
+  {
+    name: 'Jaxon West',
+    title: 'CEO',
+    supportRole: 'Also oversees Technology',
+    image: '/staff/jaxon-west.jpg',
+    icon: Crown,
+    message: 'Directs The Record Base with the experience to lead the company forward.',
+    description: 'CEO and creative lead behind the company vision.',
+  },
+  {
+    name: 'Daniel Mennenga',
+    title: 'COO',
+    supportRole: 'Also helps guide Marketing',
+    image: '/staff/danielphoto.jpg',
+    icon: BadgeCheck,
+    message: 'Leads operations and supports Jaxon across the business.',
+    description: 'COO focused on execution, support, and internal coordination.',
+  },
+  {
+    name: 'Chief Administrative Officer',
+    title: 'CAO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CAO',
+    message: 'We keep the business organized and accountable.',
+    description: 'Handles governance, contracts, and internal administration.',
+  },
+  {
+    name: 'Chief Compliance Officer',
+    title: 'CCO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CCO',
+    message: "We don't allow fake streams or stolen music.",
+    description: 'Oversees metadata integrity, copyright protection, and anti-fraud compliance.',
+  },
+  {
+    name: 'Chief Marketing Officer',
+    title: 'CMO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CMO',
+    message: 'We help our artists get heard.',
+    description: 'Leads brand development, discovery, playlisting, and social growth.',
+  },
+  {
+    name: 'Chief Technology Officer',
+    title: 'CTO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CTO',
+    message: 'Our software is the future.',
+    description: 'Architects the distribution engine, APIs, infrastructure, and security.',
+  },
+  {
+    name: 'Chief Financial Officer',
+    title: 'CFO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CFO',
+    message: 'We keep the numbers clean.',
+    description: 'Manages budgeting, reporting, and financial oversight.',
+  },
+  {
+    name: 'Chief Revenue Officer',
+    title: 'CRO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CRO',
+    message: 'We grow the company without losing the artist focus.',
+    description: 'Guides partnerships, monetization, and long-term revenue strategy.',
+  },
+];
+
+const leadershipMembers = staffMembers.slice(0, 3);
+const executiveSeatMembers = staffMembers.slice(3);
 
 export default function Careers() {
   const { user } = useAuth();
@@ -273,6 +425,69 @@ export default function Careers() {
                 </motion.div>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl border border-white/10 bg-surface overflow-hidden">
+            <div className="px-6 sm:px-8 py-7 border-b border-white/10 bg-white/[0.02]">
+              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Meet the Team</p>
+              <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+                <div>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet the people behind the platform</h2>
+                  <p className="text-sm text-gray-400 mt-2 max-w-2xl">
+                    The careers page should feel connected to the team and the culture behind the roles, so applicants can see who they’d be working with.
+                  </p>
+                </div>
+                <div className="text-sm text-gray-500">
+                  Built to feel personal, not anonymous.
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6 sm:p-8 space-y-8">
+              <div>
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Leadership</h3>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Top of the org chart</p>
+                </div>
+                <div className="grid gap-6 md:grid-cols-3">
+                  {leadershipMembers.map((member, index) => (
+                    <motion.div
+                      key={member.name}
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.08 + index * 0.08 }}
+                      className="h-full"
+                    >
+                      <ExecutiveCard member={member} />
+                    </motion.div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-white/10 pt-8">
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executive Seats</h3>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
+                </div>
+                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+                  {executiveSeatMembers.map((member, index) => (
+                    <motion.div
+                      key={member.name}
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.18 + index * 0.06 }}
+                      className="h-full"
+                    >
+                      <ExecutiveCard member={member} />
+                    </motion.div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>

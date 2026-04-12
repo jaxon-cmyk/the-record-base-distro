@@ -3534,6 +3534,166 @@ async def generate_admin_queue_ai_summary(release: dict) -> dict:
             "admin_ai_summary_error": str(e)[:220],
         }
 
+
+def build_career_listing_ai_source(request_data: dict) -> dict:
+    def split_lines(text: Optional[str]) -> List[str]:
+        return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+    return {
+        "title": (request_data.get("title") or "").strip(),
+        "department": (request_data.get("department") or "").strip(),
+        "location": (request_data.get("location") or "").strip(),
+        "employment_type": (request_data.get("employment_type") or "full-time").strip(),
+        "summary": (request_data.get("summary") or "").strip(),
+        "description": (request_data.get("description") or "").strip(),
+        "responsibilities": split_lines(request_data.get("responsibilities_text")),
+        "requirements": split_lines(request_data.get("requirements_text")),
+        "salary_range": (request_data.get("salary_range") or "").strip() or None,
+    }
+
+
+def build_career_listing_ai_fallback(source: dict) -> dict:
+    title = source.get("title") or "Open Role"
+    department = source.get("department") or "Operations"
+    location = source.get("location") or "Remote"
+    employment_type = normalize_career_employment_type(source.get("employment_type") or "full-time")
+
+    summary = source.get("summary") or f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
+    description = source.get("description") or (
+        f"The Record Base is looking for a {title.lower()} who can support the {department.lower()} team, "
+        f"work well in a fast-moving environment, and help keep releases and internal workflows running smoothly."
+    )
+
+    responsibilities = source.get("responsibilities") or [
+        f"Support {department.lower()} workflows and day-to-day execution",
+        "Collaborate with the team to ship clean, timely work",
+        "Keep communication organized across projects and stakeholders",
+        "Bring a strong artist-first mindset to every task",
+    ]
+
+    requirements = source.get("requirements") or [
+        "Strong communication and organization skills",
+        "Comfort working in a fast-paced, collaborative environment",
+        "Relevant experience or a strong portfolio for the role",
+        "Attention to detail and follow-through",
+    ]
+
+    return {
+        "title": title,
+        "department": department,
+        "location": location,
+        "employment_type": employment_type,
+        "summary": summary,
+        "description": description,
+        "responsibilities": responsibilities,
+        "requirements": requirements,
+        "salary_range": source.get("salary_range"),
+    }
+
+
+def parse_json_object(value: str) -> Optional[dict]:
+    cleaned = (value or "").strip().replace("```json", "").replace("```", "").strip()
+    match = re.search(r"\{[\s\S]*\}", cleaned)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+async def generate_career_listing_draft(request_data: dict) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    source = build_career_listing_ai_source(request_data)
+
+    model = (
+        os.environ.get("ADMIN_CAREERS_AI_MODEL")
+        or os.environ.get("ADMIN_QUEUE_AI_MODEL")
+        or ""
+    ).strip()
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    enabled = os.environ.get("ADMIN_CAREERS_AI_ENABLED", os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true")).lower() not in {"0", "false", "no"}
+
+    if not enabled:
+        draft = build_career_listing_ai_fallback(source)
+        return {
+            "career_listing_draft": draft,
+            "career_listing_ai_provider": "disabled",
+            "career_listing_ai_model": None,
+            "career_listing_ai_updated_at": now,
+            "career_listing_ai_source_version": 1,
+        }
+
+    if not api_key or not model:
+        draft = build_career_listing_ai_fallback(source)
+        return {
+            "career_listing_draft": draft,
+            "career_listing_ai_provider": "fallback",
+            "career_listing_ai_model": None,
+            "career_listing_ai_updated_at": now,
+            "career_listing_ai_source_version": 1,
+            "career_listing_ai_note": "Set OPENAI_API_KEY and ADMIN_CAREERS_AI_MODEL to enable AI listing drafts.",
+        }
+
+    try:
+        from openai import OpenAI  # type: ignore
+
+        client = OpenAI(api_key=api_key)
+        system_prompt = (
+            "Draft a polished careers listing for The Record Base using only the supplied input.\n"
+            "Rules:\n"
+            "- Do not invent company-specific facts, compensation, or benefits.\n"
+            "- Keep the tone professional, crisp, and artist-first.\n"
+            "- Return JSON only with keys: title, department, location, employment_type, summary, description, responsibilities, requirements, salary_range.\n"
+            "- responsibilities and requirements must be arrays of concise bullet strings.\n"
+            "- If salary_range is unknown, use null.\n"
+            "- If a field is already provided and looks usable, improve it rather than replacing it.\n"
+        )
+        user_prompt = json.dumps(source, ensure_ascii=False)
+
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.4,
+            max_tokens=900,
+        )
+        text = (completion.choices[0].message.content or "").strip()
+        parsed = parse_json_object(text) or {}
+
+        draft = build_career_listing_ai_fallback({
+            **source,
+            "title": parsed.get("title") or source.get("title"),
+            "department": parsed.get("department") or source.get("department"),
+            "location": parsed.get("location") or source.get("location"),
+            "employment_type": parsed.get("employment_type") or source.get("employment_type"),
+            "summary": parsed.get("summary") or source.get("summary"),
+            "description": parsed.get("description") or source.get("description"),
+            "responsibilities": parsed.get("responsibilities") or source.get("responsibilities"),
+            "requirements": parsed.get("requirements") or source.get("requirements"),
+            "salary_range": parsed.get("salary_range") if "salary_range" in parsed else source.get("salary_range"),
+        })
+        return {
+            "career_listing_draft": draft,
+            "career_listing_ai_provider": "openai",
+            "career_listing_ai_model": model,
+            "career_listing_ai_updated_at": now,
+            "career_listing_ai_source_version": 1,
+        }
+    except Exception as exc:
+        draft = build_career_listing_ai_fallback(source)
+        return {
+            "career_listing_draft": draft,
+            "career_listing_ai_provider": "fallback_error",
+            "career_listing_ai_model": model or None,
+            "career_listing_ai_updated_at": now,
+            "career_listing_ai_source_version": 1,
+            "career_listing_ai_error": str(exc)[:220],
+        }
+
 class TeamMemberInvite(BaseModel):
     email: EmailStr
     role: str  # label_manager, artist, viewer
@@ -3627,6 +3787,18 @@ class CareerListingUpdate(BaseModel):
     requirements: Optional[List[str]] = None
     featured: Optional[bool] = None
     active: Optional[bool] = None
+    salary_range: Optional[str] = None
+
+
+class CareerListingGenerateRequest(BaseModel):
+    title: Optional[str] = None
+    department: Optional[str] = None
+    location: Optional[str] = None
+    employment_type: Optional[str] = None
+    summary: Optional[str] = None
+    description: Optional[str] = None
+    responsibilities_text: Optional[str] = None
+    requirements_text: Optional[str] = None
     salary_range: Optional[str] = None
 
 
@@ -4456,6 +4628,14 @@ async def get_admin_career_listings(request: Request):
 
     listings = await db.career_listings.find({}, {"_id": 0}).sort([("featured", -1), ("created_at", -1)]).to_list(100)
     return listings
+
+
+@api_router.post("/admin/careers/listings/generate")
+async def generate_admin_career_listing(request_data: CareerListingGenerateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    return await generate_career_listing_draft(request_data.model_dump())
 
 
 @api_router.post("/admin/careers/listings")

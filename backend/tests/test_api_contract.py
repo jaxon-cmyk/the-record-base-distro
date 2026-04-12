@@ -218,3 +218,31 @@ def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
     )
 
     assert result is None
+
+
+def test_generate_career_listing_draft_falls_back_when_ai_disabled(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ADMIN_CAREERS_AI_MODEL", raising=False)
+    monkeypatch.delenv("ADMIN_QUEUE_AI_MODEL", raising=False)
+
+    result = asyncio.run(
+        server.generate_career_listing_draft(
+            {
+                "title": "Artist Relations Manager",
+                "department": "Operations",
+                "location": "Remote",
+                "employment_type": "full-time",
+                "summary": "",
+                "description": "",
+                "responsibilities_text": "Own releases\nCoordinate ops",
+                "requirements_text": "Communication\nOrganization",
+                "salary_range": "$60k-$80k",
+            }
+        )
+    )
+
+    draft = result["career_listing_draft"]
+    assert result["career_listing_ai_provider"] == "fallback"
+    assert draft["title"] == "Artist Relations Manager"
+    assert draft["responsibilities"] == ["Own releases", "Coordinate ops"]
+    assert draft["requirements"] == ["Communication", "Organization"]
