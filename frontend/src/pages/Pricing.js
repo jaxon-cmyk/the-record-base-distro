@@ -759,8 +759,8 @@ export default function Pricing() {
                     className="h-full"
                   >
                     <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
-                      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/50" />
-                      <div className="relative aspect-[4/5]">
+                      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/40 pointer-events-none" />
+                      <div className="relative aspect-[4/5] shrink-0">
                         {member.vacant ? (
                           <ExecutivePlaceholder abbreviation={member.abbreviation} />
                         ) : member.image ? (
@@ -770,41 +770,31 @@ export default function Pricing() {
                             className="h-full w-full object-cover object-[center_15%] transition-transform duration-500 group-hover:scale-[1.03]"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,112,243,0.45),_rgba(10,10,10,0.95)_55%)]">
-                            <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.08),transparent_35%,transparent_65%,rgba(0,112,243,0.18))]" />
-                            <div className="relative flex h-44 w-44 items-center justify-center rounded-full border border-white/15 bg-white/5 shadow-[0_0_70px_rgba(0,112,243,0.2)]">
-                              <span className="font-unbounded text-5xl font-black tracking-tight text-white">
-                                DM
-                              </span>
-                            </div>
-                          </div>
+                          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,112,243,0.34),_rgba(10,10,10,0.98)_65%)]" />
                         )}
-
-                        <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6">
-                          <div className="flex flex-wrap items-center gap-2 mb-3">
-                            {member.vacant ? (
-                              <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-                                {member.title}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-                                <MemberIcon className="h-3.5 w-3.5" />
-                                {member.title}
-                              </span>
-                            )}
-                            {member.vacant && (
-                              <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
-                                Vacant Seat
-                              </span>
-                            )}
-                          </div>
-                          <h3 className="font-unbounded text-2xl font-bold text-white">{member.name}</h3>
-                        </div>
                       </div>
-                    </div>
-                    <div className="mt-5 px-1">
-                      <p className="text-sm font-semibold text-white">{member.message}</p>
-                      <p className="mt-2 text-sm text-gray-400 leading-6">{member.description}</p>
+                      <div className="relative flex flex-1 flex-col gap-3 p-5 sm:p-6">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {member.vacant ? (
+                            <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                              {member.title}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                              <MemberIcon className="h-3.5 w-3.5" />
+                              {member.title}
+                            </span>
+                          )}
+                          {member.vacant && (
+                            <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
+                              Vacant Seat
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-unbounded text-xl font-bold text-white leading-tight">{member.name}</h3>
+                        <p className="text-sm font-semibold text-white leading-6">{member.message}</p>
+                        <p className="text-sm text-gray-400 leading-6">{member.description}</p>
+                      </div>
                     </div>
                   </motion.div>
                 );
