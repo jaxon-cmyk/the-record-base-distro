@@ -14,6 +14,24 @@ import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
+function ExecutivePlaceholder({ abbreviation }) {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.26),rgba(10,10,10,0.96)_60%)]">
+      <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.08),transparent_35%,transparent_65%,rgba(0,112,243,0.16))]" />
+      <div className="absolute -left-10 top-8 h-40 w-40 rounded-full bg-white/5 blur-3xl" />
+      <div className="absolute -right-8 bottom-8 h-44 w-44 rounded-full bg-[#0070f3]/15 blur-3xl" />
+      <div className="relative flex h-44 w-44 items-center justify-center rounded-full border border-white/15 bg-white/5 shadow-[0_0_70px_rgba(0,112,243,0.18)]">
+        <span className="font-unbounded text-4xl font-black tracking-[0.18em] text-white">
+          {abbreviation}
+        </span>
+      </div>
+      <div className="absolute bottom-5 inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-gray-200">
+        Vacant
+      </div>
+    </div>
+  );
+}
+
 const plans = [
   {
     id: 'artist',
@@ -182,14 +200,56 @@ const staffMembers = [
     title: 'CEO',
     image: '/staff/jaxon-west.jpg',
     icon: Crown,
-    bio: 'Directs The Record Base and is An Artist that has the experience to run this company!',
+    message: 'Directs The Record Base and is An Artist that has the experience to run this company!',
+    description: 'CEO of The Record Base and the creative lead behind the company vision.',
   },
   {
     name: 'Daniel Mennenga',
     title: 'COO',
     image: '/staff/danielphoto.jpg',
     icon: BadgeCheck,
-    bio: 'Leads Operations And Supports Our CEO Jaxon!',
+    message: 'Leads Operations And Supports Our CEO Jaxon!',
+    description: 'COO of The Record Base who keeps execution, operations, and support moving.',
+  },
+  {
+    name: 'Chief Compliance Officer',
+    title: 'CCO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CCO',
+    message: "We don't allow fake streams or stolen music.",
+    description: 'Oversees metadata integrity, copyright protection, and global anti-fraud protocols. Ensures all catalog assets meet DSP standards.',
+  },
+  {
+    name: 'Chief Marketing Officer',
+    title: 'CMO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CMO',
+    message: 'We help our artists get heard.',
+    description: 'Leads brand development, artist discovery, and global promotional strategies. Manages playlisting relationships and social media growth for the label.',
+  },
+  {
+    name: 'Chief Technology Officer',
+    title: 'CTO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CTO',
+    message: 'Our software is the future.',
+    description: 'Architect of the proprietary Record Base distribution engine. Manages API integrations, server infrastructure, and technical security.',
+  },
+  {
+    name: 'Chief Administrative Officer',
+    title: 'CAO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CAO',
+    message: 'We have a dedicated seat for legal and business affairs.',
+    description: 'Manages corporate governance, vendor contracts, and financial reporting. Ensures JW Systems LLC remains compliant with all state and federal regulations.',
   },
 ];
 
@@ -658,7 +718,7 @@ export default function Pricing() {
                 <div>
                   <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Friendly And Awesome Executive Team!</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    Jaxon leads the company vision, and Daniel helps keep everything moving with focus, energy, and a lot of heart.
+                    Jaxon and Daniel lead the company today, and the remaining executive seats are reserved as the team grows.
                   </p>
                 </div>
                 <div className="text-sm text-gray-500">
@@ -681,7 +741,9 @@ export default function Pricing() {
                     <div className="group relative overflow-hidden rounded-2xl border border-white/10 bg-black/30">
                       <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/50" />
                       <div className="relative aspect-[4/5]">
-                        {member.image ? (
+                        {member.vacant ? (
+                          <ExecutivePlaceholder abbreviation={member.abbreviation} />
+                        ) : member.image ? (
                           <img
                             src={member.image}
                             alt={`${member.name}, ${member.title} at The Record Base`}
@@ -699,18 +761,30 @@ export default function Pricing() {
                         )}
 
                         <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6">
-                          <div className="flex items-center gap-2 mb-3">
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-                              <MemberIcon className="h-3.5 w-3.5" />
-                              {member.title}
-                            </span>
+                          <div className="flex flex-wrap items-center gap-2 mb-3">
+                            {member.vacant ? (
+                              <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                                {member.title}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                                <MemberIcon className="h-3.5 w-3.5" />
+                                {member.title}
+                              </span>
+                            )}
+                            {member.vacant && (
+                              <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
+                                Vacant Seat
+                              </span>
+                            )}
                           </div>
                           <h3 className="font-unbounded text-2xl font-bold text-white">{member.name}</h3>
                         </div>
                       </div>
                     </div>
                     <div className="mt-5">
-                      <p className="text-sm text-gray-400 leading-6">{member.bio}</p>
+                      <p className="text-sm font-semibold text-white">{member.message}</p>
+                      <p className="mt-2 text-sm text-gray-400 leading-6">{member.description}</p>
                     </div>
                   </motion.div>
                 );
