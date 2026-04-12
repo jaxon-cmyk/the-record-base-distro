@@ -64,7 +64,21 @@ export const publicAPI = {
 
 export const careersAPI = {
   getListings: () => api.get('/careers/listings'),
-  apply: (data) => api.post('/careers/apply', data),
+  apply: (data) => {
+    const formData = new FormData();
+    formData.append('listing_id', data.listing_id);
+    formData.append('listing_title', data.listing_title);
+    formData.append('full_name', data.full_name);
+    formData.append('email', data.email);
+    formData.append('cover_letter', data.cover_letter);
+    if (data.location) formData.append('location', data.location);
+    if (data.portfolio_url) formData.append('portfolio_url', data.portfolio_url);
+    if (data.linkedin_url) formData.append('linkedin_url', data.linkedin_url);
+    if (data.experience) formData.append('experience', data.experience);
+    if (data.availability) formData.append('availability', data.availability);
+    if (data.resume_file) formData.append('resume_file', data.resume_file);
+    return api.post('/careers/apply', formData);
+  },
 };
 
 export const paymentsAPI = {

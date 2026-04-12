@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Query, Header, Response, Depends, BackgroundTasks
+from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -91,6 +91,7 @@ def get_paid_plan_config(plan: str) -> dict:
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
+RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
@@ -108,6 +109,7 @@ SPOTIFY_PRESAVE_SCOPES = "user-library-modify user-library-read user-read-privat
 def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_release_brand_name(user: dict) -> str:
@@ -4270,8 +4272,21 @@ async def get_career_listings():
 
 
 @api_router.post("/careers/apply")
-async def submit_career_application(application: CareerApplicationCreate, request: Request):
-    listing = await db.career_listings.find_one({"id": application.listing_id, "active": True})
+async def submit_career_application(
+    request: Request,
+    listing_id: str = Form(...),
+    listing_title: str = Form(...),
+    full_name: str = Form(...),
+    email: EmailStr = Form(...),
+    resume_file: UploadFile = File(...),
+    cover_letter: str = Form(...),
+    location: Optional[str] = Form(None),
+    portfolio_url: Optional[str] = Form(None),
+    linkedin_url: Optional[str] = Form(None),
+    experience: Optional[str] = Form(None),
+    availability: Optional[str] = Form(None),
+):
+    listing = await db.career_listings.find_one({"id": listing_id, "active": True})
     if not listing:
         raise HTTPException(status_code=404, detail="Career listing not found")
 
@@ -4281,19 +4296,38 @@ async def submit_career_application(application: CareerApplicationCreate, reques
     except HTTPException:
         user = None
 
+    resume_extension = validate_upload_file(
+        resume_file,
+        allowed_extensions={"pdf", "doc", "docx"},
+        max_bytes=10 * 1024 * 1024,
+        label="Resume",
+    )
+    resume_content = await resume_file.read()
+    if len(resume_content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Resume exceeds the 10MB upload limit")
+
+    application_id = str(uuid.uuid4())
+    resume_path = RESUME_UPLOAD_DIR / f"{application_id}_resume.{resume_extension}"
+    resume_path.write_bytes(resume_content)
+    resume_stored_path = str(resume_path)
+
     application_doc = {
-        "id": str(uuid.uuid4()),
-        "listing_id": application.listing_id,
-        "listing_title": application.listing_title or listing.get("title"),
-        "full_name": application.full_name,
-        "email": application.email.lower(),
-        "location": application.location,
-        "portfolio_url": application.portfolio_url,
-        "linkedin_url": application.linkedin_url,
-        "resume_url": application.resume_url,
-        "experience": application.experience,
-        "cover_letter": application.cover_letter,
-        "availability": application.availability,
+        "id": application_id,
+        "listing_id": listing_id,
+        "listing_title": listing_title or listing.get("title"),
+        "full_name": full_name,
+        "email": email.lower(),
+        "location": location,
+        "portfolio_url": portfolio_url,
+        "linkedin_url": linkedin_url,
+        "resume_url": build_public_upload_url(resume_stored_path),
+        "resume_original_filename": resume_file.filename,
+        "resume_size_bytes": len(resume_content),
+        "resume_uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "resume_path": resume_stored_path,
+        "experience": experience,
+        "cover_letter": cover_letter,
+        "availability": availability,
         "status": "new",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "submitted_by_user_id": str(user["_id"]) if user else None,

@@ -1,5 +1,6 @@
 import "@/index.css";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { useEffect } from "react";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import { Toaster } from "./components/ui/sonner";
@@ -57,10 +58,21 @@ import AdminUsers from "./pages/admin/Users";
 import AdminLyrics from "./pages/admin/Lyrics";
 import AdminCareers from "./pages/admin/Careers";
 
+function ScrollToTop() {
+  const location = useLocation();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname, location.search]);
+
+  return null;
+}
+
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <ScrollToTop />
         <Routes>
           {/* Public Routes */}
           <Route path="/" element={<Home />} />

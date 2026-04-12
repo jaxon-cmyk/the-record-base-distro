@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, Briefcase, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
@@ -18,7 +18,7 @@ const initialForm = {
   location: '',
   portfolioUrl: '',
   linkedinUrl: '',
-  resumeUrl: '',
+  resumeFile: null,
   experience: '',
   coverLetter: '',
   availability: '',
@@ -41,13 +41,6 @@ const valueCards = [
     icon: Users,
   },
 ];
-
-function splitLines(value) {
-  return (value || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
 
 export default function Careers() {
   const { user } = useAuth();
@@ -84,7 +77,7 @@ export default function Careers() {
     loadListings();
   }, []);
 
-  const openRolesCount = useMemo(() => listings.length, [listings.length]);
+  const openRolesCount = listings.length;
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -97,7 +90,7 @@ export default function Careers() {
       location: '',
       portfolioUrl: '',
       linkedinUrl: '',
-      resumeUrl: '',
+      resumeFile: null,
       experience: '',
       coverLetter: '',
       availability: '',
@@ -119,8 +112,8 @@ export default function Careers() {
   const handleSubmit = async () => {
     if (!selectedListing) return;
 
-    if (!form.fullName.trim() || !form.email.trim() || !form.coverLetter.trim()) {
-      toast.error('Please fill out your name, email, and cover letter.');
+    if (!form.fullName.trim() || !form.email.trim() || !form.coverLetter.trim() || !form.resumeFile) {
+      toast.error('Please fill out your name, email, cover letter, and upload a resume.');
       return;
     }
 
@@ -134,7 +127,7 @@ export default function Careers() {
         location: form.location || null,
         portfolio_url: form.portfolioUrl || null,
         linkedin_url: form.linkedinUrl || null,
-        resume_url: form.resumeUrl || null,
+        resume_file: form.resumeFile,
         experience: form.experience || null,
         cover_letter: form.coverLetter,
         availability: form.availability || null,
@@ -521,7 +514,7 @@ export default function Careers() {
                 />
               </div>
               <div>
-                <Label className="text-gray-300 text-xs">LinkedIn / Resume Link</Label>
+                <Label className="text-gray-300 text-xs">LinkedIn Profile</Label>
                 <Input
                   value={form.linkedinUrl}
                   onChange={(e) => updateForm('linkedinUrl', e.target.value)}
@@ -532,13 +525,31 @@ export default function Careers() {
             </div>
 
             <div>
-              <Label className="text-gray-300 text-xs">Resume Link</Label>
-              <Input
-                value={form.resumeUrl}
-                onChange={(e) => updateForm('resumeUrl', e.target.value)}
-                className="mt-1 bg-surface-elevated border-white/10 text-white"
-                placeholder="Drive, Dropbox, or portfolio PDF"
-              />
+              <Label className="text-gray-300 text-xs">Resume Upload *</Label>
+              <div className="mt-1 rounded-xl border border-dashed border-white/15 bg-surface-elevated p-4">
+                <Input
+                  type="file"
+                  accept=".pdf,.doc,.docx"
+                  onChange={(e) => updateForm('resumeFile', e.target.files?.[0] || null)}
+                  className="bg-transparent border-0 p-0 text-sm text-gray-300 file:mr-4 file:rounded-lg file:border-0 file:bg-[#0070f3] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-[#328bf6]"
+                />
+                <p className="mt-3 text-xs text-gray-500">
+                  Upload a PDF, DOC, or DOCX file up to 10MB.
+                </p>
+                {form.resumeFile && (
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                    <span className="text-sm text-white break-all">{form.resumeFile.name}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-8 border-white/10 text-white hover:bg-white/10"
+                      onClick={() => updateForm('resumeFile', null)}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div>

@@ -615,7 +615,18 @@ export default function AdminCareers() {
                   </div>
                   <div>
                     <p className="text-gray-500 text-xs uppercase tracking-[0.18em]">Resume</p>
-                    <p className="text-white mt-1 break-all">{selectedApplication.resume_url || 'Not provided'}</p>
+                    {selectedApplication.resume_url ? (
+                      <a
+                        href={selectedApplication.resume_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[#9cc7ff] mt-1 inline-block break-all underline underline-offset-4"
+                      >
+                        {selectedApplication.resume_original_filename || selectedApplication.resume_url}
+                      </a>
+                    ) : (
+                      <p className="text-white mt-1">Not provided</p>
+                    )}
                   </div>
                 </div>
 
