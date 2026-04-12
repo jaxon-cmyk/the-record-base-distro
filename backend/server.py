@@ -4293,7 +4293,8 @@ async def submit_career_application(
     user = None
     try:
         user = await get_current_user(request)
-    except HTTPException:
+    except Exception as exc:
+        logger.info("Skipping auth context for public career application: %s", exc)
         user = None
 
     resume_extension = validate_upload_file(
