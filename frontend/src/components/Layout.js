@@ -36,6 +36,7 @@ const adminNavItems = [
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess },
   { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics },
   { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff },
+  { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users },
 ];
 

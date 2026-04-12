@@ -1,0 +1,492 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { ArrowRight, Briefcase, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Textarea } from '../components/ui/textarea';
+import { SiteFooter } from '../components/SiteFooter';
+import { careersAPI } from '../lib/api';
+import { toast } from '../components/ui/sonner';
+import { useAuth } from '../contexts/AuthContext';
+
+const initialForm = {
+  fullName: '',
+  email: '',
+  location: '',
+  portfolioUrl: '',
+  linkedinUrl: '',
+  resumeUrl: '',
+  experience: '',
+  coverLetter: '',
+  availability: '',
+};
+
+const valueCards = [
+  {
+    title: 'Artist First',
+    body: 'Every role supports the people releasing music, building catalogs, and moving fast without losing quality.',
+    icon: Music2,
+  },
+  {
+    title: 'Ownership',
+    body: 'Small-team ownership means the work matters and the people doing it can actually shape the product.',
+    icon: ShieldCheck,
+  },
+  {
+    title: 'Move Fast',
+    body: 'We value clear communication, fast decisions, and people who can ship work without hand-holding.',
+    icon: Users,
+  },
+];
+
+function splitLines(value) {
+  return (value || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export default function Careers() {
+  const { user } = useAuth();
+  const [listings, setListings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedListing, setSelectedListing] = useState(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState(initialForm);
+
+  useEffect(() => {
+    if (user) {
+      setForm((current) => ({
+        ...current,
+        fullName: current.fullName || user.name || '',
+        email: current.email || user.email || '',
+      }));
+    }
+  }, [user]);
+
+  useEffect(() => {
+    const loadListings = async () => {
+      try {
+        const { data } = await careersAPI.getListings();
+        setListings(data || []);
+      } catch (err) {
+        console.error('Failed to load career listings:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadListings();
+  }, []);
+
+  const openRolesCount = useMemo(() => listings.length, [listings.length]);
+
+  const updateForm = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const resetForm = () => {
+    setForm({
+      fullName: user?.name || '',
+      email: user?.email || '',
+      location: '',
+      portfolioUrl: '',
+      linkedinUrl: '',
+      resumeUrl: '',
+      experience: '',
+      coverLetter: '',
+      availability: '',
+    });
+  };
+
+  const openApplication = (listing) => {
+    setSelectedListing(listing);
+    resetForm();
+    setDialogOpen(true);
+  };
+
+  const handleSubmit = async () => {
+    if (!selectedListing) return;
+
+    if (!form.fullName.trim() || !form.email.trim() || !form.coverLetter.trim()) {
+      toast.error('Please fill out your name, email, and cover letter.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await careersAPI.apply({
+        listing_id: selectedListing.id,
+        listing_title: selectedListing.title,
+        full_name: form.fullName,
+        email: form.email,
+        location: form.location || null,
+        portfolio_url: form.portfolioUrl || null,
+        linkedin_url: form.linkedinUrl || null,
+        resume_url: form.resumeUrl || null,
+        experience: form.experience || null,
+        cover_letter: form.coverLetter,
+        availability: form.availability || null,
+      });
+      toast.success('Application submitted. We will be in touch soon.');
+      setDialogOpen(false);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to submit application.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] text-white">
+      <nav className="glass border-b border-white/10 sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          <Link to="/" className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
+              <Music2 className="w-5 h-5 text-white" />
+            </div>
+            <span className="font-unbounded font-bold text-white text-lg">The Record Base</span>
+          </Link>
+          <div className="flex items-center gap-3">
+            <Link to="/pricing" className="text-sm text-gray-400 hover:text-white transition-colors">
+              Pricing
+            </Link>
+            <Link to="/signup">
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                Get Started
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </nav>
+
+      <section className="relative overflow-hidden border-b border-white/10">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.25),transparent_30%),radial-gradient(circle_at_top_right,rgba(34,197,94,0.12),transparent_25%)]" />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 lg:py-28">
+          <div className="grid lg:grid-cols-[1.08fr_0.92fr] gap-10 items-center">
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6 }}
+            >
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#9cc7ff] mb-6">
+                <Sparkles className="w-4 h-4" />
+                Careers
+              </div>
+              <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-tight">
+                Build the team behind the music.
+              </h1>
+              <p className="mt-6 text-lg text-gray-300 max-w-2xl">
+                We’re a small, focused team making distribution feel sharper, faster, and more artist-first. If you care about clean systems and real ownership, you’ll fit right in.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-3 mt-8">
+                <Button
+                  onClick={() => {
+                    const rolesSection = document.getElementById('open-roles');
+                    rolesSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                >
+                  View Open Roles
+                  <ArrowRight className="w-4 h-4 ml-2" />
+                </Button>
+                <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                  {openRolesCount > 0 ? `${openRolesCount} Open Roles` : 'No Open Roles'}
+                </Button>
+              </div>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, delay: 0.1 }}
+              className="rounded-3xl border border-white/10 bg-surface/80 backdrop-blur-xl p-6 sm:p-8"
+            >
+              <div className="grid grid-cols-2 gap-4">
+                {[
+                  { value: 'Remote-friendly', label: 'Flexible by default' },
+                  { value: 'Lean team', label: 'Fast decisions' },
+                  { value: 'Artist-first', label: 'Built for the catalog' },
+                  { value: 'Own the work', label: 'Meaningful responsibility' },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-2xl border border-white/10 bg-black/20 p-4">
+                    <p className="font-unbounded text-lg text-white">{stat.value}</p>
+                    <p className="text-xs text-gray-400 mt-1">{stat.label}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">Hiring Style</p>
+                <div className="space-y-3 text-sm text-gray-300">
+                  <p>1. Apply to a role that fits your experience.</p>
+                  <p>2. We review your background and portfolio.</p>
+                  <p>3. If it’s a match, we reach out for next steps.</p>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      <section className="py-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid md:grid-cols-3 gap-6">
+            {valueCards.map((card, index) => {
+              const Icon = card.icon;
+              return (
+                <motion.div
+                  key={card.title}
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.45, delay: index * 0.08 }}
+                  className="rounded-2xl border border-white/10 bg-surface p-6"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-[#0070f3]/15 flex items-center justify-center mb-4">
+                    <Icon className="w-5 h-5 text-[#66a8ff]" />
+                  </div>
+                  <h3 className="font-unbounded text-xl font-bold text-white mb-2">{card.title}</h3>
+                  <p className="text-sm text-gray-400 leading-6">{card.body}</p>
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section id="open-roles" className="py-16 border-t border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
+            <div>
+              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Open Roles</p>
+              <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Roles we’re hiring for</h2>
+              <p className="text-sm text-gray-400 mt-2 max-w-2xl">
+                These are the current openings. Click any role to start an application.
+              </p>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="flex items-center justify-center py-20">
+              <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+            </div>
+          ) : listings.length === 0 ? (
+            <div className="rounded-3xl border border-white/10 bg-surface p-10 text-center">
+              <Briefcase className="w-12 h-12 text-gray-500 mx-auto mb-4" />
+              <h3 className="font-unbounded text-xl font-bold text-white mb-2">No open roles right now</h3>
+              <p className="text-gray-400 max-w-2xl mx-auto">
+                We may not be hiring at this exact moment, but you can check back soon or reach out when we open new seats.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+              {listings.map((listing, index) => (
+                <motion.article
+                  key={listing.id}
+                  initial={{ opacity: 0, y: 18 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.45, delay: index * 0.06 }}
+                  className="rounded-3xl border border-white/10 bg-surface overflow-hidden flex flex-col"
+                >
+                  <div className="p-6 border-b border-white/10 bg-black/20">
+                    <div className="flex items-center justify-between gap-3 mb-4">
+                      <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                        {listing.department}
+                      </span>
+                      {listing.featured && (
+                        <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-200">
+                          Featured
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-unbounded text-2xl font-bold text-white">{listing.title}</h3>
+                    <p className="text-sm text-gray-400 mt-3 leading-6">{listing.summary}</p>
+                    <div className="flex flex-wrap gap-3 mt-4 text-xs text-gray-400">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/20 px-3 py-1">
+                        <MapPin className="w-3.5 h-3.5" />
+                        {listing.location}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/20 px-3 py-1">
+                        <Briefcase className="w-3.5 h-3.5" />
+                        {listing.employment_type?.replace('-', ' ')}
+                      </span>
+                      {listing.salary_range && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/20 px-3 py-1">
+                          {listing.salary_range}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-6 flex-1 flex flex-col">
+                    <div className="grid gap-5 sm:grid-cols-2">
+                      <div>
+                        <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-3">Responsibilities</p>
+                        <div className="space-y-2">
+                          {(listing.responsibilities || []).slice(0, 4).map((item) => (
+                            <div key={item} className="text-sm text-gray-300 flex gap-2">
+                              <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#0070f3]" />
+                              <span>{item}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-3">What we want</p>
+                        <div className="space-y-2">
+                          {(listing.requirements || []).slice(0, 4).map((item) => (
+                            <div key={item} className="text-sm text-gray-300 flex gap-2">
+                              <span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              <span>{item}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-6 flex items-center justify-between gap-3">
+                      <p className="text-xs text-gray-500">Application reviewed by our team.</p>
+                      <Button
+                        onClick={() => openApplication(listing)}
+                        className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                      >
+                        Apply
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Button>
+                    </div>
+                  </div>
+                </motion.article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <SiteFooter />
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="bg-surface border-white/10 max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-white font-unbounded">
+              Apply for {selectedListing?.title || 'a role'}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 mt-4">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <Label className="text-gray-300 text-xs">Full Name *</Label>
+                <Input
+                  value={form.fullName}
+                  onChange={(e) => updateForm('fullName', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  placeholder="Your name"
+                />
+              </div>
+              <div>
+                <Label className="text-gray-300 text-xs">Email *</Label>
+                <Input
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => updateForm('email', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  placeholder="you@example.com"
+                />
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <Label className="text-gray-300 text-xs">Location</Label>
+                <Input
+                  value={form.location}
+                  onChange={(e) => updateForm('location', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  placeholder="City, State"
+                />
+              </div>
+              <div>
+                <Label className="text-gray-300 text-xs">Availability</Label>
+                <Input
+                  value={form.availability}
+                  onChange={(e) => updateForm('availability', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  placeholder="Immediately, 2 weeks, etc."
+                />
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <Label className="text-gray-300 text-xs">Portfolio / Website</Label>
+                <Input
+                  value={form.portfolioUrl}
+                  onChange={(e) => updateForm('portfolioUrl', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  placeholder="https://..."
+                />
+              </div>
+              <div>
+                <Label className="text-gray-300 text-xs">LinkedIn / Resume Link</Label>
+                <Input
+                  value={form.linkedinUrl}
+                  onChange={(e) => updateForm('linkedinUrl', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  placeholder="https://..."
+                />
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-gray-300 text-xs">Resume Link</Label>
+              <Input
+                value={form.resumeUrl}
+                onChange={(e) => updateForm('resumeUrl', e.target.value)}
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+                placeholder="Drive, Dropbox, or portfolio PDF"
+              />
+            </div>
+
+            <div>
+              <Label className="text-gray-300 text-xs">Experience *</Label>
+              <Textarea
+                value={form.experience}
+                onChange={(e) => updateForm('experience', e.target.value)}
+                className="mt-1 bg-surface-elevated border-white/10 text-white h-24 resize-none"
+                placeholder="Tell us about your background, tools, and relevant work."
+              />
+            </div>
+
+            <div>
+              <Label className="text-gray-300 text-xs">Cover Letter *</Label>
+              <Textarea
+                value={form.coverLetter}
+                onChange={(e) => updateForm('coverLetter', e.target.value)}
+                className="mt-1 bg-surface-elevated border-white/10 text-white h-32 resize-none"
+                placeholder="Why do you want to join The Record Base?"
+              />
+            </div>
+
+            <Button
+              onClick={handleSubmit}
+              disabled={submitting}
+              className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                'Submit Application'
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

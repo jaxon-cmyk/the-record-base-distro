@@ -283,6 +283,19 @@ def normalize_plan_type(plan_type: Optional[str]) -> str:
     return normalized
 
 
+def slugify_text(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower())
+    return slug.strip("-") or "role"
+
+
+def normalize_career_employment_type(value: Optional[str]) -> str:
+    normalized = (value or "full-time").strip().lower().replace(" ", "-")
+    allowed = {"full-time", "part-time", "contract", "internship", "freelance"}
+    if normalized not in allowed:
+        raise HTTPException(status_code=400, detail="Invalid employment type")
+    return normalized
+
+
 async def create_plan_inquiry(user: dict, inquiry: "PlanInquiryCreate") -> dict:
     plan_type = normalize_plan_type(inquiry.plan_type)
     existing = await db.partner_applications.find_one({"user_id": user["_id"], "plan_type": plan_type, "status": "pending"})
@@ -309,6 +322,20 @@ async def create_plan_inquiry(user: dict, inquiry: "PlanInquiryCreate") -> dict:
     }
     await db.partner_applications.insert_one(app_doc)
     return app_doc
+
+
+def serialize_career_listing(listing: dict) -> dict:
+    serialized = dict(listing)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
+def serialize_career_application(application: dict) -> dict:
+    serialized = dict(application)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
 
 
 def has_team_access(user: dict) -> bool:
@@ -3009,6 +3036,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "release_manager": {"owner", "admin", "qc_officer"},
     "takedowns": {"owner", "admin", "qc_officer"},
     "partners": {"owner", "admin"},
+    "careers": {"owner", "admin"},
     "tickets": {"owner", "admin", "support_agent"},
     "users": {"owner", "admin"},
     "export": {"owner", "admin", "qc_officer"},
@@ -3489,6 +3517,53 @@ class PlanInquiryCreate(BaseModel):
     spotify: Optional[str] = None
     youtube: Optional[str] = None
     description: str
+
+
+class CareerListingCreate(BaseModel):
+    title: str
+    department: str
+    location: str
+    employment_type: str = "full-time"
+    summary: str
+    description: str
+    responsibilities: List[str] = []
+    requirements: List[str] = []
+    featured: bool = False
+    active: bool = True
+    salary_range: Optional[str] = None
+
+
+class CareerListingUpdate(BaseModel):
+    title: Optional[str] = None
+    department: Optional[str] = None
+    location: Optional[str] = None
+    employment_type: Optional[str] = None
+    summary: Optional[str] = None
+    description: Optional[str] = None
+    responsibilities: Optional[List[str]] = None
+    requirements: Optional[List[str]] = None
+    featured: Optional[bool] = None
+    active: Optional[bool] = None
+    salary_range: Optional[str] = None
+
+
+class CareerApplicationCreate(BaseModel):
+    listing_id: str
+    listing_title: str
+    full_name: str
+    email: EmailStr
+    location: Optional[str] = None
+    portfolio_url: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    resume_url: Optional[str] = None
+    experience: Optional[str] = None
+    cover_letter: str
+    availability: Optional[str] = None
+
+
+class CareerApplicationStatusUpdate(BaseModel):
+    status: str
+    notes: Optional[str] = None
 
 
 class PreSaveAudienceUpdate(BaseModel):
@@ -4182,6 +4257,179 @@ async def get_plan_inquiry_history(request: Request):
         {"_id": 0}
     ).sort("created_at", -1).to_list(50)
     return inquiries
+
+
+# Careers
+@api_router.get("/careers/listings")
+async def get_career_listings():
+    listings = await db.career_listings.find(
+        {"active": True},
+        {"_id": 0}
+    ).sort([("featured", -1), ("created_at", -1)]).to_list(100)
+    return listings
+
+
+@api_router.post("/careers/apply")
+async def submit_career_application(application: CareerApplicationCreate, request: Request):
+    listing = await db.career_listings.find_one({"id": application.listing_id, "active": True})
+    if not listing:
+        raise HTTPException(status_code=404, detail="Career listing not found")
+
+    user = None
+    try:
+        user = await get_current_user(request)
+    except HTTPException:
+        user = None
+
+    application_doc = {
+        "id": str(uuid.uuid4()),
+        "listing_id": application.listing_id,
+        "listing_title": application.listing_title or listing.get("title"),
+        "full_name": application.full_name,
+        "email": application.email.lower(),
+        "location": application.location,
+        "portfolio_url": application.portfolio_url,
+        "linkedin_url": application.linkedin_url,
+        "resume_url": application.resume_url,
+        "experience": application.experience,
+        "cover_letter": application.cover_letter,
+        "availability": application.availability,
+        "status": "new",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "submitted_by_user_id": str(user["_id"]) if user else None,
+        "submitted_by_user_email": user["email"] if user else None,
+    }
+    await db.career_applications.insert_one(application_doc)
+    return {"message": "Application submitted", "application": application_doc}
+
+
+@api_router.get("/admin/careers/listings")
+async def get_admin_career_listings(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    listings = await db.career_listings.find({}, {"_id": 0}).sort([("featured", -1), ("created_at", -1)]).to_list(100)
+    return listings
+
+
+@api_router.post("/admin/careers/listings")
+async def create_admin_career_listing(listing_data: CareerListingCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    title = listing_data.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Job title is required")
+
+    now = datetime.now(timezone.utc).isoformat()
+    listing_doc = {
+        "id": str(uuid.uuid4()),
+        "slug": slugify_text(title),
+        "title": title,
+        "department": listing_data.department.strip(),
+        "location": listing_data.location.strip(),
+        "employment_type": normalize_career_employment_type(listing_data.employment_type),
+        "summary": listing_data.summary.strip(),
+        "description": listing_data.description.strip(),
+        "responsibilities": [item.strip() for item in listing_data.responsibilities if item and item.strip()],
+        "requirements": [item.strip() for item in listing_data.requirements if item and item.strip()],
+        "featured": bool(listing_data.featured),
+        "active": bool(listing_data.active),
+        "salary_range": (listing_data.salary_range or "").strip() or None,
+        "created_at": now,
+        "updated_at": now,
+        "created_by_user_id": str(user["_id"]),
+        "created_by_user_email": user["email"],
+    }
+    await db.career_listings.insert_one(listing_doc)
+    return {"message": "Career listing created", "listing": serialize_career_listing(listing_doc)}
+
+
+@api_router.patch("/admin/careers/listings/{listing_id}")
+async def update_admin_career_listing(listing_id: str, listing_data: CareerListingUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    existing = await db.career_listings.find_one({"id": listing_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Career listing not found")
+
+    update_fields = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    if listing_data.title is not None:
+        title = listing_data.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="Job title is required")
+        update_fields["title"] = title
+        update_fields["slug"] = slugify_text(title)
+    if listing_data.department is not None:
+        update_fields["department"] = listing_data.department.strip()
+    if listing_data.location is not None:
+        update_fields["location"] = listing_data.location.strip()
+    if listing_data.employment_type is not None:
+        update_fields["employment_type"] = normalize_career_employment_type(listing_data.employment_type)
+    if listing_data.summary is not None:
+        update_fields["summary"] = listing_data.summary.strip()
+    if listing_data.description is not None:
+        update_fields["description"] = listing_data.description.strip()
+    if listing_data.responsibilities is not None:
+        update_fields["responsibilities"] = [item.strip() for item in listing_data.responsibilities if item and item.strip()]
+    if listing_data.requirements is not None:
+        update_fields["requirements"] = [item.strip() for item in listing_data.requirements if item and item.strip()]
+    if listing_data.featured is not None:
+        update_fields["featured"] = bool(listing_data.featured)
+    if listing_data.active is not None:
+        update_fields["active"] = bool(listing_data.active)
+    if listing_data.salary_range is not None:
+        update_fields["salary_range"] = (listing_data.salary_range or "").strip() or None
+
+    await db.career_listings.update_one({"id": listing_id}, {"$set": update_fields})
+    updated = await db.career_listings.find_one({"id": listing_id}, {"_id": 0})
+    return {"message": "Career listing updated", "listing": updated}
+
+
+@api_router.delete("/admin/careers/listings/{listing_id}")
+async def delete_admin_career_listing(listing_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    result = await db.career_listings.delete_one({"id": listing_id})
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="Career listing not found")
+    return {"message": "Career listing deleted"}
+
+
+@api_router.get("/admin/careers/applications")
+async def get_admin_career_applications(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    applications = await db.career_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return applications
+
+
+@api_router.patch("/admin/careers/applications/{application_id}")
+async def update_admin_career_application(application_id: str, update_data: CareerApplicationStatusUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    normalized_status = (update_data.status or "").strip().lower()
+    if normalized_status not in {"new", "reviewed", "interview", "rejected", "hired"}:
+        raise HTTPException(status_code=400, detail="Invalid application status")
+
+    update_fields = {
+        "status": normalized_status,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if normalized_status != "new":
+        update_fields["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+    if update_data.notes is not None:
+        update_fields["notes"] = update_data.notes.strip() or None
+
+    result = await db.career_applications.update_one({"id": application_id}, {"$set": update_fields})
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Application not found")
+    updated = await db.career_applications.find_one({"id": application_id}, {"_id": 0})
+    return {"message": "Application updated", "application": updated}
 
 # Release/Music routes
 @api_router.post("/releases")

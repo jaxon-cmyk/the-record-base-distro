@@ -56,6 +56,7 @@ export const adminPanelRoles = {
   specialAccess: ['owner', 'admin', 'qc_officer'],
   lyrics: ['owner', 'admin', 'qc_officer'],
   staff: ['owner'],
+  careers: ['owner', 'admin'],
   users: ['owner', 'admin'],
 };
 

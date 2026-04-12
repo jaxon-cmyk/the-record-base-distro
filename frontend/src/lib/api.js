@@ -62,6 +62,11 @@ export const publicAPI = {
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
 };
 
+export const careersAPI = {
+  getListings: () => api.get('/careers/listings'),
+  apply: (data) => api.post('/careers/apply', data),
+};
+
 export const paymentsAPI = {
   createCheckout: (originUrl, plan = 'label') => api.post('/payments/create-checkout', { origin_url: originUrl, plan }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
@@ -232,6 +237,12 @@ export const adminAPI = {
   getStaff: () => api.get('/admin/staff'),
   createStaff: (data) => api.post('/admin/staff', data),
   deleteStaff: (id) => api.delete(`/admin/staff/${id}`),
+  getCareerListings: () => api.get('/admin/careers/listings'),
+  createCareerListing: (data) => api.post('/admin/careers/listings', data),
+  updateCareerListing: (id, data) => api.patch(`/admin/careers/listings/${id}`, data),
+  deleteCareerListing: (id) => api.delete(`/admin/careers/listings/${id}`),
+  getCareerApplications: () => api.get('/admin/careers/applications'),
+  updateCareerApplication: (id, data) => api.patch(`/admin/careers/applications/${id}`, data),
   getUsers: () => api.get('/admin/users'),
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
   banUser: (id, data) => api.post(`/admin/users/${id}/ban`, data),

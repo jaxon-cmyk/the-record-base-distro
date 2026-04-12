@@ -26,6 +26,12 @@ export function SiteFooter() {
           </div>
           <div className="flex items-center gap-5 text-sm">
             <Link
+              to="/careers"
+              className="text-gray-400 hover:text-white transition-colors"
+            >
+              Careers
+            </Link>
+            <Link
               to={user ? '/music' : '/takedown'}
               onClick={handleTakedownClick}
               className="text-gray-400 hover:text-white transition-colors"

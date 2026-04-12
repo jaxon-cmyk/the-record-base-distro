@@ -17,6 +17,7 @@ import TakedownPage from "./pages/Takedown";
 import SmartLinkPage from "./pages/SmartLink";
 import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
+import Careers from "./pages/Careers";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -54,6 +55,7 @@ import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
 import AdminUsers from "./pages/admin/Users";
 import AdminLyrics from "./pages/admin/Lyrics";
+import AdminCareers from "./pages/admin/Careers";
 
 function App() {
   return (
@@ -71,6 +73,8 @@ function App() {
           <Route path="/invite/:inviteId" element={<InvitePage />} />
           <Route path="/accept-invite" element={<InvitePage />} />
           <Route path="/takedown" element={<TakedownPage />} />
+          <Route path="/careers" element={<Careers />} />
+          <Route path="/carrers" element={<Careers />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
@@ -223,6 +227,11 @@ function App() {
           <Route path="/admin/staff" element={
             <AdminRoute requiredRoles={adminPanelRoles.staff}>
               <AdminStaff />
+            </AdminRoute>
+          } />
+          <Route path="/admin/careers" element={
+            <AdminRoute requiredRoles={adminPanelRoles.careers}>
+              <AdminCareers />
             </AdminRoute>
           } />
           <Route path="/admin/users" element={
