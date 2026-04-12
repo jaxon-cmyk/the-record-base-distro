@@ -13,7 +13,7 @@ const features = [
   {
     icon: Zap,
     title: "Lightning Fast Releases",
-    description: "Release your music in as fast as 24-48 hours with our streamlined distribution engine."
+    description: "Release your music with fast, streamlined distribution built for smooth launches."
   },
   {
     icon: Shield,
@@ -30,7 +30,7 @@ const features = [
 const stats = [
   { value: "150+", label: "Platforms" },
   { value: "100%", label: "Royalties" },
-  { value: "24-48h", label: "Release Time" },
+  { value: "Fast", label: "Distribution" },
   { value: "24/7", label: "Support" }
 ];
 

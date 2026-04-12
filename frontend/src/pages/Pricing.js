@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Music, Check, ArrowRight, Loader2, Sparkles, Building2, Users, X, Minus } from 'lucide-react';
+import { Music, Check, ArrowRight, Loader2, Sparkles, Building2, Users, X, Minus, Crown, BadgeCheck } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI } from '../lib/api';
@@ -176,6 +176,25 @@ const testimonials = [
   },
 ];
 
+const staffMembers = [
+  {
+    name: 'Jaxon West',
+    title: 'CEO',
+    image: '/staff/jaxon-west.jpg',
+    badge: 'Strategy + product',
+    icon: Crown,
+    bio: 'Shapes the product direction, brand voice, and the artist experience from first signup to release day.',
+  },
+  {
+    name: 'Daniel Mennenga',
+    title: 'COO',
+    image: null,
+    badge: 'Operations + execution',
+    icon: BadgeCheck,
+    bio: 'Keeps release operations, support flow, and internal coordination moving smoothly behind the scenes.',
+  },
+];
+
 const trustSections = [
   {
     title: 'Delivery Timelines By Plan',
@@ -193,7 +212,7 @@ const trustSections = [
 
 const proofStats = [
   { value: '150+', label: 'Platforms Reached' },
-  { value: '24-48h', label: 'Fast Internal Turnaround' },
+  { value: 'Fast', label: 'Distribution' },
   { value: '100%', label: 'Royalties On Label' },
   { value: 'Roles + Teams', label: 'Built For Real Collaboration' },
 ];
@@ -627,6 +646,80 @@ export default function Pricing() {
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl border border-white/10 bg-surface overflow-hidden">
+            <div className="px-6 sm:px-8 py-7 border-b border-white/10 bg-white/[0.02]">
+              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Meet Our Staff</p>
+              <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+                <div>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">The people behind the platform</h2>
+                  <p className="text-sm text-gray-400 mt-2 max-w-2xl">
+                    A small team with a clear order of operations. Jaxon leads the company vision, and Daniel keeps the machine running day to day.
+                  </p>
+                </div>
+                <div className="text-sm text-gray-500">
+                  Built to feel personal, not anonymous.
+                </div>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-0">
+              {staffMembers.map((member, index) => {
+                const MemberIcon = member.icon;
+                return (
+                  <motion.div
+                    key={member.name}
+                    initial={{ opacity: 0, y: 18 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: 0.08 + index * 0.08 }}
+                    className={`p-6 sm:p-8 ${index === 0 ? 'md:border-r md:border-white/10' : ''}`}
+                  >
+                    <div className="group relative overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+                      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/50" />
+                      <div className="relative aspect-[4/5]">
+                        {member.image ? (
+                          <img
+                            src={member.image}
+                            alt={`${member.name}, ${member.title} at The Record Base`}
+                            className="h-full w-full object-cover object-[center_15%] transition-transform duration-500 group-hover:scale-[1.03]"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,112,243,0.45),_rgba(10,10,10,0.95)_55%)]">
+                            <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.08),transparent_35%,transparent_65%,rgba(0,112,243,0.18))]" />
+                            <div className="relative flex h-44 w-44 items-center justify-center rounded-full border border-white/15 bg-white/5 shadow-[0_0_70px_rgba(0,112,243,0.2)]">
+                              <span className="font-unbounded text-5xl font-black tracking-tight text-white">
+                                DM
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6">
+                          <div className="flex items-center gap-2 mb-3">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                              <MemberIcon className="h-3.5 w-3.5" />
+                              {member.title}
+                            </span>
+                            <span className="inline-flex items-center rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] font-medium text-gray-200">
+                              {member.badge}
+                            </span>
+                          </div>
+                          <h3 className="font-unbounded text-2xl font-bold text-white">{member.name}</h3>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-5">
+                      <p className="text-sm text-gray-400 leading-6">{member.bio}</p>
+                    </div>
+                  </motion.div>
+                );
+              })}
             </div>
           </div>
         </div>

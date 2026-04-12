@@ -12,6 +12,8 @@ class RecordBaseAPITester:
         self.tests_passed = 0
         self.user_id = None
         self.release_id = None
+        self.release_slug = None
+        self.release_status = None
 
     def run_test(self, name, method, endpoint, expected_status, data=None, headers=None, use_admin=False):
         """Run a single API test"""
@@ -202,9 +204,122 @@ class RecordBaseAPITester:
         )
         if success and 'id' in response:
             self.release_id = response['id']
+            self.release_slug = response.get('promo_slug')
+            self.release_status = response.get('status')
             print(f"   Release ID: {self.release_id}")
+            if self.release_slug:
+                print(f"   Promo slug: {self.release_slug}")
             return True
         return False
+
+    def test_openapi_contract(self):
+        """Test that the deployed API exposes the same route shape as the codebase"""
+        url = f"{self.base_url}/api/openapi.json"
+        self.tests_run += 1
+        print("\n🔍 Testing OpenAPI Contract...")
+        print(f"   URL: {url}")
+
+        try:
+            response = requests.get(url)
+            if response.status_code != 200:
+                print(f"❌ Failed - Expected 200, got {response.status_code}")
+                return False
+
+            spec = response.json()
+            paths = spec.get("paths", {})
+            required = {
+                "/api/": {"GET"},
+                "/api/public/releases/{release_ref}/pre-save": {"GET", "POST"},
+                "/api/public/releases/{release_ref}": {"GET"},
+                "/api/auth/login": {"POST"},
+                "/api/auth/me": {"GET"},
+                "/api/auth/logout": {"POST"},
+                "/api/auth/refresh": {"POST"},
+                "/api/releases": {"GET", "POST"},
+                "/api/public/spotify/callback": {"GET"},
+                "/api/help/articles": {"GET"},
+                "/api/tools/vault": {"GET"},
+            }
+
+            missing = []
+            for path, methods in required.items():
+                entry = paths.get(path)
+                if not entry:
+                    missing.append(f"{path} (missing path)")
+                    continue
+                available = {method.upper() for method in entry.keys()}
+                absent = methods - available
+                if absent:
+                    missing.append(f"{path} missing methods {sorted(absent)}")
+
+            if missing:
+                print("❌ Failed - OpenAPI contract mismatch:")
+                for item in missing:
+                    print(f"   - {item}")
+                return False
+
+            self.tests_passed += 1
+            print("✅ Passed - OpenAPI contract matches key API routes")
+            return True
+        except Exception as e:
+            print(f"❌ Failed - Error: {str(e)}")
+            return False
+
+    def test_public_pre_save_get(self):
+        """Test public pre-save page data fetch on the same route used by the page"""
+        if not self.release_id:
+            if not self.test_create_release():
+                return False
+
+        release_ref = self.release_slug or self.release_id
+        success, response = self.run_test(
+            "Public Pre-Save GET",
+            "GET",
+            f"public/releases/{release_ref}/pre-save",
+            200
+        )
+        if success:
+            print(f"   Pre-save page data loaded for release: {response.get('id')}")
+        return success
+
+    def test_public_pre_save_post(self):
+        """Test public pre-save submission uses POST on the same route"""
+        if not self.release_id:
+            if not self.test_create_release():
+                return False
+
+        release_ref = self.release_slug or self.release_id
+        success, response = self.run_test(
+            "Public Pre-Save POST",
+            "POST",
+            f"public/releases/{release_ref}/pre-save",
+            400,
+            data={"email": "smoke-test@example.com"}
+        )
+        if success:
+            print(f"   Pre-save POST reached backend and returned: {response}")
+        return success
+
+    def test_public_release_get(self):
+        """Test public release fetch by promo slug"""
+        if not self.release_id:
+            if not self.test_create_release():
+                return False
+
+        if self.release_status not in {"approved", "distributed", "takedown_requested"}:
+            print(f"   Skipping - release status is {self.release_status}, not publicly available yet")
+            return True
+
+        release_ref = self.release_slug or self.release_id
+        success, response = self.run_test(
+            "Public Release GET",
+            "GET",
+            f"public/releases/{release_ref}",
+            200
+        )
+        if success:
+            print(f"   Public release loaded: {response.get('id')}")
+        return success
 
     def test_get_releases(self):
         """Test get releases"""
@@ -329,6 +444,7 @@ def main():
     # Test sequence
     tests = [
         ("API Health Check", tester.test_health_check),
+        ("OpenAPI Contract", tester.test_openapi_contract),
         ("Admin Login", tester.test_admin_login),
         ("User Registration", tester.test_user_registration),
         ("Get Current User", tester.test_get_me),
@@ -336,6 +452,9 @@ def main():
         ("Onboarding Profile", tester.test_onboarding_profile),
         ("Dashboard Stats", tester.test_dashboard_stats),
         ("Create Release", tester.test_create_release),
+        ("Public Release GET", tester.test_public_release_get),
+        ("Public Pre-Save GET", tester.test_public_pre_save_get),
+        ("Public Pre-Save POST", tester.test_public_pre_save_post),
         ("Get Releases", tester.test_get_releases),
         ("YouTube OAC Request", tester.test_youtube_oac_request),
         ("Spotify Verification Request", tester.test_spotify_verification_request),
