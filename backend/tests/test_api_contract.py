@@ -110,3 +110,67 @@ def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     assert result["passed"] is False
     assert "clipping" in result["reason"].lower()
     assert result["metrics"]["peak_count"] == 3
+
+
+def test_run_audio_qc_check_allows_short_outro_silence(monkeypatch):
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
+
+    async def fake_run_ffprobe_json(audio_path):
+        return {
+            "passed": True,
+            "payload": {
+                "streams": [
+                    {
+                        "codec_type": "audio",
+                        "duration": "180.0",
+                        "sample_rate": "44100",
+                        "channels": 2,
+                        "bit_rate": "320000",
+                    }
+                ],
+                "format": {"duration": "180.0", "bit_rate": "320000"},
+            },
+        }
+
+    async def fake_run_media_command(*args, **kwargs):
+        if "-af" in args and "silencedetect=noise=-45dB:d=1.5" in args:
+            return {
+                "returncode": 0,
+                "stderr": (
+                    "silence_start: 177.1\n"
+                    "silence_end: 180.0 | silence_duration: 2.9\n"
+                ),
+            }
+
+        if "-af" in args and "astats=metadata=1:reset=0" in args:
+            return {
+                "returncode": 0,
+                "stderr": "Overall\nRMS level dB: -10.0\nPeak level dB: -3.0\nPeak count: 0\n",
+            }
+
+        if "-af" in args and "volumedetect" in args:
+            return {
+                "returncode": 0,
+                "stderr": "mean_volume: -12.0 dB\nmax_volume: -3.0 dB\n",
+            }
+
+        if "-sseof" in args:
+            return {
+                "returncode": 0,
+                "stderr": "mean_volume: -12.0 dB\nmax_volume: -3.0 dB\n",
+            }
+
+        return {"returncode": 0, "stderr": ""}
+
+    monkeypatch.setattr(server, "run_ffprobe_json", fake_run_ffprobe_json)
+    monkeypatch.setattr(server, "run_media_command", fake_run_media_command)
+
+    result = asyncio.run(
+        server.run_audio_qc_check(
+            {"id": "release-1"},
+            {"audio_path": "/tmp/audio.wav", "track_number": 1, "title": "Track 1"},
+        )
+    )
+
+    assert result["passed"] is True
+    assert all("outro silence" not in item.lower() for item in result["findings"])

@@ -2178,6 +2178,10 @@ def parse_astats_peak_count(stderr: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
+LONG_INTRO_SILENCE_THRESHOLD_SECONDS = 2.0
+LONG_OUTRO_SILENCE_THRESHOLD_SECONDS = 5.0
+
+
 def compute_audio_file_sha1(audio_path: str) -> str:
     hasher = hashlib.sha1()
     with open(audio_path, "rb") as handle:
@@ -2256,9 +2260,9 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
         segment for segment in silence_segments
         if segment is not intro_silence and segment is not outro_silence and segment["duration"] >= 1.5
     ]
-    if intro_silence and intro_silence["duration"] >= 2.0:
+    if intro_silence and intro_silence["duration"] >= LONG_INTRO_SILENCE_THRESHOLD_SECONDS:
         findings.append(f'Long intro silence detected ({intro_silence["duration"]:.1f}s)')
-    if outro_silence and outro_silence["duration"] >= 2.0:
+    if outro_silence and outro_silence["duration"] >= LONG_OUTRO_SILENCE_THRESHOLD_SECONDS:
         findings.append(f'Long outro silence detected ({outro_silence["duration"]:.1f}s)')
     if internal_silences:
         findings.append(f'Internal silence detected ({max(segment["duration"] for segment in internal_silences):.1f}s)')

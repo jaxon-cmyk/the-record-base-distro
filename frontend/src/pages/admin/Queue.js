@@ -644,29 +644,41 @@ export default function AdminQueue() {
                       Approve
                     </Button>
                     {release.moderation_status === 'FLAGGED' ? (
-                      ['requested', 'responded'].includes(release.verification_status) ? (
+                      <>
                         <Button
-                          onClick={() => handleAcceptVerification(release.id)}
+                          onClick={() => setSelectedRelease(release)}
                           disabled={actionLoading}
                           variant="outline"
-                          className="flex-1 lg:flex-none border-[#0070f3]/50 text-[#0070f3] hover:bg-[#0070f3]/10"
-                          data-testid={`accept-verification-${release.id}`}
-                        >
-                          <CheckCircle2 className="w-4 h-4 mr-2" />
-                          Accept Verification
-                        </Button>
-                      ) : (
-                        <Button
-                          onClick={() => handleRequestVerification(release.id)}
-                          disabled={actionLoading}
-                          variant="outline"
-                          className="flex-1 lg:flex-none border-amber-500/50 text-amber-300 hover:bg-amber-500/10"
-                          data-testid={`request-verification-${release.id}`}
+                          className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
+                          data-testid={`reject-${release.id}`}
                         >
                           <XCircle className="w-4 h-4 mr-2" />
-                          Verification Required
+                          Reject
                         </Button>
-                      )
+                        {['requested', 'responded'].includes(release.verification_status) ? (
+                          <Button
+                            onClick={() => handleAcceptVerification(release.id)}
+                            disabled={actionLoading}
+                            variant="outline"
+                            className="flex-1 lg:flex-none border-[#0070f3]/50 text-[#0070f3] hover:bg-[#0070f3]/10"
+                            data-testid={`accept-verification-${release.id}`}
+                          >
+                            <CheckCircle2 className="w-4 h-4 mr-2" />
+                            Accept Verification
+                          </Button>
+                        ) : (
+                          <Button
+                            onClick={() => handleRequestVerification(release.id)}
+                            disabled={actionLoading}
+                            variant="outline"
+                            className="flex-1 lg:flex-none border-amber-500/50 text-amber-300 hover:bg-amber-500/10"
+                            data-testid={`request-verification-${release.id}`}
+                          >
+                            <XCircle className="w-4 h-4 mr-2" />
+                            Verification Required
+                          </Button>
+                        )}
+                      </>
                     ) : (
                       <Button
                         onClick={() => setSelectedRelease(release)}
