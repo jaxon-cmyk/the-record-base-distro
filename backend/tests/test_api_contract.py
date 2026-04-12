@@ -50,6 +50,13 @@ def test_pre_save_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in pre_save.keys()})
 
 
+def test_admin_ai_summary_route_exposes_get_and_post():
+    spec = server.app.openapi()
+    ai_summary = spec.get("paths", {}).get("/api/admin/releases/{release_id}/ai-summary")
+    assert ai_summary is not None, "Admin AI summary route should exist in OpenAPI"
+    assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
+
+
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
 

@@ -7487,11 +7487,10 @@ class AdminReleaseAiSummaryRequest(BaseModel):
     force_refresh: bool = False
 
 
-@api_router.post("/admin/releases/{release_id}/ai-summary")
-async def generate_admin_release_ai_summary(
+async def _generate_admin_release_ai_summary(
     release_id: str,
     request: Request,
-    payload: AdminReleaseAiSummaryRequest = AdminReleaseAiSummaryRequest(),
+    force_refresh: bool = False,
 ):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
@@ -7500,7 +7499,7 @@ async def generate_admin_release_ai_summary(
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if not payload.force_refresh and release.get("admin_ai_summary"):
+    if not force_refresh and release.get("admin_ai_summary"):
         return {
             "release_id": release_id,
             "admin_ai_summary": release.get("admin_ai_summary"),
@@ -7513,6 +7512,24 @@ async def generate_admin_release_ai_summary(
     summary_doc = await generate_admin_queue_ai_summary(release)
     await db.releases.update_one({"id": release_id}, {"$set": summary_doc})
     return {"release_id": release_id, **summary_doc}
+
+
+@api_router.get("/admin/releases/{release_id}/ai-summary")
+async def generate_admin_release_ai_summary_get(
+    release_id: str,
+    request: Request,
+    force_refresh: bool = False,
+):
+    return await _generate_admin_release_ai_summary(release_id, request, force_refresh)
+
+
+@api_router.post("/admin/releases/{release_id}/ai-summary")
+async def generate_admin_release_ai_summary_post(
+    release_id: str,
+    request: Request,
+    payload: AdminReleaseAiSummaryRequest = AdminReleaseAiSummaryRequest(),
+):
+    return await _generate_admin_release_ai_summary(release_id, request, payload.force_refresh)
 
 
 @api_router.patch("/admin/releases/{release_id}/queue")
