@@ -4709,11 +4709,14 @@ async def stream_public_release_audio(release_id: str):
     )
 
 
-@api_router.post("/public/releases/{release_ref}/pre-save")
-async def create_pre_save_signup(release_ref: str, payload: PreSaveSignupCreate):
-    release = await db.releases.find_one({"$or": [{"id": release_ref}, {"promo_slug": release_ref}]}, {"_id": 0})
+@api_router.api_route("/public/releases/{release_ref}/pre-save", methods=["GET", "POST"])
+async def public_release_pre_save(release_ref: str, request: Request):
+    release = await get_release_by_ref(release_ref)
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
+
+    if request.method == "GET":
+        return serialize_public_release(release)
 
     if release.get("status") not in {"approved", "distributed"}:
         raise HTTPException(status_code=400, detail="Pre-save is only available for upcoming releases")
@@ -4727,6 +4730,11 @@ async def create_pre_save_signup(release_ref: str, payload: PreSaveSignupCreate)
             raise HTTPException(status_code=400, detail="Pre-save is only available before release day")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid release date")
+
+    try:
+        payload = PreSaveSignupCreate.model_validate(await request.json())
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Invalid pre-save payload") from exc
 
     normalized_email = payload.email.strip().lower()
     existing = await db.pre_save_signups.find_one({"release_id": release["id"], "email": normalized_email})

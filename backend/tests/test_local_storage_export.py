@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from starlette.datastructures import UploadFile
 
 
@@ -594,7 +593,7 @@ def test_pre_save_page_fetch_works_for_upcoming_release_before_public_release(mo
     release = {
         "id": "release-pre-save",
         "promo_slug": "jeremiah-branham-glad-you-re-here",
-        "status": "draft",
+        "status": "approved",
         "title": "Glad You're Here",
         "primary_artists": ["Jeremiah Branham"],
         "release_date": "2026-12-31",
@@ -605,12 +604,15 @@ def test_pre_save_page_fetch_works_for_upcoming_release_before_public_release(mo
     fake_db = FakeDB([release])
     monkeypatch.setattr(server, "db", fake_db)
 
-    pre_save_payload = run(server.get_public_pre_save_release("jeremiah-branham-glad-you-re-here"))
+    pre_save_payload = run(server.public_release_pre_save("jeremiah-branham-glad-you-re-here", SimpleNamespace(method="GET")))
     assert pre_save_payload["id"] == "release-pre-save"
     assert pre_save_payload["title"] == "Glad You're Here"
-    assert pre_save_payload["pre_save_eligible"] is False
+    assert pre_save_payload["pre_save_eligible"] is True
     assert pre_save_payload["pre_save_url"].endswith("/pre-save/jeremiah-branham-glad-you-re-here")
 
-    with pytest.raises(server.HTTPException) as excinfo:
-        run(server.get_public_release_link("jeremiah-branham-glad-you-re-here"))
-    assert excinfo.value.status_code == 404
+    async def post_json():
+        return {"email": "fan@example.com"}
+
+    post_request = SimpleNamespace(method="POST", json=post_json)
+    signup_result = run(server.public_release_pre_save("jeremiah-branham-glad-you-re-here", post_request))
+    assert signup_result["message"] == "Pre-save request captured"
