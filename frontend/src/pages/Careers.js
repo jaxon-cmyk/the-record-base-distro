@@ -54,6 +54,7 @@ export default function Careers() {
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedListing, setSelectedListing] = useState(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState(initialForm);
@@ -103,8 +104,14 @@ export default function Careers() {
     });
   };
 
-  const openApplication = (listing) => {
+  const openDetails = (listing) => {
     setSelectedListing(listing);
+    setDetailsOpen(true);
+  };
+
+  const openApplicationFromDetails = () => {
+    if (!selectedListing) return;
+    setDetailsOpen(false);
     resetForm();
     setDialogOpen(true);
   };
@@ -284,12 +291,14 @@ export default function Careers() {
           ) : (
             <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
               {listings.map((listing, index) => (
-                <motion.article
+                <motion.button
+                  type="button"
                   key={listing.id}
                   initial={{ opacity: 0, y: 18 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.45, delay: index * 0.06 }}
-                  className="rounded-3xl border border-white/10 bg-surface overflow-hidden flex flex-col"
+                  onClick={() => openDetails(listing)}
+                  className="rounded-3xl border border-white/10 bg-surface overflow-hidden flex flex-col text-left cursor-pointer transition-transform duration-200 hover:-translate-y-1 hover:border-[#0070f3]/40 focus:outline-none focus:ring-2 focus:ring-[#0070f3]/50"
                 >
                   <div className="p-6 border-b border-white/10 bg-black/20">
                     <div className="flex items-center justify-between gap-3 mb-4">
@@ -348,17 +357,14 @@ export default function Careers() {
                     </div>
 
                     <div className="mt-6 flex items-center justify-between gap-3">
-                      <p className="text-xs text-gray-500">Application reviewed by our team.</p>
-                      <Button
-                        onClick={() => openApplication(listing)}
-                        className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                      >
-                        Apply
-                        <ArrowRight className="w-4 h-4 ml-2" />
-                      </Button>
+                      <p className="text-xs text-gray-500">Click to view the full role details.</p>
+                      <span className="inline-flex items-center gap-2 text-sm font-semibold text-[#9cc7ff]">
+                        View details
+                        <ArrowRight className="w-4 h-4" />
+                      </span>
                     </div>
                   </div>
-                </motion.article>
+                </motion.button>
               ))}
             </div>
           )}
@@ -366,6 +372,91 @@ export default function Careers() {
       </section>
 
       <SiteFooter />
+
+      <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+        <DialogContent className="bg-surface border-white/10 max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="text-white font-unbounded text-2xl">
+              {selectedListing?.title || 'Role details'}
+            </DialogTitle>
+          </DialogHeader>
+
+          {selectedListing && (
+            <div className="space-y-6 mt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                  {selectedListing.department}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-gray-300">
+                  <MapPin className="w-3.5 h-3.5" />
+                  {selectedListing.location}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-gray-300">
+                  <Briefcase className="w-3.5 h-3.5" />
+                  {selectedListing.employment_type?.replace('-', ' ')}
+                </span>
+                {selectedListing.salary_range && (
+                  <span className="inline-flex items-center rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-gray-300">
+                    {selectedListing.salary_range}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Overview</p>
+                <p className="text-gray-200 text-sm leading-7 whitespace-pre-wrap">
+                  {selectedListing.description}
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-5">
+                <div className="rounded-2xl border border-white/10 bg-black/20 p-5">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-3">Responsibilities</p>
+                  <div className="space-y-3">
+                    {(selectedListing.responsibilities || []).length > 0 ? (
+                      selectedListing.responsibilities.map((item) => (
+                        <div key={item} className="flex gap-2 text-sm text-gray-300">
+                          <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#0070f3]" />
+                          <span>{item}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-sm text-gray-500">No responsibilities listed yet.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-black/20 p-5">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-3">Requirements</p>
+                  <div className="space-y-3">
+                    {(selectedListing.requirements || []).length > 0 ? (
+                      selectedListing.requirements.map((item) => (
+                        <div key={item} className="flex gap-2 text-sm text-gray-300">
+                          <span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          <span>{item}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-sm text-gray-500">No requirements listed yet.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2">
+                <p className="text-xs text-gray-500">This role is open now. Apply when you’re ready.</p>
+                <Button
+                  onClick={openApplicationFromDetails}
+                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                >
+                  Apply for this role
+                  <ArrowRight className="w-4 h-4 ml-2" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="bg-surface border-white/10 max-w-2xl">
