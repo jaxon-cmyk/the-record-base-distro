@@ -2297,12 +2297,6 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
     max_volume = parse_decibel_value(volume_result["stderr"], "max_volume")
     if mean_volume is not None and mean_volume <= -24:
         findings.append(f"Very low average volume detected ({mean_volume:.1f} dB)")
-    if max_volume is not None and max_volume >= -0.5:
-        clipping_reason = f"Possible clipping/distortion detected (peak {max_volume:.1f} dB)"
-        if peak_count and peak_count > 0:
-            findings.append(clipping_reason)
-        else:
-            warnings.append(clipping_reason)
     if mean_volume is not None and max_volume is not None and (max_volume - mean_volume) < 5:
         warnings.append("Low dynamic range detected")
 

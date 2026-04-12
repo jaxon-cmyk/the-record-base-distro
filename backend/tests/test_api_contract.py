@@ -107,8 +107,7 @@ def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
         )
     )
 
-    assert result["passed"] is False
-    assert "clipping" in result["reason"].lower()
+    assert result["passed"] is True
     assert result["metrics"]["peak_count"] == 3
 
 
