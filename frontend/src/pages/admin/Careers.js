@@ -47,6 +47,12 @@ const emptyListingForm = {
   active: true,
 };
 
+const aiPromptPresets = [
+  'Write this as a modern artist relations role focused on communication and release support.',
+  'Make this sound more senior and strategic for a fast-moving music company.',
+  'Turn this into a remote-friendly operations role with clear ownership and strong follow-through.',
+];
+
 const applicationStatuses = [
   { value: 'submitted', label: 'Submitted', color: 'text-[#0070f3]' },
   { value: 'reviewed', label: 'Reviewed', color: 'text-amber-300' },
@@ -79,6 +85,7 @@ export default function AdminCareers() {
   const [savingApplication, setSavingApplication] = useState(false);
   const [selectedApplicationIds, setSelectedApplicationIds] = useState([]);
   const [listingForm, setListingForm] = useState(emptyListingForm);
+  const [listingPrompt, setListingPrompt] = useState('');
   const [listingGenerating, setListingGenerating] = useState(false);
   const [listingGenerationError, setListingGenerationError] = useState('');
 
@@ -127,6 +134,7 @@ export default function AdminCareers() {
   const startCreateListing = () => {
     setEditingListing(null);
     setListingForm(emptyListingForm);
+    setListingPrompt('');
     setListingDialogOpen(true);
   };
 
@@ -145,6 +153,7 @@ export default function AdminCareers() {
       featured: !!listing.featured,
       active: !!listing.active,
     });
+    setListingPrompt('');
     setListingDialogOpen(true);
   };
 
@@ -198,6 +207,7 @@ export default function AdminCareers() {
         responsibilities_text: listingForm.responsibilitiesText,
         requirements_text: listingForm.requirementsText,
         salary_range: listingForm.salary_range || null,
+        prompt: listingPrompt,
       });
 
       const draft = data?.career_listing_draft || data?.draft || data;
@@ -225,6 +235,10 @@ export default function AdminCareers() {
     } finally {
       setListingGenerating(false);
     }
+  };
+
+  const insertPromptPreset = (value) => {
+    setListingPrompt(value);
   };
 
   const deleteListing = async (listing) => {
@@ -557,7 +571,7 @@ export default function AdminCareers() {
                   {editingListing ? 'Edit Listing' : 'New Listing'}
                 </DialogTitle>
                 <DialogDescription className="text-gray-400">
-                  Draft or refine the role details, then save the listing when it looks right.
+                  Draft or refine the role details, then use the prompt assistant to shape the listing before saving.
                 </DialogDescription>
               </div>
               <Button
@@ -580,6 +594,44 @@ export default function AdminCareers() {
           )}
 
           <div className="space-y-4 mt-4">
+            <div className="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff] mb-1">AI Prompt Assistant</p>
+                  <p className="text-sm text-gray-400">Ask the AI what kind of listing you want and it will draft from that brief.</p>
+                </div>
+                <Button
+                  type="button"
+                  onClick={generateListingDraft}
+                  disabled={listingGenerating}
+                  variant="outline"
+                  className="border-white/10 text-white hover:bg-white/10"
+                >
+                  {listingGenerating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
+                  Ask AI
+                </Button>
+              </div>
+              <Textarea
+                value={listingPrompt}
+                onChange={(e) => setListingPrompt(e.target.value)}
+                className="bg-surface-elevated border-white/10 text-white h-24 resize-none"
+                placeholder="Example: Create a senior artist relations role for a fast-moving label. Keep it remote-friendly, emphasize communication and release support, and make the tone polished but not corporate."
+              />
+              <div className="flex flex-wrap gap-2">
+                {aiPromptPresets.map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    variant="outline"
+                    className="border-white/10 text-gray-300 hover:bg-white/10"
+                    onClick={() => insertPromptPreset(preset)}
+                  >
+                    {preset}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <Label className="text-gray-300 text-xs">Title *</Label>

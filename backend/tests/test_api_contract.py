@@ -248,6 +248,26 @@ def test_generate_career_listing_draft_falls_back_when_ai_disabled(monkeypatch):
     assert draft["requirements"] == ["Communication", "Organization"]
 
 
+def test_build_career_listing_ai_source_includes_prompt():
+    source = server.build_career_listing_ai_source(
+        {
+            "title": "Artist Relations Manager",
+            "department": "Operations",
+            "location": "Remote",
+            "employment_type": "full-time",
+            "summary": "Short summary",
+            "description": "Longer description",
+            "responsibilities_text": "Own releases\nCoordinate ops",
+            "requirements_text": "Communication\nOrganization",
+            "salary_range": "$60k-$80k",
+            "prompt": "Make this more strategic and senior.",
+        }
+    )
+
+    assert source["prompt"] == "Make this more strategic and senior."
+    assert source["responsibilities"] == ["Own releases", "Coordinate ops"]
+
+
 def test_create_plan_inquiry_allows_anonymous_submission(monkeypatch):
     class FakePartnerApplications:
         def __init__(self):

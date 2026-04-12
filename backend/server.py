@@ -3568,6 +3568,7 @@ def build_career_listing_ai_source(request_data: dict) -> dict:
         "responsibilities": split_lines(request_data.get("responsibilities_text")),
         "requirements": split_lines(request_data.get("requirements_text")),
         "salary_range": (request_data.get("salary_range") or "").strip() or None,
+        "prompt": (request_data.get("prompt") or "").strip(),
     }
 
 
@@ -3668,8 +3669,15 @@ async def generate_career_listing_draft(request_data: dict) -> dict:
             "- responsibilities and requirements must be arrays of concise bullet strings.\n"
             "- If salary_range is unknown, use null.\n"
             "- If a field is already provided and looks usable, improve it rather than replacing it.\n"
+            "- If a prompt is provided, use it as the main creative brief and follow it closely.\n"
         )
-        user_prompt = json.dumps(source, ensure_ascii=False)
+        user_prompt = json.dumps(
+            {
+                "brief": source.get("prompt") or "",
+                "input": source,
+            },
+            ensure_ascii=False,
+        )
 
         completion = client.chat.completions.create(
             model=model,
@@ -3819,6 +3827,7 @@ class CareerListingGenerateRequest(BaseModel):
     responsibilities_text: Optional[str] = None
     requirements_text: Optional[str] = None
     salary_range: Optional[str] = None
+    prompt: Optional[str] = None
 
 
 class CareerApplicationCreate(BaseModel):
