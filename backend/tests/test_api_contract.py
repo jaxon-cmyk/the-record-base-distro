@@ -246,3 +246,40 @@ def test_generate_career_listing_draft_falls_back_when_ai_disabled(monkeypatch):
     assert draft["title"] == "Artist Relations Manager"
     assert draft["responsibilities"] == ["Own releases", "Coordinate ops"]
     assert draft["requirements"] == ["Communication", "Organization"]
+
+
+def test_create_plan_inquiry_allows_anonymous_submission(monkeypatch):
+    class FakePartnerApplications:
+        def __init__(self):
+            self.inserted_docs = []
+            self.queries = []
+
+        async def find_one(self, query):
+            self.queries.append(query)
+            return None
+
+        async def insert_one(self, doc):
+            self.inserted_docs.append(doc)
+
+    fake_partner_applications = FakePartnerApplications()
+    monkeypatch.setattr(server.db, "partner_applications", fake_partner_applications)
+
+    inquiry = server.PlanInquiryCreate(
+        plan_type="enterprise",
+        company_name="The Record Base",
+        website="https://example.com",
+        team_size=5,
+        roster_size=20,
+        monthly_listeners=100000,
+        instagram="@recordbase",
+        spotify="spotify:artist:123",
+        youtube="https://youtube.com/@recordbase",
+        description="Need a tailored workflow.",
+    )
+
+    result = asyncio.run(server.create_plan_inquiry(None, inquiry))
+
+    assert result["plan_type"] == "enterprise"
+    assert result["user_id"] is None
+    assert result["user_name"] == "Anonymous"
+    assert fake_partner_applications.inserted_docs[0]["plan_type"] == "enterprise"

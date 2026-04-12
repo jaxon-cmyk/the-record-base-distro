@@ -493,11 +493,7 @@ export default function Pricing() {
       }
       setInquirySuccess(true);
     } catch (err) {
-      if (err.response?.status === 401) {
-        navigate('/signup', { state: { plan: 'artist' } });
-        return;
-      }
-      setInquiryError(err.response?.data?.detail || 'Failed to submit inquiry. Please sign up first, then try again.');
+      setInquiryError(err.response?.data?.detail || 'Failed to submit inquiry. Please try again.');
     } finally {
       setInquiryLoading(false);
     }

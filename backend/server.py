@@ -299,18 +299,28 @@ def normalize_career_employment_type(value: Optional[str]) -> str:
     return normalized
 
 
-async def create_plan_inquiry(user: dict, inquiry: "PlanInquiryCreate") -> dict:
+async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate") -> dict:
     plan_type = normalize_plan_type(inquiry.plan_type)
-    existing = await db.partner_applications.find_one({"user_id": user["_id"], "plan_type": plan_type, "status": "pending"})
-    if existing:
-        raise HTTPException(status_code=400, detail=f"You already have a pending {plan_type} inquiry")
+    user_id = user.get("_id") if user else None
+    user_email = (user.get("email") or "").lower().strip() if user else None
+
+    existing_query = None
+    if user_id:
+        existing_query = {"user_id": user_id, "plan_type": plan_type, "status": "pending"}
+    elif user_email:
+        existing_query = {"user_email": user_email, "plan_type": plan_type, "status": "pending"}
+
+    if existing_query:
+        existing = await db.partner_applications.find_one(existing_query)
+        if existing:
+            raise HTTPException(status_code=400, detail=f"You already have a pending {plan_type} inquiry")
 
     app_doc = {
         "id": str(uuid.uuid4()),
         "plan_type": plan_type,
-        "user_id": user["_id"],
-        "user_email": user["email"],
-        "user_name": user.get("name", user["email"]),
+        "user_id": user_id,
+        "user_email": user_email,
+        "user_name": (user.get("name") or user_email or "Anonymous") if user else "Anonymous",
         "company_name": inquiry.company_name,
         "website": inquiry.website,
         "team_size": inquiry.team_size,
@@ -3013,6 +3023,15 @@ async def get_current_user(request: Request) -> dict:
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
+
+async def get_current_user_optional(request: Request) -> Optional[dict]:
+    try:
+        return await get_current_user(request)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return None
+        raise
+
 # Roles
 INTERNAL_ROLES = ["owner", "admin", "qc_officer", "support_agent"]
 EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
@@ -4481,7 +4500,7 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
 # Partner application
 @api_router.post("/partner/apply")
 async def apply_partner(application: PartnerApplication, request: Request):
-    user = await get_current_user(request)
+    user = await get_current_user_optional(request)
 
     await create_plan_inquiry(user, PlanInquiryCreate(
         plan_type="partner",
@@ -4496,15 +4515,16 @@ async def apply_partner(application: PartnerApplication, request: Request):
 
 @api_router.post("/plans/inquiries")
 async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Request):
-    user = await get_current_user(request)
+    user = await get_current_user_optional(request)
     created = await create_plan_inquiry(user, inquiry)
-    await log_activity_event(
-        action="plan_inquiry_created",
-        message=f"Submitted a {created.get('plan_type')} application.",
-        actor=user,
-        team_id=get_effective_team_id(user),
-        metadata={"plan_type": created.get("plan_type")},
-    )
+    if user:
+        await log_activity_event(
+            action="plan_inquiry_created",
+            message=f"Submitted a {created.get('plan_type')} application.",
+            actor=user,
+            team_id=get_effective_team_id(user),
+            metadata={"plan_type": created.get("plan_type")},
+        )
     return {"message": "Inquiry submitted", "inquiry": created}
 
 
