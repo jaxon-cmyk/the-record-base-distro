@@ -181,15 +181,13 @@ const staffMembers = [
     name: 'Jaxon West',
     title: 'CEO',
     image: '/staff/jaxon-west.jpg',
-    badge: 'Strategy + product',
     icon: Crown,
     bio: 'Shapes the product direction, brand voice, and the artist experience from first signup to release day.',
   },
   {
     name: 'Daniel Mennenga',
     title: 'COO',
-    image: null,
-    badge: 'Operations + execution',
+    image: '/staff/danielphoto.jpg',
     icon: BadgeCheck,
     bio: 'Keeps release operations, support flow, and internal coordination moving smoothly behind the scenes.',
   },
@@ -658,9 +656,9 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Meet Our Staff</p>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
                 <div>
-                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">The people behind the platform</h2>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Friendly And Awesome Executive Team!</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    A small team with a clear order of operations. Jaxon leads the company vision, and Daniel keeps the machine running day to day.
+                    Jaxon leads the company vision, and Daniel helps keep everything moving with focus, energy, and a lot of heart.
                   </p>
                 </div>
                 <div className="text-sm text-gray-500">
@@ -705,9 +703,6 @@ export default function Pricing() {
                             <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
                               <MemberIcon className="h-3.5 w-3.5" />
                               {member.title}
-                            </span>
-                            <span className="inline-flex items-center rounded-full border border-white/10 bg-black/30 px-3 py-1 text-[11px] font-medium text-gray-200">
-                              {member.badge}
                             </span>
                           </div>
                           <h3 className="font-unbounded text-2xl font-bold text-white">{member.name}</h3>
