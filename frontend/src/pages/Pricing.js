@@ -200,16 +200,16 @@ const staffMembers = [
     title: 'CEO',
     image: '/staff/jaxon-west.jpg',
     icon: Crown,
-    message: 'Directs The Record Base and is An Artist that has the experience to run this company!',
-    description: 'CEO of The Record Base and the creative lead behind the company vision.',
+    message: 'Directs The Record Base with the experience to lead the company forward.',
+    description: 'CEO and creative lead behind the company vision.',
   },
   {
     name: 'Daniel Mennenga',
     title: 'COO',
     image: '/staff/danielphoto.jpg',
     icon: BadgeCheck,
-    message: 'Leads Operations And Supports Our CEO Jaxon!',
-    description: 'COO of The Record Base who keeps execution, operations, and support moving.',
+    message: 'Leads operations and supports Jaxon across the business.',
+    description: 'COO focused on execution, support, and internal coordination.',
   },
   {
     name: 'Chief Compliance Officer',
@@ -219,7 +219,7 @@ const staffMembers = [
     vacant: true,
     abbreviation: 'CCO',
     message: "We don't allow fake streams or stolen music.",
-    description: 'Oversees metadata integrity, copyright protection, and global anti-fraud protocols. Ensures all catalog assets meet DSP standards.',
+    description: 'Oversees metadata integrity, copyright protection, and anti-fraud compliance.',
   },
   {
     name: 'Chief Marketing Officer',
@@ -229,7 +229,7 @@ const staffMembers = [
     vacant: true,
     abbreviation: 'CMO',
     message: 'We help our artists get heard.',
-    description: 'Leads brand development, artist discovery, and global promotional strategies. Manages playlisting relationships and social media growth for the label.',
+    description: 'Leads brand development, discovery, playlisting, and social growth.',
   },
   {
     name: 'Chief Technology Officer',
@@ -239,7 +239,27 @@ const staffMembers = [
     vacant: true,
     abbreviation: 'CTO',
     message: 'Our software is the future.',
-    description: 'Architect of the proprietary Record Base distribution engine. Manages API integrations, server infrastructure, and technical security.',
+    description: 'Architects the distribution engine, APIs, infrastructure, and security.',
+  },
+  {
+    name: 'Chief Financial Officer',
+    title: 'CFO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CFO',
+    message: 'We keep the numbers clean.',
+    description: 'Manages budgeting, reporting, and financial oversight.',
+  },
+  {
+    name: 'Chief Revenue Officer',
+    title: 'CRO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CRO',
+    message: 'We grow the company without losing the artist focus.',
+    description: 'Guides partnerships, monetization, and long-term revenue strategy.',
   },
   {
     name: 'Chief Administrative Officer',
@@ -248,8 +268,8 @@ const staffMembers = [
     icon: null,
     vacant: true,
     abbreviation: 'CAO',
-    message: 'We have a dedicated seat for legal and business affairs.',
-    description: 'Manages corporate governance, vendor contracts, and financial reporting. Ensures JW Systems LLC remains compliant with all state and federal regulations.',
+    message: 'We keep the business organized and accountable.',
+    description: 'Handles governance, contracts, and internal administration.',
   },
 ];
 
@@ -713,12 +733,12 @@ export default function Pricing() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl border border-white/10 bg-surface overflow-hidden">
             <div className="px-6 sm:px-8 py-7 border-b border-white/10 bg-white/[0.02]">
-              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Meet Our Staff</p>
+              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Executive Team</p>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
                 <div>
-                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Friendly And Awesome Executive Team!</h2>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Executive Team</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    Jaxon and Daniel lead the company today, and the remaining executive seats are reserved as the team grows.
+                    Jaxon and Daniel lead the company today, with additional executive seats reserved for future growth.
                   </p>
                 </div>
                 <div className="text-sm text-gray-500">
@@ -727,7 +747,7 @@ export default function Pricing() {
               </div>
             </div>
 
-            <div className="grid md:grid-cols-2 gap-0">
+            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4 p-6 sm:p-8">
               {staffMembers.map((member, index) => {
                 const MemberIcon = member.icon;
                 return (
@@ -736,9 +756,9 @@ export default function Pricing() {
                     initial={{ opacity: 0, y: 18 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.45, delay: 0.08 + index * 0.08 }}
-                    className={`p-6 sm:p-8 ${index === 0 ? 'md:border-r md:border-white/10' : ''}`}
+                    className="h-full"
                   >
-                    <div className="group relative overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+                    <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
                       <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/50" />
                       <div className="relative aspect-[4/5]">
                         {member.vacant ? (
@@ -782,7 +802,7 @@ export default function Pricing() {
                         </div>
                       </div>
                     </div>
-                    <div className="mt-5">
+                    <div className="mt-5 px-1">
                       <p className="text-sm font-semibold text-white">{member.message}</p>
                       <p className="mt-2 text-sm text-gray-400 leading-6">{member.description}</p>
                     </div>
