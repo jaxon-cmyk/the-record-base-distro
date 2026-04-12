@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, Briefcase, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
@@ -392,6 +392,9 @@ export default function Careers() {
             <DialogTitle className="text-white font-unbounded text-2xl">
               {selectedListing?.title || 'Role details'}
             </DialogTitle>
+            <DialogDescription className="text-gray-400">
+              Review the role details and apply when you are ready.
+            </DialogDescription>
           </DialogHeader>
 
           {selectedListing && (
@@ -477,6 +480,9 @@ export default function Careers() {
             <DialogTitle className="text-white font-unbounded">
               Apply for {selectedListing?.title || 'a role'}
             </DialogTitle>
+            <DialogDescription className="text-gray-400">
+              Complete the application form below and attach your resume.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 mt-4">
