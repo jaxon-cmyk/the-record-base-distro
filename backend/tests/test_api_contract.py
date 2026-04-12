@@ -201,3 +201,20 @@ def test_run_youtube_probe_check_passes_artwork_path(monkeypatch):
     assert captured["args"][2] == "/tmp/audio.wav"
     assert captured["args"][3] == "/tmp/artwork.jpg"
     assert captured["args"][4] == "--json-only"
+
+
+def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("mail down")
+
+    monkeypatch.setattr(server, "send_career_application_status_email", boom)
+
+    result = asyncio.run(
+        server.send_career_application_status_email_safe(
+            to_email="test@example.com",
+            application={"id": "app-1"},
+            status="submitted",
+        )
+    )
+
+    assert result is None

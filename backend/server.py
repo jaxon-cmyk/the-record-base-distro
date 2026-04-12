@@ -4356,9 +4356,17 @@ async def get_career_listings():
     return listings
 
 
+async def send_career_application_status_email_safe(*, to_email: str, application: dict, status: str, notes: Optional[str] = None) -> None:
+    try:
+        await send_career_application_status_email(to_email=to_email, application=application, status=status, notes=notes)
+    except Exception as exc:
+        logger.exception("Failed to send career application email for %s: %s", application.get("id"), exc)
+
+
 @api_router.post("/careers/apply")
 async def submit_career_application(
     request: Request,
+    background_tasks: BackgroundTasks,
     listing_id: str = Form(...),
     listing_title: str = Form(...),
     full_name: str = Form(...),
@@ -4422,7 +4430,8 @@ async def submit_career_application(
         "submitted_by_user_email": user["email"] if user else None,
         }
         await db.career_applications.insert_one(application_doc)
-        await send_career_application_status_email(
+        background_tasks.add_task(
+            send_career_application_status_email_safe,
             to_email=email.lower(),
             application=application_doc,
             status="submitted",
