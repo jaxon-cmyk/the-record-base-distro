@@ -3611,13 +3611,23 @@ def extract_career_role_hint(prompt: str) -> dict:
     return {}
 
 
-def build_career_listing_role_templates(title: str, department: str, role_hint: dict) -> tuple[list[str], list[str]]:
+def extract_career_listing_focus(prompt: str) -> str:
+    text = (prompt or "").strip().lower()
+    if not text:
+        return ""
+    if any(keyword in text for keyword in ["song", "songs", "track", "tracks", "approve", "approving", "review", "compliance"]):
+        return "review songs, approve release-ready submissions, and keep the catalog clean"
+    return ""
+
+
+def build_career_listing_role_templates(title: str, department: str, role_hint: dict, prompt: str = "") -> tuple[list[str], list[str]]:
     normalized_department = (department or "Operations").strip().lower()
     normalized_title = (title or "Open Role").strip()
+    focus = extract_career_listing_focus(prompt)
 
     if normalized_department == "compliance":
         responsibilities = [
-            "Review releases and metadata for accuracy, ownership, and policy compliance",
+            focus if focus else "Review songs, metadata, and release materials for accuracy and policy compliance",
             "Help prevent copyright issues, fraudulent uploads, and fake-stream activity",
             "Coordinate with operations and leadership on risk flags and escalations",
             "Keep documentation clean for rights, clearances, and release approvals",
@@ -3737,21 +3747,33 @@ def build_career_listing_ai_fallback(source: dict) -> dict:
     prompt = (source.get("prompt") or "").strip()
     normalized_prompt = normalize_career_listing_prompt(prompt)
     role_hint = extract_career_role_hint(prompt)
+    focus = extract_career_listing_focus(prompt)
     title = source.get("title") or role_hint.get("title") or "Open Role"
     department = source.get("department") or role_hint.get("department") or "Operations"
     location = source.get("location") or "Remote"
     employment_type = normalize_career_employment_type(source.get("employment_type") or "full-time")
+    normalized_department = department.lower().strip()
 
-    summary = source.get("summary") or (
-        normalized_prompt if normalized_prompt else f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
-    )
-    description = source.get("description") or (
-        f"The Record Base is looking for a {title.lower()} who can support the {department.lower()} team, "
-        f"work well in a fast-moving environment, and help keep releases and internal workflows running smoothly."
-        if not normalized_prompt else normalized_prompt
-    )
+    if normalized_department == "compliance":
+        summary = source.get("summary") or (
+            "We are hiring a Chief Compliance Officer to review songs, approve clean submissions, and keep the catalog compliant."
+            if title.lower().startswith("chief compliance officer")
+            else "We are hiring a compliance lead to review songs, approve clean submissions, and keep the catalog compliant."
+        )
+        description = source.get("description") or (
+            f"This role owns song review, release approvals, rights checks, and metadata quality across the catalog. "
+            f"{focus.capitalize() + '.' if focus else 'You will help keep every release accurate, compliant, and ready to go live.'}"
+        )
+    else:
+        summary = source.get("summary") or (
+            f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
+        )
+        description = source.get("description") or (
+            f"The Record Base is looking for a {title.lower()} who can support the {department.lower()} team, "
+            f"work well in a fast-moving environment, and help keep releases and internal workflows running smoothly."
+        )
 
-    role_responsibilities, role_requirements = build_career_listing_role_templates(title, department, role_hint)
+    role_responsibilities, role_requirements = build_career_listing_role_templates(title, department, role_hint, prompt)
     responsibilities = source.get("responsibilities") or role_responsibilities
     requirements = source.get("requirements") or role_requirements
 

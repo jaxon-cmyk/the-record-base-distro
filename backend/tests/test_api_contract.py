@@ -284,8 +284,10 @@ def test_build_career_listing_ai_fallback_uses_prompt_when_fields_are_blank():
         }
     )
 
-    assert draft["summary"].startswith("Create a remote artist relations role")
-    assert draft["description"].startswith("Create a remote artist relations role")
+    assert draft["title"] == "Artist Relations Manager"
+    assert draft["department"] == "Artist Relations"
+    assert "artist relations" in draft["summary"].lower() or "release" in draft["summary"].lower()
+    assert "artist relations" in draft["description"].lower() or "release" in draft["description"].lower()
 
 
 def test_normalize_career_listing_prompt_and_role_hint():
