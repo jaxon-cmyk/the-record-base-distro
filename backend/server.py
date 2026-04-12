@@ -2505,15 +2505,21 @@ async def run_acoustid_check(audio_path: str) -> dict:
     }
 
 
-async def run_youtube_probe_check(audio_path: str) -> dict:
+async def run_youtube_probe_check(audio_path: str, artwork_path: Optional[str] = None) -> dict:
     if not YOUTUBE_PROBE_SCRIPT.exists():
         return {"passed": False, "reason": "YouTube probe script is missing."}
 
-    process = await asyncio.create_subprocess_exec(
+    command = [
         "node",
         str(YOUTUBE_PROBE_SCRIPT),
         str(audio_path),
-        "--json-only",
+    ]
+    if artwork_path:
+        command.append(str(artwork_path))
+    command.append("--json-only")
+
+    process = await asyncio.create_subprocess_exec(
+        *command,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env={**os.environ, "YT_PROBE_JSON_ONLY": "1"},
@@ -2669,7 +2675,7 @@ async def run_release_moderation_pipeline(release_id: str):
                 )
                 return
 
-            youtube_result = await run_youtube_probe_check(target["audio_path"])
+            youtube_result = await run_youtube_probe_check(target["audio_path"], release.get("artwork_path"))
             first_youtube_result = first_youtube_result or youtube_result
             track_results.append({
                 "track_number": target["track_number"],

@@ -14,6 +14,7 @@ const DEFAULT_TOKEN_PATH =
   process.env.YT_TOKEN_PATH || path.resolve(__dirname, '..', 'backend', 'token.json');
 const DEFAULT_REDIRECT_URI = process.env.YT_OAUTH_REDIRECT_URI || 'http://127.0.0.1:3005/oauth2callback';
 const JSON_ONLY = process.argv.includes('--json-only') || process.env.YT_PROBE_JSON_ONLY === '1';
+const DEFAULT_PROBE_WAIT_MS = Number(process.env.YT_PROBE_WAIT_MS || DEFAULT_WAIT_MS);
 
 function log(...args) {
   if (!JSON_ONLY) {
@@ -24,6 +25,91 @@ function log(...args) {
 function ensureFileExists(filePath) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`File not found: ${filePath}`);
+  }
+}
+
+function resolveFfmpegPath() {
+  const envPath = process.env.FFMPEG_BINARY_PATH;
+  if (envPath) return envPath;
+
+  const commonPaths = process.platform === 'win32'
+    ? ['ffmpeg.exe']
+    : ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'];
+
+  return commonPaths.find((candidate) => candidate.includes(path.sep) ? fs.existsSync(candidate) : true) || 'ffmpeg';
+}
+
+function spawnCommand(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = require('child_process').spawn(command, args);
+    let stdout = '';
+    let stderr = '';
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', (error) => reject(error));
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`${command} exited with code ${code}: ${stderr || stdout}`));
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+async function createProbeVideo(audioFilePath, artworkFilePath, tempDir) {
+  const ffmpegPath = resolveFfmpegPath();
+  const probeVideoPath = path.join(tempDir, 'probe.mp4');
+
+  const buildArgs = (videoCodec, audioCodec) => {
+    if (artworkFilePath) {
+      return [
+        '-y',
+        '-loop', '1',
+        '-i', artworkFilePath,
+        '-i', audioFilePath,
+        '-shortest',
+        '-c:v', videoCodec,
+        ...(videoCodec === 'libx264' ? ['-preset', 'veryfast', '-crf', '28'] : ['-q:v', '5']),
+        '-vf', 'scale=1280:1280:force_original_aspect_ratio=decrease,pad=1280:1280:(ow-iw)/2:(oh-ih)/2,format=yuv420p',
+        '-c:a', audioCodec,
+        '-b:a', '192k',
+        '-movflags', '+faststart',
+        probeVideoPath,
+      ];
+    }
+
+    return [
+      '-f', 'lavfi',
+      '-i', 'color=c=black:s=1280x720:r=30',
+      '-i', audioFilePath,
+      '-shortest',
+      '-c:v', videoCodec,
+      ...(videoCodec === 'libx264' ? ['-preset', 'veryfast', '-crf', '28'] : ['-q:v', '5']),
+      '-pix_fmt', 'yuv420p',
+      '-c:a', audioCodec,
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      probeVideoPath,
+    ];
+  };
+
+  const encodeAttempts = ['libx264', 'mpeg4'];
+
+  for (const videoCodec of encodeAttempts) {
+    try {
+      await spawnCommand(ffmpegPath, buildArgs(videoCodec, 'aac'));
+      return probeVideoPath;
+    } catch (error) {
+      if (videoCodec === encodeAttempts[encodeAttempts.length - 1]) {
+        throw new Error(`Failed to create probe video with ${ffmpegPath}: ${error.message}`);
+      }
+    }
   }
 }
 
@@ -158,13 +244,18 @@ async function uploadToProbe(audioFilePath, options = {}) {
 
   const credentialsPath = options.credentialsPath || DEFAULT_CREDENTIALS_PATH;
   const tokenPath = options.tokenPath || DEFAULT_TOKEN_PATH;
-  const waitMs = Number(options.waitMs || DEFAULT_WAIT_MS);
+  const waitMs = Number(options.waitMs || DEFAULT_PROBE_WAIT_MS);
   const inspectionRetries = Number(options.inspectionRetries || DEFAULT_INSPECTION_RETRIES);
   const inspectionRetryDelayMs = Number(options.inspectionRetryDelayMs || DEFAULT_INSPECTION_RETRY_DELAY_MS);
   const auth = await authorize(credentialsPath, tokenPath);
   const youtube = google.youtube({ version: 'v3', auth });
+  const artworkFilePath = options.artworkFilePath && fs.existsSync(options.artworkFilePath)
+    ? options.artworkFilePath
+    : null;
 
   let videoId = null;
+  const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'trb-yt-probe-'));
+  const probeVideoPath = await createProbeVideo(audioFilePath, artworkFilePath, tempDir);
 
   try {
     const uploadResponse = await youtube.videos.insert({
@@ -179,7 +270,7 @@ async function uploadToProbe(audioFilePath, options = {}) {
         },
       },
       media: {
-        body: fs.createReadStream(audioFilePath),
+        body: fs.createReadStream(probeVideoPath),
       },
     });
 
@@ -229,6 +320,7 @@ async function uploadToProbe(audioFilePath, options = {}) {
       rawContentDetails: item.contentDetails || {},
     };
   } finally {
+    await fsp.rm(tempDir, { recursive: true, force: true });
     if (videoId) {
       try {
         await youtube.videos.delete({ id: videoId });
@@ -243,13 +335,15 @@ async function uploadToProbe(audioFilePath, options = {}) {
 async function main() {
   const audioFilePath = process.argv[2];
   if (!audioFilePath) {
-    console.error('Usage: node tools/youtube-copyright-probe.js /absolute/path/to/audio.wav');
+    console.error('Usage: node tools/youtube-copyright-probe.js /absolute/path/to/audio.wav [/absolute/path/to/artwork.jpg]');
     process.exitCode = 1;
     return;
   }
 
+  const artworkFilePath = process.argv[3] && process.argv[3] !== '--json-only' ? process.argv[3] : undefined;
+
   try {
-    const result = await uploadToProbe(audioFilePath);
+    const result = await uploadToProbe(audioFilePath, { artworkFilePath });
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {
     console.error(error.message);

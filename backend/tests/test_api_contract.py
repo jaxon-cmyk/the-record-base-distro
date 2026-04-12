@@ -173,3 +173,31 @@ def test_run_audio_qc_check_allows_short_outro_silence(monkeypatch):
 
     assert result["passed"] is True
     assert all("outro silence" not in item.lower() for item in result["findings"])
+
+
+def test_run_youtube_probe_check_passes_artwork_path(monkeypatch):
+    captured = {}
+
+    class DummyProcess:
+        returncode = 0
+
+        async def communicate(self):
+            return (
+                b'{"result":"PASSED","reason":"No Content ID match detected after probe window."}',
+                b"",
+            )
+
+    async def fake_create_subprocess_exec(*args, **kwargs):
+        captured["args"] = args
+        captured["env"] = kwargs.get("env")
+        return DummyProcess()
+
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+
+    result = asyncio.run(server.run_youtube_probe_check("/tmp/audio.wav", "/tmp/artwork.jpg"))
+
+    assert result["passed"] is True
+    assert captured["args"][0] == "node"
+    assert captured["args"][2] == "/tmp/audio.wav"
+    assert captured["args"][3] == "/tmp/artwork.jpg"
+    assert captured["args"][4] == "--json-only"
