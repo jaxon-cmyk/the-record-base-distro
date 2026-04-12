@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowRight, BadgeCheck, Briefcase, Crown, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, BadgeCheck, Briefcase, CheckCircle2, Clock3, Crown, Loader2, MapPin, Music2, Sparkles, ShieldCheck, Users } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
@@ -39,6 +39,42 @@ const valueCards = [
     title: 'Move Fast',
     body: 'We value clear communication, fast decisions, and people who can ship work without hand-holding.',
     icon: Users,
+  },
+];
+
+const hiringSteps = [
+  {
+    step: '01',
+    title: 'Apply with context',
+    body: 'Share the role you want, relevant work, and a cover letter that shows how you think.',
+  },
+  {
+    step: '02',
+    title: 'Review by the team',
+    body: 'We read applications directly and look for clarity, craft, and follow-through.',
+  },
+  {
+    step: '03',
+    title: 'Move into conversation',
+    body: 'When there is a fit, we reach out quickly and keep the next steps simple.',
+  },
+];
+
+const hiringPrinciples = [
+  {
+    title: 'Clear ownership',
+    body: 'People here own work end-to-end and care about quality from start to finish.',
+    icon: CheckCircle2,
+  },
+  {
+    title: 'Fast feedback',
+    body: 'We move quickly, keep communication direct, and make decisions without bureaucracy.',
+    icon: Clock3,
+  },
+  {
+    title: 'Artist-first thinking',
+    body: 'Every role exists to help artists, labels, and catalogs move forward cleanly.',
+    icon: ShieldCheck,
   },
 ];
 
@@ -231,6 +267,10 @@ export default function Careers() {
 
   const openRolesCount = listings.length;
 
+  const scrollToSection = (id) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
@@ -338,6 +378,7 @@ export default function Careers() {
 
       <section className="relative overflow-hidden border-b border-white/10">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.25),transparent_30%),radial-gradient(circle_at_top_right,rgba(34,197,94,0.12),transparent_25%)]" />
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_18%,transparent_80%,rgba(0,0,0,0.18))]" />
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 lg:py-28">
           <div className="grid lg:grid-cols-[1.08fr_0.92fr] gap-10 items-center">
             <motion.div
@@ -349,26 +390,54 @@ export default function Careers() {
                 <Sparkles className="w-4 h-4" />
                 Careers
               </div>
-              <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-tight">
+              <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-tight max-w-3xl">
                 Build the team behind the music.
               </h1>
-              <p className="mt-6 text-lg text-gray-300 max-w-2xl">
-                We’re a small, focused team making distribution feel sharper, faster, and more artist-first. If you care about clean systems and real ownership, you’ll fit right in.
+              <p className="mt-6 text-lg text-gray-300 max-w-2xl leading-8">
+                We’re a small, focused team making distribution feel sharper, faster, and more artist-first. If you care about clean systems, real ownership, and shipping work that matters, you’ll fit right in.
               </p>
+              <div className="flex flex-wrap gap-2 mt-6">
+                {['Small team', 'Remote-friendly', 'Artist-first', 'High trust'].map((item) => (
+                  <span key={item} className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
+                    {item}
+                  </span>
+                ))}
+              </div>
               <div className="flex flex-col sm:flex-row gap-3 mt-8">
                 <Button
-                  onClick={() => {
-                    const rolesSection = document.getElementById('open-roles');
-                    rolesSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
+                  onClick={() => scrollToSection('open-roles')}
                   className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 >
                   View Open Roles
                   <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
-                <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
-                  {openRolesCount > 0 ? `${openRolesCount} Open Roles` : 'No Open Roles'}
+                <Button
+                  variant="outline"
+                  className="border-white/10 text-white hover:bg-white/10"
+                  onClick={() => scrollToSection('meet-the-team')}
+                >
+                  Meet the Team
                 </Button>
+                <Button
+                  variant="ghost"
+                  className="text-gray-300 hover:text-white"
+                  onClick={() => scrollToSection('how-we-hire')}
+                >
+                  How We Hire
+                </Button>
+              </div>
+              <div className="mt-8 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { value: `${openRolesCount}`, label: 'Open roles' },
+                  { value: 'Lean', label: 'Decision making' },
+                  { value: 'Direct', label: 'Communication' },
+                  { value: 'Real', label: 'Ownership' },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+                    <p className="font-unbounded text-lg text-white">{stat.value}</p>
+                    <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500 mt-1">{stat.label}</p>
+                  </div>
+                ))}
               </div>
             </motion.div>
 
@@ -376,9 +445,19 @@ export default function Careers() {
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.1 }}
-              className="rounded-3xl border border-white/10 bg-surface/80 backdrop-blur-xl p-6 sm:p-8"
+              className="rounded-3xl border border-white/10 bg-surface/80 backdrop-blur-xl p-6 sm:p-8 shadow-[0_30px_80px_rgba(0,0,0,0.28)]"
             >
-              <div className="grid grid-cols-2 gap-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Hiring Snapshot</p>
+                  <h2 className="font-unbounded text-2xl text-white">A clear process, a small team, and direct ownership.</h2>
+                </div>
+                <div className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-200 whitespace-nowrap">
+                  Open now
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 mt-6">
                 {[
                   { value: 'Remote-friendly', label: 'Flexible by default' },
                   { value: 'Lean team', label: 'Fast decisions' },
@@ -391,12 +470,21 @@ export default function Careers() {
                   </div>
                 ))}
               </div>
-              <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
-                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">Hiring Style</p>
-                <div className="space-y-3 text-sm text-gray-300">
-                  <p>1. Apply to a role that fits your experience.</p>
-                  <p>2. We review your background and portfolio.</p>
-                  <p>3. If it’s a match, we reach out for next steps.</p>
+
+              <div id="how-we-hire" className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">How We Hire</p>
+                <div className="space-y-4">
+                  {hiringSteps.map((step) => (
+                    <div key={step.step} className="flex gap-4">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#0070f3]/20 bg-[#0070f3]/10 font-unbounded text-sm text-[#9cc7ff]">
+                        {step.step}
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-white">{step.title}</p>
+                        <p className="text-sm text-gray-400 leading-6">{step.body}</p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </motion.div>
@@ -406,30 +494,56 @@ export default function Careers() {
 
       <section className="py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid md:grid-cols-3 gap-6">
-            {valueCards.map((card, index) => {
-              const Icon = card.icon;
-              return (
-                <motion.div
-                  key={card.title}
-                  initial={{ opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.45, delay: index * 0.08 }}
-                  className="rounded-2xl border border-white/10 bg-surface p-6"
-                >
-                  <div className="w-11 h-11 rounded-xl bg-[#0070f3]/15 flex items-center justify-center mb-4">
-                    <Icon className="w-5 h-5 text-[#66a8ff]" />
-                  </div>
-                  <h3 className="font-unbounded text-xl font-bold text-white mb-2">{card.title}</h3>
-                  <p className="text-sm text-gray-400 leading-6">{card.body}</p>
-                </motion.div>
-              );
-            })}
+          <div className="grid lg:grid-cols-[1.05fr_0.95fr] gap-6">
+            <div className="grid md:grid-cols-3 gap-6">
+              {valueCards.map((card, index) => {
+                const Icon = card.icon;
+                return (
+                  <motion.div
+                    key={card.title}
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: index * 0.08 }}
+                    className="rounded-2xl border border-white/10 bg-surface p-6"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-[#0070f3]/15 flex items-center justify-center mb-4">
+                      <Icon className="w-5 h-5 text-[#66a8ff]" />
+                    </div>
+                    <h3 className="font-unbounded text-xl font-bold text-white mb-2">{card.title}</h3>
+                    <p className="text-sm text-gray-400 leading-6">{card.body}</p>
+                  </motion.div>
+                );
+              })}
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-surface p-6 sm:p-7">
+              <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-3">What You Get</p>
+              <h2 className="font-unbounded text-2xl text-white">A team that moves with purpose.</h2>
+              <p className="text-sm text-gray-400 leading-7 mt-3">
+                We value thoughtful execution, steady communication, and people who can own a project without needing a lot of ceremony.
+              </p>
+              <div className="mt-6 space-y-4">
+                {hiringPrinciples.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div key={item.title} className="rounded-2xl border border-white/10 bg-black/20 p-4 flex gap-4">
+                      <div className="w-11 h-11 rounded-xl bg-[#0070f3]/15 flex items-center justify-center shrink-0">
+                        <Icon className="w-5 h-5 text-[#66a8ff]" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-white">{item.title}</p>
+                        <p className="text-sm text-gray-400 leading-6">{item.body}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="pb-20">
+      <section id="meet-the-team" className="pb-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl border border-white/10 bg-surface overflow-hidden">
             <div className="px-6 sm:px-8 py-7 border-b border-white/10 bg-white/[0.02]">
@@ -526,9 +640,9 @@ export default function Careers() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.45, delay: index * 0.06 }}
                   onClick={() => openDetails(listing)}
-                  className="rounded-3xl border border-white/10 bg-surface overflow-hidden flex flex-col text-left cursor-pointer transition-transform duration-200 hover:-translate-y-1 hover:border-[#0070f3]/40 focus:outline-none focus:ring-2 focus:ring-[#0070f3]/50"
+                  className="group rounded-3xl border border-white/10 bg-surface overflow-hidden flex flex-col text-left cursor-pointer transition-all duration-200 hover:-translate-y-1 hover:border-[#0070f3]/40 focus:outline-none focus:ring-2 focus:ring-[#0070f3]/50 shadow-[0_20px_50px_rgba(0,0,0,0.18)]"
                 >
-                  <div className="p-6 border-b border-white/10 bg-black/20">
+                  <div className="p-6 border-b border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.04),rgba(0,0,0,0.18))]">
                     <div className="flex items-center justify-between gap-3 mb-4">
                       <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
                         {listing.department}
@@ -540,7 +654,7 @@ export default function Careers() {
                       )}
                     </div>
                     <h3 className="font-unbounded text-2xl font-bold text-white">{listing.title}</h3>
-                    <p className="text-sm text-gray-400 mt-3 leading-6">{listing.summary}</p>
+                    <p className="text-sm text-gray-300 mt-3 leading-6">{listing.summary}</p>
                     <div className="flex flex-wrap gap-3 mt-4 text-xs text-gray-400">
                       <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/20 px-3 py-1">
                         <MapPin className="w-3.5 h-3.5" />
@@ -584,7 +698,7 @@ export default function Careers() {
                       </div>
                     </div>
 
-                    <div className="mt-6 flex items-center justify-between gap-3">
+                    <div className="mt-6 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
                       <p className="text-xs text-gray-500">Click to view the full role details.</p>
                       <span className="inline-flex items-center gap-2 text-sm font-semibold text-[#9cc7ff]">
                         View details
