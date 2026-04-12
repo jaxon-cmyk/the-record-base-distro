@@ -802,7 +802,7 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         return ""
 
     path_obj = Path(file_path)
-    if path_obj.parent.name in {"audio", "artwork"}:
+    if path_obj.parent.name in {"audio", "artwork", "resumes"}:
         normalized = f"{path_obj.parent.name}/{path_obj.name}"
     else:
         normalized = file_path.replace("\\", "/").lstrip("/")
@@ -4286,57 +4286,63 @@ async def submit_career_application(
     experience: Optional[str] = Form(None),
     availability: Optional[str] = Form(None),
 ):
-    listing = await db.career_listings.find_one({"id": listing_id, "active": True})
-    if not listing:
-        raise HTTPException(status_code=404, detail="Career listing not found")
-
-    user = None
     try:
-        user = await get_current_user(request)
-    except Exception as exc:
-        logger.info("Skipping auth context for public career application: %s", exc)
+        listing = await db.career_listings.find_one({"id": listing_id, "active": True})
+        if not listing:
+            raise HTTPException(status_code=404, detail="Career listing not found")
+
         user = None
+        try:
+            user = await get_current_user(request)
+        except Exception as exc:
+            logger.info("Skipping auth context for public career application: %s", exc)
+            user = None
 
-    resume_extension = validate_upload_file(
-        resume_file,
-        allowed_extensions={"pdf", "doc", "docx"},
-        max_bytes=10 * 1024 * 1024,
-        label="Resume",
-    )
-    resume_content = await resume_file.read()
-    if len(resume_content) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Resume exceeds the 10MB upload limit")
+        resume_extension = validate_upload_file(
+            resume_file,
+            allowed_extensions={"pdf", "doc", "docx"},
+            max_bytes=10 * 1024 * 1024,
+            label="Resume",
+        )
+        resume_content = await resume_file.read()
+        if len(resume_content) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Resume exceeds the 10MB upload limit")
 
-    application_id = str(uuid.uuid4())
-    RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    resume_path = RESUME_UPLOAD_DIR / f"{application_id}_resume.{resume_extension}"
-    resume_path.write_bytes(resume_content)
-    resume_stored_path = str(resume_path)
+        application_id = str(uuid.uuid4())
+        RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        resume_path = RESUME_UPLOAD_DIR / f"{application_id}_resume.{resume_extension}"
+        resume_path.write_bytes(resume_content)
+        resume_stored_path = str(resume_path)
 
-    application_doc = {
-        "id": application_id,
-        "listing_id": listing_id,
-        "listing_title": listing_title or listing.get("title"),
-        "full_name": full_name,
-        "email": email.lower(),
-        "location": location,
-        "portfolio_url": portfolio_url,
-        "linkedin_url": linkedin_url,
-        "resume_url": build_public_upload_url(resume_stored_path),
-        "resume_original_filename": resume_file.filename,
-        "resume_size_bytes": len(resume_content),
-        "resume_uploaded_at": datetime.now(timezone.utc).isoformat(),
-        "resume_path": resume_stored_path,
-        "experience": experience,
-        "cover_letter": cover_letter,
-        "availability": availability,
-        "status": "new",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "submitted_by_user_id": str(user["_id"]) if user else None,
-        "submitted_by_user_email": user["email"] if user else None,
-    }
-    await db.career_applications.insert_one(application_doc)
-    return {"message": "Application submitted", "application": application_doc}
+        application_doc = {
+            "id": application_id,
+            "listing_id": listing_id,
+            "listing_title": listing_title or listing.get("title"),
+            "full_name": full_name,
+            "email": email.lower(),
+            "location": location,
+            "portfolio_url": portfolio_url,
+            "linkedin_url": linkedin_url,
+            "resume_url": build_public_upload_url(resume_stored_path),
+            "resume_original_filename": resume_file.filename,
+            "resume_size_bytes": len(resume_content),
+            "resume_uploaded_at": datetime.now(timezone.utc).isoformat(),
+            "resume_path": resume_stored_path,
+            "experience": experience,
+            "cover_letter": cover_letter,
+            "availability": availability,
+            "status": "new",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_by_user_id": str(user["_id"]) if user else None,
+            "submitted_by_user_email": user["email"] if user else None,
+        }
+        await db.career_applications.insert_one(application_doc)
+        return {"message": "Application submitted", "application": application_doc}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Career application submission failed")
+        raise HTTPException(status_code=500, detail=f"Career application submission failed: {exc}")
 
 
 @api_router.get("/admin/careers/listings")
