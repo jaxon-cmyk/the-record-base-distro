@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from starlette.datastructures import UploadFile
 
 
@@ -34,7 +35,18 @@ class FakeReleasesCollection:
         self.docs = {doc["id"]: dict(doc) for doc in docs}
 
     async def find_one(self, query, projection=None):
-        doc = self.docs.get(query.get("id"))
+        doc = None
+        if "$or" in query:
+            for clause in query["$or"]:
+                if clause.get("id") and clause["id"] in self.docs:
+                    doc = self.docs[clause["id"]]
+                    break
+                if clause.get("promo_slug"):
+                    doc = next((item for item in self.docs.values() if item.get("promo_slug") == clause["promo_slug"]), None)
+                    if doc:
+                        break
+        else:
+            doc = self.docs.get(query.get("id"))
         if not doc:
             return None
         return dict(doc)
@@ -576,3 +588,29 @@ def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
     assert label_row[upc_idx] == "UPC2"
     assert label_row[isrc_idx] == "ISRC2"
     assert label_row[label_idx] == "Custom Label"
+
+
+def test_pre_save_page_fetch_works_for_upcoming_release_before_public_release(monkeypatch):
+    release = {
+        "id": "release-pre-save",
+        "promo_slug": "jeremiah-branham-glad-you-re-here",
+        "status": "draft",
+        "title": "Glad You're Here",
+        "primary_artists": ["Jeremiah Branham"],
+        "release_date": "2026-12-31",
+        "artwork_path": None,
+        "audio_path": None,
+        "marketing_settings": {"headline": "Glad You're Here", "accent_color": "#0070f3"},
+    }
+    fake_db = FakeDB([release])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    pre_save_payload = run(server.get_public_pre_save_release("jeremiah-branham-glad-you-re-here"))
+    assert pre_save_payload["id"] == "release-pre-save"
+    assert pre_save_payload["title"] == "Glad You're Here"
+    assert pre_save_payload["pre_save_eligible"] is False
+    assert pre_save_payload["pre_save_url"].endswith("/pre-save/jeremiah-branham-glad-you-re-here")
+
+    with pytest.raises(server.HTTPException) as excinfo:
+        run(server.get_public_release_link("jeremiah-branham-glad-you-re-here"))
+    assert excinfo.value.status_code == 404

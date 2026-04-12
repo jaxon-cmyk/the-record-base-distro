@@ -56,6 +56,7 @@ export const publicAPI = {
   submitTakedownRequest: (data) => api.post('/public/takedown-request', data),
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
+  getPreSaveRelease: (releaseId) => api.get(`/public/releases/${releaseId}/pre-save`),
   getHelpArticles: () => api.get('/help/articles'),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),

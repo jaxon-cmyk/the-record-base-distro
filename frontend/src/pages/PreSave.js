@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { publicAPI, releasesAPI } from '../lib/api';
+import { publicAPI } from '../lib/api';
 import { CalendarClock, Loader2, Mail, Music } from 'lucide-react';
 
 export default function PreSavePage() {
@@ -29,7 +29,7 @@ export default function PreSavePage() {
     const loadRelease = async () => {
       setLoading(true);
       try {
-        const { data } = await releasesAPI.getPublicOne(releaseId);
+        const { data } = await publicAPI.getPreSaveRelease(releaseId);
         setRelease(data);
       } catch (err) {
         setError(err.response?.data?.detail || 'Release not found');

@@ -494,6 +494,42 @@ def build_release_urls(release: dict) -> dict:
     }
 
 
+async def get_release_by_ref(release_ref: str) -> Optional[dict]:
+    return await db.releases.find_one(
+        {"$or": [{"id": release_ref}, {"promo_slug": release_ref}]},
+        {"_id": 0},
+    )
+
+
+def serialize_public_release(release: dict) -> dict:
+    release_date = release.get("release_date")
+    release_day_reached = is_release_live_by_date(release_date)
+    is_live = release.get("status") == "distributed" and release_day_reached
+    can_stream = is_live and bool(release.get("audio_path"))
+    pre_save_eligible = release.get("status") in {"approved", "distributed"} and not release_day_reached
+
+    return {
+        "id": release["id"],
+        "title": release.get("title", "Untitled Release"),
+        "primary_artists": release.get("primary_artists", []),
+        "artwork_url": build_public_upload_url(release.get("artwork_path")),
+        "audio_url": f"{PUBLIC_API_BASE_URL}/api/public/releases/{release['id']}/stream" if can_stream else None,
+        "can_stream": can_stream,
+        "spotify_uri": release.get("spotify_uri"),
+        "apple_uri": release.get("apple_uri"),
+        "spotify_release_url": (release.get("spotify_release_url") or "").strip() or None,
+        "apple_music_release_url": (release.get("apple_music_release_url") or "").strip() or None,
+        "label_name": get_release_display_label(release),
+        "release_date": release_date,
+        "pre_save_eligible": pre_save_eligible,
+        "is_live": is_live,
+        "promo_slug": release.get("promo_slug"),
+        **build_release_urls(release),
+        "platform_links": build_platform_links(release) if is_live else {},
+        "marketing_settings": normalize_marketing_settings(release.get("marketing_settings")),
+    }
+
+
 def build_platform_links(release: dict) -> dict:
     links = {
         "spotify": (release.get("spotify_release_url") or "").strip(),
@@ -4614,42 +4650,22 @@ async def mark_notification_read(notification_id: str, payload: NotificationRead
 
 @api_router.get("/public/releases/{release_ref}")
 async def get_public_release_link(release_ref: str):
-    release = await db.releases.find_one(
-        {"$or": [{"id": release_ref}, {"promo_slug": release_ref}]},
-        {"_id": 0}
-    )
+    release = await get_release_by_ref(release_ref)
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
     if release.get("status") not in {"approved", "distributed", "takedown_requested"}:
         raise HTTPException(status_code=404, detail="Release not available")
+    return serialize_public_release(release)
 
-    release_date = release.get("release_date")
-    release_day_reached = is_release_live_by_date(release_date)
-    is_live = release.get("status") == "distributed" and release_day_reached
-    can_stream = is_live and bool(release.get("audio_path"))
-    pre_save_eligible = release.get("status") in {"approved", "distributed"} and not release_day_reached
 
-    return {
-        "id": release["id"],
-        "title": release.get("title", "Untitled Release"),
-        "primary_artists": release.get("primary_artists", []),
-        "artwork_url": build_public_upload_url(release.get("artwork_path")),
-        "audio_url": f"{PUBLIC_API_BASE_URL}/api/public/releases/{release['id']}/stream" if can_stream else None,
-        "can_stream": can_stream,
-        "spotify_uri": release.get("spotify_uri"),
-        "apple_uri": release.get("apple_uri"),
-        "spotify_release_url": (release.get("spotify_release_url") or "").strip() or None,
-        "apple_music_release_url": (release.get("apple_music_release_url") or "").strip() or None,
-        "label_name": get_release_display_label(release),
-        "release_date": release_date,
-        "pre_save_eligible": pre_save_eligible,
-        "is_live": is_live,
-        "promo_slug": release.get("promo_slug"),
-        **build_release_urls(release),
-        "platform_links": build_platform_links(release) if is_live else {},
-        "marketing_settings": normalize_marketing_settings(release.get("marketing_settings")),
-    }
+@api_router.get("/public/releases/{release_ref}/pre-save")
+async def get_public_pre_save_release(release_ref: str):
+    release = await get_release_by_ref(release_ref)
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    return serialize_public_release(release)
 
 
 @api_router.get("/public/releases/{release_id}/stream")
