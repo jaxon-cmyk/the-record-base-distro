@@ -8807,7 +8807,7 @@ async def delete_staff(user_id: str, request: Request):
     return {"message": "Staff member deleted"}
 
 # Health check
-@api_router.get("/")
+@api_router.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {"message": "The Record Base API", "version": "1.0.0"}
 
