@@ -34,6 +34,7 @@ function ExecutivePlaceholder({ abbreviation }) {
 
 function ExecutiveCard({ member }) {
   const MemberIcon = member.icon;
+  const titles = member.titles || [member.title];
 
   return (
     <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
@@ -53,16 +54,24 @@ function ExecutiveCard({ member }) {
       </div>
       <div className="relative flex flex-1 flex-col gap-3 p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
-          {member.vacant ? (
-            <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-              {member.title}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-              <MemberIcon className="h-3.5 w-3.5" />
-              {member.title}
-            </span>
-          )}
+          {titles.map((title, titleIndex) => (
+            member.vacant ? (
+              <span
+                key={title}
+                className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]"
+              >
+                {title}
+              </span>
+            ) : (
+              <span
+                key={title}
+                className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]"
+              >
+                {titleIndex === 0 ? <MemberIcon className="h-3.5 w-3.5" /> : null}
+                {title}
+              </span>
+            )
+          ))}
           {member.vacant && (
             <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
               Vacant Seat
@@ -243,6 +252,7 @@ const staffMembers = [
   {
     name: 'Jaxon West',
     title: 'CEO',
+    titles: ['CEO', 'CTO'],
     image: '/staff/jaxon-west.jpg',
     icon: Crown,
     message: 'Directs The Record Base with the experience to lead the company forward.',
@@ -251,6 +261,7 @@ const staffMembers = [
   {
     name: 'Daniel Mennenga',
     title: 'COO',
+    titles: ['COO', 'CMO'],
     image: '/staff/danielphoto.jpg',
     icon: BadgeCheck,
     message: 'Leads operations and supports Jaxon across the business.',
