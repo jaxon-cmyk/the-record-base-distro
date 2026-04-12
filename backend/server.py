@@ -3572,8 +3572,143 @@ def build_career_listing_ai_source(request_data: dict) -> dict:
     }
 
 
+def normalize_career_listing_prompt(prompt: str) -> str:
+    text = (prompt or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"(?i)^\s*(please\s+)?(write|make|create|generate)\s+(me\s+)?(a\s+)?prompt\s+to\s+generate\s+(a\s+)?listing\s+for\s+", "Create a careers listing for ", text)
+    text = re.sub(r"(?i)^\s*(please\s+)?(write|make|create|generate)\s+(me\s+)?(a\s+)?prompt\s+to\s+create\s+(a\s+)?listing\s+for\s+", "Create a careers listing for ", text)
+    text = re.sub(r"(?i)^\s*(please\s+)?(write|make|create|generate)\s+(me\s+)?(a\s+)?prompt\s+to\s+", "Create a careers listing for ", text)
+    text = re.sub(r"(?i)^\s*(please\s+)?(write|make|create|generate)\s+(me\s+)?(a\s+)?listing\s+for\s+", "Create a careers listing for ", text)
+    text = re.sub(r"(?i)\bprompt\b", "", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if text and not text.endswith("."):
+        text += "."
+    return text
+
+
+def extract_career_role_hint(prompt: str) -> dict:
+    text = (prompt or "").strip().lower()
+    if not text:
+        return {}
+
+    role_map = [
+        (r"\b(cco|chief compliance officer)\b", {"title": "Chief Compliance Officer", "department": "Compliance"}),
+        (r"\b(cmo|chief marketing officer)\b", {"title": "Chief Marketing Officer", "department": "Marketing"}),
+        (r"\b(cto|chief technology officer)\b", {"title": "Chief Technology Officer", "department": "Technology"}),
+        (r"\b(cfo|chief financial officer)\b", {"title": "Chief Financial Officer", "department": "Finance"}),
+        (r"\b(coo|chief operating officer)\b", {"title": "Chief Operating Officer", "department": "Operations"}),
+        (r"\b(ceo|chief executive officer)\b", {"title": "Chief Executive Officer", "department": "Leadership"}),
+        (r"\bartist relations\b", {"title": "Artist Relations Manager", "department": "Artist Relations"}),
+        (r"\boperations\b", {"title": "Operations Manager", "department": "Operations"}),
+        (r"\bpartnerships?\b", {"title": "Partnerships Manager", "department": "Partnerships"}),
+        (r"\bmarketing\b", {"title": "Marketing Manager", "department": "Marketing"}),
+        (r"\bcompliance\b", {"title": "Compliance Manager", "department": "Compliance"}),
+    ]
+    for pattern, payload in role_map:
+        if re.search(pattern, text):
+            return payload
+    return {}
+
+
+def build_career_listing_role_templates(title: str, department: str, role_hint: dict) -> tuple[list[str], list[str]]:
+    normalized_department = (department or "Operations").strip().lower()
+    normalized_title = (title or "Open Role").strip()
+
+    if normalized_department == "compliance":
+        responsibilities = [
+            "Review releases and metadata for accuracy, ownership, and policy compliance",
+            "Help prevent copyright issues, fraudulent uploads, and fake-stream activity",
+            "Coordinate with operations and leadership on risk flags and escalations",
+            "Keep documentation clean for rights, clearances, and release approvals",
+        ]
+        requirements = [
+            "Strong attention to detail and judgement",
+            "Understanding of music rights, metadata, and release compliance",
+            "Ability to spot issues early and communicate them clearly",
+            "Comfort working across ops, legal, and product partners",
+        ]
+        return responsibilities, requirements
+
+    if normalized_department == "artist relations":
+        responsibilities = [
+            "Support artists through release coordination and day-to-day communication",
+            "Keep release timelines, approvals, and deliverables organized",
+            "Partner with internal teams to solve issues quickly and calmly",
+            "Maintain an artist-first experience across every interaction",
+        ]
+        requirements = [
+            "Strong communication and organization skills",
+            "Experience working with artists, clients, or partners",
+            "Comfort managing multiple moving pieces at once",
+            "A calm, service-oriented approach",
+        ]
+        return responsibilities, requirements
+
+    if normalized_department == "marketing":
+        responsibilities = [
+            "Support campaigns, launches, and artist-facing promotion plans",
+            "Coordinate creative assets and timelines across internal stakeholders",
+            "Help develop clear messaging that connects with fans",
+            "Track campaign execution and follow through on details",
+        ]
+        requirements = [
+            "Strong written communication and organization",
+            "Experience with digital marketing or content coordination",
+            "Good taste and attention to brand presentation",
+            "Ability to move quickly and stay organized",
+        ]
+        return responsibilities, requirements
+
+    if normalized_department == "technology":
+        responsibilities = [
+            "Build and maintain the internal tools that power releases and operations",
+            "Collaborate on APIs, product workflows, and platform reliability",
+            "Keep systems stable, secure, and easy for the team to use",
+            "Translate product needs into practical technical solutions",
+        ]
+        requirements = [
+            "Experience with modern web or backend systems",
+            "Strong problem-solving and debugging skills",
+            "Comfort working across product and operations",
+            "Ability to ship clean, maintainable code",
+        ]
+        return responsibilities, requirements
+
+    if normalized_department == "finance":
+        responsibilities = [
+            "Support financial tracking, reporting, and payout coordination",
+            "Keep budgets, records, and payment workflows organized",
+            "Partner with leadership on revenue and expense visibility",
+            "Maintain accuracy and discretion in all financial processes",
+        ]
+        requirements = [
+            "Strong attention to detail and organization",
+            "Experience with finance, bookkeeping, or operations support",
+            "Ability to work with sensitive information carefully",
+            "Clear communication and follow-through",
+        ]
+        return responsibilities, requirements
+
+    responsibilities = [
+        f"Support {normalized_department} workflows and day-to-day execution",
+        "Collaborate with the team to ship clean, timely work",
+        "Keep communication organized across projects and stakeholders",
+        f"Bring a strong {normalized_title.lower()} mindset to every task",
+    ]
+    requirements = [
+        "Strong communication and organization skills",
+        "Comfort working in a fast-paced, collaborative environment",
+        "Relevant experience or a strong portfolio for the role",
+        "Attention to detail and follow-through",
+    ]
+    return responsibilities, requirements
+
+
 def build_career_listing_ai_prompt_payload(source: dict) -> dict:
     prompt = (source.get("prompt") or "").strip()
+    normalized_prompt = normalize_career_listing_prompt(prompt)
+    role_hint = extract_career_role_hint(prompt)
     hints = {
         "title": source.get("title") or None,
         "department": source.get("department") or None,
@@ -3587,43 +3722,38 @@ def build_career_listing_ai_prompt_payload(source: dict) -> dict:
     }
     return {
         "prompt": prompt,
+        "normalized_prompt": normalized_prompt,
+        "role_hint": role_hint,
         "hints": hints,
         "instruction": (
             "Use the prompt as the primary brief. If the hints are empty, infer the entire listing from the prompt. "
-            "If hints are present, use them only as light context and do not let them prevent you from completing missing fields."
+            "If hints are present, use them only as light context and do not let them prevent you from completing missing fields. "
+            "Never echo the user's prompt verbatim; translate it into a polished job listing."
         ),
     }
 
 
 def build_career_listing_ai_fallback(source: dict) -> dict:
     prompt = (source.get("prompt") or "").strip()
-    title = source.get("title") or "Open Role"
-    department = source.get("department") or "Operations"
+    normalized_prompt = normalize_career_listing_prompt(prompt)
+    role_hint = extract_career_role_hint(prompt)
+    title = source.get("title") or role_hint.get("title") or "Open Role"
+    department = source.get("department") or role_hint.get("department") or "Operations"
     location = source.get("location") or "Remote"
     employment_type = normalize_career_employment_type(source.get("employment_type") or "full-time")
 
     summary = source.get("summary") or (
-        prompt if prompt else f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
+        normalized_prompt if normalized_prompt else f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
     )
     description = source.get("description") or (
         f"The Record Base is looking for a {title.lower()} who can support the {department.lower()} team, "
         f"work well in a fast-moving environment, and help keep releases and internal workflows running smoothly."
-        if not prompt else f"{prompt.rstrip('.')}."
+        if not normalized_prompt else normalized_prompt
     )
 
-    responsibilities = source.get("responsibilities") or [
-        f"Support {department.lower()} workflows and day-to-day execution",
-        "Collaborate with the team to ship clean, timely work",
-        "Keep communication organized across projects and stakeholders",
-        "Bring a strong artist-first mindset to every task",
-    ]
-
-    requirements = source.get("requirements") or [
-        "Strong communication and organization skills",
-        "Comfort working in a fast-paced, collaborative environment",
-        "Relevant experience or a strong portfolio for the role",
-        "Attention to detail and follow-through",
-    ]
+    role_responsibilities, role_requirements = build_career_listing_role_templates(title, department, role_hint)
+    responsibilities = source.get("responsibilities") or role_responsibilities
+    requirements = source.get("requirements") or role_requirements
 
     return {
         "title": title,

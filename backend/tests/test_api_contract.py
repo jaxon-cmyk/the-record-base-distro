@@ -288,6 +288,41 @@ def test_build_career_listing_ai_fallback_uses_prompt_when_fields_are_blank():
     assert draft["description"].startswith("Create a remote artist relations role")
 
 
+def test_normalize_career_listing_prompt_and_role_hint():
+    normalized = server.normalize_career_listing_prompt(
+        "Write me a prompt to generate a listing for our New CCO (Chief Compliance Officer)"
+    )
+    role_hint = server.extract_career_role_hint(
+        "Write me a prompt to generate a listing for our New CCO (Chief Compliance Officer)"
+    )
+
+    assert "prompt" not in normalized.lower()
+    assert "listing" in normalized.lower()
+    assert role_hint["title"] == "Chief Compliance Officer"
+    assert role_hint["department"] == "Compliance"
+
+
+def test_build_career_listing_ai_fallback_uses_role_specific_templates():
+    draft = server.build_career_listing_ai_fallback(
+        {
+            "title": "",
+            "department": "",
+            "location": "",
+            "employment_type": "",
+            "summary": "",
+            "description": "",
+            "responsibilities": [],
+            "requirements": [],
+            "salary_range": None,
+            "prompt": "Create a listing for our new CCO (Chief Compliance Officer).",
+        }
+    )
+
+    assert draft["title"] == "Chief Compliance Officer"
+    assert draft["department"] == "Compliance"
+    assert any("copyright" in item.lower() or "compliance" in item.lower() for item in draft["responsibilities"])
+
+
 def test_create_plan_inquiry_allows_anonymous_submission(monkeypatch):
     class FakePartnerApplications:
         def __init__(self):

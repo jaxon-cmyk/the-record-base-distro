@@ -599,7 +599,7 @@ export default function AdminCareers() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff] mb-1">AI Prompt Assistant</p>
-                  <p className="text-sm text-gray-400">Ask the AI what kind of listing you want and it will draft from that brief.</p>
+                  <p className="text-sm text-gray-400">Describe the role you want, or ask the AI to turn a rough idea into a full listing.</p>
                 </div>
                 <Button
                   type="button"
@@ -612,7 +612,7 @@ export default function AdminCareers() {
                   Generate From Prompt
                 </Button>
               </div>
-              <Textarea
+                <Textarea
                 value={listingPrompt}
                 onChange={(e) => setListingPrompt(e.target.value)}
                 className="bg-surface-elevated border-white/10 text-white h-24 resize-none"
