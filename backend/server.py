@@ -102,7 +102,7 @@ FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
 SPOTIFY_REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", f"{PUBLIC_API_BASE_URL}/api/public/spotify/callback").strip()
-SPOTIFY_PRESAVE_SCOPES = "user-library-modify user-library-read"
+SPOTIFY_PRESAVE_SCOPES = "user-library-modify user-library-read user-read-private"
 
 
 def ensure_upload_dirs() -> None:
@@ -4790,18 +4790,27 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
     if not access_token or not refresh_token:
         raise HTTPException(status_code=502, detail="Spotify authorization did not return a usable token")
 
-    spotify_profile = await spotify_get_json("https://api.spotify.com/v1/me", access_token)
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(seconds=max(expires_in - 60, 0))).isoformat()
+    spotify_user_id = None
+    try:
+        spotify_profile = await spotify_get_json("https://api.spotify.com/v1/me", access_token)
+        spotify_user_id = spotify_profile.get("id")
+    except HTTPException as exc:
+        logger.warning(f"Spotify profile lookup failed during pre-save callback: {exc.detail}")
+
+    update_doc = {
+        "spotify_connected_at": now.isoformat(),
+        "spotify_access_token": access_token,
+        "spotify_refresh_token": refresh_token,
+        "spotify_token_expires_at": expires_at,
+    }
+    if spotify_user_id:
+        update_doc["spotify_user_id"] = spotify_user_id
+
     await db.pre_save_signups.update_one(
         {"release_id": session["release_id"], "email": session["email"]},
-        {"$set": {
-            "spotify_connected_at": now.isoformat(),
-            "spotify_access_token": access_token,
-            "spotify_refresh_token": refresh_token,
-            "spotify_token_expires_at": expires_at,
-            "spotify_user_id": spotify_profile.get("id"),
-        }},
+        {"$set": update_doc},
         upsert=True,
     )
     await db.spotify_pre_save_sessions.delete_one({"state": state})
