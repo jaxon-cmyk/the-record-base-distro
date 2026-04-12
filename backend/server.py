@@ -31,6 +31,7 @@ import subprocess
 import base64
 import hashlib
 import shutil
+import traceback
 import resend
 import stripe
 from email.message import EmailMessage
@@ -337,7 +338,83 @@ def serialize_career_application(application: dict) -> dict:
     serialized = dict(application)
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
+    if serialized.get("status") == "new":
+        serialized["status"] = "submitted"
     return serialized
+
+
+def remove_career_application_resume(application: dict) -> None:
+    resume_path = application.get("resume_path")
+    if resume_path:
+        remove_file_if_exists(Path(resume_path))
+
+
+def get_career_application_status_email_copy(status: str) -> tuple[str, str, str]:
+    normalized = (status or "submitted").strip().lower()
+    if normalized == "hired":
+        return (
+            "You're In",
+            "Congratulations, we’d love to move forward with you.",
+            "Your application has been marked as hired. Our team will follow up with the next steps soon.",
+        )
+    if normalized == "rejected":
+        return (
+            "Application Update",
+            "Thank you for applying to The Record Base.",
+            "After reviewing your application, we have decided not to move forward at this time.",
+        )
+    if normalized == "interview":
+        return (
+            "Interview Next Steps",
+            "We’d like to keep the conversation going.",
+            "Your application has moved to the interview stage. We’ll reach out with next steps soon.",
+        )
+    if normalized == "reviewed":
+        return (
+            "Application Reviewed",
+            "Thanks for applying to The Record Base.",
+            "We’ve reviewed your application and it is currently under consideration.",
+        )
+    if normalized == "submitted":
+        return (
+            "Application Received",
+            "Thanks for applying to The Record Base.",
+            "We received your application and uploaded resume successfully.",
+        )
+    return (
+        "Application Update",
+        "Your application status changed.",
+        f"Your application status is now {normalized.replace('_', ' ')}.",
+    )
+
+
+async def send_career_application_status_email(*, to_email: str, application: dict, status: str, notes: Optional[str] = None) -> None:
+    subject_tag, heading, body = get_career_application_status_email_copy(status)
+    role_name = application.get("listing_title") or "the role you applied for"
+    notes_html = ""
+    if notes:
+        notes_html = f"""
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin: 20px 0;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Notes</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0; white-space: pre-wrap;">{notes.replace(chr(10), '<br/>')}</p>
+        </div>
+        """
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">{heading}</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            Update for <strong>{application.get("full_name", "there")}</strong> regarding <strong>{role_name}</strong>.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{body}</p>
+        </div>
+        {notes_html}
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 24px 0 0 0;">
+            The Record Base Careers
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, f"{role_name} - {subject_tag}", html)
 
 
 def has_team_access(user: dict) -> bool:
@@ -3568,6 +3645,10 @@ class CareerApplicationStatusUpdate(BaseModel):
     notes: Optional[str] = None
 
 
+class CareerApplicationBulkDeleteRequest(BaseModel):
+    ids: List[str] = []
+
+
 class PreSaveAudienceUpdate(BaseModel):
     status: Optional[str] = None
     tags: Optional[List[str]] = None
@@ -4331,18 +4412,28 @@ async def submit_career_application(
             "experience": experience,
             "cover_letter": cover_letter,
             "availability": availability,
-            "status": "new",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "submitted_by_user_id": str(user["_id"]) if user else None,
-            "submitted_by_user_email": user["email"] if user else None,
+        "status": "submitted",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "submitted_by_user_id": str(user["_id"]) if user else None,
+        "submitted_by_user_email": user["email"] if user else None,
         }
         await db.career_applications.insert_one(application_doc)
+        await send_career_application_status_email(
+            to_email=email.lower(),
+            application=application_doc,
+            status="submitted",
+        )
         return {"message": "Application submitted", "application": application_doc}
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Career application submission failed")
-        raise HTTPException(status_code=500, detail=f"Career application submission failed: {exc}")
+        trace = traceback.format_exc(limit=5)
+        logger.error("Career application submission traceback:\n%s", trace)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Career application submission failed ({type(exc).__name__}): {exc}",
+        )
 
 
 @api_router.get("/admin/careers/listings")
@@ -4449,28 +4540,71 @@ async def get_admin_career_applications(request: Request):
     return applications
 
 
+@api_router.delete("/admin/careers/applications/{application_id}")
+async def delete_admin_career_application(application_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    application = await db.career_applications.find_one({"id": application_id})
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    remove_career_application_resume(application)
+    await db.career_applications.delete_one({"id": application_id})
+    return {"message": "Application deleted"}
+
+
+@api_router.post("/admin/careers/applications/bulk-delete")
+async def bulk_delete_admin_career_applications(request_data: CareerApplicationBulkDeleteRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    ids = [item for item in request_data.ids if item]
+    if not ids:
+        raise HTTPException(status_code=400, detail="No application IDs provided")
+
+    applications = await db.career_applications.find({"id": {"$in": ids}}, {"_id": 0}).to_list(len(ids))
+    for application in applications:
+        remove_career_application_resume(application)
+
+    result = await db.career_applications.delete_many({"id": {"$in": ids}})
+    return {"message": "Applications deleted", "deleted_count": result.deleted_count}
+
+
 @api_router.patch("/admin/careers/applications/{application_id}")
 async def update_admin_career_application(application_id: str, update_data: CareerApplicationStatusUpdate, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "careers")
 
+    existing = await db.career_applications.find_one({"id": application_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Application not found")
+
     normalized_status = (update_data.status or "").strip().lower()
-    if normalized_status not in {"new", "reviewed", "interview", "rejected", "hired"}:
+    if normalized_status not in {"submitted", "new", "reviewed", "interview", "rejected", "hired"}:
         raise HTTPException(status_code=400, detail="Invalid application status")
 
     update_fields = {
         "status": normalized_status,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    if normalized_status != "new":
+    if normalized_status not in {"new", "submitted"}:
         update_fields["reviewed_at"] = datetime.now(timezone.utc).isoformat()
     if update_data.notes is not None:
         update_fields["notes"] = update_data.notes.strip() or None
 
     result = await db.career_applications.update_one({"id": application_id}, {"$set": update_fields})
-    if not result.matched_count:
-        raise HTTPException(status_code=404, detail="Application not found")
     updated = await db.career_applications.find_one({"id": application_id}, {"_id": 0})
+    if normalized_status != (existing.get("status") or "").strip().lower():
+        try:
+            await send_career_application_status_email(
+                to_email=updated.get("email") or existing.get("email"),
+                application=updated or existing,
+                status=normalized_status,
+                notes=update_data.notes,
+            )
+        except Exception as exc:
+            logger.error("Failed to send career application status email: %s", exc)
     return {"message": "Application updated", "application": updated}
 
 # Release/Music routes

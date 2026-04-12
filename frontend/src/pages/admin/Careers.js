@@ -47,12 +47,16 @@ const emptyListingForm = {
 };
 
 const applicationStatuses = [
-  { value: 'new', label: 'New', color: 'text-[#0070f3]' },
+  { value: 'submitted', label: 'Submitted', color: 'text-[#0070f3]' },
   { value: 'reviewed', label: 'Reviewed', color: 'text-amber-300' },
   { value: 'interview', label: 'Interview', color: 'text-cyan-300' },
   { value: 'rejected', label: 'Rejected', color: 'text-red-300' },
   { value: 'hired', label: 'Hired', color: 'text-emerald-300' },
 ];
+
+function normalizeApplicationStatus(status) {
+  return status === 'new' ? 'submitted' : status;
+}
 
 function splitLines(text) {
   return (text || '')
@@ -72,6 +76,7 @@ export default function AdminCareers() {
   const [selectedApplication, setSelectedApplication] = useState(null);
   const [savingListing, setSavingListing] = useState(false);
   const [savingApplication, setSavingApplication] = useState(false);
+  const [selectedApplicationIds, setSelectedApplicationIds] = useState([]);
   const [listingForm, setListingForm] = useState(emptyListingForm);
 
   const loadData = async () => {
@@ -111,7 +116,7 @@ export default function AdminCareers() {
 
   const applicationCounts = useMemo(() => {
     return applicationStatuses.reduce((acc, status) => {
-      acc[status.value] = applications.filter((item) => item.status === status.value).length;
+      acc[status.value] = applications.filter((item) => normalizeApplicationStatus(item.status) === status.value).length;
       return acc;
     }, {});
   }, [applications]);
@@ -200,6 +205,44 @@ export default function AdminCareers() {
     setAppDialogOpen(true);
   };
 
+  const toggleSelectedApplication = (applicationId) => {
+    setSelectedApplicationIds((current) => (
+      current.includes(applicationId)
+        ? current.filter((id) => id !== applicationId)
+        : [...current, applicationId]
+    ));
+  };
+
+  const deleteSingleApplication = async (applicationId) => {
+    try {
+      await adminAPI.deleteCareerApplication(applicationId);
+      if (selectedApplication?.id === applicationId) {
+        setAppDialogOpen(false);
+        setSelectedApplication(null);
+      }
+      setSelectedApplicationIds((current) => current.filter((id) => id !== applicationId));
+      await loadData();
+    } catch (err) {
+      console.error('Failed to delete application:', err);
+    }
+  };
+
+  const deleteSelectedApplications = async () => {
+    if (!selectedApplicationIds.length) return;
+    if (!window.confirm(`Delete ${selectedApplicationIds.length} selected application(s)? This will also remove the uploaded resumes.`)) return;
+    try {
+      await adminAPI.bulkDeleteCareerApplications(selectedApplicationIds);
+      setSelectedApplicationIds([]);
+      if (selectedApplication && selectedApplicationIds.includes(selectedApplication.id)) {
+        setAppDialogOpen(false);
+        setSelectedApplication(null);
+      }
+      await loadData();
+    } catch (err) {
+      console.error('Failed to bulk delete applications:', err);
+    }
+  };
+
   const saveApplication = async (nextStatus) => {
     if (!selectedApplication) return;
     setSavingApplication(true);
@@ -214,7 +257,10 @@ export default function AdminCareers() {
     }
   };
 
-  const getStatusMeta = (status) => applicationStatuses.find((item) => item.value === status) || applicationStatuses[0];
+  const getStatusMeta = (status) => {
+    const normalized = normalizeApplicationStatus(status);
+    return applicationStatuses.find((item) => item.value === normalized) || applicationStatuses[0];
+  };
 
   return (
     <Layout>
@@ -257,8 +303,8 @@ export default function AdminCareers() {
             <p className="font-unbounded text-2xl text-white mt-2">{applications.length}</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-4">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">New</p>
-            <p className="font-unbounded text-2xl text-white mt-2">{applicationCounts.new || 0}</p>
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Submitted</p>
+            <p className="font-unbounded text-2xl text-white mt-2">{applicationCounts.submitted || 0}</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-4">
             <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Interview</p>
@@ -385,7 +431,19 @@ export default function AdminCareers() {
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Applications</p>
                   <h2 className="font-unbounded text-xl font-bold text-white">Incoming applicants</h2>
                 </div>
-                <span className="text-sm text-gray-500">{filteredApplications.length} shown</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-gray-500">{filteredApplications.length} shown</span>
+                  {selectedApplicationIds.length > 0 && (
+                    <Button
+                      onClick={deleteSelectedApplications}
+                      variant="outline"
+                      className="border-red-500/40 text-red-300 hover:bg-red-500/10"
+                    >
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      Delete Selected ({selectedApplicationIds.length})
+                    </Button>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-4">
@@ -407,6 +465,18 @@ export default function AdminCareers() {
                       className="w-full text-left rounded-2xl border border-white/10 bg-black/20 p-5 hover:border-[#0070f3]/40 transition-colors"
                     >
                       <div className="flex items-start justify-between gap-3">
+                        <label
+                          className="mt-1 inline-flex items-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedApplicationIds.includes(application.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleSelectedApplication(application.id)}
+                            className="h-4 w-4 rounded border-white/20 bg-black/30 text-[#0070f3] focus:ring-[#0070f3]"
+                          />
+                        </label>
                         <div>
                           <div className="flex items-center gap-2 mb-2">
                             <span className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
@@ -676,6 +746,17 @@ export default function AdminCareers() {
                     )}
                   </Button>
                 </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button
+                  onClick={() => deleteSingleApplication(selectedApplication.id)}
+                  variant="outline"
+                  className="border-red-500/40 text-red-300 hover:bg-red-500/10"
+                >
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Delete Application
+                </Button>
               </div>
             </div>
           )}
