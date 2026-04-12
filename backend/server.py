@@ -2263,6 +2263,24 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
     if internal_silences:
         findings.append(f'Internal silence detected ({max(segment["duration"] for segment in internal_silences):.1f}s)')
 
+    astats_result = await run_media_command(
+        ffmpeg_path,
+        "-hide_banner",
+        "-i", audio_path,
+        "-af", "astats=metadata=1:reset=0",
+        "-f", "null",
+        "-",
+    )
+    astats = parse_astats_rms(astats_result["stderr"])
+    peak_count = parse_astats_peak_count(astats_result["stderr"])
+    channel_rms = list(astats["channels"].values())
+    if channels == 1:
+        warnings.append("Mono audio detected")
+    elif channels >= 2 and len(channel_rms) >= 2:
+        imbalance = abs(channel_rms[0] - channel_rms[1])
+        if imbalance >= 6:
+            findings.append(f"Stereo channel imbalance detected ({imbalance:.1f} dB)")
+
     volume_result = await run_media_command(
         ffmpeg_path,
         "-hide_banner",
@@ -2283,24 +2301,6 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
             warnings.append(clipping_reason)
     if mean_volume is not None and max_volume is not None and (max_volume - mean_volume) < 5:
         warnings.append("Low dynamic range detected")
-
-    astats_result = await run_media_command(
-        ffmpeg_path,
-        "-hide_banner",
-        "-i", audio_path,
-        "-af", "astats=metadata=1:reset=0",
-        "-f", "null",
-        "-",
-    )
-    astats = parse_astats_rms(astats_result["stderr"])
-    peak_count = parse_astats_peak_count(astats_result["stderr"])
-    channel_rms = list(astats["channels"].values())
-    if channels == 1:
-        warnings.append("Mono audio detected")
-    elif channels >= 2 and len(channel_rms) >= 2:
-        imbalance = abs(channel_rms[0] - channel_rms[1])
-        if imbalance >= 6:
-            findings.append(f"Stereo channel imbalance detected ({imbalance:.1f} dB)")
 
     tail_result = await run_media_command(
         ffmpeg_path,
