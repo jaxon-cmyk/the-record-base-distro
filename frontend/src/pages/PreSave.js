@@ -20,7 +20,7 @@ export default function PreSavePage() {
       setSuccess('Spotify connected. We will try to pre-save this release in Spotify when it goes live.');
       window.history.replaceState({}, '', window.location.pathname);
     } else if (params.get('spotify_error')) {
-      setError('Spotify connection did not finish. Please try again.');
+      setError(params.get('spotify_error'));
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);

@@ -570,7 +570,14 @@ async def spotify_post_form(url: str, payload: dict, *, auth_basic: bool = False
     except HTTPError as exc:
         body = exc.read().decode("utf-8", errors="ignore")
         logger.error(f"Spotify form POST failed ({url}): {exc.code} {body}")
-        raise HTTPException(status_code=502, detail="Spotify authorization failed")
+        detail = "Spotify authorization failed"
+        try:
+          parsed = json.loads(body) if body else {}
+          detail = parsed.get("error_description") or parsed.get("error") or detail
+        except Exception:
+            if body.strip():
+                detail = body.strip()
+        raise HTTPException(status_code=502, detail=detail)
     except URLError as exc:
         logger.error(f"Spotify form POST failed ({url}): {exc}")
         raise HTTPException(status_code=502, detail="Spotify authorization failed")
@@ -4783,12 +4790,17 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
     if not session:
         raise HTTPException(status_code=400, detail="Spotify session expired")
 
-    token_payload = await spotify_exchange_code_for_tokens(code)
+    try:
+        token_payload = await spotify_exchange_code_for_tokens(code)
+    except HTTPException as exc:
+        logger.error(f"Spotify authorization code exchange failed: {exc.detail}")
+        return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}/pre-save/{session.get('release_ref') or session['release_id']}?spotify_error={quote_plus(str(exc.detail))}"})
+
     access_token = token_payload.get("access_token")
     refresh_token = token_payload.get("refresh_token")
     expires_in = int(token_payload.get("expires_in", 3600) or 3600)
-    if not access_token or not refresh_token:
-        raise HTTPException(status_code=502, detail="Spotify authorization did not return a usable token")
+    if not access_token:
+        raise HTTPException(status_code=502, detail="Spotify authorization did not return an access token")
 
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(seconds=max(expires_in - 60, 0))).isoformat()
@@ -4802,9 +4814,12 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
     update_doc = {
         "spotify_connected_at": now.isoformat(),
         "spotify_access_token": access_token,
-        "spotify_refresh_token": refresh_token,
         "spotify_token_expires_at": expires_at,
     }
+    if refresh_token:
+        update_doc["spotify_refresh_token"] = refresh_token
+    else:
+        logger.warning(f"Spotify callback for session {session.get('id')} did not return a refresh token")
     if spotify_user_id:
         update_doc["spotify_user_id"] = spotify_user_id
 
