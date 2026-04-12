@@ -325,6 +325,28 @@ def test_build_career_listing_ai_fallback_uses_role_specific_templates():
     assert any("copyright" in item.lower() or "compliance" in item.lower() for item in draft["responsibilities"])
 
 
+def test_ensure_career_listing_description_expands_short_copy():
+    source = {
+        "title": "",
+        "department": "",
+        "prompt": "Create a Chief Compliance Officer role. This person will be going through songs, approving them, and making sure all the songs look good.",
+        "summary": "",
+        "description": "",
+    }
+    draft = {
+        "title": "Chief Compliance Officer",
+        "department": "Compliance",
+        "summary": "Short summary",
+        "description": "Too short.",
+    }
+
+    description = server.ensure_career_listing_description(source, draft)
+
+    assert len(description.split()) >= 45
+    assert "songs" in description.lower()
+    assert "approv" in description.lower() or "review" in description.lower()
+
+
 def test_create_plan_inquiry_allows_anonymous_submission(monkeypatch):
     class FakePartnerApplications:
         def __init__(self):

@@ -3715,6 +3715,71 @@ def build_career_listing_role_templates(title: str, department: str, role_hint: 
     return responsibilities, requirements
 
 
+def build_career_listing_long_description(title: str, department: str, prompt: str, summary: Optional[str] = None) -> str:
+    normalized_department = (department or "Operations").strip().lower()
+    normalized_title = (title or "Open Role").strip()
+    normalized_prompt = normalize_career_listing_prompt(prompt)
+    focus = extract_career_listing_focus(prompt)
+
+    if normalized_department == "compliance":
+        parts = [
+            summary
+            or f"We are looking for a {normalized_title.lower()} who can help protect the release process, review songs carefully, and keep our catalog clean and ready for distribution.",
+            f"This role spends time reviewing tracks, metadata, and release materials to make sure each submission is accurate, complete, and aligned with platform and rights requirements.",
+            f"You will work closely with operations and leadership to flag issues early, prevent avoidable mistakes, and keep the approval process moving without unnecessary friction.",
+            f"{focus.capitalize() + '.' if focus else 'The right person will bring excellent judgment, strong communication, and a steady approach to every release review.'}",
+        ]
+        return "\n\n".join(parts)
+
+    if normalized_department == "artist relations":
+        parts = [
+            summary
+            or f"We are hiring a {normalized_title.lower()} to support artists through release coordination, communication, and day-to-day execution.",
+            "This role helps make the release experience feel organized and personal by keeping timelines, approvals, and deliverables on track from start to finish.",
+            "You will partner with internal teams to solve problems quickly, communicate clearly with artists, and make sure nothing important slips through the cracks.",
+            "The best fit will be service-minded, highly organized, and able to move quickly while still keeping the artist experience first.",
+        ]
+        return "\n\n".join(parts)
+
+    if normalized_department == "marketing":
+        parts = [
+            summary
+            or f"We are looking for a {normalized_title.lower()} to support campaigns, launches, and artist-facing promotion across the label.",
+            "This role helps shape the way releases are presented by coordinating assets, timelines, messaging, and rollout details across the team.",
+            "You will keep campaigns moving, help the company communicate with clarity, and make sure the creative side of the work stays organized and on schedule.",
+            "The right candidate will be thoughtful, fast-moving, and confident balancing creative execution with operational follow-through.",
+        ]
+        return "\n\n".join(parts)
+
+    if normalized_department == "technology":
+        parts = [
+            summary
+            or f"We are looking for a {normalized_title.lower()} to help build and maintain the internal systems that power releases and team operations.",
+            "This role supports the tools, APIs, and workflows that keep the platform reliable, practical, and easy for the team to use day to day.",
+            "You will translate product needs into technical solutions, help stabilize existing systems, and make sure new features are shipped cleanly.",
+            "The best fit will care about maintainable code, clear communication, and building software that genuinely helps the business operate better.",
+        ]
+        return "\n\n".join(parts)
+
+    if normalized_department == "finance":
+        parts = [
+            summary
+            or f"We are looking for a {normalized_title.lower()} to support financial tracking, reporting, and payout coordination across the company.",
+            "This role helps keep budgets, records, and payment workflows organized so leadership has a clear view of revenue and expense activity.",
+            "You will work carefully with sensitive information, maintain clean records, and help make sure financial processes are accurate and dependable.",
+            "The right person will be detail-oriented, trustworthy, and comfortable keeping the numbers side of the business in order.",
+        ]
+        return "\n\n".join(parts)
+
+    parts = [
+        summary or f"We are hiring a {normalized_title.lower()} to help move work forward across {normalized_department}.",
+        f"This role supports the {normalized_department} team by keeping projects, communication, and day-to-day execution organized and moving.",
+        normalized_prompt or f"The person in this seat will help keep the work aligned, reliable, and ready for the next step.",
+        "We are looking for someone who can take ownership, collaborate well, and help the team stay focused on quality and follow-through.",
+    ]
+    return "\n\n".join(parts)
+
+
 def build_career_listing_ai_prompt_payload(source: dict) -> dict:
     prompt = (source.get("prompt") or "").strip()
     normalized_prompt = normalize_career_listing_prompt(prompt)
@@ -3790,6 +3855,20 @@ def build_career_listing_ai_fallback(source: dict) -> dict:
     }
 
 
+def ensure_career_listing_description(source: dict, draft: dict) -> str:
+    prompt = (source.get("prompt") or "").strip()
+    description = (draft.get("description") or "").strip()
+    if len(description.split()) >= 45 and len(description) >= 250:
+        return description
+
+    return build_career_listing_long_description(
+        draft.get("title") or source.get("title") or "Open Role",
+        draft.get("department") or source.get("department") or "Operations",
+        prompt,
+        draft.get("summary") or source.get("summary") or None,
+    )
+
+
 def parse_json_object(value: str) -> Optional[dict]:
     cleaned = (value or "").strip().replace("```json", "").replace("```", "").strip()
     match = re.search(r"\{[\s\S]*\}", cleaned)
@@ -3816,6 +3895,7 @@ async def generate_career_listing_draft(request_data: dict) -> dict:
 
     if not enabled:
         draft = build_career_listing_ai_fallback(source)
+        draft["description"] = ensure_career_listing_description(source, draft)
         return {
             "career_listing_draft": draft,
             "career_listing_ai_provider": "disabled",
@@ -3826,6 +3906,7 @@ async def generate_career_listing_draft(request_data: dict) -> dict:
 
     if not api_key or not model:
         draft = build_career_listing_ai_fallback(source)
+        draft["description"] = ensure_career_listing_description(source, draft)
         return {
             "career_listing_draft": draft,
             "career_listing_ai_provider": "fallback",
@@ -3877,6 +3958,7 @@ async def generate_career_listing_draft(request_data: dict) -> dict:
             "requirements": parsed.get("requirements") or source.get("requirements"),
             "salary_range": parsed.get("salary_range") if "salary_range" in parsed else source.get("salary_range"),
         })
+        draft["description"] = ensure_career_listing_description(source, draft)
         return {
             "career_listing_draft": draft,
             "career_listing_ai_provider": "openai",
@@ -3886,6 +3968,7 @@ async def generate_career_listing_draft(request_data: dict) -> dict:
         }
     except Exception as exc:
         draft = build_career_listing_ai_fallback(source)
+        draft["description"] = ensure_career_listing_description(source, draft)
         return {
             "career_listing_draft": draft,
             "career_listing_ai_provider": "fallback_error",
