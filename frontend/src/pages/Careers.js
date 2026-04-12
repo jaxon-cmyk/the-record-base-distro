@@ -83,6 +83,22 @@ export default function Careers() {
     setForm((current) => ({ ...current, [field]: value }));
   };
 
+  const extractErrorMessage = (err) => {
+    const detail = err?.response?.data?.detail;
+    if (!detail) return 'Failed to submit application.';
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => item?.msg || item?.message || item?.detail)
+        .filter(Boolean)
+        .join(' ');
+    }
+    if (typeof detail === 'object') {
+      return detail.msg || detail.message || detail.error || 'Failed to submit application.';
+    }
+    return 'Failed to submit application.';
+  };
+
   const resetForm = () => {
     setForm({
       fullName: user?.name || '',
@@ -135,7 +151,8 @@ export default function Careers() {
       toast.success('Application submitted. We will be in touch soon.');
       setDialogOpen(false);
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to submit application.');
+      console.error('Career application submission failed:', err?.response?.data || err);
+      toast.error(extractErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
