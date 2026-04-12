@@ -67,8 +67,8 @@ export default function Fans() {
     load();
   }, [releaseId]);
 
-  const signups = data?.signups || [];
-  const releases = data?.releases || [];
+  const signups = useMemo(() => data?.signups || [], [data?.signups]);
+  const releases = useMemo(() => data?.releases || [], [data?.releases]);
   const latestSignup = useMemo(() => signups[0], [signups]);
 
   const updateDraft = (signupId, field, value) => {

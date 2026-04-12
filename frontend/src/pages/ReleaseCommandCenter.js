@@ -80,21 +80,21 @@ export default function ReleaseCommandCenter() {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const { data: response } = await releasesAPI.getCommandCenter(releaseId);
-      setData(response);
-      setError('');
-    } catch (err) {
-      console.error('Failed to load command center:', err);
-      setError(err.response?.data?.detail || 'Failed to load command center.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      try {
+        const { data: response } = await releasesAPI.getCommandCenter(releaseId);
+        setData(response);
+        setError('');
+      } catch (err) {
+        console.error('Failed to load command center:', err);
+        setError(err.response?.data?.detail || 'Failed to load command center.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
     load();
   }, [releaseId]);
 
