@@ -32,6 +32,51 @@ function ExecutivePlaceholder({ abbreviation }) {
   );
 }
 
+function ExecutiveCard({ member }) {
+  const MemberIcon = member.icon;
+
+  return (
+    <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/40 pointer-events-none" />
+      <div className="relative aspect-[4/5] shrink-0">
+        {member.vacant ? (
+          <ExecutivePlaceholder abbreviation={member.abbreviation} />
+        ) : member.image ? (
+          <img
+            src={member.image}
+            alt={`${member.name}, ${member.title} at The Record Base`}
+            className="h-full w-full object-cover object-[center_15%] transition-transform duration-500 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,112,243,0.34),_rgba(10,10,10,0.98)_65%)]" />
+        )}
+      </div>
+      <div className="relative flex flex-1 flex-col gap-3 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          {member.vacant ? (
+            <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+              {member.title}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+              <MemberIcon className="h-3.5 w-3.5" />
+              {member.title}
+            </span>
+          )}
+          {member.vacant && (
+            <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
+              Vacant Seat
+            </span>
+          )}
+        </div>
+        <h3 className="font-unbounded text-xl font-bold text-white leading-tight">{member.name}</h3>
+        <p className="text-sm font-semibold text-white leading-6">{member.message}</p>
+        <p className="text-sm text-gray-400 leading-6">{member.description}</p>
+      </div>
+    </div>
+  );
+}
+
 const plans = [
   {
     id: 'artist',
@@ -212,6 +257,16 @@ const staffMembers = [
     description: 'COO focused on execution, support, and internal coordination.',
   },
   {
+    name: 'Chief Administrative Officer',
+    title: 'CAO',
+    image: null,
+    icon: null,
+    vacant: true,
+    abbreviation: 'CAO',
+    message: 'We keep the business organized and accountable.',
+    description: 'Handles governance, contracts, and internal administration.',
+  },
+  {
     name: 'Chief Compliance Officer',
     title: 'CCO',
     image: null,
@@ -261,17 +316,10 @@ const staffMembers = [
     message: 'We grow the company without losing the artist focus.',
     description: 'Guides partnerships, monetization, and long-term revenue strategy.',
   },
-  {
-    name: 'Chief Administrative Officer',
-    title: 'CAO',
-    image: null,
-    icon: null,
-    vacant: true,
-    abbreviation: 'CAO',
-    message: 'We keep the business organized and accountable.',
-    description: 'Handles governance, contracts, and internal administration.',
-  },
 ];
+
+const leadershipMembers = staffMembers.slice(0, 3);
+const executiveSeatMembers = staffMembers.slice(3);
 
 const trustSections = [
   {
@@ -738,7 +786,7 @@ export default function Pricing() {
                 <div>
                   <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Executive Team</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    Jaxon and Daniel lead the company today, with additional executive seats reserved for future growth.
+                    Jaxon and Daniel lead the company today, and the CAO seat sits with them because it covers business affairs and compliance.
                   </p>
                 </div>
                 <div className="text-sm text-gray-500">
@@ -747,58 +795,46 @@ export default function Pricing() {
               </div>
             </div>
 
-            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4 p-6 sm:p-8">
-              {staffMembers.map((member, index) => {
-                const MemberIcon = member.icon;
-                return (
-                  <motion.div
-                    key={member.name}
-                    initial={{ opacity: 0, y: 18 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.45, delay: 0.08 + index * 0.08 }}
-                    className="h-full"
-                  >
-                    <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
-                      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-transparent to-black/40 pointer-events-none" />
-                      <div className="relative aspect-[4/5] shrink-0">
-                        {member.vacant ? (
-                          <ExecutivePlaceholder abbreviation={member.abbreviation} />
-                        ) : member.image ? (
-                          <img
-                            src={member.image}
-                            alt={`${member.name}, ${member.title} at The Record Base`}
-                            className="h-full w-full object-cover object-[center_15%] transition-transform duration-500 group-hover:scale-[1.03]"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,112,243,0.34),_rgba(10,10,10,0.98)_65%)]" />
-                        )}
-                      </div>
-                      <div className="relative flex flex-1 flex-col gap-3 p-5 sm:p-6">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {member.vacant ? (
-                            <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-                              {member.title}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
-                              <MemberIcon className="h-3.5 w-3.5" />
-                              {member.title}
-                            </span>
-                          )}
-                          {member.vacant && (
-                            <span className="inline-flex items-center rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-200">
-                              Vacant Seat
-                            </span>
-                          )}
-                        </div>
-                        <h3 className="font-unbounded text-xl font-bold text-white leading-tight">{member.name}</h3>
-                        <p className="text-sm font-semibold text-white leading-6">{member.message}</p>
-                        <p className="text-sm text-gray-400 leading-6">{member.description}</p>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
+            <div className="p-6 sm:p-8 space-y-8">
+              <div>
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Leadership</h3>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Top of the org chart</p>
+                </div>
+                <div className="grid gap-6 md:grid-cols-3">
+                  {leadershipMembers.map((member, index) => (
+                    <motion.div
+                      key={member.name}
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.08 + index * 0.08 }}
+                      className="h-full"
+                    >
+                      <ExecutiveCard member={member} />
+                    </motion.div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-white/10 pt-8">
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executive Seats</h3>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
+                </div>
+                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+                  {executiveSeatMembers.map((member, index) => (
+                    <motion.div
+                      key={member.name}
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.18 + index * 0.06 }}
+                      className="h-full"
+                    >
+                      <ExecutiveCard member={member} />
+                    </motion.div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
