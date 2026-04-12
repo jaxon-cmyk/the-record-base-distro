@@ -193,20 +193,21 @@ export default function AdminCareers() {
     }
   };
 
-  const generateListingDraft = async () => {
+  const generateListingDraft = async (mode = 'form') => {
     setListingGenerating(true);
     setListingGenerationError('');
     try {
+      const promptOnly = mode === 'prompt' && listingPrompt.trim();
       const { data } = await adminAPI.generateCareerListing({
-        title: listingForm.title,
-        department: listingForm.department,
-        location: listingForm.location,
-        employment_type: listingForm.employment_type,
-        summary: listingForm.summary,
-        description: listingForm.description,
-        responsibilities_text: listingForm.responsibilitiesText,
-        requirements_text: listingForm.requirementsText,
-        salary_range: listingForm.salary_range || null,
+        title: promptOnly ? '' : listingForm.title,
+        department: promptOnly ? '' : listingForm.department,
+        location: promptOnly ? '' : listingForm.location,
+        employment_type: promptOnly ? '' : listingForm.employment_type,
+        summary: promptOnly ? '' : listingForm.summary,
+        description: promptOnly ? '' : listingForm.description,
+        responsibilities_text: promptOnly ? '' : listingForm.responsibilitiesText,
+        requirements_text: promptOnly ? '' : listingForm.requirementsText,
+        salary_range: promptOnly ? null : (listingForm.salary_range || null),
         prompt: listingPrompt,
       });
 
@@ -602,13 +603,13 @@ export default function AdminCareers() {
                 </div>
                 <Button
                   type="button"
-                  onClick={generateListingDraft}
+                  onClick={() => generateListingDraft('prompt')}
                   disabled={listingGenerating}
                   variant="outline"
                   className="border-white/10 text-white hover:bg-white/10"
                 >
                   {listingGenerating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
-                  Ask AI
+                  Generate From Prompt
                 </Button>
               </div>
               <Textarea
@@ -630,6 +631,9 @@ export default function AdminCareers() {
                   </Button>
                 ))}
               </div>
+              <p className="text-xs text-gray-500">
+                Tip: you can leave the form blank and describe the role in the prompt. The AI will build the listing from that brief.
+              </p>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">

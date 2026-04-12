@@ -268,6 +268,26 @@ def test_build_career_listing_ai_source_includes_prompt():
     assert source["responsibilities"] == ["Own releases", "Coordinate ops"]
 
 
+def test_build_career_listing_ai_fallback_uses_prompt_when_fields_are_blank():
+    draft = server.build_career_listing_ai_fallback(
+        {
+            "title": "",
+            "department": "",
+            "location": "",
+            "employment_type": "",
+            "summary": "",
+            "description": "",
+            "responsibilities": [],
+            "requirements": [],
+            "salary_range": None,
+            "prompt": "Create a remote artist relations role focused on release coordination and clear communication.",
+        }
+    )
+
+    assert draft["summary"].startswith("Create a remote artist relations role")
+    assert draft["description"].startswith("Create a remote artist relations role")
+
+
 def test_create_plan_inquiry_allows_anonymous_submission(monkeypatch):
     class FakePartnerApplications:
         def __init__(self):

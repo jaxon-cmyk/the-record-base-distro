@@ -3572,16 +3572,43 @@ def build_career_listing_ai_source(request_data: dict) -> dict:
     }
 
 
+def build_career_listing_ai_prompt_payload(source: dict) -> dict:
+    prompt = (source.get("prompt") or "").strip()
+    hints = {
+        "title": source.get("title") or None,
+        "department": source.get("department") or None,
+        "location": source.get("location") or None,
+        "employment_type": source.get("employment_type") or None,
+        "summary": source.get("summary") or None,
+        "description": source.get("description") or None,
+        "responsibilities": source.get("responsibilities") or [],
+        "requirements": source.get("requirements") or [],
+        "salary_range": source.get("salary_range") or None,
+    }
+    return {
+        "prompt": prompt,
+        "hints": hints,
+        "instruction": (
+            "Use the prompt as the primary brief. If the hints are empty, infer the entire listing from the prompt. "
+            "If hints are present, use them only as light context and do not let them prevent you from completing missing fields."
+        ),
+    }
+
+
 def build_career_listing_ai_fallback(source: dict) -> dict:
+    prompt = (source.get("prompt") or "").strip()
     title = source.get("title") or "Open Role"
     department = source.get("department") or "Operations"
     location = source.get("location") or "Remote"
     employment_type = normalize_career_employment_type(source.get("employment_type") or "full-time")
 
-    summary = source.get("summary") or f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
+    summary = source.get("summary") or (
+        prompt if prompt else f"We are hiring a {title.lower()} to help move work forward across {department.lower()}."
+    )
     description = source.get("description") or (
         f"The Record Base is looking for a {title.lower()} who can support the {department.lower()} team, "
         f"work well in a fast-moving environment, and help keep releases and internal workflows running smoothly."
+        if not prompt else f"{prompt.rstrip('.')}."
     )
 
     responsibilities = source.get("responsibilities") or [
@@ -3668,16 +3695,11 @@ async def generate_career_listing_draft(request_data: dict) -> dict:
             "- Return JSON only with keys: title, department, location, employment_type, summary, description, responsibilities, requirements, salary_range.\n"
             "- responsibilities and requirements must be arrays of concise bullet strings.\n"
             "- If salary_range is unknown, use null.\n"
-            "- If a field is already provided and looks usable, improve it rather than replacing it.\n"
             "- If a prompt is provided, use it as the main creative brief and follow it closely.\n"
+            "- Do not depend on prefilled fields to complete the listing.\n"
+            "- If the prompt is the only input, infer the full listing from it.\n"
         )
-        user_prompt = json.dumps(
-            {
-                "brief": source.get("prompt") or "",
-                "input": source,
-            },
-            ensure_ascii=False,
-        )
+        user_prompt = json.dumps(build_career_listing_ai_prompt_payload(source), ensure_ascii=False)
 
         completion = client.chat.completions.create(
             model=model,
