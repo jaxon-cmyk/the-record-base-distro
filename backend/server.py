@@ -4307,6 +4307,7 @@ async def submit_career_application(
         raise HTTPException(status_code=400, detail="Resume exceeds the 10MB upload limit")
 
     application_id = str(uuid.uuid4())
+    RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     resume_path = RESUME_UPLOAD_DIR / f"{application_id}_resume.{resume_extension}"
     resume_path.write_bytes(resume_content)
     resume_stored_path = str(resume_path)

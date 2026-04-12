@@ -84,6 +84,9 @@ export default function Careers() {
   };
 
   const extractErrorMessage = (err) => {
+    if (err?.response?.status) {
+      console.error('Career application failed with status:', err.response.status);
+    }
     const detail = err?.response?.data?.detail;
     if (!detail) return 'Failed to submit application.';
     if (typeof detail === 'string') return detail;
