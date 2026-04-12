@@ -182,14 +182,14 @@ const staffMembers = [
     title: 'CEO',
     image: '/staff/jaxon-west.jpg',
     icon: Crown,
-    bio: 'Shapes the product direction, brand voice, and the artist experience from first signup to release day.',
+    bio: 'Directs The Record Base and is An Artist that has the experience to run this company!',
   },
   {
     name: 'Daniel Mennenga',
     title: 'COO',
     image: '/staff/danielphoto.jpg',
     icon: BadgeCheck,
-    bio: 'Keeps release operations, support flow, and internal coordination moving smoothly behind the scenes.',
+    bio: 'Leads Operations And Supports Our CEO Jaxon!',
   },
 ];
 
