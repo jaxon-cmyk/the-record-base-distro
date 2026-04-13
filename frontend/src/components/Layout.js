@@ -4,7 +4,7 @@ import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
+import { AnnouncementBanner } from './AnnouncementBanner';
 import { SiteFooter } from './SiteFooter';
 import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
 
@@ -39,6 +40,7 @@ const adminNavItems = [
   { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail },
+  { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper },
 ];
 
 export function Layout({ children }) {
@@ -469,6 +471,7 @@ export function Layout({ children }) {
 
       {/* Main Content */}
       <main className="pt-16 min-h-screen">
+        <AnnouncementBanner />
         {children}
       </main>
       <SiteFooter />

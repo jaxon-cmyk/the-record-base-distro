@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
@@ -537,6 +538,11 @@ export default function Pricing() {
               </span>
             </Link>
             <div className="flex items-center gap-4">
+              <Link to="/news">
+                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-news">
+                  News
+                </Button>
+              </Link>
               {user ? (
                 <>
                   <Link to="/dashboard">
@@ -571,6 +577,8 @@ export default function Pricing() {
           </div>
         </div>
       </nav>
+
+      <AnnouncementBanner />
 
       <section className="pt-32 pb-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">

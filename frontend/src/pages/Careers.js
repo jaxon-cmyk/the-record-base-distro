@@ -9,6 +9,7 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { SiteFooter } from '../components/SiteFooter';
 import { careersAPI } from '../lib/api';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { toast } from '../components/ui/sonner';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -388,6 +389,9 @@ export default function Careers() {
             <span className="font-unbounded font-bold text-white text-lg">The Record Base</span>
           </Link>
           <div className="flex items-center gap-3">
+            <Link to="/news" className="text-sm text-gray-400 hover:text-white transition-colors">
+              News
+            </Link>
             <Link to="/pricing" className="text-sm text-gray-400 hover:text-white transition-colors">
               Pricing
             </Link>
@@ -399,6 +403,8 @@ export default function Careers() {
           </div>
         </div>
       </nav>
+
+      <AnnouncementBanner />
 
       <section className="relative overflow-hidden border-b border-white/10">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.25),transparent_30%),radial-gradient(circle_at_top_right,rgba(34,197,94,0.12),transparent_25%)]" />

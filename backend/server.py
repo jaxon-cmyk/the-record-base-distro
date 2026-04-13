@@ -618,6 +618,18 @@ async def get_release_by_ref(release_ref: str) -> Optional[dict]:
     )
 
 
+async def ensure_unique_news_slug(base_slug: str, post_id: Optional[str] = None) -> str:
+    normalized = slugify_text(base_slug) or f"news-{uuid.uuid4().hex[:6]}"
+    slug = normalized
+    suffix = 2
+    while True:
+        existing = await db.news_posts.find_one({"slug": slug}, {"id": 1})
+        if not existing or existing.get("id") == post_id:
+            return slug
+        slug = f"{normalized}-{suffix}"
+        suffix += 1
+
+
 def serialize_public_release(release: dict) -> dict:
     release_date = release.get("release_date")
     release_day_reached = is_release_live_by_date(release_date)
@@ -675,6 +687,37 @@ def normalize_marketing_settings(settings: Optional[dict]) -> dict:
 
 def serialize_help_article(article: dict) -> dict:
     serialized = dict(article)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
+def serialize_news_post(post: dict) -> dict:
+    serialized = dict(post)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
+def get_default_announcement_banner() -> dict:
+    return {
+        "enabled": False,
+        "title": "",
+        "message": "",
+        "cta_label": None,
+        "cta_url": None,
+        "tone": "info",
+        "dismissible": True,
+        "updated_at": None,
+        "created_at": None,
+    }
+
+
+def serialize_announcement_banner(banner: Optional[dict]) -> dict:
+    base = get_default_announcement_banner()
+    if not banner:
+        return base
+    serialized = {**base, **banner}
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
     return serialized
@@ -4119,6 +4162,38 @@ class HelpArticleUpdate(BaseModel):
     published: Optional[bool] = None
 
 
+class NewsPostCreate(BaseModel):
+    title: str
+    slug: Optional[str] = None
+    category: Optional[str] = "general"
+    summary: str
+    body: str
+    cover_image_url: Optional[str] = None
+    featured: bool = False
+    published: bool = True
+
+
+class NewsPostUpdate(BaseModel):
+    title: Optional[str] = None
+    slug: Optional[str] = None
+    category: Optional[str] = None
+    summary: Optional[str] = None
+    body: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    featured: Optional[bool] = None
+    published: Optional[bool] = None
+
+
+class AnnouncementBannerUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    title: Optional[str] = None
+    message: Optional[str] = None
+    cta_label: Optional[str] = None
+    cta_url: Optional[str] = None
+    tone: Optional[str] = None
+    dismissible: Optional[bool] = None
+
+
 class PartnerApplication(BaseModel):
     instagram: Optional[str] = None
     spotify: Optional[str] = None
@@ -7404,6 +7479,26 @@ async def get_help_articles():
     return [serialize_help_article(article) for article in articles]
 
 
+@api_router.get("/public/site-announcement")
+async def get_public_site_announcement():
+    banner = await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
+    return serialize_announcement_banner(banner)
+
+
+@api_router.get("/public/news")
+async def get_public_news_posts():
+    posts = await db.news_posts.find({"published": True}, {"_id": 0}).sort([("featured", -1), ("published_at", -1), ("updated_at", -1)]).to_list(100)
+    return [serialize_news_post(post) for post in posts]
+
+
+@api_router.get("/public/news/{slug}")
+async def get_public_news_post(slug: str):
+    post = await db.news_posts.find_one({"slug": slug, "published": True}, {"_id": 0})
+    if not post:
+        raise HTTPException(status_code=404, detail="News post not found")
+    return serialize_news_post(post)
+
+
 @api_router.post("/public/takedown-request")
 async def create_public_takedown_request(payload: PublicTakedownRequestCreate):
     request_doc = {
@@ -7582,6 +7677,154 @@ async def admin_update_help_article(article_id: str, payload: HelpArticleUpdate,
     await db.help_articles.update_one({"id": article_id}, {"$set": update_dict})
     updated = await db.help_articles.find_one({"id": article_id}, {"_id": 0})
     return serialize_help_article(updated)
+
+
+@api_router.get("/admin/news")
+async def admin_get_news_posts(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+    posts = await db.news_posts.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return [serialize_news_post(post) for post in posts]
+
+
+@api_router.post("/admin/news")
+async def admin_create_news_post(payload: NewsPostCreate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    now = datetime.now(timezone.utc).isoformat()
+    title = payload.title.strip()
+    summary = payload.summary.strip()
+    body = payload.body.strip()
+    if not title or not summary or not body:
+        raise HTTPException(status_code=400, detail="Title, summary, and body are required")
+
+    slug = await ensure_unique_news_slug(payload.slug or title)
+    published = bool(payload.published)
+    post_doc = {
+        "id": str(uuid.uuid4()),
+        "title": title,
+        "slug": slug,
+        "category": (payload.category or "general").strip().lower().replace(" ", "_"),
+        "summary": summary,
+        "body": body,
+        "cover_image_url": (payload.cover_image_url or "").strip() or None,
+        "featured": bool(payload.featured),
+        "published": published,
+        "published_at": now if published else None,
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.news_posts.insert_one(post_doc)
+    return serialize_news_post(post_doc)
+
+
+@api_router.patch("/admin/news/{post_id}")
+async def admin_update_news_post(post_id: str, payload: NewsPostUpdate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    post = await db.news_posts.find_one({"id": post_id}, {"_id": 0})
+    if not post:
+        raise HTTPException(status_code=404, detail="News post not found")
+
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "summary" in update_dict:
+        update_dict["summary"] = update_dict["summary"].strip()
+    if "body" in update_dict:
+        update_dict["body"] = update_dict["body"].strip()
+    if "slug" in update_dict:
+        update_dict["slug"] = await ensure_unique_news_slug(update_dict["slug"] or post.get("title"), post_id=post_id)
+    if "category" in update_dict:
+        update_dict["category"] = (update_dict["category"] or "general").strip().lower().replace(" ", "_")
+    if "cover_image_url" in update_dict:
+        update_dict["cover_image_url"] = (update_dict["cover_image_url"] or "").strip() or None
+
+    if "published" in update_dict:
+        update_dict["published"] = bool(update_dict["published"])
+        if update_dict["published"] and not post.get("published_at"):
+            update_dict["published_at"] = datetime.now(timezone.utc).isoformat()
+
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.news_posts.update_one({"id": post_id}, {"$set": update_dict})
+    updated = await db.news_posts.find_one({"id": post_id}, {"_id": 0})
+    return serialize_news_post(updated)
+
+
+@api_router.delete("/admin/news/{post_id}")
+async def admin_delete_news_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    result = await db.news_posts.delete_one({"id": post_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="News post not found")
+    return {"message": "News post deleted"}
+
+
+@api_router.get("/admin/site-announcement")
+async def admin_get_site_announcement(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+    banner = await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
+    return serialize_announcement_banner(banner)
+
+
+@api_router.patch("/admin/site-announcement")
+async def admin_update_site_announcement(payload: AnnouncementBannerUpdate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    existing = await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
+    now = datetime.now(timezone.utc).isoformat()
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "message" in update_dict:
+        update_dict["message"] = update_dict["message"].strip()
+    if "cta_label" in update_dict:
+        update_dict["cta_label"] = (update_dict["cta_label"] or "").strip() or None
+    if "cta_url" in update_dict:
+        update_dict["cta_url"] = (update_dict["cta_url"] or "").strip() or None
+    if "tone" in update_dict:
+        tone = (update_dict["tone"] or "info").strip().lower()
+        update_dict["tone"] = tone if tone in {"info", "success", "warning", "critical"} else "info"
+    if "dismissible" in update_dict:
+        update_dict["dismissible"] = bool(update_dict["dismissible"])
+
+    if existing:
+        update_dict["updated_at"] = now
+        update_dict["updated_by"] = user.get("email")
+        await db.site_settings.update_one({"key": "global_announcement"}, {"$set": update_dict})
+        banner = await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
+        return serialize_announcement_banner(banner)
+
+    banner_doc = {
+        "key": "global_announcement",
+        "enabled": False,
+        "title": "",
+        "message": "",
+        "cta_label": None,
+        "cta_url": None,
+        "tone": "info",
+        "dismissible": True,
+        "created_at": now,
+        "updated_at": now,
+        "updated_by": user.get("email"),
+    }
+    banner_doc.update(update_dict)
+    await db.site_settings.insert_one(banner_doc)
+    return serialize_announcement_banner(banner_doc)
 
 # Tools routes
 class YoutubeOacRequest(BaseModel):
@@ -9536,6 +9779,8 @@ async def startup():
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
     await db.help_articles.create_index("slug", unique=True)
+    await db.news_posts.create_index("slug", unique=True)
+    await db.site_settings.create_index("key", unique=True)
     await seed_admin()
     await seed_help_articles()
     logger.info("The Record Base API started")

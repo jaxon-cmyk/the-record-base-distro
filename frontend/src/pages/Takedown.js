@@ -8,6 +8,7 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 
 export default function TakedownPage() {
   const [name, setName] = useState('');
@@ -59,6 +60,8 @@ export default function TakedownPage() {
           </div>
         </div>
       </nav>
+
+      <AnnouncementBanner />
 
       <div className="pt-28 pb-20 px-4">
         <div className="max-w-5xl mx-auto grid lg:grid-cols-[1.1fr_0.9fr] gap-10">

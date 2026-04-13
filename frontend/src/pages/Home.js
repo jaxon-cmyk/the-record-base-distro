@@ -1,8 +1,11 @@
 import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
 import { Music, Zap, Shield, Users, ArrowRight, Check, Radio, Sparkles, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { publicAPI } from '../lib/api';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 
 const features = [
   {
@@ -81,6 +84,21 @@ const comparisonPoints = [
 ];
 
 export default function Home() {
+  const [newsPosts, setNewsPosts] = useState([]);
+
+  useEffect(() => {
+    const loadNews = async () => {
+      try {
+        const { data } = await publicAPI.getNewsPosts();
+        setNewsPosts(Array.isArray(data) ? data.slice(0, 3) : []);
+      } catch (err) {
+        console.error('Failed to load news posts:', err);
+      }
+    };
+
+    loadNews();
+  }, []);
+
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
       {/* Navigation */}
@@ -96,6 +114,11 @@ export default function Home() {
               </span>
             </Link>
             <div className="flex items-center gap-4">
+              <Link to="/news">
+                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-news">
+                  News
+                </Button>
+              </Link>
               <Link to="/pricing">
                 <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-pricing">
                   Pricing
@@ -115,6 +138,8 @@ export default function Home() {
           </div>
         </div>
       </nav>
+
+      <AnnouncementBanner />
 
       {/* Hero Section */}
       <section className="relative pt-32 pb-20 overflow-hidden">
@@ -198,6 +223,65 @@ export default function Home() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="py-20 border-y border-white/10 bg-white/[0.02]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
+            <div>
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Latest News</p>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">Updates from the team, product, and catalog.</h2>
+            </div>
+            <Link to="/news">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                View All News
+                <ArrowRight className="ml-2 w-4 h-4" />
+              </Button>
+            </Link>
+          </div>
+
+          {newsPosts.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-surface p-8 text-gray-400">
+              News posts will appear here once the admin team publishes them.
+            </div>
+          ) : (
+            <div className="grid gap-6 md:grid-cols-3">
+              {newsPosts.map((post, index) => (
+                <motion.article
+                  key={post.id}
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: index * 0.08 }}
+                  viewport={{ once: true }}
+                  className="group overflow-hidden rounded-2xl border border-white/10 bg-surface"
+                >
+                  {post.cover_image_url ? (
+                    <div className="aspect-[16/9] overflow-hidden border-b border-white/10">
+                      <img src={post.cover_image_url} alt={post.title} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                    </div>
+                  ) : (
+                    <div className="flex aspect-[16/9] items-center justify-center border-b border-white/10 bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.18),rgba(10,10,10,0.92)_70%)]">
+                      <span className="font-unbounded text-2xl font-black text-white/60">{post.category?.replace(/_/g, ' ') || 'news'}</span>
+                    </div>
+                  )}
+                  <div className="p-6">
+                    <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">{(post.category || 'news').replace(/_/g, ' ')}</p>
+                    <h3 className="font-unbounded text-xl text-white mb-3">{post.title}</h3>
+                    <p className="text-sm leading-6 text-gray-400 line-clamp-4">{post.summary}</p>
+                    <div className="mt-5 flex items-center justify-between gap-3">
+                      <span className="text-xs text-gray-500">
+                        {post.published_at ? new Date(post.published_at).toLocaleDateString() : ''}
+                      </span>
+                      <Link to={`/news/${post.slug}`} className="text-sm font-medium text-[#66a8ff] hover:text-white transition-colors">
+                        Read more
+                      </Link>
+                    </div>
+                  </div>
+                </motion.article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 

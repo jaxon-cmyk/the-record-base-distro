@@ -6,6 +6,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 
 export default function Login() {
   const location = useLocation();
@@ -48,116 +49,119 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] flex">
-      {/* Left side - Form */}
-      <div className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8">
-        <motion.div 
-          className="w-full max-w-md"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-        >
-          <Link to="/" className="flex items-center gap-2 mb-8" data-testid="login-logo">
-            <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
-              <Music className="w-6 h-6 text-white" />
-            </div>
-            <span className="font-unbounded font-bold text-white text-xl">
-              The Record Base
-            </span>
-          </Link>
-
-          <h1 className="font-unbounded text-2xl font-bold text-white mb-2" data-testid="login-title">
-            Welcome back
-          </h1>
-          <p className="text-gray-400 mb-8">
-            Sign in to your account to continue
-          </p>
-
-          <form onSubmit={handleSubmit} className="space-y-6">
-            {error && (
-              <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm" data-testid="login-error">
-                {error}
+    <div className="min-h-screen bg-[#0a0a0a]">
+      <AnnouncementBanner />
+      <div className="flex min-h-[calc(100vh-0px)]">
+        {/* Left side - Form */}
+        <div className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8">
+          <motion.div
+            className="w-full max-w-md"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4 }}
+          >
+            <Link to="/" className="flex items-center gap-2 mb-8" data-testid="login-logo">
+              <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
+                <Music className="w-6 h-6 text-white" />
               </div>
-            )}
+              <span className="font-unbounded font-bold text-white text-xl">
+                The Record Base
+              </span>
+            </Link>
 
-            <div>
-              <Label htmlFor="email" className="text-gray-300">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                required
-                className="mt-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3]"
-                data-testid="login-email-input"
-              />
-            </div>
+            <h1 className="font-unbounded text-2xl font-bold text-white mb-2" data-testid="login-title">
+              Welcome back
+            </h1>
+            <p className="text-gray-400 mb-8">
+              Sign in to your account to continue
+            </p>
 
-            <div>
-              <Label htmlFor="password" className="text-gray-300">Password</Label>
-              <div className="relative mt-1">
-                <Input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                  className="bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3] pr-10"
-                  data-testid="login-password-input"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
-              data-testid="login-submit-btn"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Signing in...
-                </>
-              ) : (
-                'Sign In'
+            <form onSubmit={handleSubmit} className="space-y-6">
+              {error && (
+                <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm" data-testid="login-error">
+                  {error}
+                </div>
               )}
-            </Button>
-          </form>
 
-          <div className="flex items-center justify-between mt-4">
-            <Link to="/forgot-password" className="text-sm text-gray-500 hover:text-[#0070f3] transition-colors" data-testid="forgot-password-link">
-              Forgot password?
-            </Link>
-          </div>
+              <div>
+                <Label htmlFor="email" className="text-gray-300">Email</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  required
+                  className="mt-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3]"
+                  data-testid="login-email-input"
+                />
+              </div>
 
-          <p className="mt-6 text-center text-gray-400">
-            Don't have an account?{' '}
-            <Link to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"} className="text-[#0070f3] hover:text-[#328bf6]" data-testid="login-signup-link">
-              Sign up
-            </Link>
-          </p>
-        </motion.div>
-      </div>
+              <div>
+                <Label htmlFor="password" className="text-gray-300">Password</Label>
+                <div className="relative mt-1">
+                  <Input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                    className="bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3] pr-10"
+                    data-testid="login-password-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
 
-      {/* Right side - Image */}
-      <div className="hidden lg:block lg:w-1/2 relative">
-        <div 
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ 
-            backgroundImage: 'url(https://images.unsplash.com/photo-1655931546470-7b2e167b5fef?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzF8MHwxfHNlYXJjaHwzfHxtdXNpYyUyMHByb2R1Y2VyJTIwZGFya3xlbnwwfHx8fDE3NzU1Njg4NzJ8MA&ixlib=rb-4.1.0&q=85)'
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0a] to-transparent" />
+              <Button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                data-testid="login-submit-btn"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Signing in...
+                  </>
+                ) : (
+                  'Sign In'
+                )}
+              </Button>
+            </form>
+
+            <div className="flex items-center justify-between mt-4">
+              <Link to="/forgot-password" className="text-sm text-gray-500 hover:text-[#0070f3] transition-colors" data-testid="forgot-password-link">
+                Forgot password?
+              </Link>
+            </div>
+
+            <p className="mt-6 text-center text-gray-400">
+              Don't have an account?{' '}
+              <Link to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"} className="text-[#0070f3] hover:text-[#328bf6]" data-testid="login-signup-link">
+                Sign up
+              </Link>
+            </p>
+          </motion.div>
+        </div>
+
+        {/* Right side - Image */}
+        <div className="hidden lg:block lg:w-1/2 relative">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{
+              backgroundImage: 'url(https://images.unsplash.com/photo-1655931546470-7b2e167b5fef?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzF8MHwxfHNlYXJjaHwzfHxtdXNpYyUyMHByb2R1Y2VyJTIwZGFya3xlbnwwfHx8fDE3NzU1Njg4NzJ8MA&ixlib=rb-4.1.0&q=85)'
+            }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0a] to-transparent" />
+        </div>
       </div>
     </div>
   );

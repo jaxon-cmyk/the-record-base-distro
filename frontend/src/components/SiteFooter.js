@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { Music } from 'lucide-react';
+import { Mail, Music } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 export function SiteFooter() {
@@ -13,34 +13,62 @@ export function SiteFooter() {
   };
 
   return (
-    <footer className="py-12 border-t border-white/10">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded bg-[#0070f3] flex items-center justify-center">
-              <Music className="w-4 h-4 text-white" />
+    <footer className="border-t border-white/10 py-12">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="grid gap-8 md:grid-cols-[1fr_auto_auto]">
+          <div>
+            <div className="flex items-center gap-2">
+              <div className="flex h-6 w-6 items-center justify-center rounded bg-[#0070f3]">
+                <Music className="h-4 w-4 text-white" />
+              </div>
+              <span className="font-unbounded text-sm font-bold text-white">
+                The Record Base
+              </span>
             </div>
-            <span className="font-unbounded font-bold text-white text-sm">
-              The Record Base
-            </span>
-          </div>
-          <div className="flex items-center gap-5 text-sm">
-            <Link
-              to="/careers"
-              className="text-gray-400 hover:text-white transition-colors"
-            >
-              Careers
-            </Link>
-            <Link
-              to={user ? '/music' : '/takedown'}
-              onClick={handleTakedownClick}
-              className="text-gray-400 hover:text-white transition-colors"
-            >
-              Takedown Request
-            </Link>
-            <p className="text-gray-500">
-              © 2026 The Record Base. All rights reserved.
+            <p className="mt-3 max-w-md text-sm leading-6 text-gray-400">
+              Music distribution, label operations, and artist support for teams that want cleaner workflows.
             </p>
+          </div>
+
+          <div className="space-y-3 text-sm">
+            <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Company</p>
+            <div className="flex flex-col gap-2">
+              <Link to="/news" className="text-gray-400 transition-colors hover:text-white">News</Link>
+              <Link to="/careers" className="text-gray-400 transition-colors hover:text-white">Careers</Link>
+              <Link to="/contact" className="text-gray-400 transition-colors hover:text-white">Contact</Link>
+              <Link to={user ? '/music' : '/takedown'} onClick={handleTakedownClick} className="text-gray-400 transition-colors hover:text-white">
+                Takedown Request
+              </Link>
+            </div>
+          </div>
+
+          <div className="space-y-3 text-sm">
+            <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Legal</p>
+            <div className="flex flex-col gap-2">
+              <Link to="/privacy-policy" className="text-gray-400 transition-colors hover:text-white">Privacy Policy</Link>
+              <Link to="/terms-of-service" className="text-gray-400 transition-colors hover:text-white">Terms of Service</Link>
+              <Link to="/copyright-policy" className="text-gray-400 transition-colors hover:text-white">Copyright Policy</Link>
+            </div>
+            <div className="pt-2 text-xs text-gray-500">
+              © 2026 The Record Base. All rights reserved.
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-8 flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Support</p>
+            <a href="mailto:support@therecordbase.com" className="mt-1 inline-flex items-center gap-2 text-sm text-gray-200 hover:text-white">
+              <Mail className="h-4 w-4 text-[#66a8ff]" />
+              support@therecordbase.com
+            </a>
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Corporate Inquiries</p>
+            <a href="mailto:corporate@therecordbase.com" className="mt-1 inline-flex items-center gap-2 text-sm text-gray-200 hover:text-white">
+              <Mail className="h-4 w-4 text-[#66a8ff]" />
+              corporate@therecordbase.com
+            </a>
           </div>
         </div>
       </div>

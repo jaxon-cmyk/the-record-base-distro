@@ -19,6 +19,12 @@ import SmartLinkPage from "./pages/SmartLink";
 import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import Careers from "./pages/Careers";
+import News from "./pages/News";
+import NewsArticle from "./pages/NewsArticle";
+import Contact from "./pages/Contact";
+import PrivacyPolicy from "./pages/PrivacyPolicy";
+import TermsOfService from "./pages/TermsOfService";
+import CopyrightPolicy from "./pages/CopyrightPolicy";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -58,6 +64,7 @@ import AdminUsers from "./pages/admin/Users";
 import AdminLyrics from "./pages/admin/Lyrics";
 import AdminCareers from "./pages/admin/Careers";
 import AdminMarketing from "./pages/admin/Marketing";
+import AdminNews from "./pages/admin/News";
 
 function ScrollToTop() {
   const location = useLocation();
@@ -88,6 +95,12 @@ function App() {
           <Route path="/takedown" element={<TakedownPage />} />
           <Route path="/careers" element={<Careers />} />
           <Route path="/carrers" element={<Careers />} />
+          <Route path="/news" element={<News />} />
+          <Route path="/news/:slug" element={<NewsArticle />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/terms-of-service" element={<TermsOfService />} />
+          <Route path="/copyright-policy" element={<CopyrightPolicy />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
@@ -255,6 +268,11 @@ function App() {
           <Route path="/admin/marketing" element={
             <AdminRoute requiredRoles={adminPanelRoles.marketing}>
               <AdminMarketing />
+            </AdminRoute>
+          } />
+          <Route path="/admin/news" element={
+            <AdminRoute requiredRoles={adminPanelRoles.news}>
+              <AdminNews />
             </AdminRoute>
           } />
           <Route path="/admin/lyrics" element={
