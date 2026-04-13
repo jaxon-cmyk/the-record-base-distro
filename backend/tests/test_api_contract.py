@@ -203,6 +203,28 @@ def test_run_youtube_probe_check_passes_artwork_path(monkeypatch):
     assert captured["args"][4] == "--json-only"
 
 
+def test_run_youtube_probe_check_surfaces_probe_errors(monkeypatch):
+    class DummyProcess:
+        returncode = 1
+
+        async def communicate(self):
+            return (
+                b"",
+                b"os is not defined",
+            )
+
+    async def fake_create_subprocess_exec(*args, **kwargs):
+        return DummyProcess()
+
+    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+
+    result = asyncio.run(server.run_youtube_probe_check("/tmp/audio.wav"))
+
+    assert result["passed"] is False
+    assert result["reason"] == "os is not defined"
+    assert result["raw_error"] == "os is not defined"
+
+
 def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("mail down")

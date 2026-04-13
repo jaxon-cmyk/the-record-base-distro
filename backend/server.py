@@ -2537,14 +2537,24 @@ async def run_youtube_probe_check(audio_path: str, artwork_path: Optional[str] =
     stdout, stderr = await process.communicate()
 
     if process.returncode != 0:
-        logger.error(f"YouTube probe failed: {stderr.decode().strip()}")
-        return {"passed": False, "reason": "YouTube Content ID probe failed."}
+        error_text = stderr.decode().strip()
+        logger.error(f"YouTube probe failed: {error_text}")
+        return {
+            "passed": False,
+            "reason": error_text or "YouTube Content ID probe failed.",
+            "raw_error": error_text,
+        }
 
     try:
         payload = json.loads(stdout.decode().strip() or "{}")
     except json.JSONDecodeError:
-        logger.error(f"YouTube probe returned invalid JSON: {stdout.decode().strip()}")
-        return {"passed": False, "reason": "YouTube Content ID probe returned invalid data."}
+        error_text = stdout.decode().strip()
+        logger.error(f"YouTube probe returned invalid JSON: {error_text}")
+        return {
+            "passed": False,
+            "reason": "YouTube Content ID probe returned invalid data.",
+            "raw_error": error_text,
+        }
 
     if payload.get("result") == "REJECTED":
         return {
