@@ -348,8 +348,9 @@ const staffMembers = [
   },
 ];
 
-const leadershipMembers = staffMembers.slice(0, 3);
-const executiveSeatMembers = staffMembers.slice(3);
+const leadershipMembers = staffMembers.slice(0, 2);
+const topExecutiveSeatMembers = staffMembers.slice(2, 5);
+const executiveSeatMembers = staffMembers.slice(5);
 
 const trustSections = [
   {
@@ -812,7 +813,7 @@ export default function Pricing() {
                 <div>
                   <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Executive Team</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    Jaxon and Daniel lead the company today, and the CAO seat sits with them because it covers business affairs and compliance.
+                    Jaxon and Daniel lead the company today, and the CAO, ACEO, and ACOO seats sit with them because they cover business affairs, executive support, and operations.
                   </p>
                 </div>
                 <div className="text-sm text-gray-500">
@@ -847,13 +848,26 @@ export default function Pricing() {
                   <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executive Seats</h3>
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
                 </div>
-                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-                  {executiveSeatMembers.map((member, index) => (
+                <div className="grid gap-6 md:grid-cols-3">
+                  {topExecutiveSeatMembers.map((member, index) => (
                     <motion.div
                       key={member.name}
                       initial={{ opacity: 0, y: 18 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.45, delay: 0.18 + index * 0.06 }}
+                      className="h-full"
+                    >
+                      <ExecutiveCard member={member} />
+                    </motion.div>
+                  ))}
+                </div>
+                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4 mt-6">
+                  {executiveSeatMembers.map((member, index) => (
+                    <motion.div
+                      key={member.name}
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.3 + index * 0.06 }}
                       className="h-full"
                     >
                       <ExecutiveCard member={member} />

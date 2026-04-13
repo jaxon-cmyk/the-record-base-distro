@@ -250,8 +250,9 @@ const staffMembers = [
   },
 ];
 
-const leadershipMembers = staffMembers.slice(0, 3);
-const executiveSeatMembers = staffMembers.slice(3);
+const leadershipMembers = staffMembers.slice(0, 2);
+const topExecutiveSeatMembers = staffMembers.slice(2, 5);
+const executiveSeatMembers = staffMembers.slice(5);
 
 export default function Careers() {
   const { user } = useAuth();
@@ -610,13 +611,26 @@ export default function Careers() {
                   <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executive Seats</h3>
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
                 </div>
-                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-                  {executiveSeatMembers.map((member, index) => (
+                <div className="grid gap-6 md:grid-cols-3">
+                  {topExecutiveSeatMembers.map((member, index) => (
                     <motion.div
                       key={member.name}
                       initial={{ opacity: 0, y: 18 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.45, delay: 0.18 + index * 0.06 }}
+                      className="h-full"
+                    >
+                      <ExecutiveCard member={member} />
+                    </motion.div>
+                  ))}
+                </div>
+                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4 mt-6">
+                  {executiveSeatMembers.map((member, index) => (
+                    <motion.div
+                      key={member.name}
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.3 + index * 0.06 }}
                       className="h-full"
                     >
                       <ExecutiveCard member={member} />
