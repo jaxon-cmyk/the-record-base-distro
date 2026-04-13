@@ -58,6 +58,7 @@ export const adminPanelRoles = {
   staff: ['owner'],
   careers: ['owner', 'admin'],
   users: ['owner', 'admin'],
+  marketing: ['owner', 'admin'],
 };
 
 export function AdminRoute({ children, requiredRoles }) {

@@ -16,6 +16,7 @@ from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
 import uuid
 from datetime import datetime, timezone, timedelta
+from html import escape
 import re
 import bcrypt
 import jwt
@@ -2807,6 +2808,82 @@ async def send_notification_email(to_email: str, subject: str, html: str):
         return None
 
 
+def render_marketing_broadcast_html(subject: str, body: str) -> str:
+    subject_html = escape(subject)
+    paragraphs = []
+    for block in (body or "").split("\n\n"):
+        cleaned = block.strip()
+        if not cleaned:
+            continue
+        paragraphs.append(
+            f'<p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0 0 16px 0;white-space:pre-wrap;">'
+            f"{escape(cleaned).replace(chr(10), '<br/>')}"
+            f"</p>"
+        )
+
+    body_html = "".join(paragraphs) or '<p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0;">No message body provided.</p>'
+    return f"""
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0a0a0a;padding:32px;">
+        <div style="max-width:640px;margin:0 auto;background:#111111;border:1px solid #222222;border-radius:16px;padding:32px;">
+            <p style="margin:0 0 10px 0;font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:#6b7280;">The Record Base</p>
+            <h1 style="color:#ffffff;margin:0 0 20px 0;font-size:28px;line-height:1.2;">{subject_html}</h1>
+            {body_html}
+            <div style="margin-top:28px;padding-top:20px;border-top:1px solid #222222;">
+                <p style="color:#6b7280;font-size:12px;line-height:1.6;margin:0;">
+                    You are receiving this email because your account is registered with The Record Base.
+                    If you need to update your preferences, contact the team directly.
+                </p>
+            </div>
+        </div>
+    </div>
+    """
+
+
+async def get_marketing_broadcast_recipients(recipient_scope: str = "all_users") -> List[str]:
+    if recipient_scope != "all_users":
+        raise HTTPException(status_code=400, detail="Invalid recipient scope")
+
+    users = await db.users.find({}, {"email": 1, "banned_at": 1}).to_list(5000)
+    recipients = []
+    seen = set()
+    for user in users:
+        email = (user.get("email") or "").strip().lower()
+        if not email or email in seen:
+            continue
+        if user.get("banned_at"):
+            continue
+        seen.add(email)
+        recipients.append(email)
+    return recipients
+
+
+def is_email_delivery_configured() -> bool:
+    smtp_host = os.environ.get("SMTP_HOST")
+    smtp_username = os.environ.get("SMTP_USERNAME")
+    smtp_password = os.environ.get("SMTP_PASSWORD")
+    return bool((smtp_host and smtp_username and smtp_password) or resend.api_key)
+
+
+async def send_marketing_broadcast(*, subject: str, body: str, recipient_scope: str = "all_users") -> dict:
+    recipients = await get_marketing_broadcast_recipients(recipient_scope)
+    if not recipients:
+        raise HTTPException(status_code=400, detail="No eligible recipients found")
+
+    html = render_marketing_broadcast_html(subject, body)
+    send_results = await asyncio.gather(*(send_notification_email(email, subject, html) for email in recipients))
+    sent_count = sum(1 for result in send_results if result)
+    failed_recipients = [email for email, result in zip(recipients, send_results) if not result]
+
+    return {
+        "subject": subject,
+        "recipient_scope": recipient_scope,
+        "recipient_count": len(recipients),
+        "sent_count": sent_count,
+        "failed_count": len(failed_recipients),
+        "failed_recipients": failed_recipients[:20],
+    }
+
+
 async def send_invite_email(email: str, label_name: str, invite_link: str):
     subject = f"You're invited to join {label_name} on The Record Base"
     html = (
@@ -3156,6 +3233,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "special_access": {"owner", "admin", "qc_officer"},
     "lyrics": {"owner", "admin", "qc_officer"},
     "staff": {"owner"},
+    "marketing": {"owner", "admin"},
 }
 
 
@@ -3340,6 +3418,12 @@ class AdminReviewUpdate(BaseModel):
 class AdminBanUserRequest(BaseModel):
     duration_days: Optional[int] = None
     reason: Optional[str] = None
+
+
+class MarketingBroadcastRequest(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=10000)
+    recipient_scope: str = Field(default="all_users")
 
 
 class GenericSpecialAccessCreate(BaseModel):
@@ -8520,6 +8604,43 @@ async def get_all_users(request: Request):
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list
+
+
+@api_router.get("/admin/marketing/audience-summary")
+async def get_marketing_audience_summary(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "marketing")
+
+    recipients = await get_marketing_broadcast_recipients("all_users")
+    total_users = await db.users.count_documents({})
+    return {
+        "recipient_scope": "all_users",
+        "recipient_count": len(recipients),
+        "total_users": total_users,
+    }
+
+
+@api_router.post("/admin/marketing/broadcast")
+async def send_marketing_broadcast_endpoint(payload: MarketingBroadcastRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "marketing")
+
+    subject = payload.subject.strip()
+    body = payload.body.strip()
+    if not subject:
+        raise HTTPException(status_code=400, detail="Subject is required")
+    if not body:
+        raise HTTPException(status_code=400, detail="Message body is required")
+    if not is_email_delivery_configured():
+        raise HTTPException(status_code=500, detail="Email delivery is not configured")
+
+    result = await send_marketing_broadcast(subject=subject, body=body, recipient_scope=payload.recipient_scope)
+    result["sender"] = {
+        "user_id": user.get("_id"),
+        "email": user.get("email"),
+    }
+    result["sent_at"] = datetime.now(timezone.utc).isoformat()
+    return result
 
 @api_router.patch("/admin/users/{user_id}")
 async def update_user(user_id: str, request: Request):

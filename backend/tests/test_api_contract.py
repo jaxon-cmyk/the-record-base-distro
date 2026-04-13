@@ -225,6 +225,47 @@ def test_run_youtube_probe_check_surfaces_probe_errors(monkeypatch):
     assert result["raw_error"] == "os is not defined"
 
 
+def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
+    captured = []
+
+    class FakeCursor:
+        def __init__(self, docs):
+            self.docs = docs
+
+        async def to_list(self, limit):
+            return self.docs[:limit]
+
+    class FakeUsersCollection:
+        def __init__(self, docs):
+            self.docs = docs
+
+        def find(self, *args, **kwargs):
+            return FakeCursor(self.docs)
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured.append((to_email, subject, html))
+        return {"sent": True}
+
+    fake_users = FakeUsersCollection([
+        {"email": "Fan@One.com", "banned_at": None},
+        {"email": "fan@one.com", "banned_at": None},
+        {"email": "blocked@example.com", "banned_at": "2026-04-12T00:00:00+00:00"},
+        {"email": "", "banned_at": None},
+    ])
+
+    monkeypatch.setattr(server.db, "users", fake_users, raising=False)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+
+    result = asyncio.run(server.send_marketing_broadcast(subject="Launch Day", body="Hello fans!\n\nThanks for being here."))
+
+    assert result["recipient_count"] == 1
+    assert result["sent_count"] == 1
+    assert captured[0][0] == "fan@one.com"
+    assert captured[0][1] == "Launch Day"
+    assert "Thanks for being here." in captured[0][2]
+    assert "blocked@example.com" not in {email for email, _, _ in captured}
+
+
 def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("mail down")
