@@ -251,7 +251,7 @@ const staffMembers = [
 ];
 
 const leadershipMembers = staffMembers.slice(0, 2);
-const topExecutiveSeatMembers = staffMembers.slice(2, 5);
+const boardSeatMembers = staffMembers.slice(2, 5);
 const executiveSeatMembers = staffMembers.slice(5);
 
 export default function Careers() {
@@ -606,36 +606,47 @@ export default function Careers() {
                 </div>
               </div>
 
-              <div className="border-t border-white/10 pt-8">
-                <div className="flex items-center justify-between gap-4 mb-4">
-                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executive Seats</h3>
-                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
+              <div className="border-t border-white/10 pt-8 space-y-8">
+                <div>
+                  <div className="flex items-center justify-between gap-4 mb-4">
+                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Board Bar</h3>
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">CAO, ACEO, and ACOO</p>
+                  </div>
+                  <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-4 sm:p-5">
+                    <div className="grid gap-6 md:grid-cols-3">
+                      {boardSeatMembers.map((member, index) => (
+                        <motion.div
+                          key={member.name}
+                          initial={{ opacity: 0, y: 18 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.45, delay: 0.18 + index * 0.06 }}
+                          className="h-full"
+                        >
+                          <ExecutiveCard member={member} />
+                        </motion.div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-                <div className="grid gap-6 md:grid-cols-3">
-                  {topExecutiveSeatMembers.map((member, index) => (
-                    <motion.div
-                      key={member.name}
-                      initial={{ opacity: 0, y: 18 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.45, delay: 0.18 + index * 0.06 }}
-                      className="h-full"
-                    >
-                      <ExecutiveCard member={member} />
-                    </motion.div>
-                  ))}
-                </div>
-                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4 mt-6">
-                  {executiveSeatMembers.map((member, index) => (
-                    <motion.div
-                      key={member.name}
-                      initial={{ opacity: 0, y: 18 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.45, delay: 0.3 + index * 0.06 }}
-                      className="h-full"
-                    >
-                      <ExecutiveCard member={member} />
-                    </motion.div>
-                  ))}
+
+                <div>
+                  <div className="flex items-center justify-between gap-4 mb-4">
+                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Additional Executive Seats</h3>
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
+                  </div>
+                  <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+                    {executiveSeatMembers.map((member, index) => (
+                      <motion.div
+                        key={member.name}
+                        initial={{ opacity: 0, y: 18 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.45, delay: 0.3 + index * 0.06 }}
+                        className="h-full"
+                      >
+                        <ExecutiveCard member={member} />
+                      </motion.div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
