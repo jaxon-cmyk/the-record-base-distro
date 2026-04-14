@@ -3,8 +3,9 @@ load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
@@ -35,7 +36,12 @@ import shutil
 import traceback
 import resend
 import stripe
+from functools import lru_cache
 from email.message import EmailMessage
+from google.oauth2.service_account import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 try:
     from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionRequest
 except ImportError:
@@ -96,6 +102,16 @@ ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
+GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID = (
+    os.environ.get("GOOGLE_DRIVE_COMPLIANCE_FOLDER_ID")
+    or "1X57fQ1yEvoycfpMMFcyKuQ-cWPpHQqFd"
+).strip()
+GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+GOOGLE_SERVICE_ACCOUNT_EMAIL = os.environ.get("GOOGLE_SERVICE_ACCOUNT_EMAIL", "").strip()
+GOOGLE_DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
+GOOGLE_DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+GOOGLE_DRIVE_INCOMING_FOLDER_NAME = "Incoming"
+GOOGLE_DRIVE_VERIFIED_FOLDER_NAME = "Verified_Archives"
 ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
@@ -116,6 +132,188 @@ def ensure_upload_dirs() -> None:
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _load_google_service_account_info() -> dict:
+    if not GOOGLE_SERVICE_ACCOUNT_JSON:
+        raise HTTPException(status_code=500, detail="Google Drive service account credentials are not configured")
+
+    try:
+        info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
+    except json.JSONDecodeError as exc:
+        try:
+            decoded = base64.b64decode(GOOGLE_SERVICE_ACCOUNT_JSON).decode("utf-8")
+            info = json.loads(decoded)
+        except Exception as inner_exc:
+            raise HTTPException(status_code=500, detail="Google Drive service account credentials are invalid") from inner_exc
+    if not isinstance(info, dict):
+        raise HTTPException(status_code=500, detail="Google Drive service account credentials are invalid")
+    service_account_email = (GOOGLE_SERVICE_ACCOUNT_EMAIL or info.get("client_email") or "").strip()
+    if not service_account_email:
+        raise HTTPException(status_code=500, detail="Google Drive service account email is missing")
+    if GOOGLE_SERVICE_ACCOUNT_EMAIL and info.get("client_email") and GOOGLE_SERVICE_ACCOUNT_EMAIL != info.get("client_email"):
+        raise HTTPException(status_code=500, detail="Google Drive service account email does not match the JSON credentials")
+    info["client_email"] = service_account_email
+    return info
+
+
+@lru_cache(maxsize=1)
+def get_google_drive_service():
+    credentials = Credentials.from_service_account_info(
+        _load_google_service_account_info(),
+        scopes=GOOGLE_DRIVE_SCOPES,
+    )
+    return build("drive", "v3", credentials=credentials, cache_discovery=False)
+
+
+def get_google_service_account_email() -> str:
+    if GOOGLE_SERVICE_ACCOUNT_EMAIL:
+        return GOOGLE_SERVICE_ACCOUNT_EMAIL
+    info = _load_google_service_account_info()
+    return (info.get("client_email") or "").strip()
+
+
+def _escape_drive_query_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def _sanitize_drive_component(value: Optional[str], *, fallback: str = "Unknown") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip())
+    cleaned = re.sub(r"_+", "_", cleaned).strip("._-")
+    return (cleaned or fallback)[:120]
+
+
+def build_compliance_drive_filename(user: dict, extension: str) -> str:
+    user_id = _sanitize_drive_component(str(user.get("_id") or user.get("id") or "Unknown"), fallback="User")
+    legal_name = _sanitize_drive_component(
+        user.get("legal_name") or user.get("artist_name") or user.get("name") or "Unknown",
+        fallback="Unknown",
+    )
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    return f"{user_id}_{legal_name}_TaxForm_{timestamp}{extension}"
+
+
+def _ensure_drive_folder(parent_folder_id: str, folder_name: str) -> dict:
+    drive = get_google_drive_service()
+    query_name = _escape_drive_query_value(folder_name)
+    try:
+        response = drive.files().list(
+            q=(
+                f"mimeType='{GOOGLE_DRIVE_FOLDER_MIME_TYPE}' and trashed=false "
+                f"and '{parent_folder_id}' in parents and name='{query_name}'"
+            ),
+            spaces="drive",
+            fields="files(id, name, parents)",
+            includeItemsFromAllDrives=True,
+            supportsAllDrives=True,
+            corpora="allDrives",
+            pageSize=10,
+        ).execute()
+    except HttpError as exc:
+        raise HTTPException(status_code=502, detail="Failed to access Google Drive") from exc
+
+    folders = response.get("files") or []
+    if folders:
+        return folders[0]
+
+    try:
+        return drive.files().create(
+            body={
+                "name": folder_name,
+                "mimeType": GOOGLE_DRIVE_FOLDER_MIME_TYPE,
+                "parents": [parent_folder_id],
+            },
+            fields="id, name, parents",
+            supportsAllDrives=True,
+        ).execute()
+    except HttpError as exc:
+        raise HTTPException(status_code=502, detail="Failed to create Google Drive folder") from exc
+
+
+@lru_cache(maxsize=8)
+def get_compliance_drive_folder(folder_name: str) -> str:
+    folder = _ensure_drive_folder(GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID, folder_name)
+    folder_id = (folder.get("id") or "").strip()
+    if not folder_id:
+        raise HTTPException(status_code=502, detail="Google Drive folder is unavailable")
+    return folder_id
+
+
+def _download_drive_file_to_buffer(file_id: str) -> tuple[io.BytesIO, dict]:
+    drive = get_google_drive_service()
+    try:
+        metadata = drive.files().get(
+            fileId=file_id,
+            fields="id, name, mimeType, parents, webViewLink, webContentLink",
+            supportsAllDrives=True,
+        ).execute()
+    except HttpError as exc:
+        if getattr(exc, "resp", None) is not None and getattr(exc.resp, "status", None) == 404:
+            raise HTTPException(status_code=404, detail="Compliance document not found") from exc
+        raise HTTPException(status_code=502, detail="Failed to access Google Drive") from exc
+
+    buffer = io.BytesIO()
+    try:
+        request = drive.files().get_media(fileId=file_id, supportsAllDrives=True)
+        downloader = MediaIoBaseDownload(buffer, request, chunksize=1024 * 1024)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        buffer.seek(0)
+        return buffer, metadata
+    except HttpError as exc:
+        buffer.close()
+        if getattr(exc, "resp", None) is not None and getattr(exc.resp, "status", None) == 404:
+            raise HTTPException(status_code=404, detail="Compliance document not found") from exc
+        raise HTTPException(status_code=502, detail="Failed to download Google Drive file") from exc
+
+
+def _buffer_chunk_iterator(buffer: io.BytesIO, chunk_size: int = 1024 * 1024):
+    try:
+        while True:
+            chunk = buffer.read(chunk_size)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        buffer.close()
+
+
+def _upload_buffer_to_drive(*, file_obj, file_name: str, mime_type: str, parent_folder_id: str) -> dict:
+    drive = get_google_drive_service()
+    try:
+        if hasattr(file_obj, "seek"):
+            file_obj.seek(0)
+        media = MediaIoBaseUpload(file_obj, mimetype=mime_type, resumable=False)
+        created = drive.files().create(
+            body={
+                "name": file_name,
+                "parents": [parent_folder_id],
+            },
+            media_body=media,
+            fields="id, name, mimeType, parents, webViewLink, webContentLink",
+            supportsAllDrives=True,
+        ).execute()
+        return created
+    except HttpError as exc:
+        raise HTTPException(status_code=502, detail="Failed to upload compliance document to Google Drive") from exc
+
+
+def _move_drive_file_to_folder(file_id: str, *, source_folder_id: str, target_folder_id: str) -> dict:
+    drive = get_google_drive_service()
+    try:
+        moved = drive.files().update(
+            fileId=file_id,
+            addParents=target_folder_id,
+            removeParents=source_folder_id,
+            fields="id, name, mimeType, parents, webViewLink, webContentLink",
+            supportsAllDrives=True,
+        ).execute()
+        return moved
+    except HttpError as exc:
+        if getattr(exc, "resp", None) is not None and getattr(exc.resp, "status", None) == 404:
+            raise HTTPException(status_code=404, detail="Compliance document not found") from exc
+        raise HTTPException(status_code=502, detail="Failed to move compliance document in Google Drive") from exc
 
 
 def get_release_brand_name(user: dict) -> str:
@@ -3474,6 +3672,8 @@ def resolve_compliance_document_path(user: dict) -> Optional[Path]:
     stored_path = (user.get("compliance_document_path") or user.get("w9_document_path") or "").strip()
     if not stored_path:
         return None
+    if stored_path.startswith("gdrive://"):
+        return None
     candidate = Path(stored_path)
     if candidate.is_absolute():
         return candidate
@@ -3482,6 +3682,47 @@ def resolve_compliance_document_path(user: dict) -> Optional[Path]:
     if stored_path.startswith("uploads/"):
         return UPLOADS_ROOT / stored_path.removeprefix("uploads/")
     return SECURE_DOCS_ROOT / candidate
+
+
+def get_compliance_drive_file_id(user: dict) -> Optional[str]:
+    stored = (user.get("compliance_drive_file_id") or user.get("w9_drive_file_id") or "").strip()
+    if stored:
+        return stored
+    stored_path = (user.get("compliance_document_path") or user.get("w9_document_path") or "").strip()
+    if stored_path.startswith("gdrive://"):
+        return stored_path.removeprefix("gdrive://").strip() or None
+    return None
+
+
+def get_compliance_drive_folder_id(user: dict) -> Optional[str]:
+    stored = (user.get("compliance_drive_folder_id") or user.get("w9_drive_folder_id") or "").strip()
+    return stored or None
+
+
+async def log_compliance_event(*, admin_user: dict, artist_user: dict, action: str, occurred_at: datetime) -> None:
+    admin_name = (admin_user.get("name") or admin_user.get("email") or "Admin").strip()
+    artist_name = (
+        artist_user.get("artist_name")
+        or artist_user.get("name")
+        or artist_user.get("legal_name")
+        or artist_user.get("email")
+        or "Artist"
+    ).strip()
+    event_message = f"{admin_name} {action} {artist_name} on {occurred_at.strftime('%B %d, %Y')}"
+    await db.compliance_events.insert_one(
+        {
+            "type": "tax_form_verification",
+            "action": action,
+            "message": event_message,
+            "admin_user_id": str(admin_user.get("_id") or ""),
+            "admin_user_name": admin_name,
+            "artist_user_id": str(artist_user.get("_id") or ""),
+            "artist_name": artist_name,
+            "occurred_at": occurred_at.isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    logger.info(event_message)
 
 
 def get_plan_compliance_rules(plan: Optional[str]) -> dict:
@@ -4809,24 +5050,43 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
     require_non_viewer(user, "Viewer accounts cannot upload compliance documents")
 
     extension = validate_compliance_upload(file)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    stored_name = f"{user['_id']}_w9_{timestamp}{extension}"
-    stored_path = COMPLIANCE_UPLOAD_DIR / stored_name
+    if not GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID:
+        raise HTTPException(status_code=500, detail="Google Drive compliance folder is not configured")
 
-    contents = await file.read()
-    if not contents:
-        raise HTTPException(status_code=400, detail="Compliance document is empty")
+    incoming_folder_id = get_compliance_drive_folder(GOOGLE_DRIVE_INCOMING_FOLDER_NAME)
+    drive_file_name = build_compliance_drive_filename(user, extension)
 
-    stored_path.write_bytes(contents)
+    drive_result = None
+    try:
+        drive_result = await asyncio.to_thread(
+            _upload_buffer_to_drive,
+            file_obj=file.file,
+            file_name=drive_file_name,
+            mime_type=(file.content_type or "application/octet-stream").strip() or "application/octet-stream",
+            parent_folder_id=incoming_folder_id,
+        )
+    finally:
+        await file.close()
+        try:
+            file.file.close()
+        except Exception:
+            pass
 
+    now = datetime.now(timezone.utc)
     update_fields = {
         "w9_uploaded": True,
         "w9_verified": False,
         "compliance_status": "PENDING",
-        "compliance_document_path": f"secure_docs/compliance/{stored_name}",
-        "w9_document_path": f"secure_docs/compliance/{stored_name}",
-        "w9_uploaded_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "compliance_document_path": f"gdrive://{drive_result['id']}",
+        "w9_document_path": f"gdrive://{drive_result['id']}",
+        "compliance_drive_file_id": drive_result["id"],
+        "w9_drive_file_id": drive_result["id"],
+        "compliance_drive_folder_id": incoming_folder_id,
+        "w9_drive_folder_id": incoming_folder_id,
+        "compliance_drive_file_name": drive_result.get("name") or drive_file_name,
+        "compliance_drive_mime_type": drive_result.get("mimeType") or (file.content_type or "application/octet-stream"),
+        "w9_uploaded_at": now.isoformat(),
+        "updated_at": now.isoformat(),
     }
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_fields})
     return {
@@ -4834,6 +5094,8 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         "uploaded": True,
         "file_path": update_fields["w9_document_path"],
         "compliance_status": update_fields["compliance_status"],
+        "drive_file_id": drive_result["id"],
+        "drive_file_name": update_fields["compliance_drive_file_name"],
     }
 
 @api_router.post("/auth/refresh")
@@ -9214,6 +9476,19 @@ async def download_compliance_document(user_id: str, request: Request):
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
 
+    drive_file_id = get_compliance_drive_file_id(target)
+    if drive_file_id:
+        buffer, metadata = _download_drive_file_to_buffer(drive_file_id)
+        filename = metadata.get("name") or "compliance_document"
+        media_type = metadata.get("mimeType") or "application/octet-stream"
+        headers = {"Content-Disposition": f'inline; filename="{filename}"'}
+        return StreamingResponse(
+            _buffer_chunk_iterator(buffer),
+            media_type=media_type,
+            headers=headers,
+            background=BackgroundTask(buffer.close),
+        )
+
     doc_path = resolve_compliance_document_path(target)
     if not doc_path or not doc_path.exists():
         raise HTTPException(status_code=404, detail="Compliance document not found")
@@ -9231,7 +9506,7 @@ async def download_compliance_document(user_id: str, request: Request):
 
 
 @api_router.post("/admin/compliance/{user_id}/verify")
-async def verify_compliance_document(user_id: str, request: Request):
+async def verifyTaxForm(user_id: str, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "compliance")
 
@@ -9243,10 +9518,21 @@ async def verify_compliance_document(user_id: str, request: Request):
     target = await db.users.find_one({"_id": target_object_id})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    if not resolve_compliance_document_path(target):
+    drive_file_id = get_compliance_drive_file_id(target)
+    drive_folder_id = get_compliance_drive_folder_id(target) or get_compliance_drive_folder(GOOGLE_DRIVE_INCOMING_FOLDER_NAME)
+    if drive_file_id:
+        verified_folder_id = get_compliance_drive_folder(GOOGLE_DRIVE_VERIFIED_FOLDER_NAME)
+        await asyncio.to_thread(
+            _move_drive_file_to_folder,
+            drive_file_id,
+            source_folder_id=drive_folder_id,
+            target_folder_id=verified_folder_id,
+        )
+    elif not resolve_compliance_document_path(target):
         raise HTTPException(status_code=400, detail="No compliance file has been uploaded for this user")
 
-    now = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
     await db.users.update_one(
         {"_id": target_object_id},
         {
@@ -9257,6 +9543,12 @@ async def verify_compliance_document(user_id: str, request: Request):
                 "updated_at": now,
             }
         },
+    )
+    await log_compliance_event(
+        admin_user=admin,
+        artist_user=target,
+        action="verified",
+        occurred_at=now_dt,
     )
     return {
         "message": "Compliance status updated",
