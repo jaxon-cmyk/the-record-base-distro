@@ -38,6 +38,7 @@ import resend
 import stripe
 from functools import lru_cache
 from email.message import EmailMessage
+import google.auth
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -134,43 +135,61 @@ def ensure_upload_dirs() -> None:
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def _load_google_service_account_info() -> dict:
-    if not GOOGLE_SERVICE_ACCOUNT_JSON:
-        raise HTTPException(status_code=500, detail="Google Drive service account credentials are not configured")
+def _load_google_drive_credentials():
+    if GOOGLE_SERVICE_ACCOUNT_JSON:
+        try:
+            info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
+        except json.JSONDecodeError:
+            try:
+                decoded = base64.b64decode(GOOGLE_SERVICE_ACCOUNT_JSON).decode("utf-8")
+                info = json.loads(decoded)
+            except Exception as inner_exc:
+                raise HTTPException(status_code=500, detail="Google Drive service account credentials are invalid") from inner_exc
+
+        if not isinstance(info, dict):
+            raise HTTPException(status_code=500, detail="Google Drive service account credentials are invalid")
+
+        service_account_email = (GOOGLE_SERVICE_ACCOUNT_EMAIL or info.get("client_email") or "").strip()
+        if not service_account_email:
+            raise HTTPException(status_code=500, detail="Google Drive service account email is missing")
+        if GOOGLE_SERVICE_ACCOUNT_EMAIL and info.get("client_email") and GOOGLE_SERVICE_ACCOUNT_EMAIL != info.get("client_email"):
+            raise HTTPException(status_code=500, detail="Google Drive service account email does not match the JSON credentials")
+        info["client_email"] = service_account_email
+        return Credentials.from_service_account_info(info, scopes=GOOGLE_DRIVE_SCOPES)
+
+    credentials_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    if credentials_path:
+        path = Path(credentials_path)
+        if not path.exists():
+            raise HTTPException(status_code=500, detail="GOOGLE_APPLICATION_CREDENTIALS points to a missing file")
+        return Credentials.from_service_account_file(str(path), scopes=GOOGLE_DRIVE_SCOPES)
 
     try:
-        info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
-    except json.JSONDecodeError as exc:
-        try:
-            decoded = base64.b64decode(GOOGLE_SERVICE_ACCOUNT_JSON).decode("utf-8")
-            info = json.loads(decoded)
-        except Exception as inner_exc:
-            raise HTTPException(status_code=500, detail="Google Drive service account credentials are invalid") from inner_exc
-    if not isinstance(info, dict):
-        raise HTTPException(status_code=500, detail="Google Drive service account credentials are invalid")
-    service_account_email = (GOOGLE_SERVICE_ACCOUNT_EMAIL or info.get("client_email") or "").strip()
-    if not service_account_email:
-        raise HTTPException(status_code=500, detail="Google Drive service account email is missing")
-    if GOOGLE_SERVICE_ACCOUNT_EMAIL and info.get("client_email") and GOOGLE_SERVICE_ACCOUNT_EMAIL != info.get("client_email"):
-        raise HTTPException(status_code=500, detail="Google Drive service account email does not match the JSON credentials")
-    info["client_email"] = service_account_email
-    return info
+        credentials, _ = google.auth.default(scopes=GOOGLE_DRIVE_SCOPES)
+        return credentials
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Google Drive credentials are not configured. Set GOOGLE_SERVICE_ACCOUNT_JSON or GOOGLE_APPLICATION_CREDENTIALS.",
+        ) from exc
 
 
 @lru_cache(maxsize=1)
 def get_google_drive_service():
-    credentials = Credentials.from_service_account_info(
-        _load_google_service_account_info(),
-        scopes=GOOGLE_DRIVE_SCOPES,
-    )
+    credentials = _load_google_drive_credentials()
     return build("drive", "v3", credentials=credentials, cache_discovery=False)
 
 
 def get_google_service_account_email() -> str:
     if GOOGLE_SERVICE_ACCOUNT_EMAIL:
         return GOOGLE_SERVICE_ACCOUNT_EMAIL
-    info = _load_google_service_account_info()
-    return (info.get("client_email") or "").strip()
+    try:
+        if GOOGLE_SERVICE_ACCOUNT_JSON:
+            info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
+            return (info.get("client_email") or "").strip()
+    except Exception:
+        pass
+    return ""
 
 
 def _escape_drive_query_value(value: str) -> str:
