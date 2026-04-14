@@ -5069,41 +5069,33 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
     require_non_viewer(user, "Viewer accounts cannot upload compliance documents")
 
     extension = validate_compliance_upload(file)
-    if not GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID:
-        raise HTTPException(status_code=500, detail="Google Drive compliance folder is not configured")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    legal_name = _sanitize_drive_component(user.get("legal_name") or user.get("artist_name") or user.get("name") or "Unknown", fallback="Unknown")
+    stored_name = f"{user['_id']}_{legal_name}_TaxForm_{timestamp}{extension}"
+    stored_path = COMPLIANCE_UPLOAD_DIR / stored_name
 
-    incoming_folder_id = get_compliance_drive_folder(GOOGLE_DRIVE_INCOMING_FOLDER_NAME)
-    drive_file_name = build_compliance_drive_filename(user, extension)
+    contents = await file.read()
+    await file.close()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Compliance document is empty")
 
-    drive_result = None
-    try:
-        drive_result = await asyncio.to_thread(
-            _upload_buffer_to_drive,
-            file_obj=file.file,
-            file_name=drive_file_name,
-            mime_type=(file.content_type or "application/octet-stream").strip() or "application/octet-stream",
-            parent_folder_id=incoming_folder_id,
-        )
-    finally:
-        await file.close()
-        try:
-            file.file.close()
-        except Exception:
-            pass
+    COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    stored_path.write_bytes(contents)
+    del contents
 
     now = datetime.now(timezone.utc)
     update_fields = {
         "w9_uploaded": True,
         "w9_verified": False,
         "compliance_status": "PENDING",
-        "compliance_document_path": f"gdrive://{drive_result['id']}",
-        "w9_document_path": f"gdrive://{drive_result['id']}",
-        "compliance_drive_file_id": drive_result["id"],
-        "w9_drive_file_id": drive_result["id"],
-        "compliance_drive_folder_id": incoming_folder_id,
-        "w9_drive_folder_id": incoming_folder_id,
-        "compliance_drive_file_name": drive_result.get("name") or drive_file_name,
-        "compliance_drive_mime_type": drive_result.get("mimeType") or (file.content_type or "application/octet-stream"),
+        "compliance_document_path": f"secure_docs/compliance/{stored_name}",
+        "w9_document_path": f"secure_docs/compliance/{stored_name}",
+        "compliance_drive_file_id": None,
+        "w9_drive_file_id": None,
+        "compliance_drive_folder_id": None,
+        "w9_drive_folder_id": None,
+        "compliance_drive_file_name": stored_name,
+        "compliance_drive_mime_type": file.content_type or "application/octet-stream",
         "w9_uploaded_at": now.isoformat(),
         "updated_at": now.isoformat(),
     }
@@ -5113,7 +5105,6 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         "uploaded": True,
         "file_path": update_fields["w9_document_path"],
         "compliance_status": update_fields["compliance_status"],
-        "drive_file_id": drive_result["id"],
         "drive_file_name": update_fields["compliance_drive_file_name"],
     }
 
@@ -9495,19 +9486,6 @@ async def download_compliance_document(user_id: str, request: Request):
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
 
-    drive_file_id = get_compliance_drive_file_id(target)
-    if drive_file_id:
-        buffer, metadata = _download_drive_file_to_buffer(drive_file_id)
-        filename = metadata.get("name") or "compliance_document"
-        media_type = metadata.get("mimeType") or "application/octet-stream"
-        headers = {"Content-Disposition": f'inline; filename="{filename}"'}
-        return StreamingResponse(
-            _buffer_chunk_iterator(buffer),
-            media_type=media_type,
-            headers=headers,
-            background=BackgroundTask(buffer.close),
-        )
-
     doc_path = resolve_compliance_document_path(target)
     if not doc_path or not doc_path.exists():
         raise HTTPException(status_code=404, detail="Compliance document not found")
@@ -9537,17 +9515,7 @@ async def verifyTaxForm(user_id: str, request: Request):
     target = await db.users.find_one({"_id": target_object_id})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    drive_file_id = get_compliance_drive_file_id(target)
-    drive_folder_id = get_compliance_drive_folder_id(target) or get_compliance_drive_folder(GOOGLE_DRIVE_INCOMING_FOLDER_NAME)
-    if drive_file_id:
-        verified_folder_id = get_compliance_drive_folder(GOOGLE_DRIVE_VERIFIED_FOLDER_NAME)
-        await asyncio.to_thread(
-            _move_drive_file_to_folder,
-            drive_file_id,
-            source_folder_id=drive_folder_id,
-            target_folder_id=verified_folder_id,
-        )
-    elif not resolve_compliance_document_path(target):
+    if not resolve_compliance_document_path(target):
         raise HTTPException(status_code=400, detail="No compliance file has been uploaded for this user")
 
     now_dt = datetime.now(timezone.utc)
@@ -9573,6 +9541,45 @@ async def verifyTaxForm(user_id: str, request: Request):
         "message": "Compliance status updated",
         "compliance_status": "VERIFIED",
         "verified_at": now,
+    }
+
+
+@api_router.get("/admin/owner-vault")
+async def get_owner_vault(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    documents = await db.users.find(
+        {
+            "$or": [
+                {"compliance_document_path": {"$exists": True, "$ne": ""}},
+                {"w9_document_path": {"$exists": True, "$ne": ""}},
+                {"w9_uploaded": True},
+            ]
+        },
+        {"password_hash": 0},
+    ).sort("created_at", -1).to_list(500)
+
+    items = []
+    for doc in documents:
+        doc_id = doc.pop("_id", None)
+        items.append({
+            "id": str(doc_id) if doc_id else None,
+            "name": doc.get("name"),
+            "email": doc.get("email"),
+            "role": doc.get("role"),
+            "plan": doc.get("plan"),
+            "compliance_status": get_compliance_status(doc),
+            "compliance_document_path": doc.get("compliance_document_path") or doc.get("w9_document_path"),
+            "compliance_uploaded_at": doc.get("w9_uploaded_at"),
+            "updated_at": doc.get("updated_at"),
+        })
+
+    return {
+        "storage_mode": "local",
+        "storage_path": str(COMPLIANCE_UPLOAD_DIR),
+        "items": items,
     }
 
 

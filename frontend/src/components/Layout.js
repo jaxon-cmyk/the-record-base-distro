@@ -4,7 +4,7 @@ import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -42,6 +42,7 @@ const adminNavItems = [
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail },
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper },
   { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield },
+  { path: '/admin/owner-vault', label: 'Owner Vault', roles: adminPanelRoles.ownerVault, icon: Crown },
 ];
 
 export function Layout({ children }) {

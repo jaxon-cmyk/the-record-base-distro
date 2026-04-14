@@ -312,6 +312,7 @@ export const adminAPI = {
   getComplianceQueue: () => api.get('/admin/compliance'),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),
+  getOwnerVault: () => api.get('/admin/owner-vault'),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),
   getNewsPosts: () => api.get('/admin/news'),

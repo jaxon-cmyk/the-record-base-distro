@@ -1,19 +1,17 @@
 # The Record Base
 
-## Google Drive Compliance Setup
+## Compliance Storage
 
-Set these environment variables for the backend:
+Tax forms are stored locally on the server under:
 
-- `GOOGLE_SERVICE_ACCOUNT_JSON`: the full service-account JSON, or a base64-encoded version of it
-- `GOOGLE_SERVICE_ACCOUNT_EMAIL`: `the-record-base@therecordbase.iam.gserviceaccount.com`
-- `GOOGLE_DRIVE_COMPLIANCE_FOLDER_ID`: the parent Drive folder ID for tax form storage
-- `GOOGLE_APPLICATION_CREDENTIALS`: optional path to a mounted service-account JSON file if you do not want to pass the JSON directly
+- `secure_docs/compliance`
 
-Share the Drive folder with the service account email above and grant it Editor access.
+The upload flow renames files to:
 
-The backend will create and use these subfolders automatically:
+- `[User_ID]_[Legal_Name]_TaxForm_[Timestamp]`
 
-- `Incoming`
-- `Verified_Archives`
+The admin interface now includes an owner-only area:
 
-Uploads stream directly to Google Drive, and the Drive client is built with discovery caching disabled.
+- `Owner Vault`
+
+Only the `owner` role can access that page.
