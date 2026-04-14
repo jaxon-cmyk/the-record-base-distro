@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
-import { authAPI, dashboardAPI, releasesAPI } from '../lib/api';
+import { authAPI, complianceAPI, dashboardAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
@@ -25,10 +25,13 @@ export default function Dashboard() {
   const [labelName, setLabelName] = useState(user?.label_name || '');
   const [labelSaving, setLabelSaving] = useState(false);
   const [labelFeedback, setLabelFeedback] = useState('');
+  const [complianceFile, setComplianceFile] = useState(null);
+  const [complianceSaving, setComplianceSaving] = useState(false);
+  const [complianceFeedback, setComplianceFeedback] = useState('');
 
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
-  const hasW9 = Boolean(user?.w9_uploaded || user?.w9_status === 'uploaded' || user?.tax_form_uploaded || user?.tax_form_status === 'uploaded' || user?.w9_document_path || user?.tax_form_path);
+  const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
     artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
@@ -74,6 +77,23 @@ export default function Dashboard() {
       setLabelFeedback(err.response?.data?.detail || 'Failed to update label name.');
     } finally {
       setLabelSaving(false);
+    }
+  };
+
+  const handleComplianceUpload = async (e) => {
+    e.preventDefault();
+    if (!complianceFile) return;
+    setComplianceSaving(true);
+    setComplianceFeedback('');
+    try {
+      await complianceAPI.upload(complianceFile);
+      await refreshUser();
+      setComplianceFile(null);
+      setComplianceFeedback('Compliance document uploaded and queued for verification.');
+    } catch (err) {
+      setComplianceFeedback(err.response?.data?.detail || 'Failed to upload compliance document.');
+    } finally {
+      setComplianceSaving(false);
     }
   };
 
@@ -300,9 +320,31 @@ export default function Dashboard() {
                     </div>
                   </div>
                 ) : (
-                  <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100">
-                    Payout Status: Pending (Tax Form Required).
-                  </span>
+                  <div className="space-y-3">
+                    <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100">
+                      Payout Status: Pending (Tax Form Required).
+                    </span>
+                    <form onSubmit={handleComplianceUpload} className="space-y-3">
+                      <Input
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                        onChange={(event) => setComplianceFile(event.target.files?.[0] || null)}
+                        className="bg-surface-elevated border-white/10 text-white"
+                      />
+                      <Button
+                        type="submit"
+                        disabled={!complianceFile || complianceSaving}
+                        className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                      >
+                        {complianceSaving ? 'Uploading...' : 'Upload W-9'}
+                      </Button>
+                    </form>
+                    {complianceFeedback && (
+                      <p className={`text-sm ${complianceFeedback.includes('Failed') ? 'text-red-400' : 'text-emerald-300'}`}>
+                        {complianceFeedback}
+                      </p>
+                    )}
+                  </div>
                 )}
               </motion.div>
 

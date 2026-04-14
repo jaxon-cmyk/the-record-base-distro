@@ -19,11 +19,25 @@ export default function Signup() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [dob, setDob] = useState('');
+  const [guardianName, setGuardianName] = useState('');
+  const [guardianAgreement, setGuardianAgreement] = useState(false);
+  const [acceptedAgreement, setAcceptedAgreement] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { register } = useAuth();
   const navigate = useNavigate();
+  const age = dob ? (() => {
+    const birthDate = new Date(`${dob}T00:00:00`);
+    if (Number.isNaN(birthDate.getTime())) return null;
+    const today = new Date();
+    let years = today.getFullYear() - birthDate.getFullYear();
+    const monthDiff = today.getMonth() - birthDate.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) years -= 1;
+    return years;
+  })() : null;
+  const needsGuardian = age !== null && age >= 13 && age < 18;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -33,11 +47,45 @@ export default function Signup() {
       setError('Password must be at least 6 characters');
       return;
     }
+    if (!dob) {
+      setError('Date of birth is required');
+      return;
+    }
+    if (age === null) {
+      setError('Please enter a valid date of birth');
+      return;
+    }
+    if (age < 13) {
+      setError('You must be at least 13 years old to register');
+      return;
+    }
+    if (needsGuardian) {
+      if (!guardianName.trim()) {
+        setError('Parent or guardian name is required for artists under 18');
+        return;
+      }
+      if (!guardianAgreement) {
+        setError('Guardian agreement is required for artists under 18');
+        return;
+      }
+    }
+    if (!acceptedAgreement) {
+      setError('You must accept the Master Distribution Agreement to continue');
+      return;
+    }
 
     setLoading(true);
 
     try {
-      await register(email, password, name);
+      await register({
+        email,
+        password,
+        name,
+        dob,
+        guardian_name: needsGuardian ? guardianName.trim() : null,
+        guardian_agreement: needsGuardian ? guardianAgreement : false,
+        agreement_version: 'master_agreement_v3',
+      });
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
       } else if (redirectPath) {
@@ -153,6 +201,66 @@ export default function Signup() {
                 <p className="text-xs text-gray-500 mt-1">Must be at least 6 characters</p>
               </div>
 
+              <div>
+                <Label htmlFor="dob" className="text-gray-300">Date of Birth</Label>
+                <Input
+                  id="dob"
+                  type="date"
+                  value={dob}
+                  onChange={(e) => setDob(e.target.value)}
+                  required
+                  className="mt-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3]"
+                  data-testid="signup-dob-input"
+                />
+                {age !== null && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    {age < 18 ? 'Guardian approval is required for artists under 18.' : 'You can register independently.'}
+                  </p>
+                )}
+              </div>
+
+              {needsGuardian && (
+                <>
+                  <div>
+                    <Label htmlFor="guardianName" className="text-gray-300">Parent / Guardian Name</Label>
+                    <Input
+                      id="guardianName"
+                      type="text"
+                      value={guardianName}
+                      onChange={(e) => setGuardianName(e.target.value)}
+                      placeholder="Guardian full name"
+                      className="mt-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3]"
+                      data-testid="signup-guardian-name-input"
+                    />
+                  </div>
+                  <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={guardianAgreement}
+                      onChange={(e) => setGuardianAgreement(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-white/20 bg-transparent text-[#0070f3] focus:ring-[#0070f3]"
+                      data-testid="signup-guardian-agreement"
+                    />
+                    <span>
+                      I am the parent/guardian of this artist and agree to the Master Distribution Agreement on their behalf.
+                    </span>
+                  </label>
+                </>
+              )}
+
+              <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={acceptedAgreement}
+                  onChange={(e) => setAcceptedAgreement(e.target.checked)}
+                  className="mt-1 h-4 w-4 rounded border-white/20 bg-transparent text-[#0070f3] focus:ring-[#0070f3]"
+                  data-testid="signup-agreement"
+                />
+                <span>
+                  I accept the Master Distribution Agreement and Privacy Policy.
+                </span>
+              </label>
+
               <Button
                 type="submit"
                 disabled={loading}
@@ -162,10 +270,10 @@ export default function Signup() {
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Creating account...
+                    Accepting agreement...
                   </>
                 ) : (
-                  'Create Account'
+                  'Accept & Create Account'
                 )}
               </Button>
             </form>

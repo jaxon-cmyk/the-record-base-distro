@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { useEffect } from "react";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
+import AgreementModal from "./components/AgreementModal";
 import { Toaster } from "./components/ui/sonner";
 
 // Public Pages
@@ -67,6 +68,7 @@ import AdminLyrics from "./pages/admin/Lyrics";
 import AdminCareers from "./pages/admin/Careers";
 import AdminMarketing from "./pages/admin/Marketing";
 import AdminNews from "./pages/admin/News";
+import AdminCompliance from "./pages/admin/Compliance";
 
 function ScrollToTop() {
   const location = useLocation();
@@ -281,6 +283,11 @@ function App() {
               <AdminNews />
             </AdminRoute>
           } />
+          <Route path="/admin/compliance" element={
+            <AdminRoute requiredRoles={adminPanelRoles.compliance}>
+              <AdminCompliance />
+            </AdminRoute>
+          } />
           <Route path="/admin/lyrics" element={
             <AdminRoute requiredRoles={adminPanelRoles.lyrics}>
               <AdminLyrics />
@@ -290,6 +297,7 @@ function App() {
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <AgreementModal />
       </BrowserRouter>
       <Toaster position="top-right" />
     </AuthProvider>

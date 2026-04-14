@@ -94,6 +94,8 @@ UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
+SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
+COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
@@ -112,6 +114,8 @@ def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
+    COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_release_brand_name(user: dict) -> str:
@@ -1279,6 +1283,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
         title = (track.get("title") or "").strip()
         if not title:
             raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing a title")
+        title = normalize_tier_title(title)
         normalized_tracks.append({
             "id": str(uuid.uuid4()),
             "track_number": index + 1,
@@ -1302,6 +1307,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
 
     if not normalized_tracks:
         fallback_title = (release_data.title or "").strip()
+        fallback_title = normalize_tier_title(fallback_title or "Track 1")
         normalized_tracks.append({
             "id": str(uuid.uuid4()),
             "track_number": 1,
@@ -3154,6 +3160,8 @@ async def get_current_user(request: Request) -> dict:
         user["active_paid_plan"] = subscription.get("plan") if subscription else None
         user["has_paid_subscription"] = bool(subscription)
         user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
+        user["compliance_status"] = get_compliance_status(user)
+        user["agreement_version_accepted"] = get_agreement_version_accepted(user)
         return user
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
@@ -3284,6 +3292,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "lyrics": {"owner", "admin", "qc_officer"},
     "staff": {"owner"},
     "marketing": {"owner", "admin"},
+    "compliance": {"owner", "admin"},
 }
 
 
@@ -3311,6 +3320,11 @@ class UserRegister(BaseModel):
     password: str
     name: str
     role: str = "artist"
+    agreement_version_accepted: Optional[int] = 3
+    dob: Optional[str] = None
+    guardian_name: Optional[str] = None
+    guardian_agreement: Optional[bool] = False
+    agreement_version: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -3328,7 +3342,10 @@ class UserResponse(BaseModel):
     onboarding_complete: bool = False
     team_id: Optional[str] = None
     team_access_enabled: bool = False
+    compliance_status: str = "PENDING"
+    agreement_version_accepted: Optional[int] = 3
     w9_uploaded: bool = False
+    w9_verified: bool = False
     created_at: str
 
 class OnboardingPlan(BaseModel):
@@ -3346,6 +3363,22 @@ class UserProfileUpdate(BaseModel):
     label_name: Optional[str] = None
 
 
+class ComplianceVerificationUpdate(BaseModel):
+    w9_verified: bool
+
+
+class ComplianceUploadResponse(BaseModel):
+    message: str
+    uploaded: bool
+    file_path: str
+    compliance_status: str = "PENDING"
+
+
+class AgreementAcceptanceResponse(BaseModel):
+    message: str
+    agreement_version_accepted: int = 3
+
+
 def has_uploaded_w9(user: dict) -> bool:
     return bool(
         user.get("w9_uploaded")
@@ -3355,6 +3388,146 @@ def has_uploaded_w9(user: dict) -> bool:
         or user.get("w9_document_path")
         or user.get("tax_form_path")
     )
+
+
+def get_compliance_status(user: dict) -> str:
+    status = (user.get("compliance_status") or "").strip().upper()
+    if status in {"PENDING", "VERIFIED"}:
+        return status
+    if is_w9_verified(user):
+        return "VERIFIED"
+    return "PENDING"
+
+
+def is_w9_verified(user: dict) -> bool:
+    return bool(user.get("w9_verified"))
+
+
+def get_agreement_version_accepted(user: dict) -> int:
+    try:
+        value = int(user.get("agreement_version_accepted") or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return max(0, value)
+
+
+def agreement_is_accepted(user: dict) -> bool:
+    return get_agreement_version_accepted(user) >= 3
+
+
+def parse_iso_date(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed
+    except ValueError:
+        return None
+
+
+def calculate_age(dob_value: Optional[str]) -> Optional[int]:
+    parsed = parse_iso_date(dob_value)
+    if not parsed:
+        return None
+    today = datetime.now(timezone.utc).date()
+    birth_date = parsed.date()
+    years = today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+    return years
+
+
+def normalize_tier_title(value: Optional[str]) -> str:
+    normalized = (value or "").strip()
+    if not normalized:
+        return ""
+    letters = "".join(re.findall(r"[A-Za-z]", normalized))
+    if len(letters) >= 5 and letters == letters.upper() and letters != letters.lower():
+        raise HTTPException(status_code=400, detail="Song title cannot be written in all caps")
+    return normalized
+
+
+def require_verified_tax_form(user: dict) -> None:
+    if get_compliance_status(user) != "VERIFIED":
+        raise HTTPException(status_code=403, detail="Tax compliance required")
+
+
+def require_agreement_version_accepted(user: dict) -> None:
+    if not agreement_is_accepted(user):
+        raise HTTPException(status_code=403, detail="Agreement acceptance required")
+
+
+def validate_compliance_upload(file: UploadFile) -> str:
+    filename = (file.filename or "").strip().lower()
+    extension = Path(filename).suffix.lower()
+    if extension not in {".pdf", ".jpg", ".jpeg", ".png"}:
+        raise HTTPException(status_code=400, detail="Compliance upload must be a PDF, JPG, or PNG file")
+    content_type = (file.content_type or "").lower()
+    if extension == ".pdf" and content_type not in {"application/pdf", "application/x-pdf", "application/octet-stream"}:
+        raise HTTPException(status_code=400, detail="Compliance upload must be a PDF file")
+    if extension in {".jpg", ".jpeg"} and content_type not in {"image/jpeg", "image/jpg", "application/octet-stream"}:
+        raise HTTPException(status_code=400, detail="Compliance upload must be a JPG file")
+    if extension == ".png" and content_type not in {"image/png", "application/octet-stream"}:
+        raise HTTPException(status_code=400, detail="Compliance upload must be a PNG file")
+    return extension
+
+
+def resolve_compliance_document_path(user: dict) -> Optional[Path]:
+    stored_path = (user.get("compliance_document_path") or user.get("w9_document_path") or "").strip()
+    if not stored_path:
+        return None
+    candidate = Path(stored_path)
+    if candidate.is_absolute():
+        return candidate
+    if stored_path.startswith("secure_docs/"):
+        return Path(stored_path)
+    if stored_path.startswith("uploads/"):
+        return UPLOADS_ROOT / stored_path.removeprefix("uploads/")
+    return SECURE_DOCS_ROOT / candidate
+
+
+def get_plan_compliance_rules(plan: Optional[str]) -> dict:
+    normalized = (plan or "artist").strip().lower()
+    if normalized == "partner":
+        return {
+            "royalty_split": 95,
+            "priority_upload_queue": True,
+            "multi_artist_profiles": False,
+            "custom_pline_cline": False,
+        }
+    if normalized == "manager":
+        return {
+            "royalty_split": 90,
+            "priority_upload_queue": False,
+            "multi_artist_profiles": True,
+            "custom_pline_cline": False,
+        }
+    if normalized == "label":
+        return {
+            "royalty_split": 100,
+            "priority_upload_queue": False,
+            "multi_artist_profiles": True,
+            "custom_pline_cline": True,
+        }
+    return {
+        "royalty_split": 90,
+        "priority_upload_queue": False,
+        "multi_artist_profiles": False,
+        "custom_pline_cline": False,
+    }
+
+
+async def log_legal_consent(*, user_id: str, email: str, request: Request, accepted_terms: str, guardian_name: Optional[str] = None, dob: Optional[str] = None) -> None:
+    consent_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "user_email": email,
+        "accepted_terms": accepted_terms,
+        "accepted_at": datetime.now(timezone.utc).isoformat(),
+        "ip_address": request.client.host if request.client else None,
+        "user_agent": request.headers.get("user-agent"),
+        "dob": dob,
+        "guardian_name": guardian_name,
+    }
+    await db.legal_consents.insert_one(consent_doc)
 
 
 class BillingSummaryResponse(BaseModel):
@@ -3398,6 +3571,8 @@ class ReleaseCreate(BaseModel):
     original_isrc: Optional[str] = None
     upc: Optional[str] = None
     isrc: Optional[str] = None
+    p_line: Optional[str] = None
+    c_line: Optional[str] = None
     tracks: Optional[List[dict]] = []
     generate_codes: bool = False
     collaborator_splits: Optional[List[dict]] = []
@@ -3434,6 +3609,8 @@ class ReleaseUpdate(BaseModel):
     tracks: Optional[List[dict]] = None
     upc: Optional[str] = None
     isrc: Optional[str] = None
+    p_line: Optional[str] = None
+    c_line: Optional[str] = None
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     assigned_artist_key: Optional[str] = None
@@ -4421,26 +4598,44 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Auth routes
 @api_router.post("/auth/register")
-async def register(user_data: UserRegister, response: Response):
+async def register(user_data: UserRegister, response: Response, request: Request):
     email = user_data.email.lower()
     existing = await db.users.find_one({"email": email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
-    
+
+    age = calculate_age(user_data.dob)
+    if age is None:
+        raise HTTPException(status_code=400, detail="Date of birth is required")
+    if age < 13:
+        raise HTTPException(status_code=400, detail="You must be at least 13 years old to register")
+    guardian_name = (user_data.guardian_name or "").strip() or None
+    if 13 <= age < 18:
+        if not guardian_name:
+            raise HTTPException(status_code=400, detail="Parent or guardian name is required for artists under 18")
+        if not user_data.guardian_agreement:
+            raise HTTPException(status_code=400, detail="Parent or guardian agreement is required for artists under 18")
+
     hashed = hash_password(user_data.password)
     user_doc = {
         "email": email,
         "password_hash": hashed,
         "name": user_data.name,
         "role": "artist",
+        "agreement_version_accepted": 3,
         "label_name": None,
         "artist_name": None,
         "legal_name": None,
+        "compliance_status": "PENDING",
+        "dob": user_data.dob,
+        "guardian_name": guardian_name,
+        "guardian_agreement": bool(user_data.guardian_agreement),
         "plan": None,
         "onboarding_complete": False,
         "team_id": None,
         "team_access_enabled": False,
         "w9_uploaded": False,
+        "w9_verified": False,
         "bank_balance": 0.0,
         "wallet_balance": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat()
@@ -4453,6 +4648,15 @@ async def register(user_data: UserRegister, response: Response):
     
     response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
     response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+
+    await log_legal_consent(
+        user_id=user_id,
+        email=email,
+        request=request,
+        accepted_terms=user_data.agreement_version or "master_agreement_v3",
+        guardian_name=guardian_name,
+        dob=user_data.dob,
+    )
     
     return {
         "id": user_id,
@@ -4461,7 +4665,10 @@ async def register(user_data: UserRegister, response: Response):
         "role": user_doc["role"],
         "onboarding_complete": False,
         "team_access_enabled": False,
+        "compliance_status": "PENDING",
+        "agreement_version_accepted": 3,
         "w9_uploaded": False,
+        "w9_verified": False,
         "created_at": user_doc["created_at"],
         "has_paid_subscription": False,
         "active_paid_plan": None,
@@ -4519,7 +4726,10 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "compliance_status": get_compliance_status(user),
+        "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
+        "w9_verified": is_w9_verified(user),
         "created_at": user.get("created_at"),
         "bank_balance": get_user_available_funds(user),
         "token": access_token
@@ -4541,6 +4751,30 @@ async def logout(response: Response):
     response.delete_cookie("refresh_token", path="/")
     return {"message": "Logged out"}
 
+
+@api_router.post("/user/accept-agreement")
+async def accept_agreement(request: Request):
+    user = await get_current_user(request)
+    now = datetime.now(timezone.utc).isoformat()
+    client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else None)
+    user_agent = request.headers.get("user-agent")
+
+    await db.users.update_one(
+        {"_id": ObjectId(user["_id"])},
+        {"$set": {"agreement_version_accepted": 3, "agreement_accepted_at": now, "agreement_accepted_ip_address": client_ip, "agreement_accepted_user_agent": user_agent, "updated_at": now}},
+    )
+    await db.legal_consents.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user["_id"],
+        "user_email": user.get("email"),
+        "accepted_terms": "master_agreement_v3",
+        "agreement_version_accepted": 3,
+        "accepted_at": now,
+        "ip_address": client_ip,
+        "user_agent": user_agent,
+    })
+    return {"message": "Agreement accepted", "agreement_version_accepted": 3, "accepted_at": now, "ip_address": client_ip}
+
 @api_router.get("/auth/me")
 async def get_me(request: Request):
     user = await get_current_user(request)
@@ -4559,10 +4793,47 @@ async def get_me(request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "compliance_status": get_compliance_status(user),
+        "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
+        "w9_verified": is_w9_verified(user),
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
         "created_at": user.get("created_at")
+    }
+
+
+@api_router.post("/compliance/upload")
+async def upload_compliance_document(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot upload compliance documents")
+
+    extension = validate_compliance_upload(file)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    stored_name = f"{user['_id']}_w9_{timestamp}{extension}"
+    stored_path = COMPLIANCE_UPLOAD_DIR / stored_name
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Compliance document is empty")
+
+    stored_path.write_bytes(contents)
+
+    update_fields = {
+        "w9_uploaded": True,
+        "w9_verified": False,
+        "compliance_status": "PENDING",
+        "compliance_document_path": f"secure_docs/compliance/{stored_name}",
+        "w9_document_path": f"secure_docs/compliance/{stored_name}",
+        "w9_uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_fields})
+    return {
+        "message": "Compliance document uploaded",
+        "uploaded": True,
+        "file_path": update_fields["w9_document_path"],
+        "compliance_status": update_fields["compliance_status"],
     }
 
 @api_router.post("/auth/refresh")
@@ -5290,7 +5561,9 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     sublabel_name = (release_data.sublabel_name or "").strip() or None
     brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
+    plan_rules = get_plan_compliance_rules(get_effective_plan(user))
     
+    title = normalize_tier_title(release_data.title)
     upc = (release_data.upc or "").strip() or None
     isrc = (release_data.isrc or "").strip() or None
     original_release_date = (release_data.original_release_date or "").strip() or None
@@ -5340,7 +5613,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "parent_label_name": parent_label_name,
         "sublabel_name": sublabel_name,
         "label_name": brand_name,
-        "title": release_data.title,
+        "title": title,
         "genre": release_data.genre,
         "language": release_data.language,
         "release_date": release_data.release_date,
@@ -5394,13 +5667,16 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "verification_response_message": None,
         "is_exported": False,
         "exported_at": None,
-        "p_line": f"℗ {datetime.now().year} {brand_name}",
-        "c_line": f"© {datetime.now().year} {brand_name}",
+        "p_line": (release_data.p_line or "").strip() if plan_rules["custom_pline_cline"] else f"℗ {datetime.now().year} The Record Base",
+        "c_line": (release_data.c_line or "").strip() if plan_rules["custom_pline_cline"] else f"© {datetime.now().year} The Record Base",
         "streams": 0,
         "revenue": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    if plan_rules["custom_pline_cline"]:
+        release_doc["p_line"] = release_doc["p_line"] or f"℗ {datetime.now().year} {brand_name}"
+        release_doc["c_line"] = release_doc["c_line"] or f"© {datetime.now().year} {brand_name}"
     release_doc["promo_slug"] = await build_release_slug(release_doc["title"], primary_names, release_doc["id"])
     await db.releases.insert_one(release_doc)
     await sync_release_split_records(release_doc)
@@ -6603,6 +6879,10 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     now = datetime.now(timezone.utc).isoformat()
     update_dict["updated_at"] = now
+    plan_rules = get_plan_compliance_rules(get_effective_plan(user))
+
+    if "title" in update_dict:
+        update_dict["title"] = normalize_tier_title(update_dict["title"])
 
     if "primary_artists" in update_dict:
         normalized_primary = []
@@ -6667,8 +6947,19 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
         update_dict["sublabel_name"] = sublabel_name
         update_dict["label_name"] = brand_name
-        update_dict["p_line"] = f"℗ {datetime.now().year} {brand_name}"
-        update_dict["c_line"] = f"© {datetime.now().year} {brand_name}"
+        if not plan_rules["custom_pline_cline"]:
+            update_dict["p_line"] = f"℗ {datetime.now().year} The Record Base"
+            update_dict["c_line"] = f"© {datetime.now().year} The Record Base"
+
+    if "p_line" in update_dict or "c_line" in update_dict:
+        if plan_rules["custom_pline_cline"]:
+            if "p_line" in update_dict:
+                update_dict["p_line"] = (update_dict.get("p_line") or "").strip() or release.get("p_line") or f"℗ {datetime.now().year} {release.get('label_name') or get_release_brand_name(user)}"
+            if "c_line" in update_dict:
+                update_dict["c_line"] = (update_dict.get("c_line") or "").strip() or release.get("c_line") or f"© {datetime.now().year} {release.get('label_name') or get_release_brand_name(user)}"
+        else:
+            update_dict["p_line"] = f"℗ {datetime.now().year} The Record Base"
+            update_dict["c_line"] = f"© {datetime.now().year} The Record Base"
 
     if "assigned_artist_key" in update_dict:
         update_dict["assigned_artist_key"] = (update_dict.get("assigned_artist_key") or "").strip() or None
@@ -7101,7 +7392,7 @@ async def get_bank_summary(request: Request):
         "bank_balance": get_nonnegative_available_funds(user),
         "can_request_payout": bool(
             user.get("role") in INTERNAL_ROLES
-            or can_manage_artist_earnings(user)
+            or (can_manage_artist_earnings(user) and get_compliance_status(user) == "VERIFIED")
         ),
         "is_read_only": not can_manage_artist_earnings(user),
         "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
@@ -7172,6 +7463,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     user = await get_current_user(request)
     if user["role"] == "viewer" or not can_manage_artist_earnings(user):
         raise HTTPException(status_code=403, detail="Access denied")
+    require_verified_tax_form(user)
     
     available_funds = get_user_available_funds(user)
     if withdrawal.amount > available_funds:
@@ -8875,6 +9167,104 @@ async def get_all_users(request: Request):
     return users_list
 
 
+@api_router.get("/admin/compliance")
+async def get_compliance_queue(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "compliance")
+
+    candidates = await db.users.find(
+        {
+            "$or": [
+                {"compliance_document_path": {"$exists": True, "$ne": ""}},
+                {"w9_document_path": {"$exists": True, "$ne": ""}},
+                {"w9_uploaded": True},
+            ]
+        },
+        {"password_hash": 0},
+    ).sort("created_at", -1).to_list(500)
+
+    items = []
+    for item in candidates:
+        item_id = item.pop("_id", None)
+        items.append({
+            "id": str(item_id) if item_id else None,
+            "name": item.get("name"),
+            "email": item.get("email"),
+            "role": item.get("role"),
+            "plan": item.get("plan"),
+            "compliance_status": get_compliance_status(item),
+            "compliance_document_path": item.get("compliance_document_path") or item.get("w9_document_path"),
+            "compliance_uploaded_at": item.get("w9_uploaded_at"),
+            "updated_at": item.get("updated_at"),
+        })
+    return items
+
+
+@api_router.get("/admin/compliance/{user_id}/document")
+async def download_compliance_document(user_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "compliance")
+
+    try:
+        target_object_id = ObjectId(user_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": target_object_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    doc_path = resolve_compliance_document_path(target)
+    if not doc_path or not doc_path.exists():
+        raise HTTPException(status_code=404, detail="Compliance document not found")
+
+    suffix = doc_path.suffix.lower()
+    media_type = {
+        ".pdf": "application/pdf",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+    }.get(suffix, "application/octet-stream")
+    filename = doc_path.name
+    headers = {"Content-Disposition": f'inline; filename="{filename}"'}
+    return FileResponse(path=doc_path, media_type=media_type, filename=filename, headers=headers)
+
+
+@api_router.post("/admin/compliance/{user_id}/verify")
+async def verify_compliance_document(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "compliance")
+
+    try:
+        target_object_id = ObjectId(user_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": target_object_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not resolve_compliance_document_path(target):
+        raise HTTPException(status_code=400, detail="No compliance file has been uploaded for this user")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"_id": target_object_id},
+        {
+            "$set": {
+                "compliance_status": "VERIFIED",
+                "w9_verified": True,
+                "compliance_verified_at": now,
+                "updated_at": now,
+            }
+        },
+    )
+    return {
+        "message": "Compliance status updated",
+        "compliance_status": "VERIFIED",
+        "verified_at": now,
+    }
+
+
 @api_router.get("/admin/marketing/audience-summary")
 async def get_marketing_audience_summary(request: Request):
     user = await get_current_user(request)
@@ -8933,7 +9323,9 @@ async def update_user(user_id: str, request: Request):
         update_fields["role"] = body["role"]
     if "team_access_enabled" in body:
         update_fields["team_access_enabled"] = bool(body["team_access_enabled"])
-    
+    if "w9_verified" in body:
+        update_fields["w9_verified"] = bool(body["w9_verified"])
+
     if not update_fields:
         raise HTTPException(status_code=400, detail="No valid fields to update")
     
@@ -9020,7 +9412,30 @@ async def export_pending_releases(request: Request):
     releases = await db.releases.find(
         {"status": "approved", "is_exported": {"$ne": True}}
     ).sort("created_at", 1).to_list(500)
-    return [serialize_release(release) for release in releases]
+    owner_ids = [release.get("user_id") for release in releases if release.get("user_id")]
+    owners = []
+    for owner_id in owner_ids:
+        try:
+            owner_key = owner_id if isinstance(owner_id, ObjectId) else ObjectId(owner_id)
+            owner = await db.users.find_one({"_id": owner_key}, {"password_hash": 0})
+            if owner:
+                owners.append(owner)
+        except Exception:
+            continue
+    owner_map = {str(owner["_id"]): owner for owner in owners if owner}
+    serialized = []
+    for release in releases:
+        item = serialize_release(release)
+        owner = owner_map.get(str(release.get("user_id")))
+        if owner:
+            item["owner"] = {
+                "id": str(owner["_id"]),
+                "email": owner.get("email"),
+                "name": owner.get("name"),
+                "w9_verified": is_w9_verified(owner),
+            }
+        serialized.append(item)
+    return serialized
 
 
 @api_router.post("/admin/releases/{release_id}/mark-distributed")
@@ -9035,6 +9450,15 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Flagged releases cannot be distributed.")
     if release.get("moderation_status") != "CLEARED":
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
+    owner = None
+    if release.get("user_id"):
+        try:
+            owner_key = release.get("user_id") if isinstance(release.get("user_id"), ObjectId) else ObjectId(release.get("user_id"))
+            owner = await db.users.find_one({"_id": owner_key}, {"password_hash": 0})
+        except Exception:
+            owner = None
+    if not owner or not is_w9_verified(owner):
+        raise HTTPException(status_code=403, detail="Release owner must have a verified tax form before distribution.")
 
     distributed_at = datetime.now(timezone.utc).isoformat()
     update_fields = {
@@ -9656,6 +10080,7 @@ async def create_staff(staff_data: StaffCreate, request: Request):
         "password_hash": hashed,
         "name": staff_data.name,
         "role": staff_data.role,
+        "agreement_version_accepted": 3,
         "label_name": None,
         "artist_name": None,
         "legal_name": staff_data.name,
@@ -9715,6 +10140,7 @@ async def seed_admin():
             "password_hash": hashed,
             "name": "Jaxon",
             "role": "owner",
+            "agreement_version_accepted": 3,
             "label_name": "The Record Base",
             "artist_name": None,
             "legal_name": "Jaxon Admin",

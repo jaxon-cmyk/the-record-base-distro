@@ -60,6 +60,7 @@ export const adminPanelRoles = {
   users: ['owner', 'admin'],
   marketing: ['owner', 'admin'],
   news: ['owner', 'admin'],
+  compliance: ['owner', 'admin'],
 };
 
 export function AdminRoute({ children, requiredRoles }) {

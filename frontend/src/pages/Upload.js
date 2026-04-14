@@ -28,7 +28,7 @@ import {
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 
 const genres = [
@@ -349,12 +349,17 @@ export default function Upload() {
   const [artistLibrary, setArtistLibrary] = useState([]);
   const canUseReleaseBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = hasRosterAccess(user);
+  const planRules = getPlanComplianceRules(user);
+  const canCustomizePlines = planRules.customPlines;
+  const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const activeBrandName = canUseReleaseBranding && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
   const [rightsCertified, setRightsCertified] = useState(false);
   const [assignedArtistKey, setAssignedArtistKey] = useState('');
   const [internalNotes, setInternalNotes] = useState('');
+  const [pLine, setPLine] = useState('');
+  const [cLine, setCLine] = useState('');
 
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
@@ -433,6 +438,8 @@ export default function Upload() {
         setUpc(data.upc && data.upc !== 'Not Assigned' ? data.upc : '');
         setAssignedArtistKey(data.assigned_artist_key || '');
         setInternalNotes(data.internal_notes || '');
+        setPLine(data.p_line || '');
+        setCLine(data.c_line || '');
         setRightsCertified(true);
 
         if (data.release_date) {
@@ -983,6 +990,10 @@ export default function Upload() {
         }
         for (const [index, track] of tracks.entries()) {
           if (!track.title.trim()) { setError(`Track ${index + 1} title is required`); return false; }
+          {
+            const trackTitleError = getMetadataValidationError(`Track ${index + 1} title`, track.title);
+            if (trackTitleError) { setError(trackTitleError); return false; }
+          }
           if (!track.audioFile && !track.existingAudioUrl) { setError(`Track ${index + 1} audio file is required`); return false; }
           if (track.audioFile) {
             const audioValidationError = validateAudioFile(track.audioFile);
@@ -1115,6 +1126,8 @@ export default function Upload() {
         assigned_artist_key: assignedArtistKey || null,
         assigned_artist_name: savedRosterArtists.find((artist) => artist.key === assignedArtistKey)?.name || null,
         internal_notes: internalNotes.trim() || null,
+        p_line: canCustomizePlines ? pLine.trim() || null : null,
+        c_line: canCustomizePlines ? cLine.trim() || null : null,
       };
 
       let releaseId = editingReleaseId;
@@ -2457,15 +2470,41 @@ export default function Upload() {
                   </p>
                 )}
                 <p className="text-gray-400">
-                  P-Line: <span className="text-white font-mono">℗ 2026 {activeBrandName}</span>
+                  P-Line: <span className="text-white font-mono">{canCustomizePlines ? (pLine || `℗ ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `℗ ${new Date().getFullYear()} The Record Base`}</span>
                 </p>
                 <p className="text-gray-400">
-                  C-Line: <span className="text-white font-mono">© 2026 {activeBrandName}</span>
+                  C-Line: <span className="text-white font-mono">{canCustomizePlines ? (cLine || `© ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `© ${new Date().getFullYear()} The Record Base`}</span>
                 </p>
                 <p className="text-gray-400 mt-4 text-xs">
                   Your releases will show "Provided to YouTube by {activeBrandName}"
                 </p>
               </div>
+              {canCustomizePlines ? (
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label className="text-gray-300">P-Line</Label>
+                    <Input
+                      value={pLine}
+                      onChange={(e) => setPLine(e.target.value)}
+                      placeholder={`℗ ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`}
+                      className="mt-1 bg-surface border-white/10 text-white"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-gray-300">C-Line</Label>
+                    <Input
+                      value={cLine}
+                      onChange={(e) => setCLine(e.target.value)}
+                      placeholder={`© ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`}
+                      className="mt-1 bg-surface border-white/10 text-white"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-4 text-xs text-gray-500">
+                  P-Line and C-Line remain locked to The Record Base on this plan.
+                </p>
+              )}
             </div>
 
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
@@ -2483,6 +2522,30 @@ export default function Upload() {
                   <p className="text-sm text-gray-500 mt-2">
                     This agreement is stored with the release submission for compliance and audit history.
                   </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="font-semibold text-white">Digital Fingerprints</h3>
+                  <p className="text-gray-500 text-sm mt-1">
+                    Auto-generated UPC and ISRC codes are the identifiers tied to this release.
+                  </p>
+                </div>
+                <p className="text-xs text-amber-300 max-w-xs text-right">
+                  Artificially inflated streams (bots) will result in immediate forfeiture of all royalties and a $100 per-track takedown fee per Section 5 of the Master Agreement.
+                </p>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-white/10 bg-surface p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">UPC</p>
+                  <p className="font-mono text-white">{upc || 'Distributor generated'}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">ISRC</p>
+                  <p className="font-mono text-white">{tracks[0]?.isrc?.trim() || 'Distributor generated'}</p>
                 </div>
               </div>
             </div>
@@ -2621,6 +2684,12 @@ export default function Upload() {
 
           {renderStep()}
 
+          {currentStep === 6 && complianceStatus !== 'VERIFIED' && (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              Release submission is paused until your W-9 is verified. Upload the tax form from the Dashboard to continue.
+            </div>
+          )}
+
           {/* Navigation */}
           <div className="flex justify-between mt-8 pt-6 border-t border-white/10">
             <Button
@@ -2637,7 +2706,7 @@ export default function Upload() {
             <Button
               type="button"
               onClick={handleNext}
-              disabled={loading}
+              disabled={loading || (currentStep === 6 && complianceStatus !== 'VERIFIED')}
               className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
               data-testid="upload-next"
             >
@@ -2648,7 +2717,11 @@ export default function Upload() {
                 </>
               ) : currentStep === 6 ? (
                 <>
-                  {isEditMode ? 'Save Changes' : 'Create Release'}
+                  {currentStep === 6 && complianceStatus !== 'VERIFIED'
+                    ? 'Pending Verification'
+                    : isEditMode
+                    ? 'Save Changes'
+                    : 'Create Release'}
                   <Check className="w-4 h-4 ml-2" />
                 </>
               ) : (

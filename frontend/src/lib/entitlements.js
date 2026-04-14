@@ -20,6 +20,40 @@ export function getEffectivePlan(user) {
   return plan;
 }
 
+export function getPlanComplianceRules(user) {
+  const plan = getEffectivePlan(user);
+  if (plan === 'partner') {
+    return {
+      royaltySplit: 95,
+      priorityUploadQueue: true,
+      multiArtistProfiles: false,
+      customPlines: false,
+    };
+  }
+  if (plan === 'manager') {
+    return {
+      royaltySplit: 90,
+      priorityUploadQueue: false,
+      multiArtistProfiles: true,
+      customPlines: false,
+    };
+  }
+  if (plan === 'label') {
+    return {
+      royaltySplit: 100,
+      priorityUploadQueue: false,
+      multiArtistProfiles: true,
+      customPlines: true,
+    };
+  }
+  return {
+    royaltySplit: 90,
+    priorityUploadQueue: false,
+    multiArtistProfiles: false,
+    customPlines: false,
+  };
+}
+
 export function hasPaidSubscription(user) {
   return Boolean(user?.has_paid_subscription && getEffectivePlan(user) && SELF_SERVE_PAID_PLANS.has(getEffectivePlan(user)));
 }

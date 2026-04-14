@@ -89,10 +89,13 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const register = async (email, password, name) => {
+  const register = async (payloadOrEmail, password, name) => {
     setError(null);
     try {
-      const { data } = await axios.post(`${API}/auth/register`, { email, password, name }, { withCredentials: true });
+      const payload = typeof payloadOrEmail === 'object' && payloadOrEmail !== null
+        ? payloadOrEmail
+        : { email: payloadOrEmail, password, name };
+      const { data } = await axios.post(`${API}/auth/register`, payload, { withCredentials: true });
       localStorage.setItem('token', data.token);
       setUser(data);
       cacheUser(data);

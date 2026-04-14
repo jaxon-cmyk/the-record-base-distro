@@ -41,6 +41,7 @@ const adminNavItems = [
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail },
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper },
+  { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield },
 ];
 
 export function Layout({ children }) {

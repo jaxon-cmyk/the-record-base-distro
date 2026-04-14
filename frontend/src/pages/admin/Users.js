@@ -57,6 +57,7 @@ export default function AdminUsers() {
   const [editPlan, setEditPlan] = useState('');
   const [editRole, setEditRole] = useState('');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
+  const [w9Verified, setW9Verified] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banUserRecord, setBanUserRecord] = useState(null);
   const [banDuration, setBanDuration] = useState('30');
@@ -83,13 +84,14 @@ export default function AdminUsers() {
     setEditPlan(user.plan || 'artist');
     setEditRole(user.role || 'artist');
     setTeamAccessEnabled(!!user.team_access_enabled);
+    setW9Verified(!!user.w9_verified);
   };
 
   const handleSave = async () => {
     if (!editUser) return;
     setSaving(true);
     try {
-      await adminAPI.updateUser(editUser.id, { plan: editPlan, role: editRole, team_access_enabled: teamAccessEnabled });
+      await adminAPI.updateUser(editUser.id, { plan: editPlan, role: editRole, team_access_enabled: teamAccessEnabled, w9_verified: w9Verified });
       setEditUser(null);
       loadUsers();
     } catch (err) {
@@ -381,6 +383,19 @@ export default function AdminUsers() {
                     onCheckedChange={setTeamAccessEnabled}
                     className="data-[state=checked]:bg-[#0070f3]"
                     data-testid="edit-team-access-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
+                  <div className="pr-4">
+                    <p className="text-sm text-white font-medium">W-9 Verified</p>
+                    <p className="text-xs text-gray-400">Required before payouts and release distribution can be completed.</p>
+                  </div>
+                  <Switch
+                    checked={w9Verified}
+                    onCheckedChange={setW9Verified}
+                    className="data-[state=checked]:bg-emerald-500"
+                    data-testid="edit-w9-verified-switch"
                   />
                 </div>
 

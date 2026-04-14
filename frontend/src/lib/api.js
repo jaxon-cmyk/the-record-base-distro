@@ -8,7 +8,38 @@ const api = axios.create({
   withCredentials: true,
 });
 
+const AGREEMENT_ALLOWLIST = ['/auth/', '/user/accept-agreement'];
+
+function getCachedAuthUser() {
+  try {
+    const raw = localStorage.getItem('auth_user');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isAgreementGateLocked() {
+  const user = getCachedAuthUser();
+  const token = localStorage.getItem('token');
+  if (!token || !user) return false;
+  const version = Number(user.agreement_version_accepted || 0);
+  return Number.isFinite(version) ? version < 3 : true;
+}
+
+function isAllowedDuringAgreementGate(config) {
+  const url = (config?.url || '').toString();
+  return AGREEMENT_ALLOWLIST.some((prefix) => url.startsWith(prefix));
+}
+
 api.interceptors.request.use((config) => {
+  if (isAgreementGateLocked() && !isAllowedDuringAgreementGate(config)) {
+    const error = new Error('Agreement acceptance required');
+    error.code = 'ERR_AGREEMENT_GATE';
+    error.isAgreementGate = true;
+    return Promise.reject(error);
+  }
+
   const token = localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -34,6 +65,20 @@ export const authAPI = {
   updateProfile: (data) => api.patch('/auth/profile', data),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
   resetPassword: (token, password) => api.post('/auth/reset-password', { token, password }),
+};
+
+export const userAPI = {
+  acceptAgreement: () => api.post('/user/accept-agreement'),
+};
+
+export const complianceAPI = {
+  upload: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/compliance/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 // Onboarding
@@ -264,6 +309,9 @@ export const adminAPI = {
   deleteCareerApplication: (id) => api.delete(`/admin/careers/applications/${id}`),
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
   getUsers: () => api.get('/admin/users'),
+  getComplianceQueue: () => api.get('/admin/compliance'),
+  getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
+  verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),
   getNewsPosts: () => api.get('/admin/news'),
