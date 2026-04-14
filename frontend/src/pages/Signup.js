@@ -218,28 +218,41 @@ export default function Signup() {
 
               <div>
                 <Label htmlFor="dob" className="text-gray-300">Date of Birth</Label>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="mt-1 w-full justify-start bg-surface border-white/10 text-white hover:bg-white/5"
-                      data-testid="signup-dob-input"
-                    >
-                      <CalendarIcon className="w-4 h-4 mr-2" />
-                      {dobDate ? format(dobDate, 'PPP') : 'Select your date of birth'}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0 bg-surface border-white/10">
-                    <Calendar
-                      mode="single"
-                      selected={dobDate}
-                      onSelect={handleDobSelect}
-                      disabled={(date) => date > new Date() || date < new Date('1900-01-01')}
-                      initialFocus
-                    />
-                  </PopoverContent>
-                </Popover>
+                <div className="mt-1 flex gap-2">
+                  <Input
+                    id="dob"
+                    type="text"
+                    value={dob}
+                    onChange={(e) => setDob(e.target.value)}
+                    placeholder="YYYY-MM-DD"
+                    inputMode="numeric"
+                    autoComplete="bday"
+                    required
+                    className="flex-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3]"
+                    data-testid="signup-dob-input"
+                  />
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0 bg-surface border-white/10 text-white hover:bg-white/5"
+                        aria-label="Open date picker"
+                      >
+                        <CalendarIcon className="w-4 h-4" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0 bg-surface border-white/10">
+                      <Calendar
+                        mode="single"
+                        selected={dobDate}
+                        onSelect={handleDobSelect}
+                        disabled={(date) => date > new Date() || date < new Date('1900-01-01')}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                </div>
                 {age !== null && (
                   <p className="text-xs text-gray-500 mt-1">
                     {age < 18 ? 'Guardian approval is required for artists under 18.' : 'You can register independently.'}
@@ -284,8 +297,20 @@ export default function Signup() {
                   className="mt-1 h-4 w-4 rounded border-white/20 bg-transparent text-[#0070f3] focus:ring-[#0070f3]"
                   data-testid="signup-agreement"
                 />
-                <span>
-                  I accept the Master Distribution Agreement and Privacy Policy.
+                <span className="space-y-2">
+                  <span>
+                    I accept the{' '}
+                    <Link to="/terms" className="text-[#66a8ff] hover:text-white underline underline-offset-4">
+                      Master Distribution Agreement
+                    </Link>{' '}
+                    and{' '}
+                    <Link to="/privacy" className="text-[#66a8ff] hover:text-white underline underline-offset-4">
+                      Privacy Policy
+                    </Link>.
+                  </span>
+                  <span className="block text-xs text-gray-500">
+                    Review the full legal terms before continuing.
+                  </span>
                 </span>
               </label>
 
