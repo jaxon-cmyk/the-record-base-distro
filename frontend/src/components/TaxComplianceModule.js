@@ -14,7 +14,7 @@ const resources = [
 
 export default function TaxComplianceModule() {
   return (
-    <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
+    <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5 sm:p-6">
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0070f3]/15">
           <FileText className="h-5 w-5 text-[#66a8ff]" />
@@ -25,14 +25,28 @@ export default function TaxComplianceModule() {
         </div>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
         {resources.map((resource) => (
-          <Button key={resource.href} asChild className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
-            <a href={resource.href} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="h-4 w-4" />
-              {resource.label}
-            </a>
-          </Button>
+          <div key={resource.href} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0070f3]/15">
+                <ExternalLink className="h-4 w-4 text-[#66a8ff]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium leading-6 text-white">{resource.label}</p>
+                <p className="mt-1 text-xs leading-5 text-gray-500">
+                  Opens in a new tab so you can keep working in the dashboard.
+                </p>
+              </div>
+            </div>
+
+            <Button asChild className="mt-4 w-full justify-between whitespace-normal bg-[#0070f3] px-4 py-3 text-left text-white hover:bg-[#328bf6]">
+              <a href={resource.href} target="_blank" rel="noopener noreferrer">
+                <span className="block text-sm leading-5">{resource.label}</span>
+                <ExternalLink className="h-4 w-4 shrink-0" />
+              </a>
+            </Button>
+          </div>
         ))}
       </div>
 
