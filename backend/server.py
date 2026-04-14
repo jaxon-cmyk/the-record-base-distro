@@ -351,7 +351,14 @@ def serialize_career_application(application: dict) -> dict:
         serialized["_id"] = str(serialized["_id"])
     if serialized.get("status") == "new":
         serialized["status"] = "submitted"
+    elif not (serialized.get("status") or "").strip():
+        serialized["status"] = "submitted"
     return serialized
+
+
+def normalize_career_application_status(value: Optional[str]) -> str:
+    status = (value or "submitted").strip().lower()
+    return "submitted" if status == "new" else status
 
 
 def remove_career_application_resume(application: dict) -> None:
@@ -3321,6 +3328,7 @@ class UserResponse(BaseModel):
     onboarding_complete: bool = False
     team_id: Optional[str] = None
     team_access_enabled: bool = False
+    w9_uploaded: bool = False
     created_at: str
 
 class OnboardingPlan(BaseModel):
@@ -3336,6 +3344,17 @@ class UserProfileUpdate(BaseModel):
     legal_name: Optional[str] = None
     artist_name: Optional[str] = None
     label_name: Optional[str] = None
+
+
+def has_uploaded_w9(user: dict) -> bool:
+    return bool(
+        user.get("w9_uploaded")
+        or user.get("w9_status") == "uploaded"
+        or user.get("tax_form_uploaded")
+        or user.get("tax_form_status") == "uploaded"
+        or user.get("w9_document_path")
+        or user.get("tax_form_path")
+    )
 
 
 class BillingSummaryResponse(BaseModel):
@@ -4421,6 +4440,7 @@ async def register(user_data: UserRegister, response: Response):
         "onboarding_complete": False,
         "team_id": None,
         "team_access_enabled": False,
+        "w9_uploaded": False,
         "bank_balance": 0.0,
         "wallet_balance": 0.0,
         "created_at": datetime.now(timezone.utc).isoformat()
@@ -4441,6 +4461,7 @@ async def register(user_data: UserRegister, response: Response):
         "role": user_doc["role"],
         "onboarding_complete": False,
         "team_access_enabled": False,
+        "w9_uploaded": False,
         "created_at": user_doc["created_at"],
         "has_paid_subscription": False,
         "active_paid_plan": None,
@@ -4498,6 +4519,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "w9_uploaded": has_uploaded_w9(user),
         "created_at": user.get("created_at"),
         "bank_balance": get_user_available_funds(user),
         "token": access_token
@@ -4537,6 +4559,7 @@ async def get_me(request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "w9_uploaded": has_uploaded_w9(user),
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
         "created_at": user.get("created_at")
@@ -5051,10 +5074,10 @@ async def submit_career_application(
             "experience": experience,
             "cover_letter": cover_letter,
             "availability": availability,
-        "status": "submitted",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "submitted_by_user_id": str(user["_id"]) if user else None,
-        "submitted_by_user_email": user["email"] if user else None,
+            "status": "submitted",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_by_user_id": str(user["_id"]) if user else None,
+            "submitted_by_user_email": user["email"] if user else None,
         }
         await db.career_applications.insert_one(application_doc)
         background_tasks.add_task(
@@ -5185,7 +5208,7 @@ async def get_admin_career_applications(request: Request):
     require_admin_panel_access(user, "careers")
 
     applications = await db.career_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    return applications
+    return [serialize_career_application(application) for application in applications]
 
 
 @api_router.delete("/admin/careers/applications/{application_id}")
@@ -5228,9 +5251,12 @@ async def update_admin_career_application(application_id: str, update_data: Care
     if not existing:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    normalized_status = (update_data.status or "").strip().lower()
+    normalized_status = normalize_career_application_status(update_data.status)
     if normalized_status not in {"submitted", "new", "reviewed", "interview", "rejected", "hired"}:
         raise HTTPException(status_code=400, detail="Invalid application status")
+
+    if normalized_status == "new":
+        normalized_status = "submitted"
 
     update_fields = {
         "status": normalized_status,
@@ -9781,6 +9807,14 @@ async def startup():
     await db.help_articles.create_index("slug", unique=True)
     await db.news_posts.create_index("slug", unique=True)
     await db.site_settings.create_index("key", unique=True)
+    await db.career_applications.update_many(
+        {"$or": [
+            {"status": "new"},
+            {"status": {"$exists": False}},
+            {"status": ""},
+        ]},
+        {"$set": {"status": "submitted"}},
+    )
     await seed_admin()
     await seed_help_articles()
     logger.info("The Record Base API started")

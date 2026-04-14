@@ -25,6 +25,8 @@ import Contact from "./pages/Contact";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
 import CopyrightPolicy from "./pages/CopyrightPolicy";
+import DMCA from "./pages/DMCA";
+import TrustSafety from "./pages/TrustSafety";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -99,7 +101,11 @@ function App() {
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms-of-service" element={<TermsOfService />} />
+          <Route path="/terms" element={<TermsOfService />} />
+          <Route path="/dmca" element={<DMCA />} />
+          <Route path="/trust" element={<TrustSafety />} />
           <Route path="/copyright-policy" element={<CopyrightPolicy />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />

@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
   Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
-  CalendarClock, AlertTriangle, Link2
+  CalendarClock, AlertTriangle, Link2, Fingerprint
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -28,6 +28,7 @@ export default function Dashboard() {
 
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
+  const hasW9 = Boolean(user?.w9_uploaded || user?.w9_status === 'uploaded' || user?.tax_form_uploaded || user?.tax_form_status === 'uploaded' || user?.w9_document_path || user?.tax_form_path);
   const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
     artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
@@ -173,6 +174,13 @@ export default function Dashboard() {
     },
   ];
 
+  const fingerprintRelease = [...sortedReleases].find((release) => release?.upc || release?.isrc || (release?.tracks || []).some((track) => track?.isrc))
+    || sortedReleases[0]
+    || null;
+  const fingerprintTrack = fingerprintRelease?.tracks?.find((track) => track?.isrc) || fingerprintRelease?.tracks?.[0] || null;
+  const displayIsrc = fingerprintTrack?.isrc || fingerprintRelease?.isrc || 'Not set yet';
+  const displayUpc = fingerprintRelease?.upc || 'Not set yet';
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -265,6 +273,83 @@ export default function Dashboard() {
                 </div>
               </motion.div>
             )}
+
+            <div className="grid gap-4 lg:grid-cols-2 mb-8">
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.08 }}
+                className="rounded-lg border border-white/10 bg-surface p-6"
+                data-testid="compliance-status-card"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                    {hasW9 ? <ShieldCheck className="w-5 h-5 text-emerald-300" /> : <Clock className="w-5 h-5 text-amber-300" />}
+                  </div>
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Compliance Status</p>
+                    <h2 className="font-unbounded text-xl text-white">Boone&apos;s Peace of Mind</h2>
+                  </div>
+                </div>
+
+                {hasW9 ? (
+                  <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+                    <div className="flex items-center gap-3">
+                      <ShieldCheck className="w-5 h-5 text-emerald-300" />
+                      <p className="font-semibold text-emerald-100">Identity Verified &amp; Payouts Active.</p>
+                    </div>
+                  </div>
+                ) : (
+                  <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100">
+                    Payout Status: Pending (Tax Form Required).
+                  </span>
+                )}
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.12 }}
+                className="rounded-lg border border-white/10 bg-surface p-6"
+                data-testid="digital-fingerprint-card"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                    <Fingerprint className="w-5 h-5 text-[#66a8ff]" />
+                  </div>
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Metadata Tool</p>
+                    <h2 className="font-unbounded text-xl text-white">Digital Fingerprint</h2>
+                  </div>
+                </div>
+
+                {fingerprintRelease ? (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release</p>
+                      <p className="mt-1 font-semibold text-white">{fingerprintRelease.title || 'Untitled release'}</p>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">UPC</p>
+                        <p className="mt-2 font-mono text-lg text-white">{displayUpc}</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">ISRC</p>
+                        <p className="mt-2 font-mono text-lg text-white">{displayIsrc}</p>
+                      </div>
+                    </div>
+                    <p className="text-sm text-gray-400">
+                      These are the registration codes tied to your release and track metadata.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-white/10 bg-surface-elevated p-6 text-sm text-gray-400">
+                    Add a release to see its UPC and ISRC codes here.
+                  </div>
+                )}
+              </motion.div>
+            </div>
 
             {/* Stats Grid */}
             <div className={`grid grid-cols-2 ${statCards.length > 4 ? 'xl:grid-cols-6 lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4 mb-8`}>

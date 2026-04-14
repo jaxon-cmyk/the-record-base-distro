@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { FileText } from 'lucide-react';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 const sections = [
   {
@@ -23,6 +24,8 @@ const sections = [
 ];
 
 export default function TermsOfService() {
+  useDocumentMeta({ title: 'Terms of Service | The Record Base', noindex: true });
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
       <nav className="sticky top-0 z-50 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
@@ -48,7 +51,7 @@ export default function TermsOfService() {
 
           <p className="mt-4 text-sm text-gray-500">Last updated: April 12, 2026</p>
           <p className="mt-6 text-lg leading-8 text-gray-300">
-            This is a draft terms page and should be reviewed before final publication.
+            These terms describe how The Record Base can be used and the responsibilities that apply when content is uploaded or distributed through the platform.
           </p>
 
           <div className="mt-8 space-y-5">
@@ -58,6 +61,12 @@ export default function TermsOfService() {
                 <p className="mt-3 text-sm leading-7 text-gray-300">{section.body}</p>
               </section>
             ))}
+            <section className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-6">
+              <h2 className="font-unbounded text-xl text-white">Indemnification</h2>
+              <p className="mt-3 text-sm leading-7 text-gray-200">
+                <strong>Artists agree to indemnify and hold JW Systems LLC harmless from any legal claims or fees arising from the Artist&apos;s content (e.g., uncleared samples or copyright infringement).</strong>
+              </p>
+            </section>
           </div>
         </div>
       </main>

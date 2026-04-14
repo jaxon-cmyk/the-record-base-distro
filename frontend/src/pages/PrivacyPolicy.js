@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 const sections = [
   {
@@ -23,6 +24,8 @@ const sections = [
 ];
 
 export default function PrivacyPolicy() {
+  useDocumentMeta({ title: 'Privacy Policy | The Record Base', noindex: true });
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
       <nav className="sticky top-0 z-50 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">

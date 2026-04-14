@@ -15,7 +15,7 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-white/10 py-12">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid gap-8 md:grid-cols-[1fr_auto_auto]">
+        <div className="grid gap-8 md:grid-cols-[1fr_auto_auto] xl:grid-cols-[1fr_auto_auto_auto]">
           <div>
             <div className="flex items-center gap-2">
               <div className="flex h-6 w-6 items-center justify-center rounded bg-[#0070f3]">
@@ -45,9 +45,10 @@ export function SiteFooter() {
           <div className="space-y-3 text-sm">
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Legal</p>
             <div className="flex flex-col gap-2">
-              <Link to="/privacy-policy" className="text-gray-400 transition-colors hover:text-white">Privacy Policy</Link>
-              <Link to="/terms-of-service" className="text-gray-400 transition-colors hover:text-white">Terms of Service</Link>
-              <Link to="/copyright-policy" className="text-gray-400 transition-colors hover:text-white">Copyright Policy</Link>
+              <Link to="/dmca" className="text-gray-400 transition-colors hover:text-white">DMCA Policy</Link>
+              <Link to="/terms" className="text-gray-400 transition-colors hover:text-white">Terms of Service</Link>
+              <Link to="/privacy" className="text-gray-400 transition-colors hover:text-white">Privacy Policy</Link>
+              <Link to="/trust" className="text-gray-400 transition-colors hover:text-white">Trust & Safety</Link>
             </div>
             <div className="pt-2 text-xs text-gray-500">
               © 2026 The Record Base. All rights reserved.
