@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
 import { authAPI, complianceAPI, dashboardAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
   Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
@@ -344,6 +345,7 @@ export default function Dashboard() {
                         {complianceFeedback}
                       </p>
                     )}
+                    <TaxComplianceModule />
                   </div>
                 )}
               </motion.div>
