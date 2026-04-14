@@ -4,9 +4,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { Calendar } from '../components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { CalendarIcon } from 'lucide-react';
+import { format } from 'date-fns';
 
 export default function Signup() {
   const location = useLocation();
@@ -38,6 +42,17 @@ export default function Signup() {
     return years;
   })() : null;
   const needsGuardian = age !== null && age >= 13 && age < 18;
+  const dobDate = dob ? new Date(`${dob}T00:00:00`) : null;
+  const handleDobSelect = (date) => {
+    if (!date) {
+      setDob('');
+      return;
+    }
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    setDob(`${year}-${month}-${day}`);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -203,15 +218,28 @@ export default function Signup() {
 
               <div>
                 <Label htmlFor="dob" className="text-gray-300">Date of Birth</Label>
-                <Input
-                  id="dob"
-                  type="date"
-                  value={dob}
-                  onChange={(e) => setDob(e.target.value)}
-                  required
-                  className="mt-1 bg-surface border-white/10 text-white placeholder:text-gray-500 focus:border-[#0070f3] focus:ring-[#0070f3]"
-                  data-testid="signup-dob-input"
-                />
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="mt-1 w-full justify-start bg-surface border-white/10 text-white hover:bg-white/5"
+                      data-testid="signup-dob-input"
+                    >
+                      <CalendarIcon className="w-4 h-4 mr-2" />
+                      {dobDate ? format(dobDate, 'PPP') : 'Select your date of birth'}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0 bg-surface border-white/10">
+                    <Calendar
+                      mode="single"
+                      selected={dobDate}
+                      onSelect={handleDobSelect}
+                      disabled={(date) => date > new Date() || date < new Date('1900-01-01')}
+                      initialFocus
+                    />
+                  </PopoverContent>
+                </Popover>
                 {age !== null && (
                   <p className="text-xs text-gray-500 mt-1">
                     {age < 18 ? 'Guardian approval is required for artists under 18.' : 'You can register independently.'}
