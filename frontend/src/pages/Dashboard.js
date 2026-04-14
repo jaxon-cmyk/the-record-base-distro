@@ -288,7 +288,7 @@ export default function Dashboard() {
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Compliance Status</p>
-                    <h2 className="font-unbounded text-xl text-white">Boone&apos;s Peace of Mind</h2>
+                    <h2 className="font-unbounded text-xl text-white">Identity &amp; Payouts</h2>
                   </div>
                 </div>
 
@@ -318,8 +318,7 @@ export default function Dashboard() {
                     <Fingerprint className="w-5 h-5 text-[#66a8ff]" />
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Metadata Tool</p>
-                    <h2 className="font-unbounded text-xl text-white">Digital Fingerprint</h2>
+                    <h2 className="font-unbounded text-xl text-white">Release Codes</h2>
                   </div>
                 </div>
 

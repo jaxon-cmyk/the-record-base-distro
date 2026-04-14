@@ -36,7 +36,7 @@ export default function DMCA() {
           </div>
 
           <p className="mt-6 text-lg leading-8 text-gray-300">
-            JW Systems LLC is a registered Service Provider. Our Designated Agent for copyright claims is: Copyright Manager, JW Systems LLC, [INSERT ADDRESS], legal@therecordbase.com.
+            JW Systems LLC is a registered Service Provider. Our Designated Agent for copyright claims is: Copyright Manager, JW Systems LLC, legal@therecordbase.com.
           </p>
 
           <section className="mt-8 rounded-2xl border border-white/10 bg-black/20 p-6">
