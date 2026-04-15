@@ -447,7 +447,7 @@ export default function AdminExport() {
   const handleBulkMarkDistributed = async () => {
     if (selectedIds.length === 0) return;
     const eligibleReleaseIds = releases
-      .filter((release) => selectedIds.includes(release.id) && release.moderation_status === 'CLEARED' && release.owner?.w9_verified)
+      .filter((release) => selectedIds.includes(release.id) && release.moderation_status === 'CLEARED')
       .map((release) => release.id);
     if (eligibleReleaseIds.length === 0) return;
     setActionLoading('bulk');
@@ -778,20 +778,17 @@ export default function AdminExport() {
                 <div className="flex flex-col sm:flex-row gap-3">
                   <Button
                     onClick={() => handleMarkDistributed(selectedRelease)}
-                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status === 'FLAGGED' || !selectedRelease.owner?.w9_verified}
+                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status === 'FLAGGED'}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                     data-testid="mark-distributed-btn"
                   >
                     {actionLoading === selectedRelease.id ? (
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    ) : (
-                      <Save className="w-4 h-4 mr-2" />
-                    )}
-                    Mark as Distributed
-                  </Button>
-                  {!selectedRelease.owner?.w9_verified && (
-                    <p className="text-xs text-amber-300 self-center">Owner tax verification is required before distribution.</p>
+                  ) : (
+                    <Save className="w-4 h-4 mr-2" />
                   )}
+                  Mark as Distributed
+                  </Button>
                   <Button variant="ghost" onClick={() => setSelectedRelease(null)} className="text-gray-300 hover:text-white">
                     Close
                   </Button>

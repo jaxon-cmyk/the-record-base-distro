@@ -9775,9 +9775,6 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             owner = await db.users.find_one({"_id": owner_key}, {"password_hash": 0})
         except Exception:
             owner = None
-    if not owner or not is_w9_verified(owner):
-        raise HTTPException(status_code=403, detail="Release owner must have a verified tax form before distribution.")
-
     distributed_at = datetime.now(timezone.utc).isoformat()
     update_fields = {
         "status": "distributed",
