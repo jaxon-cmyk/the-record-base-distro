@@ -22,7 +22,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   // Check if user has completed onboarding
   if (!user.onboarding_complete && 
       !location.pathname.startsWith('/onboarding') && 
-      !['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role)) {
+      !['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role)) {
     return <Navigate to="/onboarding/plan" replace />;
   }
 
@@ -45,6 +45,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 }
 
 export const adminPanelRoles = {
+  boardroom: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin'],
   queue: ['owner', 'admin', 'qc_officer'],
   releaseManager: ['owner', 'admin', 'qc_officer'],
   bank: ['owner', 'admin'],
@@ -56,6 +57,7 @@ export const adminPanelRoles = {
   specialAccess: ['owner', 'admin', 'qc_officer'],
   lyrics: ['owner', 'admin', 'qc_officer'],
   staff: ['owner'],
+  siteStaff: ['owner'],
   careers: ['owner', 'admin'],
   users: ['owner', 'admin'],
   marketing: ['owner', 'admin'],
@@ -65,6 +67,6 @@ export const adminPanelRoles = {
 };
 
 export function AdminRoute({ children, requiredRoles }) {
-  const adminRoles = requiredRoles || ['owner', 'admin', 'qc_officer', 'support_agent'];
+  const adminRoles = requiredRoles || ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'];
   return <ProtectedRoute requiredRoles={adminRoles}>{children}</ProtectedRoute>;
 }

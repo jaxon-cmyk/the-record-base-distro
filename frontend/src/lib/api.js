@@ -104,6 +104,7 @@ export const publicAPI = {
   getPreSaveRelease: (releaseId) => api.get(`/public/releases/${releaseId}/pre-save`),
   getHelpArticles: () => api.get('/help/articles'),
   getSiteAnnouncement: () => api.get('/public/site-announcement'),
+  getSiteStaff: () => api.get('/public/site-staff'),
   getNewsPosts: () => api.get('/public/news'),
   getNewsPost: (slug) => api.get(`/public/news/${slug}`),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
@@ -253,6 +254,7 @@ export const toolsAPI = {
 
 // Admin
 export const adminAPI = {
+  getBoardroom: () => api.get('/admin/boardroom'),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: () => api.get('/admin/queue'),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>
@@ -319,6 +321,17 @@ export const adminAPI = {
   createNewsPost: (data) => api.post('/admin/news', data),
   updateNewsPost: (id, data) => api.patch(`/admin/news/${id}`, data),
   deleteNewsPost: (id) => api.delete(`/admin/news/${id}`),
+  getSiteStaff: () => api.get('/admin/site-staff'),
+  createSiteStaff: (data) => api.post('/admin/site-staff', data),
+  updateSiteStaff: (id, data) => api.patch(`/admin/site-staff/${id}`, data),
+  deleteSiteStaff: (id) => api.delete(`/admin/site-staff/${id}`),
+  uploadSiteStaffImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/site-staff/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getSiteAnnouncement: () => api.get('/admin/site-announcement'),
   updateSiteAnnouncement: (data) => api.patch('/admin/site-announcement', data),
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),

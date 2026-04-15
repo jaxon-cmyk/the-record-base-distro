@@ -101,6 +101,7 @@ UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
+SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID = (
@@ -131,6 +132,7 @@ def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -2081,6 +2083,103 @@ def validate_upload_file(file: UploadFile, *, allowed_extensions: set[str], max_
     return extension
 
 
+def normalize_site_staff_page(value: Optional[str]) -> str:
+    normalized = (value or "").strip().lower()
+    if normalized not in {"pricing", "careers"}:
+        raise HTTPException(status_code=400, detail="Invalid page target")
+    return normalized
+
+
+def normalize_site_staff_pages(values: Optional[List[str]]) -> List[str]:
+    pages = []
+    for raw_value in values or []:
+        page = (raw_value or "").strip().lower()
+        if page in {"pricing", "careers"} and page not in pages:
+            pages.append(page)
+    if not pages:
+        pages = ["pricing", "careers"]
+    return pages
+
+
+def normalize_site_staff_section(value: Optional[str]) -> str:
+    normalized = (value or "department_head").strip().lower().replace(" ", "_")
+    if normalized not in {"leadership", "executive", "department_head", "custom"}:
+        return "custom"
+    return normalized
+
+
+def normalize_site_staff_slot_key(value: Optional[str], name: str, title: str) -> str:
+    raw = (value or "").strip().lower()
+    if raw:
+        return slugify_text(raw)
+    base = f"{title or name or 'staff'}-{uuid.uuid4().hex[:8]}"
+    return slugify_text(base)
+
+
+def serialize_site_staff_card(card: dict) -> dict:
+    return {
+        "id": str(card.get("_id")) if card.get("_id") else card.get("id") or card.get("slot_key"),
+        "slot_key": card.get("slot_key"),
+        "name": card.get("name"),
+        "title": card.get("title"),
+        "support_role": card.get("support_role"),
+        "message": card.get("message"),
+        "description": card.get("description"),
+        "image_url": card.get("image_url"),
+        "pages": card.get("pages") or ["pricing", "careers"],
+        "section": card.get("section") or "custom",
+        "order_index": card.get("order_index") or 0,
+        "vacant": bool(card.get("vacant")),
+        "abbreviation": card.get("abbreviation"),
+        "active": bool(card.get("active", True)),
+        "created_at": card.get("created_at"),
+        "updated_at": card.get("updated_at"),
+        "source": card.get("source") or "custom",
+    }
+
+
+def _site_staff_default_map() -> dict:
+    return {card["slot_key"]: card for card in DEFAULT_SITE_STAFF_CARDS}
+
+
+def build_site_staff_view(card: dict, default_card: Optional[dict] = None) -> dict:
+    base = dict(default_card or {})
+    base.update({k: v for k, v in card.items() if v is not None})
+    base.setdefault("pages", (default_card or {}).get("pages") or ["pricing", "careers"])
+    base.setdefault("section", (default_card or {}).get("section") or "custom")
+    base.setdefault("order_index", (default_card or {}).get("order_index") or 0)
+    base.setdefault("active", True)
+    base.setdefault("vacant", False)
+    base["source"] = "custom" if card.get("created_at") else "default"
+    return serialize_site_staff_card(base)
+
+
+async def load_site_staff_cards(include_inactive: bool = False) -> List[dict]:
+    defaults = _site_staff_default_map()
+    custom_cards = await db.site_staff_cards.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500)
+    merged: dict[str, dict] = {}
+
+    for slot_key, default_card in defaults.items():
+        merged[slot_key] = build_site_staff_view(default_card, default_card)
+
+    for card in custom_cards:
+        slot_key = normalize_site_staff_slot_key(card.get("slot_key"), card.get("name") or "", card.get("title") or "")
+        card["slot_key"] = slot_key
+        default_card = defaults.get(slot_key)
+        merged[slot_key] = build_site_staff_view(card, default_card)
+
+    cards = list(merged.values())
+    if not include_inactive:
+        cards = [card for card in cards if card.get("active", True)]
+    cards.sort(key=lambda item: (item.get("section") or "custom", item.get("order_index") or 0, item.get("name") or ""))
+    return cards
+
+
+def resolve_site_staff_image_url(image_url: Optional[str]) -> Optional[str]:
+    value = (image_url or "").strip()
+    return value or None
+
+
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
     release_title = release.get("title") or "This release"
     release_artists = ", ".join(extract_artist_names(release))
@@ -3379,6 +3478,7 @@ async def get_current_user(request: Request) -> dict:
         user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
         user["compliance_status"] = get_compliance_status(user)
         user["agreement_version_accepted"] = get_agreement_version_accepted(user)
+        user.update(get_user_power_context(user))
         return user
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
@@ -3395,13 +3495,94 @@ async def get_current_user_optional(request: Request) -> Optional[dict]:
         raise
 
 # Roles
-INTERNAL_ROLES = ["owner", "admin", "qc_officer", "support_agent"]
+INTERNAL_ROLES = [
+    "owner",
+    "coo",
+    "cao",
+    "aceo",
+    "acoo",
+    "cmo",
+    "cto",
+    "cfo",
+    "cro",
+    "cco",
+    "admin",
+    "qc_officer",
+    "support_agent",
+]
 EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
 SELF_SERVE_PAID_PLANS = {"label", "manager"}
 PAID_SUBSCRIPTION_DAYS = 365
+BOARD_ACCESS_MIN_LEVEL = 8
+DEPT_HEAD_MIN_LEVEL = 7
+SEAT_STATUS_ACTIVE = "active"
+SEAT_STATUS_VACANT = "vacant"
+ROLE_POWER_LEVELS = {
+    "owner": 10,
+    "coo": 9,
+    "cao": 8,
+    "aceo": 8,
+    "acoo": 8,
+    "cmo": 7,
+    "cto": 7,
+    "cfo": 7,
+    "cro": 7,
+    "cco": 7,
+    "admin": 6,
+    "qc_officer": 5,
+    "support_agent": 4,
+    "label_owner": 3,
+    "label_manager": 2,
+    "manager": 2,
+    "partner": 2,
+    "artist": 1,
+    "viewer": 0,
+}
+ROLE_SEAT_TITLES = {
+    "owner": "Chairman",
+    "coo": "Vice Chairman",
+    "cao": "Chief Administrative Officer",
+    "aceo": "Assistant Chief Executive Officer",
+    "acoo": "Assistant Chief Operating Officer",
+    "cmo": "Chief Marketing Officer",
+    "cto": "Chief Technology Officer",
+    "cfo": "Chief Financial Officer",
+    "cro": "Chief Revenue Officer",
+    "cco": "Chief Compliance Officer",
+    "admin": "Operations Administrator",
+    "qc_officer": "Quality Control Officer",
+    "support_agent": "Support Agent",
+    "label_owner": "Label Owner",
+    "label_manager": "Label Manager",
+    "manager": "Manager",
+    "partner": "Partner",
+    "artist": "Artist",
+    "viewer": "Viewer",
+}
+ROLE_DEPARTMENTS = {
+    "owner": "Boardroom",
+    "coo": "Operations",
+    "cao": "Administration",
+    "aceo": "Executive Office",
+    "acoo": "Operations",
+    "cmo": "Marketing",
+    "cto": "Technology",
+    "cfo": "Finance",
+    "cro": "Revenue",
+    "cco": "Compliance",
+    "admin": "Operations",
+    "qc_officer": "Distribution",
+    "support_agent": "Support",
+    "label_owner": "Label",
+    "label_manager": "Label",
+    "manager": "Management",
+    "partner": "Partnerships",
+    "artist": "Artist",
+    "viewer": "Viewer",
+}
 ADMIN_PLAN_ORDER = {
     "enterprise": 0,
     "label": 1,
@@ -3437,6 +3618,103 @@ def get_admin_plan(user: Optional[dict], release: Optional[dict] = None) -> str:
 
 def get_admin_plan_rank(user: Optional[dict], release: Optional[dict] = None) -> int:
     return ADMIN_PLAN_ORDER.get(get_admin_plan(user, release), len(ADMIN_PLAN_ORDER))
+
+
+def normalize_seat_status(value: Optional[str]) -> str:
+    normalized = (value or SEAT_STATUS_ACTIVE).strip().lower()
+    if normalized not in {SEAT_STATUS_ACTIVE, SEAT_STATUS_VACANT}:
+        raise HTTPException(status_code=400, detail="Invalid seat status")
+    return normalized
+
+
+def normalize_power_level(value: Optional[int | str]) -> int:
+    try:
+        level = int(value if value is not None else 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid power level")
+    if level < 0 or level > 10:
+        raise HTTPException(status_code=400, detail="Power level must be between 0 and 10")
+    return level
+
+
+def get_user_role_key(user: Optional[dict]) -> str:
+    return (user or {}).get("role", "").strip().lower()
+
+
+def get_user_power_level(user: Optional[dict]) -> int:
+    if not user:
+        return 0
+    if get_user_seat_status(user) == SEAT_STATUS_VACANT:
+        return 0
+    raw = user.get("power_level")
+    if raw is not None and str(raw).strip() != "":
+        return normalize_power_level(raw)
+    return ROLE_POWER_LEVELS.get(get_user_role_key(user), 0)
+
+
+def get_user_seat_title(user: Optional[dict]) -> str:
+    if not user:
+        return "Unassigned"
+    explicit = (user.get("seat_title") or "").strip()
+    if explicit:
+        return explicit
+    role_key = get_user_role_key(user)
+    return ROLE_SEAT_TITLES.get(role_key, role_key.replace("_", " ").title() if role_key else "Unassigned")
+
+
+def get_user_seat_department(user: Optional[dict]) -> str:
+    if not user:
+        return "Unassigned"
+    explicit = (user.get("seat_department") or "").strip()
+    if explicit:
+        return explicit
+    role_key = get_user_role_key(user)
+    return ROLE_DEPARTMENTS.get(role_key, "General")
+
+
+def get_user_seat_status(user: Optional[dict]) -> str:
+    return normalize_seat_status((user or {}).get("seat_status") or (user or {}).get("seat_state") or SEAT_STATUS_ACTIVE)
+
+
+def is_vacant_seat(user: Optional[dict]) -> bool:
+    return get_user_seat_status(user) == SEAT_STATUS_VACANT
+
+
+def get_user_seat_label(user: Optional[dict]) -> str:
+    return f"{(user or {}).get('name') or (user or {}).get('email') or 'Unassigned'} - {get_user_seat_title(user)}"
+
+
+def get_user_power_context(user: Optional[dict]) -> dict:
+    role = get_user_role_key(user)
+    return {
+        "power_level": get_user_power_level(user),
+        "seat_title": get_user_seat_title(user),
+        "seat_department": get_user_seat_department(user),
+        "seat_status": get_user_seat_status(user),
+        "is_vacant": is_vacant_seat(user),
+        "role": role,
+    }
+
+
+def require_board_access(user: dict) -> None:
+    if get_user_power_level(user) < BOARD_ACCESS_MIN_LEVEL:
+        raise HTTPException(status_code=403, detail="Board access required")
+
+
+def require_dept_head(user: dict, dept_name: str) -> None:
+    if get_user_power_level(user) < DEPT_HEAD_MIN_LEVEL:
+        raise HTTPException(status_code=403, detail=f"{dept_name} department head access required")
+    department = get_user_seat_department(user).strip().lower()
+    if department != dept_name.strip().lower():
+        raise HTTPException(status_code=403, detail=f"{dept_name} department access required")
+
+
+def vice_chairman_override(user: dict, dept_name: str) -> bool:
+    if get_user_power_level(user) >= 9:
+        return True
+    if get_user_role_key(user) == "coo":
+        return True
+    return False
 
 
 def get_admin_plan_label(plan: Optional[str]) -> str:
@@ -3552,6 +3830,10 @@ class UserResponse(BaseModel):
     email: str
     name: str
     role: str
+    power_level: int = 0
+    seat_title: Optional[str] = None
+    seat_department: Optional[str] = None
+    seat_status: Optional[str] = None
     label_name: Optional[str] = None
     artist_name: Optional[str] = None
     legal_name: Optional[str] = None
@@ -3742,6 +4024,41 @@ async def log_compliance_event(*, admin_user: dict, artist_user: dict, action: s
         }
     )
     logger.info(event_message)
+
+
+async def log_audit_event(
+    *,
+    actor_user: dict,
+    action: str,
+    subject: str,
+    note: Optional[str] = None,
+    department: Optional[str] = None,
+    occurred_at: Optional[datetime] = None,
+) -> None:
+    occurred = occurred_at or datetime.now(timezone.utc)
+    actor_name = (actor_user.get("name") or actor_user.get("email") or "System").strip()
+    seat_title = get_user_seat_title(actor_user)
+    department_name = department or get_user_seat_department(actor_user)
+    log_line = f"[{occurred.strftime('%H:%M')}] [{actor_name} - {seat_title}] | {action.upper()} | {subject}"
+    if note:
+        log_line = f"{log_line} | Note: {note}"
+    await db.audit_logs.insert_one(
+        {
+            "id": str(uuid.uuid4()),
+            "occurred_at": occurred.isoformat(),
+            "actor_user_id": str(actor_user.get("_id") or ""),
+            "actor_name": actor_name,
+            "seat_title": seat_title,
+            "power_level": get_user_power_level(actor_user),
+            "department": department_name,
+            "action": action.upper(),
+            "subject": subject,
+            "note": note,
+            "log_line": log_line,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    logger.info(log_line)
 
 
 def get_plan_compliance_rules(plan: Optional[str]) -> dict:
@@ -4650,6 +4967,184 @@ class AnnouncementBannerUpdate(BaseModel):
     dismissible: Optional[bool] = None
 
 
+class SiteStaffCardCreate(BaseModel):
+    slot_key: Optional[str] = None
+    name: str
+    title: str
+    support_role: Optional[str] = None
+    message: Optional[str] = None
+    description: Optional[str] = None
+    image_url: Optional[str] = None
+    pages: List[str] = Field(default_factory=lambda: ["pricing", "careers"])
+    section: Optional[str] = None
+    order_index: int = 0
+    vacant: bool = False
+    abbreviation: Optional[str] = None
+    active: bool = True
+
+
+class SiteStaffCardUpdate(BaseModel):
+    slot_key: Optional[str] = None
+    name: Optional[str] = None
+    title: Optional[str] = None
+    support_role: Optional[str] = None
+    message: Optional[str] = None
+    description: Optional[str] = None
+    image_url: Optional[str] = None
+    pages: Optional[List[str]] = None
+    section: Optional[str] = None
+    order_index: Optional[int] = None
+    vacant: Optional[bool] = None
+    abbreviation: Optional[str] = None
+    active: Optional[bool] = None
+
+
+DEFAULT_SITE_STAFF_CARDS = [
+    {
+        "slot_key": "leadership-jaxon",
+        "name": "Jaxon West",
+        "title": "CEO",
+        "support_role": "Chairman Of The Board",
+        "image_url": "/staff/jaxon-west.jpg",
+        "message": "Directs The Record Base with the experience to lead the company forward.",
+        "description": "CEO and creative lead behind the company vision.",
+        "pages": ["pricing", "careers"],
+        "section": "leadership",
+        "order_index": 10,
+        "vacant": False,
+        "abbreviation": "JW",
+        "active": True,
+    },
+    {
+        "slot_key": "leadership-daniel",
+        "name": "Daniel Mennenga",
+        "title": "COO",
+        "support_role": "Vice Chairman Of The Board",
+        "image_url": "/staff/danielphoto.jpg",
+        "message": "Leads operations and supports Jaxon across the business.",
+        "description": "COO focused on execution, support, and internal coordination.",
+        "pages": ["pricing", "careers"],
+        "section": "leadership",
+        "order_index": 20,
+        "vacant": False,
+        "abbreviation": "DM",
+        "active": True,
+    },
+    {
+        "slot_key": "board-cao",
+        "name": "Chief Administrative Officer",
+        "title": "CAO",
+        "support_role": "Board Member",
+        "message": "We keep the business organized and accountable.",
+        "description": "Handles governance, contracts, and internal administration.",
+        "pages": ["pricing", "careers"],
+        "section": "executive",
+        "order_index": 30,
+        "vacant": True,
+        "abbreviation": "CAO",
+        "active": True,
+    },
+    {
+        "slot_key": "board-aceo",
+        "name": "Chief Assistant Executive Officer",
+        "title": "ACEO",
+        "support_role": "Board Member",
+        "message": "We keep the leadership bench ready for growth.",
+        "description": "Vacant seat reserved for assistant executive oversight and board participation.",
+        "pages": ["pricing", "careers"],
+        "section": "executive",
+        "order_index": 40,
+        "vacant": True,
+        "abbreviation": "ACEO",
+        "active": True,
+    },
+    {
+        "slot_key": "board-acoo",
+        "name": "Chief Assistant Chief Operating Officer",
+        "title": "ACOO",
+        "support_role": "Board Member",
+        "message": "We support operations with room to expand.",
+        "description": "Vacant seat reserved for assistant operational leadership and board participation.",
+        "pages": ["pricing", "careers"],
+        "section": "executive",
+        "order_index": 50,
+        "vacant": True,
+        "abbreviation": "ACOO",
+        "active": True,
+    },
+    {
+        "slot_key": "dept-cco",
+        "name": "Chief Compliance Officer",
+        "title": "CCO",
+        "support_role": None,
+        "message": "We don't allow fake streams or stolen music.",
+        "description": "Oversees metadata integrity, copyright protection, and anti-fraud compliance.",
+        "pages": ["pricing", "careers"],
+        "section": "department_head",
+        "order_index": 60,
+        "vacant": True,
+        "abbreviation": "CCO",
+        "active": True,
+    },
+    {
+        "slot_key": "dept-cmo",
+        "name": "Chief Marketing Officer",
+        "title": "CMO",
+        "support_role": None,
+        "message": "We help our artists get heard.",
+        "description": "Leads brand development, discovery, playlisting, and social growth.",
+        "pages": ["pricing", "careers"],
+        "section": "department_head",
+        "order_index": 70,
+        "vacant": True,
+        "abbreviation": "CMO",
+        "active": True,
+    },
+    {
+        "slot_key": "dept-cto",
+        "name": "Chief Technology Officer",
+        "title": "CTO",
+        "support_role": None,
+        "message": "Our software is the future.",
+        "description": "Architects the distribution engine, APIs, infrastructure, and security.",
+        "pages": ["pricing", "careers"],
+        "section": "department_head",
+        "order_index": 80,
+        "vacant": True,
+        "abbreviation": "CTO",
+        "active": True,
+    },
+    {
+        "slot_key": "dept-cfo",
+        "name": "Chief Financial Officer",
+        "title": "CFO",
+        "support_role": None,
+        "message": "We keep the numbers clean.",
+        "description": "Manages budgeting, reporting, and financial oversight.",
+        "pages": ["pricing", "careers"],
+        "section": "department_head",
+        "order_index": 90,
+        "vacant": True,
+        "abbreviation": "CFO",
+        "active": True,
+    },
+    {
+        "slot_key": "dept-cro",
+        "name": "Chief Revenue Officer",
+        "title": "CRO",
+        "support_role": None,
+        "message": "We grow the company without losing the artist focus.",
+        "description": "Guides partnerships, monetization, and long-term revenue strategy.",
+        "pages": ["pricing", "careers"],
+        "section": "department_head",
+        "order_index": 100,
+        "vacant": True,
+        "abbreviation": "CRO",
+        "active": True,
+    },
+]
+
+
 class PartnerApplication(BaseModel):
     instagram: Optional[str] = None
     spotify: Optional[str] = None
@@ -4882,6 +5377,10 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "password_hash": hashed,
         "name": user_data.name,
         "role": "artist",
+        "power_level": ROLE_POWER_LEVELS["artist"],
+        "seat_title": ROLE_SEAT_TITLES["artist"],
+        "seat_department": ROLE_DEPARTMENTS["artist"],
+        "seat_status": SEAT_STATUS_ACTIVE,
         "agreement_version_accepted": 3,
         "label_name": None,
         "artist_name": None,
@@ -4923,6 +5422,10 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "email": email,
         "name": user_data.name,
         "role": user_doc["role"],
+        "power_level": user_doc["power_level"],
+        "seat_title": user_doc["seat_title"],
+        "seat_department": user_doc["seat_department"],
+        "seat_status": user_doc["seat_status"],
         "onboarding_complete": False,
         "team_access_enabled": False,
         "compliance_status": "PENDING",
@@ -4976,6 +5479,10 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "email": user["email"],
         "name": user["name"],
         "role": user["role"],
+        "power_level": get_user_power_level(user),
+        "seat_title": get_user_seat_title(user),
+        "seat_department": get_user_seat_department(user),
+        "seat_status": get_user_seat_status(user),
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
@@ -5043,6 +5550,10 @@ async def get_me(request: Request):
         "email": user["email"],
         "name": user["name"],
         "role": user["role"],
+        "power_level": get_user_power_level(user),
+        "seat_title": get_user_seat_title(user),
+        "seat_department": get_user_seat_department(user),
+        "seat_status": get_user_seat_status(user),
         "label_name": user.get("label_name"),
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
@@ -8075,6 +8586,155 @@ async def get_public_site_announcement():
     return serialize_announcement_banner(banner)
 
 
+@api_router.get("/public/site-staff")
+async def get_public_site_staff():
+    cards = await load_site_staff_cards(include_inactive=False)
+    return cards
+
+
+@api_router.get("/admin/site-staff")
+async def get_admin_site_staff(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    cards = await load_site_staff_cards(include_inactive=True)
+    return cards
+
+
+@api_router.post("/admin/site-staff")
+async def create_site_staff_card(payload: SiteStaffCardCreate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    now = datetime.now(timezone.utc).isoformat()
+    slot_key = normalize_site_staff_slot_key(payload.slot_key, payload.name, payload.title)
+    card_doc = {
+        "id": str(uuid.uuid4()),
+        "slot_key": slot_key,
+        "name": payload.name.strip(),
+        "title": payload.title.strip(),
+        "support_role": (payload.support_role or "").strip() or None,
+        "message": (payload.message or "").strip() or None,
+        "description": (payload.description or "").strip() or None,
+        "image_url": resolve_site_staff_image_url(payload.image_url),
+        "pages": normalize_site_staff_pages(payload.pages),
+        "section": normalize_site_staff_section(payload.section),
+        "order_index": int(payload.order_index or 0),
+        "vacant": bool(payload.vacant),
+        "abbreviation": (payload.abbreviation or "").strip() or None,
+        "active": bool(payload.active),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.site_staff_cards.update_one({"slot_key": slot_key}, {"$set": card_doc}, upsert=True)
+    return serialize_site_staff_card(card_doc)
+
+
+@api_router.patch("/admin/site-staff/{card_id}")
+async def update_site_staff_card(card_id: str, payload: SiteStaffCardUpdate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    defaults = _site_staff_default_map()
+    existing = await db.site_staff_cards.find_one({"$or": [{"id": card_id}, {"slot_key": card_id}]})
+    default_card = defaults.get(card_id)
+    if not existing and not default_card:
+        raise HTTPException(status_code=404, detail="Staff card not found")
+
+    base = dict(default_card or {})
+    if existing:
+        base.update(existing)
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "slot_key" in update_dict:
+        update_dict["slot_key"] = normalize_site_staff_slot_key(update_dict["slot_key"], update_dict.get("name") or base.get("name") or "", update_dict.get("title") or base.get("title") or "")
+    if "name" in update_dict:
+        update_dict["name"] = update_dict["name"].strip()
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "support_role" in update_dict:
+        update_dict["support_role"] = (update_dict["support_role"] or "").strip() or None
+    if "message" in update_dict:
+        update_dict["message"] = (update_dict["message"] or "").strip() or None
+    if "description" in update_dict:
+        update_dict["description"] = (update_dict["description"] or "").strip() or None
+    if "image_url" in update_dict:
+        update_dict["image_url"] = resolve_site_staff_image_url(update_dict["image_url"])
+    if "pages" in update_dict:
+        update_dict["pages"] = normalize_site_staff_pages(update_dict["pages"])
+    if "section" in update_dict:
+        update_dict["section"] = normalize_site_staff_section(update_dict["section"])
+    if "order_index" in update_dict:
+        update_dict["order_index"] = int(update_dict["order_index"] or 0)
+    if "abbreviation" in update_dict:
+        update_dict["abbreviation"] = (update_dict["abbreviation"] or "").strip() or None
+    if "active" in update_dict:
+        update_dict["active"] = bool(update_dict["active"])
+    if "vacant" in update_dict:
+        update_dict["vacant"] = bool(update_dict["vacant"])
+
+    merged = {**base, **update_dict}
+    merged["slot_key"] = merged.get("slot_key") or card_id
+    merged["id"] = merged.get("id") or str(uuid.uuid4())
+    merged["updated_at"] = datetime.now(timezone.utc).isoformat()
+    merged.setdefault("created_at", merged["updated_at"])
+    await db.site_staff_cards.update_one({"slot_key": merged["slot_key"]}, {"$set": merged}, upsert=True)
+    return serialize_site_staff_card(merged)
+
+
+@api_router.delete("/admin/site-staff/{card_id}")
+async def delete_site_staff_card(card_id: str, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    defaults = _site_staff_default_map()
+    result = await db.site_staff_cards.delete_one({"$or": [{"id": card_id}, {"slot_key": card_id}]})
+    if result.deleted_count == 0 and card_id in defaults:
+        now = datetime.now(timezone.utc).isoformat()
+        await db.site_staff_cards.update_one(
+            {"slot_key": card_id},
+            {"$set": {
+                "id": str(uuid.uuid4()),
+                "slot_key": card_id,
+                "active": False,
+                "updated_at": now,
+                "created_at": now,
+            }},
+            upsert=True,
+        )
+        return {"message": "Default staff card hidden"}
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Staff card not found")
+    return {"message": "Staff card deleted"}
+
+
+@api_router.post("/admin/site-staff/upload-image")
+async def upload_site_staff_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    extension = validate_upload_file(file, allowed_extensions={"jpg", "jpeg", "png", "webp"}, max_bytes=8 * 1024 * 1024, label="Image")
+    image_dir = SITE_STAFF_UPLOAD_DIR
+    image_dir.mkdir(parents=True, exist_ok=True)
+    file_id = uuid.uuid4().hex
+    filename = f"{file_id}.{extension}"
+    path = image_dir / filename
+    try:
+        contents = await file.read()
+        path.write_bytes(contents)
+    finally:
+        await file.close()
+
+    return {
+        "message": "Image uploaded",
+        "image_url": f"/uploads/site-staff/{filename}",
+        "filename": filename,
+    }
+
+
 @api_router.get("/public/news")
 async def get_public_news_posts():
     posts = await db.news_posts.find({"published": True}, {"_id": 0}).sort([("featured", -1), ("published_at", -1), ("updated_at", -1)]).to_list(100)
@@ -9537,6 +10197,14 @@ async def verifyTaxForm(user_id: str, request: Request):
         action="verified",
         occurred_at=now_dt,
     )
+    await log_audit_event(
+        actor_user=admin,
+        action="authorized",
+        subject=f"Compliance {target.get('name') or target.get('email')}",
+        note="Verified tax form",
+        department="Compliance",
+        occurred_at=now_dt,
+    )
     return {
         "message": "Compliance status updated",
         "compliance_status": "VERIFIED",
@@ -9580,6 +10248,57 @@ async def get_owner_vault(request: Request):
         "storage_mode": "local",
         "storage_path": str(COMPLIANCE_UPLOAD_DIR),
         "items": items,
+    }
+
+
+@api_router.get("/admin/audit-log")
+async def get_audit_log(request: Request, limit: int = Query(100, ge=1, le=500)):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    logs = await db.audit_logs.find({}, {"_id": 0}).sort("occurred_at", -1).to_list(limit)
+    return {
+        "items": logs,
+        "count": len(logs),
+        "seat": get_user_power_context(user),
+    }
+
+
+@api_router.get("/admin/boardroom")
+async def get_boardroom_summary(request: Request):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    compliance_counts = await db.users.aggregate([
+        {
+            "$group": {
+                "_id": "$compliance_status",
+                "count": {"$sum": 1},
+            }
+        }
+    ]).to_list(length=10)
+    compliance_map = {str(item["_id"] or "PENDING").upper(): item["count"] for item in compliance_counts}
+    total_users = await db.users.count_documents({})
+    total_releases = await db.releases.count_documents({})
+    total_pending_withdrawals = await db.withdrawals.count_documents({"status": "pending"})
+    recent_logs = await db.audit_logs.find({}, {"_id": 0}).sort("occurred_at", -1).to_list(10)
+
+    return {
+        "seat": get_user_power_context(user),
+        "revenue": {
+            "total_users": total_users,
+            "total_releases": total_releases,
+            "pending_withdrawals": total_pending_withdrawals,
+        },
+        "compliance": {
+            "verified": compliance_map.get("VERIFIED", 0),
+            "pending": compliance_map.get("PENDING", 0),
+        },
+        "tech_health": {
+            "status": "operational",
+            "note": "Core API reachable",
+        },
+        "audit_log": recent_logs,
     }
 
 
@@ -9629,7 +10348,11 @@ async def update_user(user_id: str, request: Request):
     update_fields = {}
     
     allowed_plans = ["artist", "partner", "manager", "label", "enterprise"]
-    allowed_roles = ["label_owner", "label_manager", "artist", "viewer", "owner", "admin", "qc_officer", "support_agent"]
+    allowed_roles = [
+        "label_owner", "label_manager", "artist", "viewer",
+        "owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco",
+        "admin", "qc_officer", "support_agent"
+    ]
     
     # Prevent owner from accidentally downgrading themselves
     if user_id == admin["_id"] and "role" in body and body["role"] != "owner":
@@ -9639,10 +10362,26 @@ async def update_user(user_id: str, request: Request):
         update_fields["plan"] = body["plan"]
     if "role" in body and body["role"] in allowed_roles:
         update_fields["role"] = body["role"]
+        if "power_level" not in body:
+            update_fields["power_level"] = ROLE_POWER_LEVELS.get(body["role"], 0)
+        if "seat_title" not in body:
+            update_fields["seat_title"] = ROLE_SEAT_TITLES.get(body["role"], body["role"].replace("_", " ").title())
+        if "seat_department" not in body:
+            update_fields["seat_department"] = ROLE_DEPARTMENTS.get(body["role"], "General")
+        if "seat_status" not in body:
+            update_fields["seat_status"] = SEAT_STATUS_ACTIVE
     if "team_access_enabled" in body:
         update_fields["team_access_enabled"] = bool(body["team_access_enabled"])
     if "w9_verified" in body:
         update_fields["w9_verified"] = bool(body["w9_verified"])
+    if "power_level" in body:
+        update_fields["power_level"] = normalize_power_level(body["power_level"])
+    if "seat_title" in body:
+        update_fields["seat_title"] = (body["seat_title"] or "").strip() or None
+    if "seat_department" in body:
+        update_fields["seat_department"] = (body["seat_department"] or "").strip() or None
+    if "seat_status" in body:
+        update_fields["seat_status"] = normalize_seat_status(body["seat_status"])
 
     if not update_fields:
         raise HTTPException(status_code=400, detail="No valid fields to update")
@@ -9652,6 +10391,17 @@ async def update_user(user_id: str, request: Request):
     result = await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_fields})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
+
+    updated_user = await db.users.find_one({"_id": ObjectId(user_id)})
+    if updated_user:
+        await log_audit_event(
+            actor_user=admin,
+            action="authorized",
+            subject=f"User {updated_user.get('name') or updated_user.get('email')}",
+            note="Updated user seat and permission settings",
+            department="Boardroom",
+            occurred_at=datetime.now(timezone.utc),
+        )
     
     return {"message": "User updated", "updated_fields": list(update_fields.keys())}
 
@@ -9801,6 +10551,14 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         actor=user,
         release=updated_release,
         metadata={"status": "distributed"},
+    )
+    await log_audit_event(
+        actor_user=user,
+        action="authorized",
+        subject=f"Release {release.get('title', 'Untitled Release')}",
+        note="Marked as distributed",
+        department="Distribution",
+        occurred_at=datetime.now(timezone.utc),
     )
     spotify_result = await attempt_spotify_presaves_for_release(updated_release)
     notified_count = await notify_pre_save_signups_release_live(updated_release)
@@ -10091,6 +10849,14 @@ async def complete_withdrawal(withdrawal_id: str, request: Request):
                 "completed_by": user.get("email") or user.get("name") or "admin",
             }
         },
+    )
+    await log_audit_event(
+        actor_user=user,
+        action="authorized",
+        subject=f"Withdrawal {withdrawal_id}",
+        note="Completed payout batch",
+        department="Finance",
+        occurred_at=datetime.now(timezone.utc),
     )
 
     withdrawal_transaction_query = {
@@ -10395,6 +11161,10 @@ async def create_staff(staff_data: StaffCreate, request: Request):
         "password_hash": hashed,
         "name": staff_data.name,
         "role": staff_data.role,
+        "power_level": ROLE_POWER_LEVELS.get(staff_data.role, 0),
+        "seat_title": ROLE_SEAT_TITLES.get(staff_data.role, staff_data.role.replace("_", " ").title()),
+        "seat_department": ROLE_DEPARTMENTS.get(staff_data.role, "General"),
+        "seat_status": SEAT_STATUS_ACTIVE,
         "agreement_version_accepted": 3,
         "label_name": None,
         "artist_name": None,
@@ -10455,6 +11225,10 @@ async def seed_admin():
             "password_hash": hashed,
             "name": "Jaxon",
             "role": "owner",
+            "power_level": ROLE_POWER_LEVELS["owner"],
+            "seat_title": ROLE_SEAT_TITLES["owner"],
+            "seat_department": ROLE_DEPARTMENTS["owner"],
+            "seat_status": SEAT_STATUS_ACTIVE,
             "agreement_version_accepted": 3,
             "label_name": "The Record Base",
             "artist_name": None,

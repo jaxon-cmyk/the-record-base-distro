@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban
+  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -25,23 +25,77 @@ const planOptions = [
 ];
 
 const roleOptions = [
+  { value: 'owner', label: 'Owner / Chairman' },
+  { value: 'coo', label: 'COO / Vice Chairman' },
+  { value: 'cao', label: 'CAO' },
+  { value: 'aceo', label: 'ACEO' },
+  { value: 'acoo', label: 'ACOO' },
+  { value: 'cmo', label: 'CMO' },
+  { value: 'cto', label: 'CTO' },
+  { value: 'cfo', label: 'CFO' },
+  { value: 'cro', label: 'CRO' },
+  { value: 'cco', label: 'CCO' },
   { value: 'label_owner', label: 'Label Owner' },
   { value: 'label_manager', label: 'Label Manager' },
   { value: 'artist', label: 'Artist' },
   { value: 'viewer', label: 'Viewer' },
-  { value: 'owner', label: 'Owner (Internal)' },
   { value: 'admin', label: 'Admin (Internal)' },
   { value: 'qc_officer', label: 'QC Officer (Internal)' },
   { value: 'support_agent', label: 'Support Agent (Internal)' },
 ];
 
+const departmentOptions = [
+  'Boardroom',
+  'Operations',
+  'Administration',
+  'Executive Office',
+  'Marketing',
+  'Technology',
+  'Finance',
+  'Revenue',
+  'Compliance',
+  'Distribution',
+  'Support',
+  'Label',
+  'Management',
+  'Partnerships',
+  'Artist',
+  'Viewer',
+  'General',
+];
+
+const roleDefaults = {
+  owner: { power_level: 10, seat_title: 'Chairman', seat_department: 'Boardroom' },
+  coo: { power_level: 9, seat_title: 'Vice Chairman', seat_department: 'Operations' },
+  cao: { power_level: 8, seat_title: 'Chief Administrative Officer', seat_department: 'Administration' },
+  aceo: { power_level: 8, seat_title: 'Assistant Chief Executive Officer', seat_department: 'Executive Office' },
+  acoo: { power_level: 8, seat_title: 'Assistant Chief Operating Officer', seat_department: 'Operations' },
+  cmo: { power_level: 7, seat_title: 'Chief Marketing Officer', seat_department: 'Marketing' },
+  cto: { power_level: 7, seat_title: 'Chief Technology Officer', seat_department: 'Technology' },
+  cfo: { power_level: 7, seat_title: 'Chief Financial Officer', seat_department: 'Finance' },
+  cro: { power_level: 7, seat_title: 'Chief Revenue Officer', seat_department: 'Revenue' },
+  cco: { power_level: 7, seat_title: 'Chief Compliance Officer', seat_department: 'Compliance' },
+  admin: { power_level: 6, seat_title: 'Operations Administrator', seat_department: 'Operations' },
+  qc_officer: { power_level: 5, seat_title: 'Quality Control Officer', seat_department: 'Distribution' },
+  support_agent: { power_level: 4, seat_title: 'Support Agent', seat_department: 'Support' },
+  label_owner: { power_level: 3, seat_title: 'Label Owner', seat_department: 'Label' },
+  label_manager: { power_level: 2, seat_title: 'Label Manager', seat_department: 'Label' },
+  partner: { power_level: 2, seat_title: 'Partner', seat_department: 'Partnerships' },
+  artist: { power_level: 1, seat_title: 'Artist', seat_department: 'Artist' },
+  viewer: { power_level: 0, seat_title: 'Viewer', seat_department: 'Viewer' },
+};
+
 const roleIcon = (role) => {
   switch(role) {
     case 'owner': return Crown;
+    case 'coo': return Crown;
     case 'admin': return Shield;
     case 'label_owner': return Building2;
     case 'label_manager': return UserCog;
     case 'qc_officer': return Headphones;
+    case 'cfo': return DollarSign;
+    case 'cto': return Shield;
+    case 'cco': return Shield;
     case 'artist': return Mic2;
     case 'viewer': return Eye;
     default: return Users2;
@@ -56,6 +110,10 @@ export default function AdminUsers() {
   const [editUser, setEditUser] = useState(null);
   const [editPlan, setEditPlan] = useState('');
   const [editRole, setEditRole] = useState('');
+  const [editPowerLevel, setEditPowerLevel] = useState(0);
+  const [editSeatTitle, setEditSeatTitle] = useState('');
+  const [editSeatDepartment, setEditSeatDepartment] = useState('');
+  const [editSeatStatus, setEditSeatStatus] = useState('active');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -83,6 +141,11 @@ export default function AdminUsers() {
     setEditUser(user);
     setEditPlan(user.plan || 'artist');
     setEditRole(user.role || 'artist');
+    const defaults = roleDefaults[user.role] || roleDefaults.artist;
+    setEditPowerLevel(Number.isFinite(Number(user.power_level)) ? Number(user.power_level) : defaults.power_level);
+    setEditSeatTitle(user.seat_title || defaults.seat_title);
+    setEditSeatDepartment(user.seat_department || defaults.seat_department);
+    setEditSeatStatus(user.seat_status || 'active');
     setTeamAccessEnabled(!!user.team_access_enabled);
     setW9Verified(!!user.w9_verified);
   };
@@ -91,7 +154,16 @@ export default function AdminUsers() {
     if (!editUser) return;
     setSaving(true);
     try {
-      await adminAPI.updateUser(editUser.id, { plan: editPlan, role: editRole, team_access_enabled: teamAccessEnabled, w9_verified: w9Verified });
+      await adminAPI.updateUser(editUser.id, {
+        plan: editPlan,
+        role: editRole,
+        power_level: editPowerLevel,
+        seat_title: editSeatTitle,
+        seat_department: editSeatDepartment,
+        seat_status: editSeatStatus,
+        team_access_enabled: teamAccessEnabled,
+        w9_verified: w9Verified,
+      });
       setEditUser(null);
       loadUsers();
     } catch (err) {
@@ -159,7 +231,7 @@ export default function AdminUsers() {
   };
 
   const roleBadge = (role) => {
-    const internal = ['owner', 'admin', 'qc_officer', 'support_agent'].includes(role);
+    const internal = ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(role);
     return (
       <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${internal ? 'bg-amber-500/20 text-amber-400' : 'bg-white/10 text-gray-300'}`}>
         {roleOptions.find(r => r.value === role)?.label || role}
@@ -268,6 +340,9 @@ export default function AdminUsers() {
                           <div className="min-w-0">
                             <p className="text-white text-sm font-medium truncate">{u.name || u.artist_name || 'Unnamed'}</p>
                             <p className="text-gray-500 text-xs truncate">{u.email}</p>
+                            <p className="text-gray-500 text-[11px] truncate">
+                              {(u.seat_title || roleDefaults[u.role]?.seat_title || u.role || 'Seat').replace(/_/g, ' ')} • L{Number.isFinite(Number(u.power_level)) ? Number(u.power_level) : roleDefaults[u.role]?.power_level || 0}
+                            </p>
                           </div>
                         </div>
                       </td>
@@ -373,6 +448,59 @@ export default function AdminUsers() {
                   </Select>
                 </div>
 
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Power Level</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="10"
+                    value={editPowerLevel}
+                    onChange={(e) => setEditPowerLevel(Number(e.target.value))}
+                    className="bg-surface-elevated border-white/10 text-white"
+                    data-testid="edit-power-level-input"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Seat Title</label>
+                  <Input
+                    value={editSeatTitle}
+                    onChange={(e) => setEditSeatTitle(e.target.value)}
+                    placeholder="Chief Financial Officer"
+                    className="bg-surface-elevated border-white/10 text-white"
+                    data-testid="edit-seat-title-input"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Department</label>
+                  <Select value={editSeatDepartment} onValueChange={setEditSeatDepartment}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white" data-testid="edit-seat-department-select">
+                      <SelectValue placeholder="Select department" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {departmentOptions.map((dept) => (
+                        <SelectItem key={dept} value={dept} className="text-white hover:bg-white/10">
+                          {dept}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Seat Status</label>
+                  <Select value={editSeatStatus} onValueChange={setEditSeatStatus}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white" data-testid="edit-seat-status-select">
+                      <SelectValue placeholder="Seat status" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      <SelectItem value="active" className="text-white hover:bg-white/10">Active</SelectItem>
+                      <SelectItem value="vacant" className="text-white hover:bg-white/10">Vacant</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
                 <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
                   <div className="pr-4">
                     <p className="text-sm text-white font-medium">Team Access</p>
@@ -389,7 +517,7 @@ export default function AdminUsers() {
                 <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
                   <div className="pr-4">
                     <p className="text-sm text-white font-medium">W-9 Verified</p>
-                    <p className="text-xs text-gray-400">Required before payouts and release distribution can be completed.</p>
+                    <p className="text-xs text-gray-400">Required before earnings can be claimed. Releases can still be distributed.</p>
                   </div>
                   <Switch
                     checked={w9Verified}

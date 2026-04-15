@@ -8,7 +8,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { SiteFooter } from '../components/SiteFooter';
-import { careersAPI } from '../lib/api';
+import { careersAPI, publicAPI } from '../lib/api';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { toast } from '../components/ui/sonner';
 import { useAuth } from '../contexts/AuthContext';
@@ -106,9 +106,9 @@ function ExecutiveCard({ member }) {
       <div className="relative aspect-[4/5] shrink-0">
         {member.vacant ? (
           <ExecutivePlaceholder abbreviation={member.abbreviation} />
-        ) : member.image ? (
+        ) : (member.image || member.image_url) ? (
           <img
-            src={member.image}
+            src={member.image || member.image_url}
             alt={`${member.name}, ${member.title} at The Record Base`}
             className="h-full w-full object-cover object-[center_15%] transition-transform duration-500 group-hover:scale-[1.03]"
           />
@@ -147,7 +147,7 @@ function ExecutiveCard({ member }) {
   );
 }
 
-const staffMembers = [
+const fallbackStaffMembers = [
   {
     name: 'Jaxon West',
     title: 'CEO',
@@ -251,10 +251,6 @@ const staffMembers = [
   },
 ];
 
-const leadershipMembers = staffMembers.slice(0, 2);
-const boardSeatMembers = staffMembers.slice(2, 5);
-const executiveSeatMembers = staffMembers.slice(5);
-
 export default function Careers() {
   const { user } = useAuth();
   const [listings, setListings] = useState([]);
@@ -264,6 +260,7 @@ export default function Careers() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState(initialForm);
+  const [staffMembers, setStaffMembers] = useState(fallbackStaffMembers);
 
   useEffect(() => {
     if (user) {
@@ -274,6 +271,26 @@ export default function Careers() {
       }));
     }
   }, [user]);
+
+  useEffect(() => {
+    const loadStaff = async () => {
+      try {
+        const { data } = await publicAPI.getSiteStaff();
+        if (!Array.isArray(data) || data.length === 0) return;
+        setStaffMembers(
+          data.map((member) => ({
+            ...member,
+            image: member.image_url || member.image || null,
+            supportRole: member.support_role || member.supportRole || null,
+          })).sort((left, right) => (left.order_index || 0) - (right.order_index || 0)),
+        );
+      } catch (err) {
+        console.error('Failed to load public staff cards:', err);
+      }
+    };
+
+    loadStaff();
+  }, []);
 
   useEffect(() => {
     const loadListings = async () => {
@@ -318,6 +335,11 @@ export default function Careers() {
     }
     return 'Failed to submit application.';
   };
+
+  const leadershipMembers = staffMembers.filter((member) => (member.section || '').toLowerCase() === 'leadership');
+  const boardSeatMembers = staffMembers.filter((member) => (member.section || '').toLowerCase() === 'executive');
+  const executiveSeatMembers = staffMembers.filter((member) => (member.section || '').toLowerCase() === 'department_head');
+  const customSeatMembers = staffMembers.filter((member) => !['leadership', 'executive', 'department_head'].includes((member.section || '').toLowerCase()));
 
   const resetForm = () => {
     setForm({
@@ -654,6 +676,28 @@ export default function Careers() {
                     ))}
                   </div>
                 </div>
+
+                {customSeatMembers.length > 0 && (
+                  <div className="border-t border-white/10 pt-8">
+                    <div className="flex flex-col items-center text-center gap-2 mb-6">
+                      <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Custom Seats</h3>
+                      <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Owner-managed additions</p>
+                    </div>
+                    <div className="mx-auto grid max-w-7xl gap-6 md:grid-cols-2 xl:grid-cols-4">
+                      {customSeatMembers.map((member, index) => (
+                        <motion.div
+                          key={member.id || member.slot_key || member.name}
+                          initial={{ opacity: 0, y: 18 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.45, delay: 0.36 + index * 0.06 }}
+                          className="h-full"
+                        >
+                          <ExecutiveCard member={member} />
+                        </motion.div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>

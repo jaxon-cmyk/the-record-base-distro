@@ -4,7 +4,7 @@ import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -26,6 +26,7 @@ import { SiteFooter } from './SiteFooter';
 import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
 
 const adminNavItems = [
+  { path: '/admin/boardroom', label: 'Boardroom', roles: adminPanelRoles.boardroom, icon: Building2 },
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue },
   { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager },
   { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank },
@@ -37,6 +38,7 @@ const adminNavItems = [
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess },
   { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics },
   { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff },
+  { path: '/admin/site-staff', label: 'Site Staff', roles: adminPanelRoles.siteStaff, icon: Crown },
   { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail },
@@ -60,7 +62,7 @@ export function Layout({ children }) {
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
 
-  const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
+  const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
   const isViewer = user?.role === 'viewer';
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);

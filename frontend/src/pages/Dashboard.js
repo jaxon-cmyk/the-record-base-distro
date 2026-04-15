@@ -34,6 +34,10 @@ export default function Dashboard() {
   const hasArtistRosterAccess = canViewRoster(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
+  const powerLevel = Number(user?.power_level || 0);
+  const seatTitle = user?.seat_title || (user?.role || 'Seat').replace(/_/g, ' ');
+  const seatDepartment = user?.seat_department || 'General';
+  const seatMode = powerLevel >= 8 ? 'Boardroom View' : powerLevel === 7 ? 'Department Control' : 'Operator View';
   const nextUnlocks = {
     artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
     partner: ['Paid team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
@@ -209,10 +213,10 @@ export default function Dashboard() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="dashboard-title">
-              Welcome back, {user?.artist_name || user?.name}
+              {seatMode}, {user?.artist_name || user?.name}
             </h1>
             <p className="text-gray-400 mt-1">
-              Here's what's happening with your music
+              {seatTitle} • {seatDepartment} • Level {powerLevel}
             </p>
           </div>
           <Link to="/upload">

@@ -1,0 +1,128 @@
+import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Building2, CheckCircle2, Loader2, Shield, TrendingUp } from 'lucide-react';
+import { Layout } from '../../components/Layout';
+import { adminAPI } from '../../lib/api';
+
+export default function AdminBoardroom() {
+  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    loadBoardroom();
+  }, []);
+
+  const loadBoardroom = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data: boardroom } = await adminAPI.getBoardroom();
+      setData(boardroom);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load boardroom data.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const revenueCards = [
+    { label: 'Users', value: data?.revenue?.total_users || 0, icon: Building2, tone: 'text-[#66a8ff]' },
+    { label: 'Releases', value: data?.revenue?.total_releases || 0, icon: TrendingUp, tone: 'text-emerald-300' },
+    { label: 'Pending Withdrawals', value: data?.revenue?.pending_withdrawals || 0, icon: Shield, tone: 'text-amber-300' },
+    { label: 'Compliance Verified', value: data?.compliance?.verified || 0, icon: CheckCircle2, tone: 'text-emerald-300' },
+  ];
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-8">
+          <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff] mb-2">Levels 8 to 10</p>
+          <h1 className="font-unbounded text-3xl font-bold text-white">Boardroom</h1>
+          <p className="text-gray-400 mt-2">Aggregate control view for executive seats and board oversight.</p>
+        </div>
+
+        {error && (
+          <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+          </div>
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4 mb-8">
+              {revenueCards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <motion.div
+                    key={card.label}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="rounded-xl border border-white/10 bg-surface p-5"
+                  >
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="w-10 h-10 rounded-lg bg-white/5 flex items-center justify-center">
+                        <Icon className={`w-5 h-5 ${card.tone}`} />
+                      </div>
+                    </div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">{card.label}</p>
+                    <p className="font-unbounded text-2xl text-white">{card.value}</p>
+                  </motion.div>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="rounded-xl border border-white/10 bg-surface p-5 lg:col-span-2">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h2 className="font-unbounded text-xl text-white">Tech Health</h2>
+                    <p className="text-sm text-gray-400">Current platform status and operational note.</p>
+                  </div>
+                  <span className="px-3 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-200 text-xs">
+                    {data?.tech_health?.status || 'operational'}
+                  </span>
+                </div>
+                <p className="text-gray-300">{data?.tech_health?.note || 'Core API reachable'}</p>
+
+                <div className="grid sm:grid-cols-2 gap-4 mt-6">
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Seat</p>
+                    <p className="text-white font-medium">{data?.seat?.seat_title || 'Board Seat'}</p>
+                    <p className="text-gray-400 text-sm">Level {data?.seat?.power_level ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Department</p>
+                    <p className="text-white font-medium">{data?.seat?.seat_department || 'Boardroom'}</p>
+                    <p className="text-gray-400 text-sm">{data?.seat?.seat_status || 'active'}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-surface p-5">
+                <h2 className="font-unbounded text-xl text-white mb-4">Recent Audit Trail</h2>
+                <div className="space-y-3 max-h-[480px] overflow-auto pr-1">
+                  {(data?.audit_log || []).length === 0 ? (
+                    <p className="text-sm text-gray-400">No audit records yet.</p>
+                  ) : (
+                    data.audit_log.map((entry) => (
+                      <div key={entry.id || `${entry.occurred_at}-${entry.subject}`} className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+                        <p className="text-xs text-gray-500 mb-1">{entry.log_line?.split(' | ')[0] || entry.occurred_at}</p>
+                        <p className="text-sm text-white font-medium">{entry.subject}</p>
+                        <p className="text-xs text-gray-400 mt-1">{entry.log_line}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </Layout>
+  );
+}

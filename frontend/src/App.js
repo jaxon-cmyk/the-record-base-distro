@@ -63,12 +63,14 @@ import AdminHelpArticles from "./pages/admin/HelpArticles";
 import AdminExport from "./pages/admin/Export";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
+import AdminSiteStaff from "./pages/admin/SiteStaff";
 import AdminUsers from "./pages/admin/Users";
 import AdminLyrics from "./pages/admin/Lyrics";
 import AdminCareers from "./pages/admin/Careers";
 import AdminMarketing from "./pages/admin/Marketing";
 import AdminNews from "./pages/admin/News";
 import AdminCompliance from "./pages/admin/Compliance";
+import AdminBoardroom from "./pages/admin/Boardroom";
 import AdminOwnerVault from "./pages/admin/OwnerVault";
 
 function ScrollToTop() {
@@ -264,6 +266,11 @@ function App() {
               <AdminStaff />
             </AdminRoute>
           } />
+          <Route path="/admin/site-staff" element={
+            <AdminRoute requiredRoles={adminPanelRoles.siteStaff}>
+              <AdminSiteStaff />
+            </AdminRoute>
+          } />
           <Route path="/admin/careers" element={
             <AdminRoute requiredRoles={adminPanelRoles.careers}>
               <AdminCareers />
@@ -282,6 +289,11 @@ function App() {
           <Route path="/admin/news" element={
             <AdminRoute requiredRoles={adminPanelRoles.news}>
               <AdminNews />
+            </AdminRoute>
+          } />
+          <Route path="/admin/boardroom" element={
+            <AdminRoute requiredRoles={adminPanelRoles.boardroom}>
+              <AdminBoardroom />
             </AdminRoute>
           } />
           <Route path="/admin/compliance" element={

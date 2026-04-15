@@ -34,6 +34,8 @@ export default function Login() {
         navigate(redirectPath);
       } else if (user.role === 'support_agent') {
         navigate('/admin/tickets');
+      } else if (Number(user.power_level || 0) >= 8) {
+        navigate('/admin/boardroom');
       } else if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer') {
         navigate('/admin/queue');
       } else if (!user.onboarding_complete) {
