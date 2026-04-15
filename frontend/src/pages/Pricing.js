@@ -34,7 +34,7 @@ function ExecutivePlaceholder({ abbreviation }) {
 }
 
 function ExecutiveCard({ member }) {
-  const MemberIcon = member.icon;
+  const MemberIcon = member.icon || Crown;
 
   return (
     <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/30">
