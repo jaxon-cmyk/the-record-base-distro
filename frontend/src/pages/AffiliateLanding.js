@@ -1,11 +1,44 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { BadgePercent, CheckCircle2, Copy, Loader2, Sparkles, ArrowRight } from 'lucide-react';
+import { BadgePercent, CheckCircle2, Copy, Loader2, Sparkles, ArrowRight, Check, Music2, Wallet, Users } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from '../components/ui/sonner';
+
+const planCards = {
+  artist: {
+    label: 'Artist',
+    price: '$0',
+    note: 'Good for solo creators getting started',
+    bullets: ['Unlimited releases', '90% royalties', 'Release scheduling'],
+  },
+  partner: {
+    label: 'Partner',
+    price: '$0',
+    note: 'Best for established artists',
+    bullets: ['95% royalties', 'Priority store handling', 'Priority support'],
+  },
+  manager: {
+    label: 'Manager',
+    price: '$5/year',
+    note: 'Best for managers and teams',
+    bullets: ['Multi-artist oversight', 'Team collaboration', 'Roster workflow'],
+  },
+  label: {
+    label: 'Label',
+    price: '$10/year',
+    note: 'Best value for labels',
+    bullets: ['100% royalties', 'Custom branding', 'Split tools'],
+  },
+  enterprise: {
+    label: 'Enterprise',
+    price: 'Custom',
+    note: 'Custom support for larger operations',
+    bullets: ['Dedicated support', 'Custom onboarding', 'Tailored workflows'],
+  },
+};
 
 export default function AffiliateLanding() {
   const { affiliateSlug } = useParams();
@@ -90,6 +123,13 @@ export default function AffiliateLanding() {
       </div>
     );
   }
+
+  const recommendation = page.recommended_plan_details || planCards[page.recommended_plan] || planCards.artist;
+  const siteHighlights = [
+    { icon: Music2, title: 'Distribution that stays clear', body: 'Release to 150+ platforms, keep your catalog organized, and track the result in one place.' },
+    { icon: Users, title: 'Built for real teams', body: 'Manager, label, and enterprise access all stay readable as your roster grows.' },
+    { icon: Wallet, title: 'Royalties and bank tools', body: 'Payouts, earnings, and split tools are designed for creators who want fewer spreadsheets.' },
+  ];
 
   return (
     <div className="min-h-screen bg-[#050505] text-white">
@@ -178,6 +218,129 @@ export default function AffiliateLanding() {
           </motion.div>
         </div>
       </div>
+
+      <section className="border-b border-white/10 px-4 py-14">
+        <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-3">
+          {siteHighlights.map((item, index) => {
+            const Icon = item.icon;
+            return (
+              <motion.div
+                key={item.title}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, delay: index * 0.06 }}
+                className="rounded-3xl border border-white/10 bg-white/[0.03] p-6"
+              >
+                <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0070f3]/15">
+                  <Icon className="h-5 w-5 text-[#66a8ff]" />
+                </div>
+                <h2 className="font-unbounded text-lg text-white">{item.title}</h2>
+                <p className="mt-3 text-sm leading-7 text-gray-400">{item.body}</p>
+              </motion.div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="border-b border-white/10 px-4 py-14">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-8 max-w-3xl">
+            <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Pricing snapshot</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Pick the plan that fits you best</h2>
+            <p className="mt-3 text-sm leading-7 text-gray-400">
+              If you’re not sure where to start, use the recommended plan below. It’s the one the owner thinks fits this audience best.
+            </p>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            {Object.entries(planCards).map(([key, plan]) => {
+              const isRecommended = key === (page.recommended_plan || 'artist');
+              return (
+                <motion.div
+                  key={key}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35 }}
+                  className={`rounded-3xl border p-5 ${isRecommended ? 'border-[#0070f3]/50 bg-[#0070f3]/10' : 'border-white/10 bg-white/[0.03]'}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs uppercase tracking-[0.22em] text-[#9cc7ff]">{plan.label}</p>
+                      <p className="mt-1 font-unbounded text-2xl font-bold text-white">{plan.price}</p>
+                    </div>
+                    {isRecommended && (
+                      <span className="rounded-full bg-[#0070f3] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white">
+                        Recommended
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-3 text-sm text-gray-300">{plan.note}</p>
+                  <div className="mt-4 space-y-2">
+                    {plan.bullets.map((bullet) => (
+                      <div key={bullet} className="flex items-start gap-2 text-sm text-gray-300">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                        <span>{bullet}</span>
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className="border-b border-white/10 px-4 py-14">
+        <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="rounded-[2rem] border border-white/10 bg-white/[0.03] p-7">
+            <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">About The Record Base</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">A cleaner home for releases, royalties, and team workflows.</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              The Record Base is built for artists, managers, and labels that want a calmer release process, clearer ownership, and fewer random handoffs.
+              You get distribution tools, royalty tracking, team access, and an interface that keeps the important stuff easy to find.
+            </p>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              {[
+                'Distribution across 150+ platforms',
+                'Royalty and bank tools in one place',
+                'Team, label, and roster workflows',
+                'Priority handling on higher plans',
+              ].map((item) => (
+                <div key={item} className="flex items-start gap-2 rounded-2xl border border-white/10 bg-black/20 p-3 text-sm text-gray-200">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-[2rem] border border-[#0070f3]/40 bg-[#0070f3]/10 p-7">
+            <p className="text-xs uppercase tracking-[0.24em] text-[#c7ddff]">Recommended plan</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">{recommendation.label}</h2>
+            <p className="mt-2 text-sm text-[#c7ddff]">{recommendation.best_for}</p>
+            <p className="mt-4 text-sm leading-7 text-gray-200">{recommendation.summary}</p>
+            <div className="mt-5 space-y-2">
+              {recommendation.highlights.map((item) => (
+                <div key={item} className="flex items-start gap-2 text-sm text-gray-200">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-white" />
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-6 flex items-center justify-between rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
+              <div>
+                <p className="text-xs uppercase tracking-[0.22em] text-[#9cc7ff]">Price</p>
+                <p className="font-unbounded text-2xl text-white">{recommendation.price}</p>
+              </div>
+              <Button onClick={handleClaim} disabled={claiming} className="bg-white text-[#050505] hover:bg-gray-200">
+                {claiming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                Start Here
+              </Button>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

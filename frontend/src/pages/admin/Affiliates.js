@@ -19,6 +19,13 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
 import { Switch } from '../../components/ui/switch';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
 
 const emptyForm = {
   slug: '',
@@ -27,6 +34,7 @@ const emptyForm = {
   headline: '',
   description: '',
   discount_percent: 10,
+  recommended_plan: 'artist',
   promo_code: '',
   button_label: 'Claim Offer',
   image_url: '',
@@ -86,6 +94,7 @@ export default function AdminAffiliates() {
       headline: page.headline || '',
       description: page.description || '',
       discount_percent: Number(page.discount_percent || 10),
+      recommended_plan: page.recommended_plan || 'artist',
       promo_code: page.promo_code || '',
       button_label: page.button_label || 'Claim Offer',
       image_url: page.image_url || '',
@@ -124,6 +133,7 @@ export default function AdminAffiliates() {
         headline: form.headline.trim(),
         description: form.description.trim() || null,
         discount_percent: Number(form.discount_percent || 10),
+        recommended_plan: form.recommended_plan || 'artist',
         promo_code: form.promo_code.trim() || null,
         button_label: form.button_label.trim() || 'Claim Offer',
         image_url: imageUrl || form.image_url.trim() || null,
@@ -299,7 +309,7 @@ export default function AdminAffiliates() {
                             </div>
                             <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mt-1">{page.title || 'Referral page'}</p>
                             <p className="mt-2 text-sm text-gray-300 line-clamp-2">{page.headline}</p>
-                            <p className="mt-2 text-xs text-gray-500">{page.slug} • {page.promo_code || 'Auto code'}</p>
+                            <p className="mt-2 text-xs text-gray-500">{page.slug} • {page.promo_code || 'Auto code'} • {page.recommended_plan || 'artist'}</p>
                           </div>
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center text-xs text-gray-400 lg:min-w-[240px]">
@@ -365,7 +375,23 @@ export default function AdminAffiliates() {
 
               <div>
                 <Label className="text-gray-300 text-xs">Headline *</Label>
-                <Input value={form.headline} onChange={(e) => setForm((current) => ({ ...current, headline: e.target.value }))} placeholder="Get 10% off your first plan" className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                  <Input value={form.headline} onChange={(e) => setForm((current) => ({ ...current, headline: e.target.value }))} placeholder="Get 10% off your first plan" className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                </div>
+
+              <div>
+                <Label className="text-gray-300 text-xs">Recommended Plan</Label>
+                <Select value={form.recommended_plan} onValueChange={(value) => setForm((current) => ({ ...current, recommended_plan: value }))}>
+                  <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                    <SelectValue placeholder="Choose a plan" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-surface border-white/10">
+                    <SelectItem value="artist" className="text-white">Artist</SelectItem>
+                    <SelectItem value="partner" className="text-white">Partner</SelectItem>
+                    <SelectItem value="manager" className="text-white">Manager</SelectItem>
+                    <SelectItem value="label" className="text-white">Label</SelectItem>
+                    <SelectItem value="enterprise" className="text-white">Enterprise</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div>
@@ -441,6 +467,7 @@ export default function AdminAffiliates() {
                 <div className="mt-3 flex flex-wrap gap-2 text-xs text-gray-300">
                   <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">Code: {form.promo_code || 'Auto-generated'}</span>
                   <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">Offer: {Number(form.discount_percent || 0)}%</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">Plan: {form.recommended_plan || 'artist'}</span>
                   <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">URL: {form.slug ? `/${form.slug}` : '/[slug]'}</span>
                 </div>
               </div>

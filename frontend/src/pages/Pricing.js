@@ -408,6 +408,8 @@ export default function Pricing() {
   const [inquirySuccess, setInquirySuccess] = useState(false);
   const [inquiryError, setInquiryError] = useState('');
   const [checkoutPlan, setCheckoutPlan] = useState('');
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [promoCodeStatus, setPromoCodeStatus] = useState('idle');
   const [form, setForm] = useState(initialInquiryState);
   const [staffMembers, setStaffMembers] = useState(fallbackStaffMembers);
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
@@ -417,6 +419,19 @@ export default function Pricing() {
   const InquiryIcon = inquiryMeta?.icon;
 
   useEffect(() => {
+    const loadReferral = async () => {
+      if (!referralSlug) return;
+      try {
+        const { data } = await publicAPI.getAffiliatePage(referralSlug);
+        if (data?.promo_code) {
+          setPromoCodeInput((current) => current || data.promo_code);
+          setPromoCodeStatus('active');
+        }
+      } catch (err) {
+        console.error('Failed to load referral page:', err);
+      }
+    };
+
     const loadStaff = async () => {
       try {
         const { data } = await publicAPI.getSiteStaff();
@@ -433,8 +448,9 @@ export default function Pricing() {
       }
     };
 
+    loadReferral();
     loadStaff();
-  }, []);
+  }, [referralSlug]);
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -483,7 +499,7 @@ export default function Pricing() {
         try {
           const origin = window.location.origin;
           const plan = action === 'label' ? 'label' : 'manager';
-          const { data } = await paymentsAPI.createCheckout(origin, plan, referralSlug);
+          const { data } = await paymentsAPI.createCheckout(origin, plan, referralSlug, promoCodeInput.trim());
           if (!data?.url) {
             throw new Error('Stripe checkout did not return a redirect URL.');
           }
@@ -625,6 +641,36 @@ export default function Pricing() {
               Start free, upgrade into structured team workflows, and scale into custom support when your roster demands it.
             </p>
           </motion.div>
+        </div>
+      </section>
+
+      <section className="pb-10">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl border border-[#0070f3]/20 bg-[#0070f3]/8 p-5 sm:p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Have a code?</p>
+                <h2 className="font-unbounded text-xl text-white">Enter a promo code before checkout</h2>
+                <p className="mt-2 text-sm text-gray-400">
+                  If you came from a referral page, we’ll try to load the code automatically. You can also type one here.
+                </p>
+              </div>
+              <div className="w-full sm:w-[320px]">
+                <Input
+                  value={promoCodeInput}
+                  onChange={(e) => {
+                    setPromoCodeInput(e.target.value);
+                    setPromoCodeStatus('manual');
+                  }}
+                  placeholder="Enter promo code"
+                  className="bg-surface border-white/10 text-white uppercase tracking-[0.18em]"
+                />
+                <p className="mt-2 text-xs text-gray-500">
+                  {promoCodeStatus === 'active' ? 'Loaded from your referral link.' : 'This code will be sent to Stripe at checkout.'}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

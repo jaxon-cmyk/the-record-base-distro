@@ -2213,6 +2213,13 @@ def resolve_affiliate_image_url(image_url: Optional[str]) -> Optional[str]:
     return value or None
 
 
+def normalize_affiliate_plan(value: Optional[str]) -> str:
+    normalized = (value or "artist").strip().lower()
+    if normalized not in {"artist", "partner", "manager", "label", "enterprise"}:
+        return "artist"
+    return normalized
+
+
 def serialize_affiliate_page(page: dict) -> dict:
     serialized = dict(page)
     if "_id" in serialized:
@@ -2220,6 +2227,8 @@ def serialize_affiliate_page(page: dict) -> dict:
     serialized["discount_percent"] = int(serialized.get("discount_percent") or 10)
     serialized["promo_code"] = serialized.get("promo_code") or normalize_affiliate_code(None, serialized.get("slug") or serialized.get("name") or "TRB")
     serialized["button_label"] = serialized.get("button_label") or "Claim Offer"
+    serialized["recommended_plan"] = normalize_affiliate_plan(serialized.get("recommended_plan"))
+    serialized["recommended_plan_details"] = get_affiliate_plan_recommendation(serialized.get("recommended_plan"))
     serialized["active"] = bool(serialized.get("active", True))
     serialized["order_index"] = int(serialized.get("order_index") or 0)
     serialized["view_count"] = int(serialized.get("view_count") or 0)
@@ -2289,16 +2298,42 @@ async def sync_affiliate_stripe_codes(page: dict) -> dict:
             "affiliate_name": page.get("name") or "",
         },
     )
-    promotion_code = await asyncio.to_thread(
-        stripe.PromotionCode.create,
-        coupon=coupon.id,
-        code=promo_code,
-        active=True,
-        metadata={
-            "affiliate_slug": slug,
-            "affiliate_name": page.get("name") or "",
-        },
-    )
+
+    promo_candidates = []
+    if promo_code:
+        promo_candidates.append(promo_code)
+        promo_candidates.append(f"{promo_code}10")
+        promo_candidates.append(f"{promo_code}OFF")
+    promo_candidates.append(normalize_affiliate_code(None, f"{slug}-10"))
+    promo_candidates.append(normalize_affiliate_code(None, f"{slug}-off"))
+
+    promotion_code = None
+    last_error = None
+    for candidate_code in dict.fromkeys(promo_candidates):
+        try:
+            promotion_code = await asyncio.to_thread(
+                stripe.PromotionCode.create,
+                coupon=coupon.id,
+                code=candidate_code,
+                active=True,
+                metadata={
+                    "affiliate_slug": slug,
+                    "affiliate_name": page.get("name") or "",
+                },
+            )
+            promo_code = candidate_code
+            break
+        except Exception as exc:
+            last_error = exc
+            logger.warning("Stripe promotion code creation failed for %s: %s", candidate_code, exc)
+
+    if not promotion_code:
+        try:
+            await asyncio.to_thread(stripe.Coupon.modify, coupon.id, active=False)
+        except Exception:
+            pass
+        raise HTTPException(status_code=502, detail=f"Stripe promotion code creation failed: {last_error}")
+
     return {
         "stripe_coupon_id": coupon.id,
         "stripe_promotion_code_id": promotion_code.id,
@@ -2308,6 +2343,66 @@ async def sync_affiliate_stripe_codes(page: dict) -> dict:
         "stripe_sync_error": None,
         "stripe_synced_at": now,
     }
+
+
+def get_affiliate_plan_recommendation(plan: Optional[str]) -> dict:
+    normalized = normalize_affiliate_plan(plan)
+    recommendations = {
+        "artist": {
+            "label": "Artist",
+            "price": "$0",
+            "best_for": "Independent creators starting out",
+            "summary": "Free starter access with distribution, basic royalty tracking, and release tools.",
+            "highlights": ["Unlimited releases", "150+ platform delivery", "90% royalties"],
+        },
+        "partner": {
+            "label": "Partner",
+            "price": "$0",
+            "best_for": "Established artists who want priority handling",
+            "summary": "Best when the listener base is already moving and release speed matters.",
+            "highlights": ["95% royalties", "Priority store handling", "Priority support"],
+        },
+        "manager": {
+            "label": "Manager",
+            "price": "$5/year",
+            "best_for": "Managers and small teams",
+            "summary": "Built for multi-artist oversight, roster coordination, and team workflows.",
+            "highlights": ["Multi-artist oversight", "Team collaboration tools", "Roster workflow"],
+        },
+        "label": {
+            "label": "Label",
+            "price": "$10/year",
+            "best_for": "Labels and brand-led teams",
+            "summary": "Best value for teams that want branding, splits, and label control.",
+            "highlights": ["100% royalties", "Custom branding", "Split tools"],
+        },
+        "enterprise": {
+            "label": "Enterprise",
+            "price": "Custom",
+            "best_for": "Agencies and bigger operations",
+            "summary": "Tailored setup for larger catalogs, support needs, and custom workflows.",
+            "highlights": ["Custom onboarding", "Dedicated support", "Tailored workflow"],
+        },
+    }
+    return recommendations.get(normalized, recommendations["artist"])
+
+
+async def resolve_stripe_promotion_code_id(code: Optional[str]) -> Optional[str]:
+    normalized = re.sub(r"[^A-Z0-9]", "", (code or "").upper())
+    if not normalized:
+        return None
+
+    def _lookup():
+      try:
+          result = stripe.PromotionCode.list(code=normalized, active=True, limit=1)
+      except Exception:
+          result = stripe.PromotionCode.list(active=True, limit=100)
+      for item in getattr(result, "data", []) or []:
+          if re.sub(r"[^A-Z0-9]", "", (getattr(item, "code", "") or "").upper()) == normalized:
+              return item.id
+      return None
+
+    return await asyncio.to_thread(_lookup)
 
 
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
@@ -5137,6 +5232,7 @@ class AffiliatePageCreate(BaseModel):
     headline: str
     description: Optional[str] = None
     discount_percent: int = 10
+    recommended_plan: Optional[str] = "artist"
     promo_code: Optional[str] = None
     button_label: Optional[str] = "Claim Offer"
     image_url: Optional[str] = None
@@ -5151,6 +5247,7 @@ class AffiliatePageUpdate(BaseModel):
     headline: Optional[str] = None
     description: Optional[str] = None
     discount_percent: Optional[int] = None
+    recommended_plan: Optional[str] = None
     promo_code: Optional[str] = None
     button_label: Optional[str] = None
     image_url: Optional[str] = None
@@ -5879,6 +5976,7 @@ async def create_checkout(request: Request):
     origin_url = body.get("origin_url", "")
     plan = body.get("plan", "label")
     referral_slug = (body.get("referral_slug") or "").strip().lower()
+    promo_code_input = (body.get("promo_code") or "").strip()
     
     if not origin_url:
         raise HTTPException(status_code=400, detail="Origin URL required")
@@ -5908,8 +6006,16 @@ async def create_checkout(request: Request):
                 "affiliate_name": referral_page.get("name"),
                 "affiliate_promo_code": referral_page.get("promo_code"),
             })
-            if referral_page.get("stripe_promotion_code_id"):
-                discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
+            promo_code_input = promo_code_input or referral_page.get("promo_code") or ""
+
+    if promo_code_input:
+        promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
+        if not promo_code_id:
+            raise HTTPException(status_code=400, detail="Promo code not found or not active")
+        discounts = [{"promotion_code": promo_code_id}]
+        metadata["promo_code"] = promo_code_input
+    elif referral_page and referral_page.get("stripe_promotion_code_id"):
+        discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
 
     session_kwargs = {
         "mode": "subscription",
@@ -5924,11 +6030,10 @@ async def create_checkout(request: Request):
             }
         ],
         "metadata": metadata,
+        "allow_promotion_codes": True,
     }
     if discounts:
         session_kwargs["discounts"] = discounts
-    else:
-        session_kwargs["allow_promotion_codes"] = False
 
     session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
     
@@ -8982,6 +9087,7 @@ async def create_admin_affiliate_page(payload: AffiliatePageCreate, request: Req
         "headline": payload.headline.strip(),
         "description": (payload.description or "").strip() or None,
         "discount_percent": normalize_affiliate_discount_percent(payload.discount_percent),
+        "recommended_plan": normalize_affiliate_plan(payload.recommended_plan),
         "promo_code": normalize_affiliate_code(payload.promo_code, slug),
         "button_label": (payload.button_label or "Claim Offer").strip() or "Claim Offer",
         "image_url": resolve_affiliate_image_url(payload.image_url),
@@ -9040,6 +9146,8 @@ async def update_admin_affiliate_page(page_id: str, payload: AffiliatePageUpdate
         update_dict["description"] = (update_dict["description"] or "").strip() or None
     if "discount_percent" in update_dict:
         update_dict["discount_percent"] = normalize_affiliate_discount_percent(update_dict["discount_percent"])
+    if "recommended_plan" in update_dict:
+        update_dict["recommended_plan"] = normalize_affiliate_plan(update_dict["recommended_plan"])
     if "promo_code" in update_dict:
         slug_for_code = update_dict.get("slug") or existing.get("slug") or existing.get("name") or ""
         update_dict["promo_code"] = normalize_affiliate_code(update_dict["promo_code"], slug_for_code)
