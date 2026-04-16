@@ -46,6 +46,10 @@ function buildPublicUrl(slug) {
   return `${window.location.origin}/${slug}`;
 }
 
+function buildQuizPreviewUrl(slug) {
+  return `${window.location.origin}/pricing?ref=${encodeURIComponent(slug)}#affiliate-quiz`;
+}
+
 export default function AdminAffiliates() {
   const [pages, setPages] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -207,6 +211,7 @@ export default function AdminAffiliates() {
   const activePages = pages.filter((page) => page.active !== false);
   const totalClicks = pages.reduce((sum, page) => sum + Number(page.click_count || 0), 0);
   const totalConversions = pages.reduce((sum, page) => sum + Number(page.conversion_count || 0), 0);
+  const quizPreviewSlug = (form.slug && form.slug.trim()) || activePages[0]?.slug || pages[0]?.slug || '';
 
   return (
     <Layout>
@@ -225,6 +230,16 @@ export default function AdminAffiliates() {
             </p>
           </div>
           <div className="flex items-center gap-3">
+            {quizPreviewSlug && (
+              <Button
+                type="button"
+                variant="outline"
+                className="border-white/10 bg-surface text-white hover:bg-white/5"
+                onClick={() => window.open(buildQuizPreviewUrl(quizPreviewSlug), '_blank', 'noopener,noreferrer')}
+              >
+                Take the quiz
+              </Button>
+            )}
             <div className="rounded-2xl border border-white/10 bg-surface px-4 py-3">
               <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Active</p>
               <p className="font-unbounded text-xl text-white">{activePages.length}</p>
@@ -269,7 +284,19 @@ export default function AdminAffiliates() {
                 <h2 className="font-unbounded text-lg text-white">Public referral pages</h2>
                 <p className="text-sm text-gray-400">Click a page to edit it or resync its Stripe promo code.</p>
               </div>
-              <span className="text-xs text-gray-500">{filteredPages.length} total</span>
+              <div className="flex items-center gap-2">
+                {quizPreviewSlug && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="border-white/10 bg-surface-elevated text-white hover:bg-white/5"
+                    onClick={() => window.open(buildQuizPreviewUrl(quizPreviewSlug), '_blank', 'noopener,noreferrer')}
+                  >
+                    Take the quiz
+                  </Button>
+                )}
+                <span className="text-xs text-gray-500">{filteredPages.length} total</span>
+              </div>
             </div>
 
             {loading ? (

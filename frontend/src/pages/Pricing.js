@@ -810,12 +810,24 @@ export default function Pricing() {
                 </p>
               </div>
             </div>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <Button
+                type="button"
+                onClick={() => {
+                  const quizEl = document.getElementById('affiliate-quiz');
+                  quizEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="bg-white/10 text-white hover:bg-white/20"
+              >
+                Take the quiz
+              </Button>
+            </div>
           </div>
         </div>
       </section>
 
       {showAffiliateQuiz && (
-        <section className="pb-12">
+        <section id="affiliate-quiz" className="pb-12">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),rgba(10,10,10,0.96)_55%)] overflow-hidden">
               <div className="grid lg:grid-cols-[1.1fr_0.9fr]">
