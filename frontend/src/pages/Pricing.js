@@ -826,19 +826,21 @@ export default function Pricing() {
         </div>
       </section>
 
-      {showAffiliateQuiz && (
-        <section id="affiliate-quiz" className="pb-12">
+      <section id="affiliate-quiz" className="pb-12">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),rgba(10,10,10,0.96)_55%)] overflow-hidden">
               <div className="grid lg:grid-cols-[1.1fr_0.9fr]">
                 <div className="p-6 sm:p-8 border-b lg:border-b-0 lg:border-r border-white/10">
-                  <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Affiliate fit quiz</p>
+                  <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">
+                    {showAffiliateQuiz ? 'Affiliate fit quiz' : 'Plan fit quiz'}
+                  </p>
                   <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
                     Tell us what you do, and we’ll point you to the right plan
                   </h2>
                   <p className="mt-3 max-w-2xl text-sm sm:text-base text-gray-400">
-                    If you came here through a partner link, answer a few quick questions about your role, roster, and support needs.
-                    We’ll use that to highlight the plan that fits your workflow best.
+                    {showAffiliateQuiz
+                      ? 'If you came here through a partner link, answer a few quick questions about your role, roster, and support needs. We’ll use that to highlight the plan that fits your workflow best.'
+                      : 'Answer a few quick questions about your role, roster, and support needs. We’ll use that to highlight the plan that fits your workflow best.'}
                   </p>
                   <div className="mt-6 grid gap-4 sm:grid-cols-3">
                     <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
@@ -924,7 +926,6 @@ export default function Pricing() {
             </div>
           </div>
         </section>
-      )}
 
       <section className="pb-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

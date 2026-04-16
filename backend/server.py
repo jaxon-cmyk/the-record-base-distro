@@ -2325,7 +2325,10 @@ async def sync_affiliate_stripe_codes(page: dict) -> dict:
         try:
             promotion_code = await asyncio.to_thread(
                 stripe.PromotionCode.create,
-                coupon=coupon.id,
+                promotion={
+                    "type": "coupon",
+                    "coupon": coupon.id,
+                },
                 code=candidate_code,
                 active=True,
                 metadata={
