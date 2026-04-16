@@ -31,6 +31,7 @@ import asyncio
 import smtplib
 import subprocess
 import base64
+import copy
 import hashlib
 import shutil
 import traceback
@@ -957,6 +958,220 @@ def serialize_announcement_banner(banner: Optional[dict]) -> dict:
     serialized = {**base, **banner}
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
+LEGAL_PAGE_ORDER = ["privacy", "terms", "copyright", "dmca", "trust"]
+
+LEGAL_PAGE_DEFAULTS = {
+    "privacy": {
+        "slug": "privacy",
+        "key": "legal_page_privacy",
+        "eyebrow": "Privacy Policy",
+        "title": "How we handle your information",
+        "subtitle": None,
+        "last_updated": "Last updated: April 12, 2026",
+        "intro": "This page is a draft privacy policy for The Record Base and should be reviewed by counsel before publication.",
+        "badge_text": None,
+        "callout_title": None,
+        "callout_body": None,
+        "callout_tone": "info",
+        "sections": [
+            {
+                "title": "Information we collect",
+                "body": "We may collect account information, contact details, usage data, and content you submit to the platform so we can operate the service and support your account.",
+            },
+            {
+                "title": "How we use information",
+                "body": "We use data to provide the service, process releases and support requests, send notifications, improve the product, and maintain security and compliance.",
+            },
+            {
+                "title": "Sharing",
+                "body": "We do not sell personal information. We may share data with trusted service providers or when required to operate the platform, fulfill requests, or comply with law.",
+            },
+            {
+                "title": "Your choices",
+                "body": "You can update account details in your profile and contact us if you need help with privacy-related requests or account data questions.",
+            },
+        ],
+    },
+    "terms": {
+        "slug": "terms",
+        "key": "legal_page_terms",
+        "eyebrow": "Master Agreement",
+        "title": "Master Digital Distribution and Terms of Service Agreement",
+        "subtitle": None,
+        "last_updated": "Version 3.0 - Effective April 13, 2026",
+        "intro": "JW Systems LLC (\"The Record Base\") is the distributor and service provider for this platform.",
+        "badge_text": None,
+        "callout_title": "Important Notice",
+        "callout_body": "PLEASE READ CAREFULLY. THIS AGREEMENT CONTAINS INDEMNIFICATION PROVISIONS AND LIMITATIONS OF LIABILITY.",
+        "callout_tone": "critical",
+        "sections": [
+            {
+                "title": "Eligibility and Representation",
+                "body": "You must be at least 18 years of age to enter into this Agreement. If you are between 13 and 17, your parent or legal guardian must agree to these terms on your behalf and supervise your account. Use by persons under 13 is strictly prohibited.",
+            },
+            {
+                "title": "The Service and Recordings",
+                "body": "You grant us a non-exclusive, sub-licensable, worldwide license to reproduce, distribute, and publicly perform your recordings and underlying musical compositions. JW Systems LLC does not take copyright ownership. You retain 100% of your master and publishing rights. You must provide accurate metadata, and we may format it to meet DSP specifications.",
+            },
+            {
+                "title": "Tiers and Compensation",
+                "body": "Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Manager ($5): 90% royalties + multi-artist tools. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+            },
+            {
+                "title": "Warranties and Indemnification",
+                "body": "You warrant that you own 100% of the rights to the material. You cannot upload remixes, samples, or covers unless you have written permission or have opted into a mechanical licensing service. You agree to indemnify and hold harmless JW Systems LLC and its officers from any claims, damages, or legal costs arising from your content.",
+            },
+            {
+                "title": "Anti-Fraud and Bot Policy",
+                "body": "We monitor all streams. If we or a DSP detect artificial streaming, we reserve the right to freeze all royalties, charge an administrative fee of $100 per takedown notice, and terminate your account without refund or payment.",
+            },
+            {
+                "title": "Term and Termination",
+                "body": "This Agreement is effective until terminated by either party. You may delete your music at any time; however, metadata may remain in store caches for a period after removal. Upon termination for breach, we will notify all stores to remove your catalog immediately.",
+            },
+            {
+                "title": "Limitation of Liability",
+                "body": "JW Systems LLC is not liable for any indirect, incidental, or punitive damages. Our total liability to you is limited to the amount paid by you to us in the 12 months prior to the claim.",
+            },
+        ],
+    },
+    "copyright": {
+        "slug": "copyright",
+        "key": "legal_page_copyright",
+        "eyebrow": "Copyright Policy",
+        "title": "How we handle copyright concerns",
+        "subtitle": None,
+        "last_updated": "Last updated: April 12, 2026",
+        "intro": "This copyright policy is a draft and should be reviewed by legal counsel before use.",
+        "badge_text": None,
+        "callout_title": None,
+        "callout_body": None,
+        "callout_tone": "info",
+        "sections": [
+            {
+                "title": "Reporting infringement",
+                "body": "If you believe content on the platform infringes your copyright, send us the relevant links, ownership details, and a clear description of the issue.",
+            },
+            {
+                "title": "Review process",
+                "body": "We review takedown requests and may contact the uploader for additional information before removing or restricting content.",
+            },
+            {
+                "title": "False claims",
+                "body": "Submitting inaccurate or fraudulent claims can lead to account action and may expose the claimant to legal consequences.",
+            },
+            {
+                "title": "Repeat issues",
+                "body": "Accounts involved in repeated infringement or abuse may be suspended or terminated to protect rights holders and the platform.",
+            },
+        ],
+    },
+    "dmca": {
+        "slug": "dmca",
+        "key": "legal_page_dmca",
+        "eyebrow": "DMCA Policy",
+        "title": "Copyright claims and designated agent",
+        "subtitle": None,
+        "last_updated": None,
+        "intro": "JW Systems LLC is a registered Service Provider. Our Designated Agent for copyright claims is: Copyright Manager, JW Systems LLC, legal@therecordbase.com.",
+        "badge_text": "Safe Harbor Notice",
+        "callout_title": None,
+        "callout_body": None,
+        "callout_tone": "success",
+        "sections": [
+            {
+                "title": "How to contact us",
+                "body": "Send any copyright notices or takedown correspondence to the designated agent above so the request can be reviewed promptly.",
+            }
+        ],
+    },
+    "trust": {
+        "slug": "trust",
+        "key": "legal_page_trust",
+        "eyebrow": "Trust Dashboard",
+        "title": "JW Systems LLC",
+        "subtitle": None,
+        "last_updated": None,
+        "intro": "Built to keep release data visible, secure, and easy to verify.",
+        "badge_text": "Trust Dashboard",
+        "callout_title": None,
+        "callout_body": None,
+        "callout_tone": "info",
+        "sections": [
+            {
+                "title": "Ownership",
+                "body": "100% Artist Ownership Guarantee. Your masters stay yours.",
+            },
+            {
+                "title": "Security",
+                "body": "We use Oracle Cloud enterprise security and are a fully compliant Section 512 entity.",
+            },
+            {
+                "title": "Why artists trust the platform",
+                "body": "Built to keep release data visible, secure, and easy to verify.",
+            },
+        ],
+    },
+}
+
+
+def legal_page_storage_key(slug: str) -> str:
+    return LEGAL_PAGE_DEFAULTS[slug]["key"]
+
+
+def get_default_legal_page(slug: str) -> dict:
+    default = LEGAL_PAGE_DEFAULTS.get(slug)
+    if not default:
+        raise HTTPException(status_code=404, detail="Legal page not found")
+    return copy.deepcopy(default)
+
+
+def _normalize_legal_section(section: dict) -> Optional[dict]:
+    raw = dict(section or {})
+    title = (raw.get("title") or "").strip()
+    body = (raw.get("body") or "").strip()
+    if not title and not body:
+        return None
+    return {
+        "title": title[:160],
+        "body": body[:12000],
+    }
+
+
+def _normalize_legal_sections(sections) -> List[dict]:
+    normalized = []
+    for section in sections or []:
+        item = _normalize_legal_section(section)
+        if item:
+            normalized.append(item)
+    return normalized
+
+
+def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
+    base = get_default_legal_page(slug)
+    if not page:
+        return base
+
+    serialized = {**base, **page}
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    serialized["slug"] = slug
+    serialized["key"] = legal_page_storage_key(slug)
+    serialized["eyebrow"] = (serialized.get("eyebrow") or base["eyebrow"]).strip()
+    serialized["title"] = (serialized.get("title") or base["title"]).strip()
+    serialized["subtitle"] = (serialized.get("subtitle") or "").strip() or None
+    serialized["last_updated"] = (serialized.get("last_updated") or "").strip() or None
+    serialized["intro"] = (serialized.get("intro") or "").strip() or None
+    serialized["badge_text"] = (serialized.get("badge_text") or "").strip() or None
+    serialized["callout_title"] = (serialized.get("callout_title") or "").strip() or None
+    serialized["callout_body"] = (serialized.get("callout_body") or "").strip() or None
+    serialized["callout_tone"] = (serialized.get("callout_tone") or base.get("callout_tone") or "info").strip().lower()
+    if serialized["callout_tone"] not in {"info", "success", "warning", "critical"}:
+        serialized["callout_tone"] = base.get("callout_tone") or "info"
+    serialized["sections"] = _normalize_legal_sections(serialized.get("sections")) or base["sections"]
     return serialized
 
 
@@ -5219,6 +5434,24 @@ class AnnouncementBannerUpdate(BaseModel):
     cta_url: Optional[str] = None
     tone: Optional[str] = None
     dismissible: Optional[bool] = None
+
+
+class LegalSectionUpdate(BaseModel):
+    title: str
+    body: str
+
+
+class LegalPageUpdate(BaseModel):
+    eyebrow: Optional[str] = None
+    title: Optional[str] = None
+    subtitle: Optional[str] = None
+    last_updated: Optional[str] = None
+    intro: Optional[str] = None
+    badge_text: Optional[str] = None
+    callout_title: Optional[str] = None
+    callout_body: Optional[str] = None
+    callout_tone: Optional[str] = None
+    sections: Optional[List[LegalSectionUpdate]] = None
 
 
 class SiteStaffCardCreate(BaseModel):
@@ -9627,6 +9860,80 @@ async def admin_update_site_announcement(payload: AnnouncementBannerUpdate, requ
     banner_doc.update(update_dict)
     await db.site_settings.insert_one(banner_doc)
     return serialize_announcement_banner(banner_doc)
+
+
+@api_router.get("/public/legal-pages/{slug}")
+async def get_public_legal_page(slug: str):
+    normalized_slug = slug.strip().lower()
+    if normalized_slug not in LEGAL_PAGE_DEFAULTS:
+        raise HTTPException(status_code=404, detail="Legal page not found")
+    page = await db.site_settings.find_one({"key": legal_page_storage_key(normalized_slug)}, {"_id": 0})
+    return serialize_legal_page(page, normalized_slug)
+
+
+@api_router.get("/admin/legal-pages")
+async def get_admin_legal_pages(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    pages = []
+    for slug in LEGAL_PAGE_ORDER:
+        page = await db.site_settings.find_one({"key": legal_page_storage_key(slug)}, {"_id": 0})
+        pages.append(serialize_legal_page(page, slug))
+    return pages
+
+
+@api_router.patch("/admin/legal-pages/{slug}")
+async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    normalized_slug = slug.strip().lower()
+    if normalized_slug not in LEGAL_PAGE_DEFAULTS:
+        raise HTTPException(status_code=404, detail="Legal page not found")
+
+    key = legal_page_storage_key(normalized_slug)
+    existing = await db.site_settings.find_one({"key": key}, {"_id": 0})
+    now = datetime.now(timezone.utc).isoformat()
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+
+    if "eyebrow" in update_dict:
+        update_dict["eyebrow"] = update_dict["eyebrow"].strip()
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "subtitle" in update_dict:
+        update_dict["subtitle"] = (update_dict["subtitle"] or "").strip() or None
+    if "last_updated" in update_dict:
+        update_dict["last_updated"] = (update_dict["last_updated"] or "").strip() or None
+    if "intro" in update_dict:
+        update_dict["intro"] = (update_dict["intro"] or "").strip() or None
+    if "badge_text" in update_dict:
+        update_dict["badge_text"] = (update_dict["badge_text"] or "").strip() or None
+    if "callout_title" in update_dict:
+        update_dict["callout_title"] = (update_dict["callout_title"] or "").strip() or None
+    if "callout_body" in update_dict:
+        update_dict["callout_body"] = (update_dict["callout_body"] or "").strip() or None
+    if "callout_tone" in update_dict:
+        tone = (update_dict["callout_tone"] or "info").strip().lower()
+        update_dict["callout_tone"] = tone if tone in {"info", "success", "warning", "critical"} else "info"
+    if "sections" in update_dict:
+        update_dict["sections"] = _normalize_legal_sections(update_dict["sections"])
+
+    merged = {**get_default_legal_page(normalized_slug), **(existing or {}), **update_dict}
+    merged["key"] = key
+    merged["slug"] = normalized_slug
+    merged["updated_at"] = now
+    merged["updated_by"] = user.get("email")
+    merged = serialize_legal_page(merged, normalized_slug)
+    if existing:
+        merged["created_at"] = existing.get("created_at") or now
+        await db.site_settings.update_one({"key": key}, {"$set": merged}, upsert=True)
+    else:
+        merged["created_at"] = now
+        await db.site_settings.insert_one(merged)
+    return merged
 
 # Tools routes
 class YoutubeOacRequest(BaseModel):

@@ -124,6 +124,8 @@ You want to see:
 
 If `nginx -t` complains about a duplicate `default_server`, remove `default_server` from this site block and from any other enabled nginx site that still claims port 80 or 443 as the default.
 
+If you see warnings about conflicting `server_name` entries, that means another enabled nginx file is still being loaded. Check `sudo ls -l /etc/nginx/sites-enabled` and disable any extra site that still points at the same domain or IP before reloading nginx.
+
 ### 7. Verify nginx is serving the frontend and proxying `/api`
 
 ```bash

@@ -63,6 +63,7 @@ export const adminPanelRoles = {
   marketing: ['owner', 'admin'],
   affiliates: ['owner'],
   news: ['owner', 'admin'],
+  legal: ['owner', 'admin'],
   compliance: ['owner', 'admin'],
   ownerVault: ['owner'],
 };

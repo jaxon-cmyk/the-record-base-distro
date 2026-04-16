@@ -73,6 +73,7 @@ import AdminCareers from "./pages/admin/Careers";
 import AdminMarketing from "./pages/admin/Marketing";
 import AdminAffiliates from "./pages/admin/Affiliates";
 import AdminNews from "./pages/admin/News";
+import AdminLegal from "./pages/admin/Legal";
 import AdminCompliance from "./pages/admin/Compliance";
 import AdminBoardroom from "./pages/admin/Boardroom";
 import AdminOwnerVault from "./pages/admin/OwnerVault";
@@ -327,6 +328,11 @@ function App() {
           <Route path="/admin/news" element={
             <AdminRoute requiredRoles={adminPanelRoles.news}>
               <AdminNews />
+            </AdminRoute>
+          } />
+          <Route path="/admin/legal" element={
+            <AdminRoute requiredRoles={adminPanelRoles.legal}>
+              <AdminLegal />
             </AdminRoute>
           } />
           <Route path="/admin/boardroom" element={
