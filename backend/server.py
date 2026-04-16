@@ -2405,16 +2405,24 @@ async def resolve_stripe_promotion_code_id(code: Optional[str]) -> Optional[str]
         return None
 
     def _lookup():
-      try:
-          result = stripe.PromotionCode.list(code=normalized, active=True, limit=1)
-      except Exception:
-          result = stripe.PromotionCode.list(active=True, limit=100)
-      for item in getattr(result, "data", []) or []:
-          if re.sub(r"[^A-Z0-9]", "", (getattr(item, "code", "") or "").upper()) == normalized:
-              return item.id
-      return None
+        try:
+            result = stripe.PromotionCode.list(code=normalized, active=True, limit=1)
+        except Exception:
+            try:
+                result = stripe.PromotionCode.list(active=True, limit=100)
+            except Exception as exc:
+                logger.warning("Stripe promotion code lookup failed for %s: %s", normalized, exc)
+                return None
+        for item in getattr(result, "data", []) or []:
+            if re.sub(r"[^A-Z0-9]", "", (getattr(item, "code", "") or "").upper()) == normalized:
+                return item.id
+        return None
 
-    return await asyncio.to_thread(_lookup)
+    try:
+        return await asyncio.to_thread(_lookup)
+    except Exception as exc:
+        logger.warning("Stripe promotion code lookup errored for %s: %s", normalized, exc)
+        return None
 
 
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
@@ -6053,7 +6061,11 @@ async def create_checkout(request: Request):
     if discounts:
         session_kwargs["discounts"] = discounts
 
-    session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for user %s and plan %s", user.get("email"), plan)
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
     
     # Create payment transaction record
     await db.payment_transactions.insert_one({
