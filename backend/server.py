@@ -6056,10 +6056,11 @@ async def create_checkout(request: Request):
             }
         ],
         "metadata": metadata,
-        "allow_promotion_codes": True,
     }
     if discounts:
         session_kwargs["discounts"] = discounts
+    else:
+        session_kwargs["allow_promotion_codes"] = True
 
     try:
         session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
