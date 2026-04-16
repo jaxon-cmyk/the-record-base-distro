@@ -1,10 +1,11 @@
 import "@/index.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import AgreementModal from "./components/AgreementModal";
 import { Toaster } from "./components/ui/sonner";
+import { publicAPI } from "./lib/api";
 
 // Public Pages
 import Home from "./pages/Home";
@@ -29,6 +30,7 @@ import TermsOfService from "./pages/TermsOfService";
 import CopyrightPolicy from "./pages/CopyrightPolicy";
 import DMCA from "./pages/DMCA";
 import TrustSafety from "./pages/TrustSafety";
+import Maintenance from "./pages/Maintenance";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -86,6 +88,34 @@ function ScrollToTop() {
 }
 
 function App() {
+  const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
+
+  useEffect(() => {
+    let active = true;
+    const loadSiteStatus = async () => {
+      try {
+        const { data } = await publicAPI.getSiteStatus();
+        if (!active) return;
+        setMaintenanceState({
+          checked: true,
+          enabled: Boolean(data?.maintenance_mode),
+          message: data?.message || '',
+        });
+      } catch {
+        if (!active) return;
+        setMaintenanceState({ checked: true, enabled: false, message: '' });
+      }
+    };
+    loadSiteStatus();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (maintenanceState.checked && maintenanceState.enabled) {
+    return <Maintenance message={maintenanceState.message} />;
+  }
+
   return (
     <AuthProvider>
       <BrowserRouter>

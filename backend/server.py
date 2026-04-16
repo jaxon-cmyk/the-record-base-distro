@@ -3,7 +3,7 @@ load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -127,6 +127,11 @@ SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
 SPOTIFY_REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", f"{PUBLIC_API_BASE_URL}/api/public/spotify/callback").strip()
 SPOTIFY_PRESAVE_SCOPES = "user-library-modify user-library-read user-read-private"
+MAINTENANCE_MODE = os.environ.get("MAINTENANCE_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+MAINTENANCE_MESSAGE = os.environ.get(
+    "MAINTENANCE_MESSAGE",
+    "We're updating our servers right now. Please check back soon.",
+).strip()
 
 
 def ensure_upload_dirs() -> None:
@@ -5629,6 +5634,20 @@ app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
 ensure_upload_dirs()
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+
+@app.middleware("http")
+async def maintenance_mode_middleware(request: Request, call_next):
+    if MAINTENANCE_MODE and request.url.path.startswith("/api/") and request.url.path != "/api/public/site-status":
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": MAINTENANCE_MESSAGE,
+                "code": "maintenance",
+                "maintenance_mode": True,
+            },
+        )
+    return await call_next(request)
 
 # Auth routes
 @api_router.post("/auth/register")
@@ -11732,6 +11751,14 @@ async def delete_staff(user_id: str, request: Request):
 @api_router.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {"message": "The Record Base API", "version": "1.0.0"}
+
+
+@api_router.get("/public/site-status")
+async def get_public_site_status():
+    return {
+        "maintenance_mode": MAINTENANCE_MODE,
+        "message": MAINTENANCE_MESSAGE if MAINTENANCE_MODE else None,
+    }
 
 # Include router
 app.include_router(api_router)

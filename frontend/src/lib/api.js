@@ -50,6 +50,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
+    if (error.response?.status === 503 && error.response?.data?.code === 'maintenance' && typeof window !== 'undefined') {
+      const nextUrl = '/';
+      if (window.location.pathname !== nextUrl) {
+        window.location.replace(nextUrl);
+      } else {
+        window.location.reload();
+      }
+    }
     return Promise.reject(error);
   }
 );
@@ -102,6 +110,7 @@ export const publicAPI = {
   preSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/pre-save`, data),
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
   getPreSaveRelease: (releaseId) => api.get(`/public/releases/${releaseId}/pre-save`),
+  getSiteStatus: () => api.get('/public/site-status'),
   getHelpArticles: () => api.get('/help/articles'),
   getSiteAnnouncement: () => api.get('/public/site-announcement'),
   getSiteStaff: () => api.get('/public/site-staff'),
