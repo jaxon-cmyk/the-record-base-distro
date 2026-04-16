@@ -399,6 +399,58 @@ const initialInquiryState = {
   description: '',
 };
 
+const fitQuizQuestions = [
+  {
+    id: 'role',
+    label: 'What best describes you?',
+    helper: 'Start with the lane that fits your day-to-day.',
+    options: [
+      { value: 'solo', label: 'Solo creator', description: 'I release my own music.' },
+      { value: 'growing_artist', label: 'Growing artist', description: 'I’m gaining traction and want more support.' },
+      { value: 'manager', label: 'Manager or team', description: 'I handle multiple artists or collaborators.' },
+      { value: 'label', label: 'Label or company', description: 'I run an operation with a roster or catalog.' },
+    ],
+  },
+  {
+    id: 'scope',
+    label: 'How many artists are you managing?',
+    helper: 'This helps us size the workflow you actually need.',
+    options: [
+      { value: 'one', label: 'Just me', description: 'One artist, one brand, one release pipeline.' },
+      { value: 'few', label: '2 to 5 artists', description: 'A small roster that needs structure.' },
+      { value: 'many', label: '6 or more artists', description: 'A larger catalog with more moving parts.' },
+      { value: 'org', label: 'Agency or org', description: 'Multiple teams, clients, or custom needs.' },
+    ],
+  },
+  {
+    id: 'support',
+    label: 'What kind of help do you want?',
+    helper: 'We’ll point you to the plan level that matches your support style.',
+    options: [
+      { value: 'self', label: 'Self-serve', description: 'I want to move quickly and stay hands-on.' },
+      { value: 'priority', label: 'Priority support', description: 'I want faster help when something matters.' },
+      { value: 'workflow', label: 'Team workflow help', description: 'I need shared tools and collaboration.' },
+      { value: 'custom', label: 'Custom onboarding', description: 'I want a tailored setup and dedicated support.' },
+    ],
+  },
+];
+
+const quizPlanOrder = ['artist', 'partner', 'manager', 'label', 'enterprise'];
+
+function getPlanCtaAction(planId) {
+  return {
+    artist: 'signup',
+    partner: 'partner',
+    manager: 'manager_checkout',
+    label: 'label',
+    enterprise: 'enterprise',
+  }[planId] || 'signup';
+}
+
+function getPlanById(planId) {
+  return plans.find((plan) => plan.id === planId) || plans[0];
+}
+
 export default function Pricing() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -411,12 +463,84 @@ export default function Pricing() {
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [promoCodeStatus, setPromoCodeStatus] = useState('idle');
   const [form, setForm] = useState(initialInquiryState);
+  const [quizAnswers, setQuizAnswers] = useState({});
   const [staffMembers, setStaffMembers] = useState(fallbackStaffMembers);
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
   const referralQuery = referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : '';
+  const showAffiliateQuiz = Boolean(referralSlug);
 
   const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
   const InquiryIcon = inquiryMeta?.icon;
+
+  const quizResult = useMemo(() => {
+    const score = {
+      artist: 0,
+      partner: 0,
+      manager: 0,
+      label: 0,
+      enterprise: 0,
+    };
+
+    const { role, scope, support } = quizAnswers;
+
+    if (role === 'solo') {
+      score.artist += 4;
+      score.partner += 1;
+    } else if (role === 'growing_artist') {
+      score.partner += 4;
+      score.artist += 1;
+    } else if (role === 'manager') {
+      score.manager += 4;
+      score.label += 1;
+    } else if (role === 'label') {
+      score.label += 3;
+      score.enterprise += 2;
+    }
+
+    if (scope === 'one') {
+      score.artist += 3;
+      score.partner += 1;
+    } else if (scope === 'few') {
+      score.manager += 3;
+      score.label += 1;
+    } else if (scope === 'many') {
+      score.label += 3;
+      score.enterprise += 1;
+    } else if (scope === 'org') {
+      score.enterprise += 4;
+      score.label += 1;
+    }
+
+    if (support === 'self') {
+      score.artist += 2;
+      score.partner += 1;
+    } else if (support === 'priority') {
+      score.partner += 2;
+      score.manager += 1;
+    } else if (support === 'workflow') {
+      score.manager += 2;
+      score.label += 1;
+    } else if (support === 'custom') {
+      score.enterprise += 3;
+      score.label += 1;
+    }
+
+    const ordered = quizPlanOrder
+      .map((id) => ({ id, score: score[id] }))
+      .sort((left, right) => right.score - left.score || quizPlanOrder.indexOf(left.id) - quizPlanOrder.indexOf(right.id));
+
+    const recommendedId = ordered[0]?.id || 'artist';
+    const recommendedPlan = getPlanById(recommendedId);
+    const answeredCount = Object.values(quizAnswers).filter(Boolean).length;
+
+    return {
+      recommendedId,
+      recommendedPlan,
+      answeredCount,
+      totalQuestions: fitQuizQuestions.length,
+      isComplete: answeredCount === fitQuizQuestions.length,
+    };
+  }, [quizAnswers]);
 
   useEffect(() => {
     const loadReferral = async () => {
@@ -451,6 +575,12 @@ export default function Pricing() {
     loadReferral();
     loadStaff();
   }, [referralSlug]);
+
+  useEffect(() => {
+    if (!showAffiliateQuiz) {
+      setQuizAnswers({});
+    }
+  }, [showAffiliateQuiz]);
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -523,6 +653,16 @@ export default function Pricing() {
   const handleLogout = async () => {
     await logout();
     navigate('/');
+  };
+
+  const updateQuizAnswer = (questionId, value) => {
+    setQuizAnswers((current) => ({ ...current, [questionId]: value }));
+  };
+
+  const handleQuizAction = () => {
+    const plan = quizResult.recommendedPlan;
+    const action = getPlanCtaAction(plan.id);
+    handleCTA(action);
   };
 
   const handleInquirySubmit = async () => {
@@ -674,6 +814,106 @@ export default function Pricing() {
         </div>
       </section>
 
+      {showAffiliateQuiz && (
+        <section className="pb-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),rgba(10,10,10,0.96)_55%)] overflow-hidden">
+              <div className="grid lg:grid-cols-[1.1fr_0.9fr]">
+                <div className="p-6 sm:p-8 border-b lg:border-b-0 lg:border-r border-white/10">
+                  <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Affiliate fit quiz</p>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
+                    Tell us what you do, and we’ll point you to the right plan
+                  </h2>
+                  <p className="mt-3 max-w-2xl text-sm sm:text-base text-gray-400">
+                    If you came here through a partner link, answer a few quick questions about your role, roster, and support needs.
+                    We’ll use that to highlight the plan that fits your workflow best.
+                  </p>
+                  <div className="mt-6 grid gap-4 sm:grid-cols-3">
+                    <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Step 1</p>
+                      <p className="mt-1 text-sm text-white">Who are you?</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Step 2</p>
+                      <p className="mt-1 text-sm text-white">How big is the operation?</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Step 3</p>
+                      <p className="mt-1 text-sm text-white">How much support do you want?</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-6 sm:p-8">
+                  <div className="rounded-2xl border border-[#0070f3]/20 bg-[#0070f3]/8 p-5 sm:p-6">
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Recommended plan</p>
+                    <div className="mt-2 flex flex-wrap items-baseline gap-3">
+                      <h3 className="font-unbounded text-2xl text-white">{quizResult.recommendedPlan.name}</h3>
+                      <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#9cc7ff]">
+                        {quizResult.recommendedPlan.tag}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-sm text-gray-300">{quizResult.recommendedPlan.description}</p>
+                    <div className="mt-5 flex flex-wrap gap-2">
+                      {quizResult.recommendedPlan.features.slice(0, 3).map((feature) => (
+                        <span key={feature} className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-gray-200">
+                          {feature}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                      <Button
+                        onClick={handleQuizAction}
+                        className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                      >
+                        Use this recommendation
+                        <ArrowRight className="ml-2 h-4 w-4" />
+                      </Button>
+                      <div className="text-sm text-gray-400 sm:pt-2">
+                        {quizResult.isComplete
+                          ? 'Your answers are enough to make a strong recommendation.'
+                          : `Answer ${quizResult.answeredCount}/${quizResult.totalQuestions} questions to refine the match.`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 space-y-4">
+                    {fitQuizQuestions.map((question) => (
+                      <div key={question.id} className="rounded-2xl border border-white/10 bg-surface p-4 sm:p-5">
+                        <div className="mb-4">
+                          <p className="font-semibold text-white">{question.label}</p>
+                          <p className="text-sm text-gray-400">{question.helper}</p>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {question.options.map((option) => {
+                            const active = quizAnswers[question.id] === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                onClick={() => updateQuizAnswer(question.id, option.value)}
+                                className={`rounded-xl border p-4 text-left transition-all ${
+                                  active
+                                    ? 'border-[#0070f3] bg-[#0070f3]/15 shadow-[0_0_0_1px_rgba(0,112,243,0.2)]'
+                                    : 'border-white/10 bg-black/20 hover:border-[#0070f3]/40 hover:bg-white/[0.04]'
+                                }`}
+                              >
+                                <div className="text-sm font-semibold text-white">{option.label}</div>
+                                <div className="mt-1 text-xs leading-5 text-gray-400">{option.description}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       <section className="pb-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-8">
@@ -684,12 +924,21 @@ export default function Pricing() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.4, delay: i * 0.08 }}
                 className={`relative rounded-lg border p-8 pt-10 flex flex-col min-w-0 ${
-                  plan.popular
+                  quizResult.recommendedId === plan.id
+                    ? 'border-[#0070f3] bg-[#0070f3]/8 shadow-[0_0_0_1px_rgba(0,112,243,0.2)]'
+                    : plan.popular
                     ? 'border-[#0070f3] bg-surface-elevated'
                     : 'border-white/10 bg-surface'
                 }`}
                 data-testid={`plan-${plan.name.toLowerCase()}`}
               >
+                {quizResult.recommendedId === plan.id && (
+                  <div className="absolute -top-3 right-4">
+                    <span className="rounded-full border border-[#0070f3]/30 bg-[#0070f3] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-white shadow-[0_0_0_1px_rgba(10,10,10,0.45)]">
+                      Quiz match
+                    </span>
+                  </div>
+                )}
                 {plan.popular && (
                   <div className="absolute -top-3 left-1/2 -translate-x-1/2">
                     <span className="bg-[#0070f3] text-white text-[11px] font-bold px-3 py-1 rounded-full whitespace-nowrap shadow-[0_0_0_1px_rgba(10,10,10,0.5)]">
