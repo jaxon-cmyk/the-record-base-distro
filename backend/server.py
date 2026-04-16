@@ -6010,10 +6010,15 @@ async def create_checkout(request: Request):
 
     if promo_code_input:
         promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
-        if not promo_code_id:
-            raise HTTPException(status_code=400, detail="Promo code not found or not active")
-        discounts = [{"promotion_code": promo_code_id}]
-        metadata["promo_code"] = promo_code_input
+        if promo_code_id:
+            discounts = [{"promotion_code": promo_code_id}]
+            metadata["promo_code"] = promo_code_input
+        elif referral_page and referral_page.get("stripe_promotion_code_id"):
+            discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
+            metadata["promo_code"] = referral_page.get("promo_code") or promo_code_input
+        else:
+            metadata["promo_code"] = promo_code_input
+            metadata["promo_code_lookup"] = "not_found"
     elif referral_page and referral_page.get("stripe_promotion_code_id"):
         discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
 
