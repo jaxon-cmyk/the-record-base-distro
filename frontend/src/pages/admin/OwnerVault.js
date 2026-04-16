@@ -104,7 +104,7 @@ export default function AdminOwnerVault() {
                   <Crown className="w-5 h-5 text-amber-300" />
                 </div>
                 <div>
-                  <h1 className="font-unbounded text-2xl font-bold text-white">Owner Vault</h1>
+                  <h1 className="font-unbounded text-2xl font-bold text-white">Owner Area</h1>
                   <p className="text-gray-400 text-sm">Private owner-only access to local compliance storage.</p>
                 </div>
               </div>

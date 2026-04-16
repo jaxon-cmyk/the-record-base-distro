@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Crown, Loader2, Upload, Plus, Save, Trash2, Sparkles, Users, Building2 } from 'lucide-react';
+import { Crown, Loader2, Plus, Save, Trash2, Sparkles, Users, Building2 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -30,8 +30,8 @@ const emptyForm = {
 
 const sectionOptions = [
   { value: 'leadership', label: 'Leadership' },
-  { value: 'executive', label: 'Executive' },
-  { value: 'department_head', label: 'Department Head' },
+  { value: 'executive', label: 'Team' },
+  { value: 'department_head', label: 'Department' },
   { value: 'custom', label: 'Custom' },
 ];
 
@@ -293,7 +293,7 @@ export default function AdminSiteStaff() {
                   const isSelected = selectedId === card.id;
                   const sections = {
                     leadership: { icon: Crown, label: 'Leadership' },
-                    executive: { icon: Building2, label: 'Executive' },
+                    executive: { icon: Building2, label: 'Team' },
                     department_head: { icon: Users, label: 'Department' },
                     custom: { icon: Sparkles, label: 'Custom' },
                   };

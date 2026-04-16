@@ -637,8 +637,8 @@ export default function Careers() {
               <div className="border-t border-white/10 pt-8 space-y-8">
                 <div>
                   <div className="flex flex-col items-center text-center gap-2 mb-6">
-                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executives</h3>
-                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">CAO, ACEO, and ACOO</p>
+                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Leadership Team</h3>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">CAO, ACEO, and ACOO</p>
                   </div>
                   <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-4 sm:p-5">
                     <div className="mx-auto grid max-w-6xl gap-6 md:grid-cols-3">
@@ -659,7 +659,7 @@ export default function Careers() {
 
                 <div>
                   <div className="flex flex-col items-center text-center gap-2 mb-6">
-                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Department Heads</h3>
+                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Department Leads</h3>
                     <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
                   </div>
                   <div className="mx-auto grid max-w-7xl gap-6 md:grid-cols-2 xl:grid-cols-4">

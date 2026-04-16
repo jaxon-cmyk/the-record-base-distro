@@ -12,6 +12,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
@@ -26,25 +27,25 @@ import { SiteFooter } from './SiteFooter';
 import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
 
 const adminNavItems = [
-  { path: '/admin/boardroom', label: 'Boardroom', roles: adminPanelRoles.boardroom, icon: Building2 },
-  { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue },
-  { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager },
-  { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank },
-  { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns },
-  { path: '/admin/partners', label: 'Plans', roles: adminPanelRoles.partners },
-  { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets },
-  { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles },
-  { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export },
-  { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess },
-  { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics },
-  { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff },
-  { path: '/admin/site-staff', label: 'Site Staff', roles: adminPanelRoles.siteStaff, icon: Crown },
-  { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers },
-  { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users },
-  { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail },
-  { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper },
-  { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield },
-  { path: '/admin/owner-vault', label: 'Owner Vault', roles: adminPanelRoles.ownerVault, icon: Crown },
+  { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
+  { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
+  { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager, group: 'Operations' },
+  { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank, group: 'Operations' },
+  { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns, group: 'Operations' },
+  { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export, group: 'Operations' },
+  { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess, group: 'Operations' },
+  { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics, group: 'Operations' },
+  { path: '/admin/partners', label: 'Plans', roles: adminPanelRoles.partners, group: 'Publishing' },
+  { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers, group: 'Publishing' },
+  { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
+  { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
+  { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles, group: 'Publishing' },
+  { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff, group: 'People' },
+  { path: '/admin/site-staff', label: 'Public Staff', roles: adminPanelRoles.siteStaff, icon: Crown, group: 'People' },
+  { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets, group: 'People' },
+  { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users, group: 'People' },
+  { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield, group: 'Security' },
+  { path: '/admin/owner-vault', label: 'Owner Area', roles: adminPanelRoles.ownerVault, icon: Crown, group: 'Security' },
 ];
 
 export function Layout({ children }) {
@@ -64,6 +65,7 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
+  const visibleAdminGroups = ['Overview', 'Operations', 'Publishing', 'People', 'Security'];
   const isViewer = user?.role === 'viewer';
   const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
   const canAccessBank = user?.role !== 'viewer';
@@ -255,33 +257,45 @@ export function Layout({ children }) {
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" className="text-gray-400 hover:text-white px-2.5" data-testid="admin-menu-trigger">
                       <Shield className="w-4 h-4 mr-2" />
-                      Admin
+                      Admin Tools
                       <ChevronDown className="w-4 h-4 ml-1" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent className="bg-surface border-white/10">
-                    {visibleAdminNavItems.map((item) => (
-                      <DropdownMenuItem
-                        key={item.path}
-                        onClick={() => navigate(item.path)}
-                        className="text-gray-300 hover:text-white cursor-pointer"
-                        data-testid={`admin-nav-${item.label.toLowerCase()}`}
-                      >
-                        <span className="flex items-center gap-2">
-                          {item.label}
-                          {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
-                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                              !
-                            </span>
-                          )}
-                          {item.path === '/admin/tickets' && ticketBadgeCount > 0 && (
-                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                              !
-                            </span>
-                          )}
-                        </span>
-                      </DropdownMenuItem>
-                    ))}
+                    {visibleAdminGroups.map((group, groupIndex) => {
+                      const groupItems = visibleAdminNavItems.filter((item) => item.group === group);
+                      if (groupItems.length === 0) return null;
+                      return (
+                        <div key={group}>
+                          {groupIndex > 0 && <DropdownMenuSeparator className="bg-white/10" />}
+                          <DropdownMenuLabel className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-[0.22em] text-gray-500">
+                            {group}
+                          </DropdownMenuLabel>
+                          {groupItems.map((item) => (
+                            <DropdownMenuItem
+                              key={item.path}
+                              onClick={() => navigate(item.path)}
+                              className="text-gray-300 hover:text-white cursor-pointer"
+                              data-testid={`admin-nav-${item.label.toLowerCase()}`}
+                            >
+                              <span className="flex items-center gap-2">
+                                {item.label}
+                                {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
+                                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                                    !
+                                  </span>
+                                )}
+                                {item.path === '/admin/tickets' && ticketBadgeCount > 0 && (
+                                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                                    !
+                                  </span>
+                                )}
+                              </span>
+                            </DropdownMenuItem>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
@@ -447,24 +461,33 @@ export function Layout({ children }) {
               {isAdmin && (
                 <>
                   <div className="border-t border-white/10 my-2 pt-2">
-                    <p className="px-3 text-xs text-gray-500 uppercase tracking-wider mb-2">Admin</p>
-                    {visibleAdminNavItems.map((item) => (
-                      <Link
-                        key={item.path}
-                        to={item.path}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="flex items-center gap-3 px-3 py-3 rounded-md text-sm font-medium text-gray-400 hover:text-white hover:bg-white/5"
-                      >
-                        <span className="flex items-center gap-2">
-                          {item.label}
-                          {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
-                            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                              !
-                            </span>
-                          )}
-                        </span>
-                      </Link>
-                    ))}
+                    <p className="px-3 text-xs text-gray-500 uppercase tracking-wider mb-2">Admin Tools</p>
+                    {visibleAdminGroups.map((group) => {
+                      const groupItems = visibleAdminNavItems.filter((item) => item.group === group);
+                      if (groupItems.length === 0) return null;
+                      return (
+                        <div key={group} className="mb-2">
+                          <p className="px-3 pb-1 text-[10px] uppercase tracking-[0.22em] text-gray-500">{group}</p>
+                          {groupItems.map((item) => (
+                            <Link
+                              key={item.path}
+                              to={item.path}
+                              onClick={() => setMobileMenuOpen(false)}
+                              className="flex items-center gap-3 px-3 py-3 rounded-md text-sm font-medium text-gray-400 hover:text-white hover:bg-white/5"
+                            >
+                              <span className="flex items-center gap-2">
+                                {item.label}
+                                {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
+                                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                                    !
+                                  </span>
+                                )}
+                              </span>
+                            </Link>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}

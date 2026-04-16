@@ -38,8 +38,8 @@ export default function AdminBoardroom() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
           <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff] mb-2">Levels 8 to 10</p>
-          <h1 className="font-unbounded text-3xl font-bold text-white">Boardroom</h1>
-          <p className="text-gray-400 mt-2">Aggregate control view for executive seats and board oversight.</p>
+          <h1 className="font-unbounded text-3xl font-bold text-white">Overview</h1>
+          <p className="text-gray-400 mt-2">Aggregate control view for leadership and operations oversight.</p>
         </div>
 
         {error && (
@@ -92,12 +92,12 @@ export default function AdminBoardroom() {
                 <div className="grid sm:grid-cols-2 gap-4 mt-6">
                   <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Seat</p>
-                    <p className="text-white font-medium">{data?.seat?.seat_title || 'Board Seat'}</p>
+                    <p className="text-white font-medium">{data?.seat?.seat_title || 'Overview Seat'}</p>
                     <p className="text-gray-400 text-sm">Level {data?.seat?.power_level ?? 0}</p>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Department</p>
-                    <p className="text-white font-medium">{data?.seat?.seat_department || 'Boardroom'}</p>
+                    <p className="text-white font-medium">{data?.seat?.seat_department || 'Overview'}</p>
                     <p className="text-gray-400 text-sm">{data?.seat?.seat_status || 'active'}</p>
                   </div>
                 </div>

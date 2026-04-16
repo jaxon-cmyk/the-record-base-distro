@@ -838,12 +838,12 @@ export default function Pricing() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl border border-white/10 bg-surface overflow-hidden">
             <div className="px-6 sm:px-8 py-7 border-b border-white/10 bg-white/[0.02]">
-              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Executive Team</p>
+              <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Leadership Team</p>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
                 <div>
-                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Executive Team</h2>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Meet Our Team</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    Jaxon and Daniel lead the company today, and the CAO, ACEO, and ACOO seats sit with them because they cover business affairs, executive support, and operations.
+                    Jaxon and Daniel lead the company today, and the CAO, ACEO, and ACOO seats sit with them because they cover business affairs, support, and operations.
                   </p>
                 </div>
                 <div className="text-sm text-gray-500">
@@ -875,10 +875,10 @@ export default function Pricing() {
 
               <div className="border-t border-white/10 pt-8 space-y-8">
                 <div>
-                  <div className="flex flex-col items-center text-center gap-2 mb-6">
-                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Executives</h3>
-                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">CAO, ACEO, and ACOO</p>
-                  </div>
+                <div className="flex flex-col items-center text-center gap-2 mb-6">
+                  <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Leadership Team</h3>
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">CAO, ACEO, and ACOO</p>
+                </div>
                   <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-4 sm:p-5">
                     <div className="mx-auto grid max-w-6xl gap-6 md:grid-cols-3">
                       {boardSeatMembers.map((member, index) => (
@@ -898,7 +898,7 @@ export default function Pricing() {
 
                 <div>
                   <div className="flex flex-col items-center text-center gap-2 mb-6">
-                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Department Heads</h3>
+                    <h3 className="font-unbounded text-lg sm:text-xl font-bold text-white">Department Leads</h3>
                     <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready for growth</p>
                   </div>
                   <div className="mx-auto grid max-w-7xl gap-6 md:grid-cols-2 xl:grid-cols-4">
