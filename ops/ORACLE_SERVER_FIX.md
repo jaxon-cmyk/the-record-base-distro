@@ -17,8 +17,6 @@ This repo expects:
 ## Files added in this repo
 
 - `ops/nginx/therecordbase.conf`
-- `ops/nginx/forbidden.html`
-- `ops/nginx/maintenance.html`
 - `ops/systemd/therecordbase-backend.service`
 
 ## Oracle VM commands
@@ -102,7 +100,7 @@ sudo nginx -T | sed -n '/server_name therecordbase.com/,/}/p'
 
 This avoids falling through to a Certbot-generated default `404`.
 
-Make sure `ops/nginx/maintenance.html` and `ops/nginx/forbidden.html` are deployed with the repo at `/home/ubuntu/the-record-base-distro/ops/nginx/maintenance.html` and `/home/ubuntu/the-record-base-distro/ops/nginx/forbidden.html`, because nginx will serve those files directly during 500/502/503/504 and 403 responses.
+Make sure `frontend/public/maintenance.html` and `frontend/public/forbidden.html` are included in the frontend build, because `npm run build` will copy them into `frontend/build` and nginx will serve them directly during 500/502/503/504 and 403 responses.
 
 ### 7. Verify nginx is serving the frontend and proxying `/api`
 
