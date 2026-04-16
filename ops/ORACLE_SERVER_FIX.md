@@ -102,6 +102,28 @@ This avoids falling through to a Certbot-generated default `404`.
 
 Make sure `frontend/public/maintenance.html` and `frontend/public/forbidden.html` are included in the frontend build, because `npm run build` will copy them into `frontend/build` and nginx will serve them directly during 500/502/503/504 and 403 responses.
 
+### 6a. Confirm the active nginx config and build output
+
+Run these checks after you deploy:
+
+```bash
+ls -l /etc/nginx/sites-enabled
+sudo nginx -T | rg -n "server_name therecordbase.com|error_page 403|error_page 500 502 503 504|proxy_intercept_errors|root /home/ubuntu/the-record-base-distro/frontend/build"
+ls -l /home/ubuntu/the-record-base-distro/frontend/build/index.html
+ls -l /home/ubuntu/the-record-base-distro/frontend/build/maintenance.html
+ls -l /home/ubuntu/the-record-base-distro/frontend/build/forbidden.html
+curl -I http://127.0.0.1/
+curl -I https://therecordbase.com/
+```
+
+You want to see:
+- `therecordbase.conf` linked in `/etc/nginx/sites-enabled`
+- the `therecordbase.com` server block in `nginx -T`
+- `index.html`, `maintenance.html`, and `forbidden.html` inside `frontend/build`
+- `200` or your custom branded error page instead of the default nginx screen
+
+If `nginx -t` complains about a duplicate `default_server`, remove `default_server` from this site block and from any other enabled nginx site that still claims port 80 or 443 as the default.
+
 ### 7. Verify nginx is serving the frontend and proxying `/api`
 
 ```bash
