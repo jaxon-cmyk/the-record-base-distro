@@ -35,10 +35,10 @@ export default function Dashboard() {
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
-    artist: ['Better royalties with Partner', 'Team workflows with Manager', 'Custom branding with Label'],
-    partner: ['Paid team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
+    artist: ['Smooth release setup with Partner', 'Team tools with Manager', 'Custom branding with Label'],
+    partner: ['Team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
     manager: ['Custom label branding with Label', 'Royalty split tools with Label', 'Enterprise onboarding support'],
-    label: ['Enterprise onboarding support', 'Priority release operations', 'Larger roster support'],
+    label: ['Enterprise onboarding support', 'Priority release handling', 'Larger roster support'],
   };
 
   useEffect(() => {
@@ -211,6 +211,9 @@ export default function Dashboard() {
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="dashboard-title">
               Hello, {user?.artist_name || user?.name}
             </h1>
+            <p className="text-gray-400 mt-2 max-w-2xl">
+              Everything you need to keep releases moving is right here. Start a new upload, check what’s ready, or come back whenever it fits your day.
+            </p>
           </div>
           <Link to="/upload">
             <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="dashboard-upload-btn">
@@ -226,6 +229,39 @@ export default function Dashboard() {
           </div>
         ) : (
           <>
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3 }}
+              className="mb-8 overflow-hidden rounded-2xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),rgba(12,12,12,0.96)_62%)]"
+            >
+              <div className="flex flex-col gap-6 p-6 sm:p-7 lg:flex-row lg:items-center lg:justify-between">
+                <div className="max-w-2xl">
+                  <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff] mb-3">Welcome back</p>
+                  <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
+                    Keep things moving at your own pace.
+                  </h2>
+                  <p className="mt-3 text-sm sm:text-base text-gray-300 leading-7">
+                    Upload a release, check on what’s ready, or update compliance when you have a moment. We’ll keep the important stuff organized for you.
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3 lg:min-w-[420px]">
+                  <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Today</p>
+                    <p className="mt-2 text-lg font-semibold text-white">Ready when you are</p>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Focus</p>
+                    <p className="mt-2 text-lg font-semibold text-white">Releases &amp; payouts</p>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Tip</p>
+                    <p className="mt-2 text-lg font-semibold text-white">Start with upload</p>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+
             {canManageLabelBranding && (
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
@@ -354,14 +390,14 @@ export default function Dashboard() {
                 className="rounded-lg border border-white/10 bg-surface p-6"
                 data-testid="digital-fingerprint-card"
               >
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
-                    <Fingerprint className="w-5 h-5 text-[#66a8ff]" />
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                      <Fingerprint className="w-5 h-5 text-[#66a8ff]" />
+                    </div>
+                    <div>
+                      <h2 className="font-unbounded text-xl text-white">Release codes</h2>
+                    </div>
                   </div>
-                  <div>
-                    <h2 className="font-unbounded text-xl text-white">Release Codes</h2>
-                  </div>
-                </div>
 
                 {fingerprintRelease ? (
                   <div className="space-y-4">
@@ -426,10 +462,10 @@ export default function Dashboard() {
             >
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-6">
                 <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Release Command Center</p>
-                  <h2 className="font-unbounded text-xl text-white">See what needs attention next</h2>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">What’s happening now</p>
+                  <h2 className="font-unbounded text-xl text-white">A quick look at your releases</h2>
                   <p className="text-sm text-gray-400 mt-2 max-w-2xl">
-                    Track upcoming drops, blocked releases, and links that are ready to share without leaving the dashboard.
+                    See upcoming drops, anything that needs a little attention, and links that are ready to share.
                   </p>
                 </div>
                 <div className="grid sm:grid-cols-3 gap-3 lg:min-w-[420px]">
@@ -604,8 +640,8 @@ export default function Dashboard() {
                 data-testid="streaming-chart"
               >
                 <div className="flex items-center justify-between mb-6">
-                  <h2 className="font-unbounded font-semibold text-white">Royalty Activity</h2>
-                  <span className="text-xs text-gray-400">Transaction history</span>
+                  <h2 className="font-unbounded font-semibold text-white">Activity</h2>
+                  <span className="text-xs text-gray-400">Recent performance</span>
                 </div>
                 
                 {(stats?.earnings_data || []).length === 0 ? (
@@ -613,9 +649,9 @@ export default function Dashboard() {
                     <div className="w-16 h-16 rounded-full bg-[#0070f3]/10 flex items-center justify-center mb-4">
                       <BarChart3 className="w-8 h-8 text-[#0070f3]/50" />
                     </div>
-                    <p className="text-gray-400 text-center mb-2">No royalties reported yet</p>
+                    <p className="text-gray-400 text-center mb-2">No activity yet</p>
                     <p className="text-gray-500 text-sm text-center max-w-xs">
-                      Royalty activity will appear here after statements are imported into your account.
+                      Activity will appear here once you start releasing and earning through the platform.
                     </p>
                   </div>
                 ) : (
@@ -677,10 +713,10 @@ export default function Dashboard() {
                 className="p-6 rounded-lg bg-surface border border-white/10"
                 data-testid="wallet-summary"
               >
-                <h2 className="font-unbounded font-semibold text-white mb-6">Wallet</h2>
+                <h2 className="font-unbounded font-semibold text-white mb-6">Your wallet</h2>
                 
                 <div className="text-center py-6 border border-white/10 rounded-lg bg-surface-elevated mb-6">
-                  <p className="text-gray-400 text-sm mb-1">Available Balance</p>
+                  <p className="text-gray-400 text-sm mb-1">Available balance</p>
                   <p className="font-unbounded text-3xl font-bold text-white">
                     ${(stats?.wallet_balance || 0).toFixed(2)}
                   </p>
@@ -700,14 +736,14 @@ export default function Dashboard() {
                 </div>
 
                 <div className="mt-6 pt-6 border-t border-white/10">
-                  <p className="text-xs text-gray-500 mb-2">Quick Stats</p>
+                  <p className="text-xs text-gray-500 mb-2">Quick snapshot</p>
                   <div className="space-y-2">
                     <div className="flex justify-between text-sm">
-                      <span className="text-gray-400">Approved Releases</span>
+                      <span className="text-gray-400">Approved releases</span>
                       <span className="text-white">{stats?.approved_releases || 0}</span>
                     </div>
                     <div className="flex justify-between text-sm">
-                      <span className="text-gray-400">Pending Review</span>
+                      <span className="text-gray-400">Pending review</span>
                       <span className="text-amber-400">{stats?.pending_releases || 0}</span>
                     </div>
                   </div>
@@ -723,7 +759,7 @@ export default function Dashboard() {
               className="mt-6 p-6 rounded-lg bg-surface border border-white/10"
               data-testid="quick-actions"
             >
-              <h2 className="font-unbounded font-semibold text-white mb-4">Quick Actions</h2>
+              <h2 className="font-unbounded font-semibold text-white mb-4">Quick actions</h2>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <Link to="/upload">
                   <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">

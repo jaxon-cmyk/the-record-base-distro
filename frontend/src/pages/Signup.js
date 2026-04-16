@@ -16,8 +16,10 @@ export default function Signup() {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const inviteId = searchParams.get('invite');
+  const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
   const initialPlan = location.state?.plan || '';
-  const redirectPath = location.state?.from?.pathname;
+  const redirectFrom = location.state?.from;
+  const redirectPath = redirectFrom?.pathname;
   const paidPlans = new Set(['label', 'manager']);
   
   const [name, setName] = useState('');
@@ -104,11 +106,11 @@ export default function Signup() {
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
       } else if (redirectPath) {
-        navigate(redirectPath);
+        navigate(`${redirectPath}${redirectFrom?.search || ''}`);
       } else if (paidPlans.has(initialPlan)) {
-        navigate('/pricing');
+        navigate(`/pricing${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`);
       } else {
-        navigate('/onboarding/plan', { state: { selectedPlan: initialPlan } });
+        navigate(`/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`, { state: { selectedPlan: initialPlan } });
       }
     } catch (err) {
       setError(err.message || 'Registration failed');

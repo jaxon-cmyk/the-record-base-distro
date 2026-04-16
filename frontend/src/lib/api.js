@@ -105,6 +105,8 @@ export const publicAPI = {
   getHelpArticles: () => api.get('/help/articles'),
   getSiteAnnouncement: () => api.get('/public/site-announcement'),
   getSiteStaff: () => api.get('/public/site-staff'),
+  getAffiliatePage: (slug) => api.get(`/public/affiliates/${slug}`),
+  trackAffiliateClick: (slug) => api.post(`/public/affiliates/${slug}/click`),
   getNewsPosts: () => api.get('/public/news'),
   getNewsPost: (slug) => api.get(`/public/news/${slug}`),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
@@ -131,7 +133,7 @@ export const careersAPI = {
 };
 
 export const paymentsAPI = {
-  createCheckout: (originUrl, plan = 'label') => api.post('/payments/create-checkout', { origin_url: originUrl, plan }),
+  createCheckout: (originUrl, plan = 'label', referralSlug = '') => api.post('/payments/create-checkout', { origin_url: originUrl, plan, referral_slug: referralSlug || undefined }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };
 
@@ -317,6 +319,18 @@ export const adminAPI = {
   getOwnerVault: () => api.get('/admin/owner-vault'),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),
+  getAffiliates: () => api.get('/admin/affiliates'),
+  createAffiliate: (data) => api.post('/admin/affiliates', data),
+  updateAffiliate: (id, data) => api.patch(`/admin/affiliates/${id}`, data),
+  deleteAffiliate: (id) => api.delete(`/admin/affiliates/${id}`),
+  syncAffiliateStripe: (id) => api.post(`/admin/affiliates/${id}/sync-stripe`),
+  uploadAffiliateImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/affiliates/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getNewsPosts: () => api.get('/admin/news'),
   createNewsPost: (data) => api.post('/admin/news', data),
   updateNewsPost: (id, data) => api.patch(`/admin/news/${id}`, data),

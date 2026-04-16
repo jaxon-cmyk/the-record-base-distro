@@ -22,6 +22,7 @@ import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import Careers from "./pages/Careers";
 import News from "./pages/News";
 import NewsArticle from "./pages/NewsArticle";
+import AffiliateLanding from "./pages/AffiliateLanding";
 import Contact from "./pages/Contact";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
@@ -68,6 +69,7 @@ import AdminUsers from "./pages/admin/Users";
 import AdminLyrics from "./pages/admin/Lyrics";
 import AdminCareers from "./pages/admin/Careers";
 import AdminMarketing from "./pages/admin/Marketing";
+import AdminAffiliates from "./pages/admin/Affiliates";
 import AdminNews from "./pages/admin/News";
 import AdminCompliance from "./pages/admin/Compliance";
 import AdminBoardroom from "./pages/admin/Boardroom";
@@ -115,6 +117,7 @@ function App() {
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
+          <Route path="/:affiliateSlug" element={<AffiliateLanding />} />
 
           {/* Onboarding Routes */}
           <Route path="/onboarding/plan" element={
@@ -284,6 +287,11 @@ function App() {
           <Route path="/admin/marketing" element={
             <AdminRoute requiredRoles={adminPanelRoles.marketing}>
               <AdminMarketing />
+            </AdminRoute>
+          } />
+          <Route path="/admin/affiliates" element={
+            <AdminRoute requiredRoles={adminPanelRoles.affiliates}>
+              <AdminAffiliates />
             </AdminRoute>
           } />
           <Route path="/admin/news" element={

@@ -102,6 +102,7 @@ AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
+AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID = (
@@ -133,6 +134,7 @@ def ensure_upload_dirs() -> None:
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -2180,6 +2182,134 @@ def resolve_site_staff_image_url(image_url: Optional[str]) -> Optional[str]:
     return value or None
 
 
+def normalize_affiliate_slug(value: Optional[str], name: str = "") -> str:
+    slug = slugify_text(value or name or "")
+    if not slug:
+        slug = f"ref-{uuid.uuid4().hex[:8]}"
+    return slug
+
+
+def normalize_affiliate_code(value: Optional[str], slug: str) -> str:
+    raw = re.sub(r"[^A-Z0-9]", "", (value or "").upper())
+    if not raw:
+        raw = re.sub(r"[^A-Z0-9]", "", slug.upper())
+    if not raw:
+        raw = f"TRB{uuid.uuid4().hex[:6].upper()}"
+    return raw[:40]
+
+
+def normalize_affiliate_discount_percent(value: Optional[int]) -> int:
+    try:
+        percent = int(value or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid discount percent")
+    if percent < 1 or percent > 90:
+        raise HTTPException(status_code=400, detail="Discount percent must be between 1 and 90")
+    return percent
+
+
+def resolve_affiliate_image_url(image_url: Optional[str]) -> Optional[str]:
+    value = (image_url or "").strip()
+    return value or None
+
+
+def serialize_affiliate_page(page: dict) -> dict:
+    serialized = dict(page)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    serialized["discount_percent"] = int(serialized.get("discount_percent") or 10)
+    serialized["promo_code"] = serialized.get("promo_code") or normalize_affiliate_code(None, serialized.get("slug") or serialized.get("name") or "TRB")
+    serialized["button_label"] = serialized.get("button_label") or "Claim Offer"
+    serialized["active"] = bool(serialized.get("active", True))
+    serialized["order_index"] = int(serialized.get("order_index") or 0)
+    serialized["view_count"] = int(serialized.get("view_count") or 0)
+    serialized["click_count"] = int(serialized.get("click_count") or 0)
+    serialized["conversion_count"] = int(serialized.get("conversion_count") or 0)
+    serialized["stripe_sync_status"] = serialized.get("stripe_sync_status") or ("active" if serialized.get("stripe_promotion_code_id") else "pending")
+    serialized["public_url"] = f"{FRONTEND_URL}/{serialized.get('slug')}" if serialized.get("slug") else None
+    serialized["checkout_url"] = f"{FRONTEND_URL}/pricing?ref={quote_plus(serialized.get('slug') or '')}" if serialized.get("slug") else None
+    return serialized
+
+
+async def load_affiliate_pages(include_inactive: bool = False) -> List[dict]:
+    pages = await db.affiliate_pages.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500)
+    serialized = [serialize_affiliate_page(page) for page in pages]
+    if not include_inactive:
+        serialized = [page for page in serialized if page.get("active", True)]
+    serialized.sort(key=lambda item: (item.get("order_index") or 0, item.get("name") or ""))
+    return serialized
+
+
+async def get_affiliate_page_by_slug(slug: str) -> Optional[dict]:
+    normalized_slug = normalize_affiliate_slug(slug)
+    page = await db.affiliate_pages.find_one({"slug": normalized_slug}, {"_id": 0})
+    if not page:
+        return None
+    return serialize_affiliate_page(page)
+
+
+async def sync_affiliate_stripe_codes(page: dict) -> dict:
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    slug = normalize_affiliate_slug(page.get("slug"), page.get("name") or "")
+    discount_percent = normalize_affiliate_discount_percent(page.get("discount_percent"))
+    promo_code = normalize_affiliate_code(page.get("promo_code"), slug)
+    now = datetime.now(timezone.utc).isoformat()
+
+    existing_code = (page.get("promo_code") or "").strip().upper()
+    existing_discount = int(page.get("discount_percent") or 0)
+    existing_coupon_id = (page.get("stripe_coupon_id") or "").strip()
+    existing_promo_id = (page.get("stripe_promotion_code_id") or "").strip()
+
+    if existing_coupon_id and existing_promo_id and existing_code == promo_code and existing_discount == discount_percent:
+        return {
+            "stripe_coupon_id": existing_coupon_id,
+            "stripe_promotion_code_id": existing_promo_id,
+            "promo_code": promo_code,
+            "stripe_coupon_percent_off": discount_percent,
+            "stripe_sync_status": "active",
+            "stripe_sync_error": None,
+            "stripe_synced_at": now,
+        }
+
+    if existing_promo_id:
+        try:
+            await asyncio.to_thread(stripe.PromotionCode.modify, existing_promo_id, active=False)
+        except Exception as exc:
+            logger.warning("Failed to deactivate prior affiliate promotion code %s: %s", existing_promo_id, exc)
+
+    coupon = await asyncio.to_thread(
+        stripe.Coupon.create,
+        percent_off=discount_percent,
+        duration="once",
+        name=f"{page.get('name') or slug} referral discount",
+        metadata={
+            "affiliate_slug": slug,
+            "affiliate_name": page.get("name") or "",
+        },
+    )
+    promotion_code = await asyncio.to_thread(
+        stripe.PromotionCode.create,
+        coupon=coupon.id,
+        code=promo_code,
+        active=True,
+        metadata={
+            "affiliate_slug": slug,
+            "affiliate_name": page.get("name") or "",
+        },
+    )
+    return {
+        "stripe_coupon_id": coupon.id,
+        "stripe_promotion_code_id": promotion_code.id,
+        "promo_code": promotion_code.code,
+        "stripe_coupon_percent_off": discount_percent,
+        "stripe_sync_status": "active",
+        "stripe_sync_error": None,
+        "stripe_synced_at": now,
+    }
+
+
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
     release_title = release.get("title") or "This release"
     release_artists = ", ".join(extract_artist_names(release))
@@ -3788,6 +3918,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "staff": {"owner"},
     "marketing": {"owner", "admin"},
     "compliance": {"owner", "admin"},
+    "affiliates": {"owner"},
 }
 
 
@@ -4999,6 +5130,34 @@ class SiteStaffCardUpdate(BaseModel):
     active: Optional[bool] = None
 
 
+class AffiliatePageCreate(BaseModel):
+    slug: Optional[str] = None
+    name: str
+    title: Optional[str] = None
+    headline: str
+    description: Optional[str] = None
+    discount_percent: int = 10
+    promo_code: Optional[str] = None
+    button_label: Optional[str] = "Claim Offer"
+    image_url: Optional[str] = None
+    active: bool = True
+    order_index: int = 0
+
+
+class AffiliatePageUpdate(BaseModel):
+    slug: Optional[str] = None
+    name: Optional[str] = None
+    title: Optional[str] = None
+    headline: Optional[str] = None
+    description: Optional[str] = None
+    discount_percent: Optional[int] = None
+    promo_code: Optional[str] = None
+    button_label: Optional[str] = None
+    image_url: Optional[str] = None
+    active: Optional[bool] = None
+    order_index: Optional[int] = None
+
+
 DEFAULT_SITE_STAFF_CARDS = [
     {
         "slot_key": "leadership-jaxon",
@@ -5719,6 +5878,7 @@ async def create_checkout(request: Request):
     body = await request.json()
     origin_url = body.get("origin_url", "")
     plan = body.get("plan", "label")
+    referral_slug = (body.get("referral_slug") or "").strip().lower()
     
     if not origin_url:
         raise HTTPException(status_code=400, detail="Origin URL required")
@@ -5729,27 +5889,48 @@ async def create_checkout(request: Request):
     
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}"
     cancel_url = f"{origin_url}/pricing"
+    referral_page = None
+    discounts = None
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "plan": plan,
+        "price_id": plan_config["price_id"],
+    }
 
-    session = await asyncio.to_thread(
-        stripe.checkout.Session.create,
-        mode="subscription",
-        success_url=success_url,
-        cancel_url=cancel_url,
-        client_reference_id=str(user["_id"]),
-        customer_email=user["email"],
-        line_items=[
+    if referral_slug:
+        referral_page = await db.affiliate_pages.find_one({"slug": normalize_affiliate_slug(referral_slug)}, {"_id": 0})
+        if referral_page and referral_page.get("active", True):
+            cancel_url = f"{origin_url}/pricing?ref={quote_plus(referral_page.get('slug') or referral_slug)}"
+            metadata.update({
+                "referral_slug": referral_page.get("slug"),
+                "affiliate_page_id": referral_page.get("id"),
+                "affiliate_name": referral_page.get("name"),
+                "affiliate_promo_code": referral_page.get("promo_code"),
+            })
+            if referral_page.get("stripe_promotion_code_id"):
+                discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
+
+    session_kwargs = {
+        "mode": "subscription",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [
             {
                 "price": plan_config["price_id"],
                 "quantity": 1,
             }
         ],
-        metadata={
-            "user_id": str(user["_id"]),
-            "user_email": user["email"],
-            "plan": plan,
-            "price_id": plan_config["price_id"],
-        },
-    )
+        "metadata": metadata,
+    }
+    if discounts:
+        session_kwargs["discounts"] = discounts
+    else:
+        session_kwargs["allow_promotion_codes"] = False
+
+    session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
     
     # Create payment transaction record
     await db.payment_transactions.insert_one({
@@ -5762,6 +5943,10 @@ async def create_checkout(request: Request):
         "plan": plan,
         "price_id": plan_config["price_id"],
         "payment_status": "pending",
+        "referral_slug": referral_page.get("slug") if referral_page else None,
+        "affiliate_page_id": referral_page.get("id") if referral_page else None,
+        "affiliate_name": referral_page.get("name") if referral_page else None,
+        "affiliate_promo_code": referral_page.get("promo_code") if referral_page else None,
         "created_at": datetime.now(timezone.utc).isoformat()
     })
     
@@ -5805,6 +5990,15 @@ async def check_payment_status(session_id: str, request: Request):
                 {"_id": ObjectId(txn["user_id"])},
                 {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
             )
+            referral_slug = (txn.get("referral_slug") or "").strip().lower()
+            if referral_slug:
+                await db.affiliate_pages.update_one(
+                    {"slug": referral_slug},
+                    {
+                        "$inc": {"conversion_count": 1},
+                        "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
+                    },
+                )
     
     return {
         "status": status,
@@ -8733,6 +8927,200 @@ async def upload_site_staff_image(request: Request, file: UploadFile = File(...)
         "image_url": f"/uploads/site-staff/{filename}",
         "filename": filename,
     }
+
+
+@api_router.get("/public/affiliates/{slug}")
+async def get_public_affiliate_page(slug: str):
+    page = await db.affiliate_pages.find_one({"slug": normalize_affiliate_slug(slug)}, {"_id": 0})
+    if not page or not page.get("active", True):
+        raise HTTPException(status_code=404, detail="Referral page not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.affiliate_pages.update_one(
+        {"id": page.get("id")},
+        {"$inc": {"view_count": 1}, "$set": {"last_viewed_at": now, "updated_at": now}},
+    )
+    page["view_count"] = int(page.get("view_count") or 0) + 1
+    page["updated_at"] = now
+    return serialize_affiliate_page(page)
+
+
+@api_router.post("/public/affiliates/{slug}/click")
+async def track_affiliate_click(slug: str):
+    page = await db.affiliate_pages.find_one({"slug": normalize_affiliate_slug(slug)}, {"_id": 0})
+    if not page or not page.get("active", True):
+        raise HTTPException(status_code=404, detail="Referral page not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.affiliate_pages.update_one(
+        {"id": page.get("id")},
+        {"$inc": {"click_count": 1}, "$set": {"last_clicked_at": now, "updated_at": now}},
+    )
+    return {"message": "Click tracked"}
+
+
+@api_router.get("/admin/affiliates")
+async def get_admin_affiliate_pages(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "affiliates")
+    return await load_affiliate_pages(include_inactive=True)
+
+
+@api_router.post("/admin/affiliates")
+async def create_admin_affiliate_page(payload: AffiliatePageCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "affiliates")
+
+    now = datetime.now(timezone.utc).isoformat()
+    slug = normalize_affiliate_slug(payload.slug, payload.name)
+    existing = await db.affiliate_pages.find_one({"slug": slug}, {"_id": 0})
+    if existing:
+        raise HTTPException(status_code=409, detail="That referral slug is already in use")
+    page_doc = {
+        "id": str(uuid.uuid4()),
+        "slug": slug,
+        "name": payload.name.strip(),
+        "title": (payload.title or "").strip() or None,
+        "headline": payload.headline.strip(),
+        "description": (payload.description or "").strip() or None,
+        "discount_percent": normalize_affiliate_discount_percent(payload.discount_percent),
+        "promo_code": normalize_affiliate_code(payload.promo_code, slug),
+        "button_label": (payload.button_label or "Claim Offer").strip() or "Claim Offer",
+        "image_url": resolve_affiliate_image_url(payload.image_url),
+        "active": bool(payload.active),
+        "order_index": int(payload.order_index or 0),
+        "view_count": 0,
+        "click_count": 0,
+        "conversion_count": 0,
+        "created_at": now,
+        "updated_at": now,
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": user.get("name"),
+        "stripe_coupon_id": None,
+        "stripe_promotion_code_id": None,
+        "stripe_coupon_percent_off": None,
+        "stripe_sync_status": "pending",
+        "stripe_sync_error": None,
+        "stripe_synced_at": None,
+    }
+
+    if STRIPE_API_KEY:
+        try:
+            page_doc.update(await sync_affiliate_stripe_codes(page_doc))
+        except HTTPException:
+            raise
+        except Exception as exc:
+            page_doc["stripe_sync_status"] = "error"
+            page_doc["stripe_sync_error"] = str(exc)[:220]
+
+    await db.affiliate_pages.update_one({"slug": slug}, {"$set": page_doc}, upsert=True)
+    return serialize_affiliate_page(page_doc)
+
+
+@api_router.patch("/admin/affiliates/{page_id}")
+async def update_admin_affiliate_page(page_id: str, payload: AffiliatePageUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "affiliates")
+
+    existing = await db.affiliate_pages.find_one({"$or": [{"id": page_id}, {"slug": page_id}]}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Referral page not found")
+
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "slug" in update_dict:
+        update_dict["slug"] = normalize_affiliate_slug(update_dict["slug"], update_dict.get("name") or existing.get("name") or "")
+        slug_conflict = await db.affiliate_pages.find_one({"slug": update_dict["slug"], "id": {"$ne": existing["id"]}}, {"_id": 0})
+        if slug_conflict:
+            raise HTTPException(status_code=409, detail="That referral slug is already in use")
+    if "name" in update_dict:
+        update_dict["name"] = update_dict["name"].strip()
+    if "title" in update_dict:
+        update_dict["title"] = (update_dict["title"] or "").strip() or None
+    if "headline" in update_dict:
+        update_dict["headline"] = update_dict["headline"].strip()
+    if "description" in update_dict:
+        update_dict["description"] = (update_dict["description"] or "").strip() or None
+    if "discount_percent" in update_dict:
+        update_dict["discount_percent"] = normalize_affiliate_discount_percent(update_dict["discount_percent"])
+    if "promo_code" in update_dict:
+        slug_for_code = update_dict.get("slug") or existing.get("slug") or existing.get("name") or ""
+        update_dict["promo_code"] = normalize_affiliate_code(update_dict["promo_code"], slug_for_code)
+    if "button_label" in update_dict:
+        update_dict["button_label"] = (update_dict["button_label"] or "").strip() or "Claim Offer"
+    if "image_url" in update_dict:
+        update_dict["image_url"] = resolve_affiliate_image_url(update_dict["image_url"])
+    if "active" in update_dict:
+        update_dict["active"] = bool(update_dict["active"])
+    if "order_index" in update_dict:
+        update_dict["order_index"] = int(update_dict["order_index"] or 0)
+
+    merged = {**existing, **update_dict}
+    if STRIPE_API_KEY:
+        try:
+            merged.update(await sync_affiliate_stripe_codes(merged))
+        except Exception as exc:
+            merged["stripe_sync_status"] = "error"
+            merged["stripe_sync_error"] = str(exc)[:220]
+
+    merged["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.affiliate_pages.update_one({"id": existing["id"]}, {"$set": merged}, upsert=True)
+    return serialize_affiliate_page(merged)
+
+
+@api_router.delete("/admin/affiliates/{page_id}")
+async def delete_admin_affiliate_page(page_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "affiliates")
+
+    page = await db.affiliate_pages.find_one({"$or": [{"id": page_id}, {"slug": page_id}]}, {"_id": 0})
+    if not page:
+        raise HTTPException(status_code=404, detail="Referral page not found")
+
+    if page.get("stripe_promotion_code_id"):
+        try:
+            await asyncio.to_thread(stripe.PromotionCode.modify, page["stripe_promotion_code_id"], active=False)
+        except Exception as exc:
+            logger.warning("Failed to deactivate affiliate promotion code %s: %s", page["stripe_promotion_code_id"], exc)
+
+    await db.affiliate_pages.delete_one({"id": page["id"]})
+    return {"message": "Referral page deleted"}
+
+
+@api_router.post("/admin/affiliates/upload-image")
+async def upload_admin_affiliate_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "affiliates")
+
+    extension = validate_upload_file(file, allowed_extensions={"jpg", "jpeg", "png", "webp"}, max_bytes=8 * 1024 * 1024, label="Image")
+    image_dir = AFFILIATE_UPLOAD_DIR
+    image_dir.mkdir(parents=True, exist_ok=True)
+    file_id = uuid.uuid4().hex
+    filename = f"{file_id}.{extension}"
+    path = image_dir / filename
+    try:
+        contents = await file.read()
+        path.write_bytes(contents)
+    finally:
+        await file.close()
+
+    return {
+        "message": "Image uploaded",
+        "image_url": f"/uploads/affiliates/{filename}",
+        "filename": filename,
+    }
+
+
+@api_router.post("/admin/affiliates/{page_id}/sync-stripe")
+async def sync_admin_affiliate_stripe(page_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "affiliates")
+
+    page = await db.affiliate_pages.find_one({"$or": [{"id": page_id}, {"slug": page_id}]}, {"_id": 0})
+    if not page:
+        raise HTTPException(status_code=404, detail="Referral page not found")
+
+    synced = await sync_affiliate_stripe_codes(page)
+    merged = {**page, **synced, "updated_at": datetime.now(timezone.utc).isoformat()}
+    await db.affiliate_pages.update_one({"id": page["id"]}, {"$set": merged}, upsert=True)
+    return serialize_affiliate_page(merged)
 
 
 @api_router.get("/public/news")

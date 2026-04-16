@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
@@ -401,6 +401,7 @@ const initialInquiryState = {
 
 export default function Pricing() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, logout } = useAuth();
   const [activeInquiry, setActiveInquiry] = useState(null);
   const [inquiryLoading, setInquiryLoading] = useState(false);
@@ -409,6 +410,8 @@ export default function Pricing() {
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const [form, setForm] = useState(initialInquiryState);
   const [staffMembers, setStaffMembers] = useState(fallbackStaffMembers);
+  const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
+  const referralQuery = referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : '';
 
   const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
   const InquiryIcon = inquiryMeta?.icon;
@@ -464,7 +467,7 @@ export default function Pricing() {
   const handleCTA = async (action) => {
     switch (action) {
       case 'signup':
-        navigate('/signup', { state: { plan: 'artist' } });
+        navigate(`/signup${referralQuery}`, { state: { plan: 'artist' } });
         break;
       case 'partner':
       case 'enterprise':
@@ -473,14 +476,14 @@ export default function Pricing() {
       case 'manager_checkout':
       case 'label':
         if (!user) {
-          navigate('/signup', { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing' } } });
+          navigate(`/signup${referralQuery}`, { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing', search: referralQuery } } });
           return;
         }
         setCheckoutPlan(action === 'label' ? 'label' : 'manager');
         try {
           const origin = window.location.origin;
           const plan = action === 'label' ? 'label' : 'manager';
-          const { data } = await paymentsAPI.createCheckout(origin, plan);
+          const { data } = await paymentsAPI.createCheckout(origin, plan, referralSlug);
           if (!data?.url) {
             throw new Error('Stripe checkout did not return a redirect URL.');
           }
@@ -488,7 +491,7 @@ export default function Pricing() {
         } catch (err) {
           console.error('Checkout error:', err);
           if (err.response?.status === 401) {
-            navigate('/signup', { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing' } } });
+            navigate(`/signup${referralQuery}`, { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing', search: referralQuery } } });
             return;
           }
           toast.error(err.response?.data?.detail || err.message || 'We could not start Stripe checkout. Please try again.');
@@ -588,7 +591,7 @@ export default function Pricing() {
                       Login
                     </Button>
                   </Link>
-                  <Link to="/signup">
+                  <Link to={`/signup${referralQuery}`}>
                     <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="pricing-nav-signup">
                       Get Started
                     </Button>
@@ -601,6 +604,12 @@ export default function Pricing() {
       </nav>
 
       <AnnouncementBanner />
+
+      {referralSlug && (
+        <div className="border-b border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 text-center text-sm text-[#c7ddff]">
+          Referral code <span className="font-semibold text-white">{referralSlug.toUpperCase()}</span> will be applied automatically at checkout.
+        </div>
+      )}
 
       <section className="pt-32 pb-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">

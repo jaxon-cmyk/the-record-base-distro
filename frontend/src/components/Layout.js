@@ -4,7 +4,7 @@ import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -39,6 +39,7 @@ const adminNavItems = [
   { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers, group: 'Publishing' },
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
+  { path: '/admin/affiliates', label: 'Affiliates', roles: adminPanelRoles.affiliates, icon: Percent, group: 'Publishing' },
   { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles, group: 'Publishing' },
   { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff, group: 'People' },
   { path: '/admin/site-staff', label: 'Public Staff', roles: adminPanelRoles.siteStaff, icon: Crown, group: 'People' },
