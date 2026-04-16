@@ -2183,19 +2183,25 @@ def resolve_site_staff_image_url(image_url: Optional[str]) -> Optional[str]:
 
 
 def normalize_affiliate_slug(value: Optional[str], name: str = "") -> str:
-    slug = slugify_text(value or name or "")
+    slug = slugify_text(str(value or name or ""))
     if not slug:
         slug = f"ref-{uuid.uuid4().hex[:8]}"
     return slug
 
 
 def normalize_affiliate_code(value: Optional[str], slug: str) -> str:
-    raw = re.sub(r"[^A-Z0-9]", "", (value or "").upper())
+    raw = re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
     if not raw:
-        raw = re.sub(r"[^A-Z0-9]", "", slug.upper())
+        raw = re.sub(r"[^A-Z0-9]", "", str(slug or "").upper())
     if not raw:
         raw = f"TRB{uuid.uuid4().hex[:6].upper()}"
     return raw[:40]
+
+
+def resolve_affiliate_promo_code(page: Optional[dict]) -> str:
+    if not page:
+        return normalize_affiliate_code(None, "TRB")
+    return normalize_affiliate_code(page.get("promo_code"), page.get("slug") or page.get("name") or "TRB")
 
 
 def normalize_affiliate_discount_percent(value: Optional[int]) -> int:
@@ -2224,8 +2230,11 @@ def serialize_affiliate_page(page: dict) -> dict:
     serialized = dict(page)
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
-    serialized["discount_percent"] = int(serialized.get("discount_percent") or 10)
-    serialized["promo_code"] = serialized.get("promo_code") or normalize_affiliate_code(None, serialized.get("slug") or serialized.get("name") or "TRB")
+    try:
+        serialized["discount_percent"] = int(serialized.get("discount_percent") or 10)
+    except (TypeError, ValueError):
+        serialized["discount_percent"] = 10
+    serialized["promo_code"] = resolve_affiliate_promo_code(serialized)
     serialized["button_label"] = serialized.get("button_label") or "Claim Offer"
     serialized["recommended_plan"] = normalize_affiliate_plan(serialized.get("recommended_plan"))
     serialized["recommended_plan_details"] = get_affiliate_plan_recommendation(serialized.get("recommended_plan"))
@@ -2263,11 +2272,14 @@ async def sync_affiliate_stripe_codes(page: dict) -> dict:
 
     slug = normalize_affiliate_slug(page.get("slug"), page.get("name") or "")
     discount_percent = normalize_affiliate_discount_percent(page.get("discount_percent"))
-    promo_code = normalize_affiliate_code(page.get("promo_code"), slug)
+    promo_code = resolve_affiliate_promo_code(page)
     now = datetime.now(timezone.utc).isoformat()
 
-    existing_code = (page.get("promo_code") or "").strip().upper()
-    existing_discount = int(page.get("discount_percent") or 0)
+    existing_code = str(page.get("promo_code") or "").strip().upper()
+    try:
+        existing_discount = int(page.get("discount_percent") or 0)
+    except (TypeError, ValueError):
+        existing_discount = 0
     existing_coupon_id = (page.get("stripe_coupon_id") or "").strip()
     existing_promo_id = (page.get("stripe_promotion_code_id") or "").strip()
 
@@ -5999,14 +6011,15 @@ async def create_checkout(request: Request):
     if referral_slug:
         referral_page = await db.affiliate_pages.find_one({"slug": normalize_affiliate_slug(referral_slug)}, {"_id": 0})
         if referral_page and referral_page.get("active", True):
+            referral_promo_code = resolve_affiliate_promo_code(referral_page)
             cancel_url = f"{origin_url}/pricing?ref={quote_plus(referral_page.get('slug') or referral_slug)}"
             metadata.update({
                 "referral_slug": referral_page.get("slug"),
                 "affiliate_page_id": referral_page.get("id"),
                 "affiliate_name": referral_page.get("name"),
-                "affiliate_promo_code": referral_page.get("promo_code"),
+                "affiliate_promo_code": referral_promo_code,
             })
-            promo_code_input = promo_code_input or referral_page.get("promo_code") or ""
+            promo_code_input = promo_code_input or referral_promo_code or ""
 
     if promo_code_input:
         promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
@@ -6056,7 +6069,7 @@ async def create_checkout(request: Request):
         "referral_slug": referral_page.get("slug") if referral_page else None,
         "affiliate_page_id": referral_page.get("id") if referral_page else None,
         "affiliate_name": referral_page.get("name") if referral_page else None,
-        "affiliate_promo_code": referral_page.get("promo_code") if referral_page else None,
+        "affiliate_promo_code": resolve_affiliate_promo_code(referral_page) if referral_page else None,
         "created_at": datetime.now(timezone.utc).isoformat()
     })
     
@@ -9122,6 +9135,8 @@ async def create_admin_affiliate_page(payload: AffiliatePageCreate, request: Req
             page_doc["stripe_sync_status"] = "error"
             page_doc["stripe_sync_error"] = str(exc)[:220]
 
+    page_doc["promo_code"] = resolve_affiliate_promo_code(page_doc)
+
     await db.affiliate_pages.update_one({"slug": slug}, {"$set": page_doc}, upsert=True)
     return serialize_affiliate_page(page_doc)
 
@@ -9166,6 +9181,7 @@ async def update_admin_affiliate_page(page_id: str, payload: AffiliatePageUpdate
         update_dict["order_index"] = int(update_dict["order_index"] or 0)
 
     merged = {**existing, **update_dict}
+    merged["promo_code"] = resolve_affiliate_promo_code(merged)
     if STRIPE_API_KEY:
         try:
             merged.update(await sync_affiliate_stripe_codes(merged))
