@@ -18,7 +18,7 @@ import {
 const specialAccessOptions = [
   { value: 'youtube_oac', label: 'YouTube OAC' },
   { value: 'spotify_verification', label: 'Spotify Verification' },
-  { value: 'social_media_back', label: 'Social Media Back' },
+  { value: 'social_media_back', label: 'Social Media Pack' },
   { value: 'spotify_promo', label: 'Spotify Free Campaign' },
   { value: 'playlist_pitch', label: 'Spotify Playlist Prioritizing' },
 ];
@@ -351,7 +351,7 @@ export default function Tools() {
                 </div>
                 <div>
                   <h2 className="font-unbounded font-semibold text-white">Extra Perks And Spotify Support</h2>
-                  <p className="text-sm text-gray-400">Request OAC, Social Media Back, Spotify promo help, or playlist prioritizing support.</p>
+              <p className="text-sm text-gray-400">Request OAC, Social Media Pack, Spotify promo help, or playlist prioritizing support.</p>
                 </div>
               </div>
 
@@ -438,7 +438,7 @@ export default function Tools() {
                   <div className="space-y-3 text-sm text-gray-300">
                     <p>YouTube OAC requests for official artist channels.</p>
                     <p>Spotify verification support for artist profile claims.</p>
-                    <p>Social Media Back requests for your free sound pack and related release notes.</p>
+                    <p>Social Media Pack requests for your free sound pack and related release notes.</p>
                     <p>Spotify free campaign requests that pair with your promo link page.</p>
                     <p>Playlist prioritizing and editorial-style pitch prep support.</p>
                   </div>
@@ -806,7 +806,7 @@ export default function Tools() {
                 </div>
                 <div>
                   <h2 className="font-unbounded font-semibold text-white">Vault</h2>
-                  <p className="text-sm text-gray-400">Download your approved music files and artwork from one place.</p>
+                  <p className="text-sm text-gray-400">Download every release, song, and artwork file your account can access from one place.</p>
                 </div>
               </div>
 
@@ -815,7 +815,7 @@ export default function Tools() {
                   <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
                 </div>
               ) : vault.length === 0 ? (
-                <div className="text-center py-16 text-gray-400">No approved releases are ready in Vault yet.</div>
+                <div className="text-center py-16 text-gray-400">No release assets are ready in Vault yet.</div>
               ) : (
                 <div className="grid gap-4">
                   {vault.map((item) => (
@@ -828,7 +828,7 @@ export default function Tools() {
                           <div className="min-w-0">
                             <p className="font-medium text-white truncate">{item.title}</p>
                             <p className="text-xs text-gray-500 mt-1">
-                              {item.primary_artists?.length ? item.primary_artists.join(', ') : 'Approved release'}
+                              {item.primary_artists?.length ? item.primary_artists.join(', ') : 'Release asset'}
                             </p>
                           </div>
                         </div>

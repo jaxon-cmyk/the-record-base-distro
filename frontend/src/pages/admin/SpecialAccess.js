@@ -17,7 +17,7 @@ const typeLabels = {
   youtube_oac: 'YouTube OAC',
   spotify_verification: 'Spotify Verification',
   fixer_request: 'Fixer Request',
-  social_media_back: 'Social Media Back',
+  social_media_back: 'Social Media Pack',
   spotify_promo: 'Spotify Free Campaign',
   playlist_pitch: 'Playlist Prioritizing',
 };
@@ -56,7 +56,7 @@ export default function AdminSpecialAccess() {
         request.details,
         request.platform,
         request.issue_type,
-        typeLabels[request.type] || (request.type === 'content_id' ? 'Social Media Back' : request.type),
+        typeLabels[request.type] || (request.type === 'content_id' ? 'Social Media Pack' : request.type),
       ].join(' ').toLowerCase();
       return haystack.includes(search.toLowerCase());
     });
@@ -86,7 +86,7 @@ export default function AdminSpecialAccess() {
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-special-access-title">
                 Special Access Requests
               </h1>
-              <p className="text-sm text-gray-400">Manage OAC, fixer, Social Media Back, Spotify promo, and playlist support requests.</p>
+              <p className="text-sm text-gray-400">Manage OAC, fixer, Social Media Pack, Spotify promo, and playlist support requests.</p>
             </div>
           </div>
 
@@ -141,7 +141,7 @@ export default function AdminSpecialAccess() {
               >
                 <div className="flex flex-col lg:flex-row lg:items-start gap-6">
                   <div className="lg:w-64 shrink-0">
-                    <p className="text-white font-medium">{typeLabels[request.type] || (request.type === 'content_id' ? 'Social Media Back' : request.type)}</p>
+                    <p className="text-white font-medium">{typeLabels[request.type] || (request.type === 'content_id' ? 'Social Media Pack' : request.type)}</p>
                     <p className="text-sm text-gray-400 mt-1">{request.release_title || 'Untitled release'}</p>
                     <p className="text-xs text-gray-500 mt-2">{request.user_email}</p>
                     <p className="text-xs text-gray-500 mt-1">{new Date(request.created_at).toLocaleString()}</p>

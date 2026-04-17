@@ -2547,7 +2547,7 @@ export default function Upload() {
                       Add the free social media sound pack to help with short-form content and promo clips.
                     </p>
                     <p className="text-xs text-gray-500 mt-2">
-                      If you forget to request it now, you can ask for Social Media Back later from Tools.
+                      If you forget to request it now, you can ask for Social Media Pack later from Tools.
                     </p>
                   </div>
                 </div>

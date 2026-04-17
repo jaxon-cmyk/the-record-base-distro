@@ -10234,8 +10234,8 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
     }
     await db.special_access_requests.insert_one(request_doc)
     request_labels = {
-        "content_id": "Social Media Back",
-        "social_media_back": "Social Media Back",
+        "content_id": "Social Media Pack",
+        "social_media_back": "Social Media Pack",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritizing",
     }
@@ -10383,10 +10383,12 @@ async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Reques
 async def get_vault(request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    scope_query = get_release_scope_query(user)
+    scope_query["status"] = {"$ne": "deleted"}
     releases = await db.releases.find(
-        {"user_id": user["_id"], "status": "approved"},
+        scope_query,
         {"_id": 0, "id": 1, "title": 1, "artwork_path": 1, "audio_path": 1}
-    ).to_list(100)
+    ).sort("created_at", -1).to_list(500)
     return [serialize_release(release) for release in releases]
 
 # Admin routes
@@ -12173,8 +12175,8 @@ async def update_special_access_request(request_id: str, request: Request, statu
         "youtube_oac": "YouTube OAC",
         "spotify_verification": "Spotify for Artists Verification",
         "fixer_request": "Fixer Tool",
-        "content_id": "Social Media Back",
-        "social_media_back": "Social Media Back",
+        "content_id": "Social Media Pack",
+        "social_media_back": "Social Media Pack",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritization",
     }
