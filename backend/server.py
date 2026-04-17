@@ -4825,6 +4825,8 @@ def serialize_release(release: dict) -> dict:
         for track in (serialized.get("tracks") or [])
     ]
     serialized.update(build_release_urls(serialized))
+    serialized["download_audio_url"] = build_public_upload_url(serialized.get("audio_path"))
+    serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
     serialized["platform_links"] = build_platform_links(serialized)
     serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
@@ -10385,7 +10387,7 @@ async def get_vault(request: Request):
         {"user_id": user["_id"], "status": "approved"},
         {"_id": 0, "id": 1, "title": 1, "artwork_path": 1, "audio_path": 1}
     ).to_list(100)
-    return releases
+    return [serialize_release(release) for release in releases]
 
 # Admin routes
 @api_router.get("/admin/releases/library")

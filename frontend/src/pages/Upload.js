@@ -2754,7 +2754,7 @@ export default function Upload() {
 
           {currentStep === 6 && complianceStatus !== 'VERIFIED' && (
             <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-              Release submission is paused until your W-9 is verified. Upload the tax form from the Dashboard to continue.
+              W-9 is optional for release submission. Upload it later from the Dashboard if you want payouts to be active.
             </div>
           )}
 
@@ -2774,7 +2774,7 @@ export default function Upload() {
             <Button
               type="button"
               onClick={handleNext}
-              disabled={loading || (currentStep === 6 && complianceStatus !== 'VERIFIED')}
+              disabled={loading}
               className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
               data-testid="upload-next"
             >
@@ -2785,11 +2785,7 @@ export default function Upload() {
                 </>
               ) : currentStep === 6 ? (
                 <>
-                  {currentStep === 6 && complianceStatus !== 'VERIFIED'
-                    ? 'Pending Verification'
-                    : isEditMode
-                    ? 'Save Changes'
-                    : 'Create Release'}
+                  {isEditMode ? 'Save Changes' : 'Create Release'}
                   <Check className="w-4 h-4 ml-2" />
                 </>
               ) : (

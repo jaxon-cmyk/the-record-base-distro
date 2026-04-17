@@ -11,7 +11,7 @@ import { motion } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import {
-  Archive, Captions, CheckCircle2, Copy, ExternalLink, FileSearch, Loader2,
+  Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Loader2,
   Music, Sparkles, Wrench, Youtube
 } from 'lucide-react';
 
@@ -339,7 +339,7 @@ export default function Tools() {
             </TabsTrigger>
             <TabsTrigger value="vault" className="data-[state=active]:bg-[#0070f3] data-[state=active]:text-white text-gray-400">
               <Archive className="w-4 h-4 mr-2" />
-              The Vault
+              Vault
             </TabsTrigger>
           </TabsList>
 
@@ -805,8 +805,8 @@ export default function Tools() {
                   <Archive className="w-6 h-6 text-purple-400" />
                 </div>
                 <div>
-                  <h2 className="font-unbounded font-semibold text-white">The Vault</h2>
-                  <p className="text-sm text-gray-400">Access approved release assets and promo destinations.</p>
+                  <h2 className="font-unbounded font-semibold text-white">Vault</h2>
+                  <p className="text-sm text-gray-400">Download your approved music files and artwork from one place.</p>
                 </div>
               </div>
 
@@ -815,27 +815,95 @@ export default function Tools() {
                   <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
                 </div>
               ) : vault.length === 0 ? (
-                <div className="text-center py-16 text-gray-400">No approved releases in your vault yet.</div>
+                <div className="text-center py-16 text-gray-400">No approved releases are ready in Vault yet.</div>
               ) : (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid gap-4">
                   {vault.map((item) => (
-                    <div key={item.id} className="p-4 rounded-lg bg-surface-elevated border border-white/5">
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="w-12 h-12 rounded bg-gradient-to-br from-[#0070f3]/30 to-purple-500/30 flex items-center justify-center">
-                          <Music className="w-6 h-6 text-white" />
+                    <div key={item.id} className="p-4 rounded-lg bg-surface-elevated border border-white/10">
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-12 h-12 rounded bg-gradient-to-br from-[#0070f3]/30 to-purple-500/30 flex items-center justify-center shrink-0">
+                            <Music className="w-6 h-6 text-white" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-medium text-white truncate">{item.title}</p>
+                            <p className="text-xs text-gray-500 mt-1">
+                              {item.primary_artists?.length ? item.primary_artists.join(', ') : 'Approved release'}
+                            </p>
+                          </div>
                         </div>
-                        <div className="min-w-0">
-                          <p className="font-medium text-white truncate">{item.title}</p>
+                        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                          {item.download_audio_url ? (
+                            <a
+                              href={item.download_audio_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-white hover:bg-white/5"
+                            >
+                              <Download className="w-4 h-4" />
+                              Download Release Audio
+                            </a>
+                          ) : (
+                            <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-500">
+                              No release audio file
+                            </div>
+                          )}
+                          {item.download_artwork_url ? (
+                            <a
+                              href={item.download_artwork_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-white hover:bg-white/5"
+                            >
+                              <Download className="w-4 h-4" />
+                              Download Artwork
+                            </a>
+                          ) : (
+                            <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-500">
+                              No artwork file
+                            </div>
+                          )}
+                          <a
+                            href={`/music?release=${encodeURIComponent(item.id)}`}
+                            className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#0070f3]/30 bg-[#0070f3]/10 px-3 py-2 text-sm text-[#c7ddff] hover:bg-[#0070f3]/20"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            Open in Music
+                          </a>
                         </div>
                       </div>
-                      <div className="space-y-2">
-                        <a href={`/s/${item.id}`} target="_blank" rel="noreferrer" className="block text-sm text-[#66a8ff] hover:text-white">
-                          Open promo page
-                        </a>
-                        <a href={`/pre-save/${item.id}`} target="_blank" rel="noreferrer" className="block text-sm text-[#66a8ff] hover:text-white">
-                          Open pre-save page
-                        </a>
-                      </div>
+
+                      {Array.isArray(item.tracks) && item.tracks.some((track) => track.audio_url) && (
+                        <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
+                          <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3">Track Downloads</p>
+                          <div className="space-y-2">
+                            {item.tracks.map((track) => (
+                              <div key={track.track_number || track.title} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-white/5 bg-surface px-3 py-2">
+                                <div>
+                                  <p className="text-sm text-white">
+                                    {track.track_number ? `${track.track_number}. ` : ''}
+                                    {track.title || 'Untitled Track'}
+                                  </p>
+                                  <p className="text-xs text-gray-500">
+                                    {track.audio_url ? 'Audio file ready' : 'No audio file available'}
+                                  </p>
+                                </div>
+                                {track.audio_url ? (
+                                  <a
+                                    href={track.audio_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-surface-elevated px-3 py-2 text-xs text-white hover:bg-white/5"
+                                  >
+                                    <Download className="w-4 h-4" />
+                                    Download Track
+                                  </a>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
