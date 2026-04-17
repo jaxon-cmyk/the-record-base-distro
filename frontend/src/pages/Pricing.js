@@ -9,117 +9,186 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Music, Check, Loader2, Sparkles, Building2, Minus } from 'lucide-react';
+import { Music, Check, Loader2, Sparkles, Building2, Minus, ArrowRight } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
-const plans = [
+const planComparisonOrder = ['artist', 'partner', 'manager', 'label', 'enterprise'];
+
+const planPerks = {
+  artist: [
+    'Unlimited releases',
+    'Unlimited lyrics',
+    '150+ streaming platforms',
+    '90% royalties',
+    'Bank withdrawals',
+    'Release scheduling',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Auto-generated UPC & ISRC',
+    'Standard store delivery',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Email support',
+  ],
+  partner: [
+    'Everything in Artist',
+    '95% royalties',
+    'Priority store delivery',
+    'Priority support',
+    'Faster release handling',
+    'Application review priority',
+    'Release troubleshooting help',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Standard store delivery',
+    'Email support',
+  ],
+  manager: [
+    'Everything in Artist',
+    'Multi-artist oversight',
+    'Team collaboration tools',
+    'Shared release workflow',
+    'Centralized catalog visibility',
+    'Roster coordination tools',
+    'Manager-first onboarding',
+    'Priority support',
+    'Release scheduling',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Email support',
+  ],
+  label: [
+    'Everything in Manager',
+    '100% royalties',
+    'Custom label branding (℗ & ©)',
+    'Team management for staff and artists',
+    'Royalty split tools',
+    'Custom P-Line and C-Line',
+    'Label name on storefronts',
+    'Dedicated support',
+    'Label onboarding and setup',
+    'Priority release handling',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Release scheduling',
+    'Centralized catalog visibility',
+    'Shared release workflow',
+  ],
+  enterprise: [
+    'Everything in Label',
+    'Dedicated account help',
+    'Custom onboarding and migration',
+    'Tailored workflow support',
+    'Large roster support',
+    'Priority release operations',
+    'Custom implementation planning',
+    'Enterprise support path',
+    'Roster-level team management',
+    'Royalty split tools',
+    'Custom label branding (℗ & ©)',
+    'Custom P-Line and C-Line',
+    'Label name on storefronts',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Release scheduling',
+    'Centralized catalog visibility',
+    'Shared release workflow',
+    'Priority support',
+    'Email support',
+  ],
+};
+
+const pricingShowcasePlans = [
   {
     id: 'artist',
     name: 'Artist',
     price: '$0',
     period: '/year',
-    tag: 'Free Forever',
+    badge: 'Starter',
+    badgeTone: 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10',
+    surface: 'bg-surface-elevated',
+    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
     description: 'Perfect for independent artists releasing their first tracks.',
-    features: [
-      'Unlimited releases',
-      '150+ streaming platforms',
-      '90% royalties',
-      'Bank withdrawals',
-      'Release scheduling',
-      'Spotify for Artists registered artist account access',
-      'Apple Music official artist account access',
-      'YouTube Official Artist Channel access',
-      'Auto-generated UPC & ISRC',
-      'Standard store delivery',
-      'Email support'
-    ],
     cta: 'Get Started',
     ctaAction: 'signup',
-    popular: false
+    features: planPerks.artist,
   },
   {
     id: 'partner',
     name: 'Partner',
     price: '$0',
     period: '/year',
-    tag: 'Free via Application',
+    badge: 'Application',
+    badgeTone: 'border-[#66a8ff]/30 text-[#c7ddff] bg-[#0070f3]/15',
+    surface: 'bg-[#0e1626]',
+    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
     description: 'For established artists with a proven catalog and growing audiences.',
-    features: [
-      'Everything in Artist',
-      '95% royalties',
-      'Priority store delivery',
-      'Priority support',
-      'Faster release handling'
-    ],
     cta: 'Apply Now',
     ctaAction: 'partner',
-    popular: true,
-    note: 'Requires application approval'
+    features: planPerks.partner,
   },
   {
     id: 'manager',
     name: 'Manager',
     price: '$5',
     period: '/year',
-    tag: 'Roster Ready',
+    badge: 'Roster Ready',
+    badgeTone: 'border-sky-500/30 text-sky-200 bg-sky-500/10',
+    surface: 'bg-surface-elevated',
+    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
     description: 'Built for managers handling multiple artists, releases, and team coordination.',
-    features: [
-      'Multi-artist oversight',
-      'Bank withdrawals',
-      'Team collaboration tools',
-      'Shared release workflow',
-      'Priority support',
-      'Centralized catalog visibility',
-      'Manager-first onboarding'
-    ],
     cta: 'Start Manager',
     ctaAction: 'manager_checkout',
-    popular: false,
-    note: 'Paid yearly plan for artist managers and boutique teams'
+    features: planPerks.manager,
   },
   {
     id: 'label',
     name: 'Label',
     price: '$10',
     period: '/year',
-    tag: 'Best Value',
+    badge: 'Best Value',
+    badgeTone: 'border-[#0070f3]/30 text-[#9fc8ff] bg-[#0070f3]/10',
+    surface: 'bg-[#0f1726]',
+    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
     description: 'Run your own label with full team collaboration and custom branding.',
-    features: [
-      'Everything in Partner',
-      '100% royalties',
-      'Custom label branding (℗ & ©)',
-      'Team management (Staff & Artists)',
-      'Royalty split tools',
-      'Dedicated support'
-    ],
     cta: 'Go Pro',
     ctaAction: 'label',
-    popular: false
+    features: planPerks.label,
   },
   {
     id: 'enterprise',
     name: 'Enterprise',
     price: 'Custom',
     period: '',
-    tag: 'Contact Sales',
+    badge: 'Contact Sales',
+    badgeTone: 'border-amber-500/30 text-amber-200 bg-amber-500/10',
+    surface: 'bg-surface-elevated',
+    buttonClass: 'bg-amber-500 hover:bg-amber-400 text-black',
     description: 'For labels, agencies, and organizations that need custom support and scale.',
-    features: [
-      'Everything in Label',
-      'Bank withdrawals',
-      'Large roster and team support',
-      'Priority release operations',
-      'Dedicated account help',
-      'Custom onboarding and migration',
-      'Tailored workflow support'
-    ],
     cta: 'Contact Sales',
     ctaAction: 'enterprise',
-    popular: false,
-    note: 'Custom setup for scaling catalogs and teams'
-  }
+    features: planPerks.enterprise,
+  },
 ];
 
 const inquiryContent = {
@@ -141,93 +210,93 @@ const inquiryContent = {
   }
 };
 
-const pricingShowcasePlans = [
-  {
-    id: 'label',
-    name: 'Label',
-    price: '$10',
-    period: '/year',
-    badge: 'Best Value',
-    badgeTone: 'border-[#0070f3]/30 text-[#9fc8ff] bg-[#0070f3]/10',
-    surface: 'bg-surface-elevated',
-    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Best for roster-driven teams and full label branding.',
-    cta: 'Get Started',
-  },
-  {
-    id: 'manager',
-    name: 'Manager',
-    price: '$5',
-    period: '/year',
-    badge: 'Most Popular',
-    badgeTone: 'border-[#66a8ff]/30 text-[#c7ddff] bg-[#0070f3]/15',
-    surface: 'bg-[#0e1626]',
-    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Built for managers coordinating multiple artists.',
-    cta: 'Get Started',
-  },
-  {
-    id: 'artist',
-    name: 'Artist',
-    price: '$0',
-    period: '/year',
-    badge: 'Starter',
-    badgeTone: 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10',
-    surface: 'bg-surface-elevated',
-    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Simple distribution for solo artists and first releases.',
-    cta: 'Get Started',
-  },
-];
-
 const pricingShowcaseFeatures = [
   {
     label: 'Unlimited releases',
-    values: {
-      label: true,
-      manager: true,
-      artist: true,
-    },
+    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
   },
   {
     label: 'Unlimited lyrics',
-    values: {
-      label: true,
-      manager: true,
-      artist: true,
-    },
+    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
   },
   {
-    label: 'Spotify registered artist checkmark',
-    values: {
-      label: true,
-      manager: true,
-      artist: true,
-    },
+    label: '150+ streaming platforms',
+    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
   },
   {
-    label: 'Create royalty splits',
-    values: {
-      label: true,
-      manager: true,
-      artist: false,
-    },
+    label: 'Spotify, Apple Music, and YouTube artist access',
+    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
   },
   {
-    label: 'Access to free promotional tools',
-    values: {
-      label: true,
-      manager: true,
-      artist: true,
-    },
+    label: 'Bank withdrawals',
+    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
   },
   {
-    label: 'Team access and collaboration',
-    values: {
-      label: true,
-      manager: true,
-      artist: false,
-    },
+    label: 'Priority store delivery',
+    values: { artist: false, partner: true, manager: false, label: true, enterprise: true },
+  },
+  {
+    label: 'Priority support',
+    values: { artist: false, partner: true, manager: true, label: true, enterprise: true },
+  },
+  {
+    label: 'Multi-artist oversight',
+    values: { artist: false, partner: false, manager: true, label: true, enterprise: true },
+  },
+  {
+    label: 'Team collaboration tools',
+    values: { artist: false, partner: false, manager: true, label: true, enterprise: true },
+  },
+  {
+    label: 'Custom branding',
+    values: { artist: false, partner: false, manager: false, label: true, enterprise: true },
+  },
+  {
+    label: 'Royalty split tools',
+    values: { artist: false, partner: false, manager: false, label: true, enterprise: true },
+  },
+  {
+    label: 'Custom onboarding and migration',
+    values: { artist: false, partner: false, manager: false, label: false, enterprise: true },
+  },
+];
+
+const competitorComparisonRows = [
+  {
+    label: 'Distribution and delivery',
+    typicalCompetitor: 'Usually handles uploads only',
+    patchworkStack: 'Split across multiple tools',
+    theRecordBase: 'Built into one release workflow',
+  },
+  {
+    label: 'Artist page and fan capture',
+    typicalCompetitor: 'Often a separate add-on',
+    patchworkStack: 'Requires extra software',
+    theRecordBase: 'Included in the same product flow',
+  },
+  {
+    label: 'Team collaboration',
+    typicalCompetitor: 'Limited or paid extra',
+    patchworkStack: 'Manual coordination across apps',
+    theRecordBase: 'Manager, Label, and Enterprise ready',
+  },
+  {
+    label: 'Custom branding',
+    typicalCompetitor: 'Usually reserved for higher tiers',
+    patchworkStack: 'Managed manually by the team',
+    theRecordBase: 'Available on Label and Enterprise',
+  },
+  {
+    label: 'Royalty split tools',
+    typicalCompetitor: 'Add-on or external process',
+    patchworkStack: 'Built outside the distributor',
+    theRecordBase: 'Included on Label and Enterprise',
+  },
+  {
+    label: 'Enterprise support',
+    typicalCompetitor: 'Dedicated help is rare',
+    patchworkStack: 'Requires a custom services contract',
+    theRecordBase: 'Dedicated onboarding, migration, and account help',
   },
 ];
 
@@ -487,7 +556,7 @@ export default function Pricing() {
               </p>
             </div>
 
-            <div className="grid gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-3 lg:gap-0 lg:px-0">
+            <div className="grid gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-5 lg:gap-0 lg:px-0">
                 {pricingShowcasePlans.map((plan, index) => (
                   <motion.div
                     key={plan.id}
@@ -495,7 +564,7 @@ export default function Pricing() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, delay: index * 0.08 }}
                     className={`relative rounded-2xl border border-white/10 p-5 sm:p-6 ${plan.surface} ${
-                      index === 1 ? 'lg:scale-[1.02] lg:z-10 lg:shadow-[0_18px_50px_rgba(0,0,0,0.28)]' : ''
+                      plan.id === 'label' ? 'lg:scale-[1.03] lg:z-10 lg:shadow-[0_18px_50px_rgba(0,0,0,0.28)]' : ''
                     } ${index !== pricingShowcasePlans.length - 1 ? 'lg:border-r-0' : ''}`}
                   >
                     <div className="flex items-center justify-center">
@@ -512,6 +581,19 @@ export default function Pricing() {
                       </div>
                       <p className="mt-2 text-sm text-gray-400">{plan.description}</p>
                     </div>
+                    <div className="mt-5 rounded-2xl border border-white/10 bg-black/20 p-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-gray-400">
+                        {plan.features.length} perks included
+                      </p>
+                      <ul className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1 text-sm text-gray-200">
+                        {plan.features.map((feature) => (
+                          <li key={feature} className="flex items-start gap-2">
+                            <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#66a8ff]" />
+                            <span>{feature}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                     <div className="mt-5">
                       <Button
                         onClick={() => handleCTA(getPlanCtaAction(plan.id))}
@@ -526,27 +608,32 @@ export default function Pricing() {
               </div>
 
               <div className="border-t border-white/10">
-                <div className="grid grid-cols-[1.3fr_repeat(3,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
+                <div className="grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
                   <div className="px-4 py-4 sm:px-6">Recommended for</div>
-                  <div className="px-4 py-4 text-center sm:px-6">Label</div>
-                  <div className="px-4 py-4 text-center sm:px-6 bg-[#0070f3]/10 text-[#c7ddff]">Manager</div>
-                  <div className="px-4 py-4 text-center sm:px-6">Artist</div>
+                  {planComparisonOrder.map((planId) => (
+                    <div
+                      key={planId}
+                      className={`px-4 py-4 text-center sm:px-6 ${planId === 'label' ? 'bg-[#0070f3]/10 text-[#c7ddff]' : ''} ${planId === 'enterprise' ? 'text-amber-200' : ''}`}
+                    >
+                      {planId.charAt(0).toUpperCase() + planId.slice(1)}
+                    </div>
+                  ))}
                 </div>
 
                 {pricingShowcaseFeatures.map((feature, index) => (
                   <div
                     key={feature.label}
-                    className={`grid grid-cols-[1.3fr_repeat(3,minmax(0,1fr))] border-t border-white/10 ${
+                    className={`grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] border-t border-white/10 ${
                       index % 2 === 0 ? 'bg-surface' : 'bg-surface-elevated/70'
                     }`}
                   >
                     <div className="px-4 py-4 text-sm font-medium text-white sm:px-6">
                       {feature.label}
                     </div>
-                    {['label', 'manager', 'artist'].map((planId) => (
+                    {planComparisonOrder.map((planId) => (
                       <div
                         key={`${feature.label}-${planId}`}
-                        className={`px-4 py-4 text-center sm:px-6 ${planId === 'manager' ? 'bg-[#0070f3]/10' : ''}`}
+                        className={`px-4 py-4 text-center sm:px-6 ${planId === 'label' ? 'bg-[#0070f3]/10' : ''} ${planId === 'enterprise' ? 'bg-amber-500/10' : ''}`}
                       >
                         {feature.values[planId] ? (
                           <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white">
@@ -564,6 +651,84 @@ export default function Pricing() {
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section className="px-4 py-20">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-10 max-w-3xl">
+            <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Against the competition</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Why teams move beyond a basic distributor</h2>
+            <p className="mt-3 text-sm leading-7 text-gray-400">
+              We keep the comparison broad on purpose: most competitors are built around distribution only, while The Record Base folds the release, the roster, and the label workflow into one system.
+            </p>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">
+            <div className="overflow-hidden rounded-3xl border border-white/10 bg-surface shadow-[0_20px_70px_rgba(0,0,0,0.28)]">
+              <div className="grid grid-cols-[1.15fr_repeat(3,minmax(0,1fr))] bg-black/20 text-[11px] font-semibold uppercase tracking-[0.22em] text-gray-400">
+                <div className="px-4 py-4 sm:px-6">Capability</div>
+                <div className="px-4 py-4 text-center sm:px-6">Typical competitor</div>
+                <div className="px-4 py-4 text-center sm:px-6">Patchwork stack</div>
+                <div className="px-4 py-4 text-center sm:px-6 bg-[#0070f3]/10 text-[#c7ddff]">The Record Base</div>
+              </div>
+
+              {competitorComparisonRows.map((row, index) => (
+                <div
+                  key={row.label}
+                  className={`grid grid-cols-[1.15fr_repeat(3,minmax(0,1fr))] border-t border-white/10 ${
+                    index % 2 === 0 ? 'bg-surface' : 'bg-surface-elevated/70'
+                  }`}
+                >
+                  <div className="px-4 py-4 text-sm font-medium text-white sm:px-6">
+                    {row.label}
+                  </div>
+                  {[
+                    row.typicalCompetitor,
+                    row.patchworkStack,
+                    row.theRecordBase,
+                  ].map((value, valueIndex) => (
+                    <div
+                      key={`${row.label}-${valueIndex}`}
+                      className={`px-4 py-4 text-sm leading-6 text-gray-300 sm:px-6 ${
+                        valueIndex === 2 ? 'bg-[#0070f3]/10 text-white' : ''
+                      }`}
+                    >
+                      {value}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.14),rgba(10,10,10,0.95)_60%)] p-6">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-[#9cc7ff]">
+                <ArrowRight className="h-3.5 w-3.5" />
+                Built for growth
+              </div>
+              <h3 className="mt-5 font-unbounded text-2xl font-bold text-white">
+                Label and Enterprise carry more of the load, so lower tiers stay simple.
+              </h3>
+              <p className="mt-4 text-sm leading-7 text-gray-400">
+                Artist and Partner stay light, Manager adds roster coordination, Label adds branding and split tools, and Enterprise stacks on migration help, custom implementation, and higher-touch support.
+              </p>
+              <div className="mt-6 space-y-3">
+                {[
+                  'Artist keeps distribution simple and free.',
+                  'Partner adds approval-based priority and a better royalty split.',
+                  'Manager adds the team workflow needed for multi-artist operations.',
+                  'Label adds the branding and split tools teams expect.',
+                  'Enterprise adds the support and setup help larger operations need.',
+                ].map((item) => (
+                  <div key={item} className="flex items-start gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-gray-200">
+                    <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#66a8ff]" />
+                    <span>{item}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="py-20 border-t border-white/10">
@@ -580,15 +745,15 @@ export default function Pricing() {
               },
               {
                 q: "What's the difference between Partner and Manager?",
-                a: 'Partner is for established artists who want better royalties and faster release support. Manager is for people overseeing multiple artists and team workflows. Release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access are included on every plan.',
+                a: 'Partner is for established artists who want better royalties and faster release support. Manager is for people overseeing multiple artists and team workflows. Higher tiers add roster coordination, branding, split tools, and custom support, while core artist access stays included on every plan.',
               },
               {
                 q: 'What does the Label plan include?',
-                a: 'Label gives you 100% royalties, custom branding, team management, and royalty split tools for a yearly Stripe subscription.',
+                a: 'Label gives you 100% royalties, custom branding, team management, royalty split tools, and the strongest day-to-day release workflow for a yearly Stripe subscription.',
               },
               {
                 q: 'How does Enterprise work?',
-                a: 'Enterprise is a tailored setup for labels, agencies, and roster-heavy operations that need custom support, onboarding, and workflow help.',
+                a: 'Enterprise is a tailored setup for labels, agencies, and roster-heavy operations that need custom support, onboarding, migration help, and workflow planning.',
               },
               {
                 q: 'Can I upgrade later?',
