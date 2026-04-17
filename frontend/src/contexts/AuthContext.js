@@ -35,46 +35,22 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const refreshSession = useCallback(async () => {
-    const { data } = await axios.post(`${API}/auth/refresh`, {}, { withCredentials: true });
-    if (data?.token) {
-      localStorage.setItem('token', data.token);
-    }
-    return data?.token || null;
-  }, []);
+  const fetchCurrentUser = useCallback(async () => {
+    const { data } = await axios.get(`${API}/auth/me`, { withCredentials: true });
+    setUser(data);
+    cacheUser(data);
+    return data;
+  }, [cacheUser]);
 
   const checkAuth = useCallback(async () => {
     try {
-      const token = localStorage.getItem('token');
-      if (!token) {
-        const refreshedToken = await refreshSession();
-        if (!refreshedToken) {
-          setUser(false);
-          return;
-        }
-      }
-
-      const activeToken = localStorage.getItem('token');
-      const { data } = await axios.get(`${API}/auth/me`, {
-        headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
-        withCredentials: true
-      });
-      setUser(data);
-      cacheUser(data);
+      await fetchCurrentUser();
     } catch (e) {
       if (e?.response?.status === 401) {
         try {
-          await refreshSession();
-          const retryToken = localStorage.getItem('token');
-          if (retryToken) {
-            const { data } = await axios.get(`${API}/auth/me`, {
-              headers: { Authorization: `Bearer ${retryToken}` },
-              withCredentials: true
-            });
-            setUser(data);
-            cacheUser(data);
-            return;
-          }
+          await axios.post(`${API}/auth/refresh`, {}, { withCredentials: true });
+          await fetchCurrentUser();
+          return;
         } catch (refreshErr) {
           console.error('Failed to refresh session:', refreshErr);
         }
@@ -96,7 +72,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [cacheUser, getCachedUser, refreshSession]);
+  }, [cacheUser, getCachedUser]);
 
   useEffect(() => {
     checkAuth();
@@ -106,7 +82,6 @@ export function AuthProvider({ children }) {
     setError(null);
     try {
       const { data } = await axios.post(`${API}/auth/login`, { email, password }, { withCredentials: true });
-      localStorage.setItem('token', data.token);
       setUser(data);
       cacheUser(data);
       return data;
@@ -124,7 +99,6 @@ export function AuthProvider({ children }) {
         ? payloadOrEmail
         : { email: payloadOrEmail, password, name };
       const { data } = await axios.post(`${API}/auth/register`, payload, { withCredentials: true });
-      localStorage.setItem('token', data.token);
       setUser(data);
       cacheUser(data);
       return data;

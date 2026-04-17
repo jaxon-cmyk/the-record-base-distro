@@ -78,19 +78,19 @@ export default function AdminCompliance() {
     }
   };
 
-  const filteredItems = items.filter((item) => {
+  const statusCounts = items.reduce((acc, item) => {
+    const status = (item.compliance_status || 'PENDING').toUpperCase();
+    acc[status] = (acc[status] || 0) + 1;
+    return acc;
+  }, {});
+  const visibleItems = items.filter((item) => (item.compliance_status || '').toUpperCase() !== 'VERIFIED');
+  const visibleFilteredItems = visibleItems.filter((item) => {
     const query = search.trim().toLowerCase();
     if (!query) return true;
     return [item.name, item.email, item.role, item.plan, item.compliance_status]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(query));
   });
-
-  const statusCounts = items.reduce((acc, item) => {
-    const status = (item.compliance_status || 'PENDING').toUpperCase();
-    acc[status] = (acc[status] || 0) + 1;
-    return acc;
-  }, {});
 
   return (
     <Layout>
@@ -146,12 +146,12 @@ export default function AdminCompliance() {
               </div>
             ) : (
               <div className="space-y-4">
-                {filteredItems.length === 0 ? (
+                {visibleFilteredItems.length === 0 ? (
                   <div className="rounded-xl border border-white/10 bg-surface p-8 text-center text-gray-400">
-                    No uploaded tax documents found.
+                    No pending tax documents found. Verified items are kept in the Owner Area.
                   </div>
                 ) : (
-                  filteredItems.map((item) => {
+                  visibleFilteredItems.map((item) => {
                     const verified = (item.compliance_status || '').toUpperCase() === 'VERIFIED';
                     return (
                       <motion.div

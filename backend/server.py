@@ -345,6 +345,49 @@ def _move_drive_file_to_folder(file_id: str, *, source_folder_id: str, target_fo
         raise HTTPException(status_code=502, detail="Failed to move compliance document in Google Drive") from exc
 
 
+def _delete_drive_file(file_id: str) -> None:
+    drive = get_google_drive_service()
+    try:
+        drive.files().delete(fileId=file_id, supportsAllDrives=True).execute()
+    except HttpError as exc:
+        if getattr(exc, "resp", None) is not None and getattr(exc.resp, "status", None) == 404:
+            return
+        raise HTTPException(status_code=502, detail="Failed to delete compliance document from Google Drive") from exc
+
+
+OWNER_VAULT_ACCESS_COOKIE = "owner_vault_access"
+OWNER_VAULT_SETTINGS_KEY = "owner_vault_password"
+
+
+def create_owner_vault_token(user_id: str) -> str:
+    payload = {"sub": user_id, "type": "owner_vault"}
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+
+async def get_owner_vault_password_hash() -> Optional[str]:
+    record = await db.site_settings.find_one({"key": OWNER_VAULT_SETTINGS_KEY}, {"_id": 0})
+    if not record:
+        return None
+    return (record.get("password_hash") or "").strip() or None
+
+
+async def require_owner_vault_access(request: Request) -> dict:
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
+    if not access_token:
+        raise HTTPException(status_code=403, detail="Owner vault password required")
+    try:
+        payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=403, detail="Owner vault password required")
+    if payload.get("type") != "owner_vault" or not payload.get("sub"):
+        raise HTTPException(status_code=403, detail="Owner vault password required")
+    return user
+
+
 def get_release_brand_name(user: dict) -> str:
     if has_branding_access(user) and user.get("label_name"):
         return user["label_name"]
@@ -3912,6 +3955,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 # JWT helpers
+AUTH_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
 def create_access_token(user_id: str, email: str) -> str:
     payload = {"sub": user_id, "email": email, "type": "access"}
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
@@ -3919,6 +3964,18 @@ def create_access_token(user_id: str, email: str) -> str:
 def create_refresh_token(user_id: str) -> str:
     payload = {"sub": user_id, "type": "refresh"}
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+def set_auth_cookies(response: Response, access_token: str, refresh_token: Optional[str] = None) -> None:
+    cookie_kwargs = {
+        "httponly": True,
+        "secure": False,
+        "samesite": "lax",
+        "path": "/",
+        "max_age": AUTH_COOKIE_MAX_AGE,
+    }
+    response.set_cookie(key="access_token", value=access_token, **cookie_kwargs)
+    if refresh_token is not None:
+        response.set_cookie(key="refresh_token", value=refresh_token, **cookie_kwargs)
 
 async def get_current_user(request: Request) -> dict:
     token = request.cookies.get("access_token")
@@ -4586,6 +4643,15 @@ class BillingSummaryResponse(BaseModel):
 class AdminQueueUpdate(BaseModel):
     priority: Optional[str] = None
     admin_internal_notes: Optional[str] = None
+
+
+class OwnerVaultPasswordUpdate(BaseModel):
+    current_password: Optional[str] = None
+    new_password: str
+
+
+class OwnerVaultUnlockRequest(BaseModel):
+    password: str
 
 
 class MarketingSettings(BaseModel):
@@ -5940,8 +6006,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
     access_token = create_access_token(user_id, email)
     refresh_token = create_refresh_token(user_id)
     
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", path="/")
+    set_auth_cookies(response, access_token, refresh_token)
 
     await log_legal_consent(
         user_id=user_id,
@@ -6005,8 +6070,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     access_token = create_access_token(user_id, email)
     refresh_token = create_refresh_token(user_id)
     
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", path="/")
+    set_auth_cookies(response, access_token, refresh_token)
     subscription = await get_active_paid_subscription({"_id": user_id})
     
     return {
@@ -6051,6 +6115,7 @@ async def increment_login_attempts(identifier: str):
 async def logout(response: Response):
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
+    response.delete_cookie(OWNER_VAULT_ACCESS_COOKIE, path="/")
     return {"message": "Logged out"}
 
 
@@ -6167,7 +6232,7 @@ async def refresh_token(request: Request, response: Response):
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         access_token = create_access_token(str(user["_id"]), user["email"])
-        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", path="/")
+        set_auth_cookies(response, access_token, refresh_tok)
         return {"message": "Token refreshed", "token": access_token}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")
@@ -11085,9 +11150,7 @@ async def verifyTaxForm(user_id: str, request: Request):
 
 @api_router.get("/admin/owner-vault")
 async def get_owner_vault(request: Request):
-    user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    await require_owner_vault_access(request)
 
     documents = await db.users.find(
         {
@@ -11095,6 +11158,8 @@ async def get_owner_vault(request: Request):
                 {"compliance_document_path": {"$exists": True, "$ne": ""}},
                 {"w9_document_path": {"$exists": True, "$ne": ""}},
                 {"w9_uploaded": True},
+                {"w9_verified": True},
+                {"compliance_document_removed_at": {"$exists": True, "$ne": None}},
             ]
         },
         {"password_hash": 0},
@@ -11112,6 +11177,7 @@ async def get_owner_vault(request: Request):
             "compliance_status": get_compliance_status(doc),
             "compliance_document_path": doc.get("compliance_document_path") or doc.get("w9_document_path"),
             "compliance_uploaded_at": doc.get("w9_uploaded_at"),
+            "compliance_document_removed_at": doc.get("compliance_document_removed_at"),
             "updated_at": doc.get("updated_at"),
         })
 
@@ -11119,6 +11185,133 @@ async def get_owner_vault(request: Request):
         "storage_mode": "local",
         "storage_path": str(COMPLIANCE_UPLOAD_DIR),
         "items": items,
+    }
+
+
+@api_router.get("/admin/owner-vault/access")
+async def get_owner_vault_access(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    password_hash = await get_owner_vault_password_hash()
+    unlocked = False
+    access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
+    if access_token:
+        try:
+            payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+            unlocked = payload.get("type") == "owner_vault" and bool(payload.get("sub"))
+        except jwt.InvalidTokenError:
+            unlocked = False
+    return {
+        "password_configured": bool(password_hash),
+        "unlocked": unlocked,
+    }
+
+
+@api_router.post("/admin/owner-vault/unlock")
+async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Response, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    password_hash = await get_owner_vault_password_hash()
+    if not password_hash:
+        raise HTTPException(status_code=400, detail="Owner vault password has not been set yet")
+    if not verify_password(payload.password, password_hash):
+        raise HTTPException(status_code=401, detail="Invalid owner vault password")
+
+    access_token = create_owner_vault_token(str(user.get("_id") or ""))
+    response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=False, samesite="lax", path="/")
+    return {
+        "message": "Owner vault unlocked",
+        "password_configured": True,
+        "unlocked": True,
+    }
+
+
+@api_router.post("/admin/owner-vault/password")
+async def set_owner_vault_password(payload: OwnerVaultPasswordUpdate, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    new_password = (payload.new_password or "").strip()
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="Owner vault password must be at least 8 characters")
+
+    existing_hash = await get_owner_vault_password_hash()
+    current_password = (payload.current_password or "").strip()
+    if existing_hash:
+        if not current_password:
+            raise HTTPException(status_code=400, detail="Current owner vault password is required")
+        if not verify_password(current_password, existing_hash):
+            raise HTTPException(status_code=401, detail="Invalid current owner vault password")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.site_settings.update_one(
+        {"key": OWNER_VAULT_SETTINGS_KEY},
+        {"$set": {
+            "key": OWNER_VAULT_SETTINGS_KEY,
+            "password_hash": hash_password(new_password),
+            "updated_at": now,
+            "updated_by": user.get("email"),
+        }},
+        upsert=True,
+    )
+    return {
+        "message": "Owner vault password saved",
+        "password_configured": True,
+    }
+
+
+@api_router.delete("/admin/owner-vault/{user_id}/document")
+async def delete_owner_vault_document(user_id: str, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    document_path = (target.get("compliance_document_path") or target.get("w9_document_path") or "").strip()
+    drive_file_id = get_compliance_drive_file_id(target)
+
+    if drive_file_id:
+        _delete_drive_file(drive_file_id)
+    elif document_path:
+        resolved_path = resolve_compliance_document_path(target)
+        if resolved_path and resolved_path.exists():
+            try:
+                resolved_path.unlink()
+            except OSError as exc:
+                raise HTTPException(status_code=502, detail="Failed to delete compliance document") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "compliance_document_path": None,
+        "w9_document_path": None,
+        "compliance_drive_file_id": None,
+        "w9_drive_file_id": None,
+        "compliance_drive_folder_id": None,
+        "w9_drive_folder_id": None,
+        "compliance_drive_file_name": None,
+        "compliance_drive_mime_type": None,
+        "w9_uploaded": False,
+        "w9_uploaded_at": None,
+        "compliance_document_removed_at": now,
+        "compliance_document_removed_by": user.get("_id"),
+        "updated_at": now,
+    }
+    if target.get("w9_verified"):
+        update_fields["compliance_status"] = "VERIFIED"
+
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_fields})
+
+    return {
+        "message": "Compliance document deleted",
+        "compliance_status": "VERIFIED" if target.get("w9_verified") else get_compliance_status({**target, **update_fields}),
+        "document_deleted": True,
     }
 
 

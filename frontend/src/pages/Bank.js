@@ -19,6 +19,12 @@ import {
 import { motion } from 'framer-motion';
 import { getEffectivePlan } from '../lib/entitlements';
 
+const payoutMethods = [
+  { value: 'bank_transfer', label: 'Bank Transfer', hint: 'Use for direct deposit or ACH details.' },
+  { value: 'venmo', label: 'Venmo', hint: 'Use your Venmo handle for a quick payout request.' },
+  { value: 'cash_app', label: 'Cash App', hint: 'Use your Cash App tag if you prefer app-based payouts.' },
+];
+
 export default function Bank() {
   const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState(null);
@@ -38,6 +44,7 @@ export default function Bank() {
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction;
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
+  const selectedMethod = payoutMethods.find((method) => method.value === paymentMethod);
 
   const loadSummary = useCallback(async () => {
     try {
@@ -157,7 +164,7 @@ export default function Bank() {
                   Request Payout
                 </Button>
               </DialogTrigger>
-              <DialogContent className="bg-surface border-white/10">
+            <DialogContent className="bg-surface border-white/10">
                 <DialogHeader>
                   <DialogTitle className="text-white">Request Payout</DialogTitle>
                 </DialogHeader>
@@ -194,22 +201,38 @@ export default function Bank() {
                         <SelectValue placeholder="Select method" />
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
-                        <SelectItem value="paypal" className="text-white">PayPal</SelectItem>
-                        <SelectItem value="bank_transfer" className="text-white">Bank Transfer</SelectItem>
-                        <SelectItem value="wise" className="text-white">Wise</SelectItem>
+                        {payoutMethods.map((method) => (
+                          <SelectItem key={method.value} value={method.value} className="text-white">
+                            {method.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
+                    {selectedMethod?.hint && (
+                      <p className="text-xs text-gray-500 mt-2">{selectedMethod.hint}</p>
+                    )}
                   </div>
 
                   <div>
                     <Label className="text-gray-300">Payment Details</Label>
-                    <Input
-                      value={paymentDetails}
-                      onChange={(e) => setPaymentDetails(e.target.value)}
-                      placeholder={paymentMethod === 'paypal' ? 'PayPal email' : 'Account details'}
+                      <Input
+                        value={paymentDetails}
+                        onChange={(e) => setPaymentDetails(e.target.value)}
+                        placeholder={
+                        paymentMethod === 'bank_transfer'
+                          ? 'Routing and account details'
+                          : paymentMethod === 'venmo'
+                          ? 'Venmo handle'
+                          : paymentMethod === 'cash_app'
+                          ? '$cashtag'
+                          : 'Tell us exactly where to send the payout'
+                      }
                       className="mt-1 bg-surface-elevated border-white/10 text-white"
                       data-testid="payment-details"
                     />
+                    <p className="text-xs text-gray-500 mt-2">
+                      You can use any payout rail that works for you. Add clear instructions so the team can process it correctly.
+                    </p>
                   </div>
 
                   <Button
@@ -293,6 +316,43 @@ export default function Bank() {
           </div>
 
           <TaxComplianceModule />
+        </div>
+
+        <div className="mb-8 rounded-xl border border-white/10 bg-surface p-6">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+              <ArrowDownToLine className="w-5 h-5 text-[#66a8ff]" />
+            </div>
+            <div>
+              <h2 className="font-unbounded text-lg text-white">Payout Options</h2>
+              <p className="text-sm text-gray-400">Pick how you want to receive money before you submit a payout request.</p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {payoutMethods.map((method) => (
+              <button
+                key={method.value}
+                type="button"
+                onClick={() => setPaymentMethod(method.value)}
+                className={`rounded-xl border p-4 text-left transition-colors ${
+                  paymentMethod === method.value
+                    ? 'border-[#0070f3]/40 bg-[#0070f3]/10'
+                    : 'border-white/10 bg-surface-elevated hover:border-white/20'
+                }`}
+              >
+                <p className="text-white font-semibold">{method.label}</p>
+                <p className="text-sm text-gray-400 mt-2">{method.hint}</p>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-5 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+            <p className="font-medium text-white mb-1">What this area does</p>
+            <p>
+              Use it to choose the payout rail, add the account details, and request the payout in one place.
+            </p>
+          </div>
         </div>
 
         {loading ? (

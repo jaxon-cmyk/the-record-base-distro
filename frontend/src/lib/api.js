@@ -21,8 +21,7 @@ function getCachedAuthUser() {
 
 function isAgreementGateLocked() {
   const user = getCachedAuthUser();
-  const token = localStorage.getItem('token');
-  if (!token || !user) return false;
+  if (!user) return false;
   const version = Number(user.agreement_version_accepted || 0);
   return Number.isFinite(version) ? version < 3 : true;
 }
@@ -38,11 +37,6 @@ api.interceptors.request.use((config) => {
     error.code = 'ERR_AGREEMENT_GATE';
     error.isAgreementGate = true;
     return Promise.reject(error);
-  }
-
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
@@ -332,6 +326,10 @@ export const adminAPI = {
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),
   getOwnerVault: () => api.get('/admin/owner-vault'),
+  getOwnerVaultAccess: () => api.get('/admin/owner-vault/access'),
+  unlockOwnerVault: (data) => api.post('/admin/owner-vault/unlock', data),
+  setOwnerVaultPassword: (data) => api.post('/admin/owner-vault/password', data),
+  deleteOwnerVaultDocument: (userId) => api.delete(`/admin/owner-vault/${userId}/document`),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),
   getAffiliates: () => api.get('/admin/affiliates'),
