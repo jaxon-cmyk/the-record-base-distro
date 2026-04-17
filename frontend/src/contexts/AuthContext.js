@@ -35,22 +35,50 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const refreshSession = useCallback(async () => {
+    const { data } = await axios.post(`${API}/auth/refresh`, {}, { withCredentials: true });
+    if (data?.token) {
+      localStorage.setItem('token', data.token);
+    }
+    return data?.token || null;
+  }, []);
+
   const checkAuth = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        setUser(false);
-        setLoading(false);
-        return;
+        const refreshedToken = await refreshSession();
+        if (!refreshedToken) {
+          setUser(false);
+          return;
+        }
       }
-      
+
+      const activeToken = localStorage.getItem('token');
       const { data } = await axios.get(`${API}/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
         withCredentials: true
       });
       setUser(data);
       cacheUser(data);
     } catch (e) {
+      if (e?.response?.status === 401) {
+        try {
+          await refreshSession();
+          const retryToken = localStorage.getItem('token');
+          if (retryToken) {
+            const { data } = await axios.get(`${API}/auth/me`, {
+              headers: { Authorization: `Bearer ${retryToken}` },
+              withCredentials: true
+            });
+            setUser(data);
+            cacheUser(data);
+            return;
+          }
+        } catch (refreshErr) {
+          console.error('Failed to refresh session:', refreshErr);
+        }
+      }
       if (e?.response?.status === 403) {
         localStorage.removeItem('token');
         localStorage.removeItem(USER_CACHE_KEY);
@@ -68,7 +96,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [cacheUser, getCachedUser]);
+  }, [cacheUser, getCachedUser, refreshSession]);
 
   useEffect(() => {
     checkAuth();

@@ -3913,11 +3913,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 # JWT helpers
 def create_access_token(user_id: str, email: str) -> str:
-    payload = {"sub": user_id, "email": email, "exp": datetime.now(timezone.utc) + timedelta(minutes=60), "type": "access"}
+    payload = {"sub": user_id, "email": email, "type": "access"}
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
 def create_refresh_token(user_id: str) -> str:
-    payload = {"sub": user_id, "exp": datetime.now(timezone.utc) + timedelta(days=7), "type": "refresh"}
+    payload = {"sub": user_id, "type": "refresh"}
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
 async def get_current_user(request: Request) -> dict:
@@ -3929,7 +3929,7 @@ async def get_current_user(request: Request) -> dict:
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
-        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
@@ -4630,6 +4630,8 @@ class ReleaseCreate(BaseModel):
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     rights_certified: bool = False
+    social_media_sound_pack: bool = False
+    social_media_sound_pack_rights_confirmed: bool = False
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -4659,6 +4661,8 @@ class ReleaseUpdate(BaseModel):
     c_line: Optional[str] = None
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
+    social_media_sound_pack: Optional[bool] = None
+    social_media_sound_pack_rights_confirmed: Optional[bool] = None
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -5936,8 +5940,8 @@ async def register(user_data: UserRegister, response: Response, request: Request
     access_token = create_access_token(user_id, email)
     refresh_token = create_refresh_token(user_id)
     
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", path="/")
 
     await log_legal_consent(
         user_id=user_id,
@@ -6001,8 +6005,8 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     access_token = create_access_token(user_id, email)
     refresh_token = create_refresh_token(user_id)
     
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", path="/")
     subscription = await get_active_paid_subscription({"_id": user_id})
     
     return {
@@ -6156,15 +6160,15 @@ async def refresh_token(request: Request, response: Response):
     if not refresh_tok:
         raise HTTPException(status_code=401, detail="No refresh token")
     try:
-        payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         access_token = create_access_token(str(user["_id"]), user["email"])
-        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
-        return {"message": "Token refreshed"}
+        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", path="/")
+        return {"message": "Token refreshed", "token": access_token}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")
     except jwt.InvalidTokenError:
@@ -7011,6 +7015,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "explicit": explicit_value,
         "is_explicit": explicit_value,
         "rights_certified": True,
+        "social_media_sound_pack": bool(release_data.social_media_sound_pack),
+        "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
         "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
         "internal_notes": (release_data.internal_notes or "").strip() or None,
@@ -8308,6 +8314,11 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["is_explicit"] = bool(update_dict["is_explicit"])
     elif "explicit" in update_dict:
         update_dict["is_explicit"] = bool(update_dict["explicit"])
+
+    if "social_media_sound_pack" in update_dict:
+        update_dict["social_media_sound_pack"] = bool(update_dict["social_media_sound_pack"])
+    if "social_media_sound_pack_rights_confirmed" in update_dict:
+        update_dict["social_media_sound_pack_rights_confirmed"] = bool(update_dict["social_media_sound_pack_rights_confirmed"])
 
     if "sublabel_name" in update_dict:
         parent_label_name = release.get("parent_label_name") or get_release_brand_name(user)
@@ -10094,7 +10105,7 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
         raise HTTPException(status_code=403, detail="Access denied")
 
     request_type = (data.request_type or "").strip().lower()
-    if request_type not in {"content_id", "spotify_promo", "playlist_pitch"}:
+    if request_type not in {"content_id", "social_media_back", "spotify_promo", "playlist_pitch"}:
         raise HTTPException(status_code=400, detail="Unsupported request type")
 
     details = data.details.strip()
@@ -10114,7 +10125,8 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
     }
     await db.special_access_requests.insert_one(request_doc)
     request_labels = {
-        "content_id": "Content ID",
+        "content_id": "Social Media Back",
+        "social_media_back": "Social Media Back",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritizing",
     }
@@ -10651,7 +10663,7 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
         )
         await create_user_notification(
             user_email=release_owner["email"],
-            title=f'Changes requested: {release.get("title", "Your release")}',
+            title=f'Change requested: {release.get("title", "Your release")}',
             body=reason,
             notification_type="release_rejected",
             link=f'/upload?releaseId={release_id}',
@@ -11924,7 +11936,8 @@ async def update_special_access_request(request_id: str, request: Request, statu
         "youtube_oac": "YouTube OAC",
         "spotify_verification": "Spotify for Artists Verification",
         "fixer_request": "Fixer Tool",
-        "content_id": "Content ID",
+        "content_id": "Social Media Back",
+        "social_media_back": "Social Media Back",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritization",
     }

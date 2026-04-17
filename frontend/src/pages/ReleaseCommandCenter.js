@@ -183,7 +183,7 @@ export default function ReleaseCommandCenter() {
     setError('');
     try {
       await releasesAPI.updateApproval(releaseId, approvalId, { status });
-      setFeedback(status === 'approved' ? 'Approval marked approved.' : 'Changes requested.');
+      setFeedback(status === 'approved' ? 'Approval marked approved.' : 'Change submitted.');
       await load();
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to update approval.');
@@ -474,7 +474,7 @@ export default function ReleaseCommandCenter() {
                           <div className="flex flex-wrap gap-3 mt-4">
                             <Button variant="outline" onClick={() => handleApprovalDecision(approval.id, 'changes_requested')} disabled={approvalActionId === approval.id} className="border-white/10 text-white hover:bg-white/5">
                               {approvalActionId === approval.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-                              Needs Changes
+                              Submit Change
                             </Button>
                             <Button onClick={() => handleApprovalDecision(approval.id, 'approved')} disabled={approvalActionId === approval.id} className="bg-emerald-600 hover:bg-emerald-500 text-white">
                               {approvalActionId === approval.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
