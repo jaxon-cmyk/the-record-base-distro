@@ -371,6 +371,96 @@ const proofStats = [
   { value: 'Roles + Teams', label: 'Built For Real Collaboration' },
 ];
 
+const pricingShowcasePlans = [
+  {
+    id: 'label',
+    name: 'Label',
+    price: '$10',
+    period: '/year',
+    badge: 'Best Value',
+    badgeTone: 'border-[#3b82f6] text-[#1d4ed8] bg-white',
+    surface: 'bg-white',
+    buttonClass: 'bg-[#3b82f6] hover:bg-[#2f6fd1] text-white',
+    description: 'Best for roster-driven teams and full label branding.',
+    cta: 'Get Started',
+  },
+  {
+    id: 'manager',
+    name: 'Manager',
+    price: '$5',
+    period: '/year',
+    badge: 'Most Popular',
+    badgeTone: 'border-amber-300 text-amber-700 bg-amber-100',
+    surface: 'bg-[#fff8e6]',
+    buttonClass: 'bg-[#3b82f6] hover:bg-[#2f6fd1] text-white',
+    description: 'Built for managers coordinating multiple artists.',
+    cta: 'Get Started',
+  },
+  {
+    id: 'artist',
+    name: 'Artist',
+    price: '$0',
+    period: '/year',
+    badge: 'Starter',
+    badgeTone: 'border-emerald-200 text-emerald-700 bg-white',
+    surface: 'bg-white',
+    buttonClass: 'bg-[#3b82f6] hover:bg-[#2f6fd1] text-white',
+    description: 'Simple distribution for solo artists and first releases.',
+    cta: 'Get Started',
+  },
+];
+
+const pricingShowcaseFeatures = [
+  {
+    label: 'Unlimited releases',
+    values: {
+      label: true,
+      manager: true,
+      artist: true,
+    },
+  },
+  {
+    label: 'Unlimited lyrics',
+    values: {
+      label: true,
+      manager: true,
+      artist: true,
+    },
+  },
+  {
+    label: 'Spotify registered artist checkmark',
+    values: {
+      label: true,
+      manager: true,
+      artist: true,
+    },
+  },
+  {
+    label: 'Create royalty splits',
+    values: {
+      label: true,
+      manager: true,
+      artist: false,
+    },
+  },
+  {
+    label: 'Access to free promotional tools',
+    values: {
+      label: true,
+      manager: true,
+      artist: true,
+    },
+  },
+  {
+    label: 'Team access and collaboration',
+    values: {
+      label: true,
+      manager: true,
+      artist: false,
+    },
+  },
+];
+
 const competitorColumns = [
   { key: 'trb', label: 'The Record Base' },
   { key: 'distrokid', label: 'DistroKid' },
@@ -821,6 +911,104 @@ export default function Pricing() {
               >
                 Take the quiz
               </Button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-16">
+        <div className="bg-[#3773c9] py-6 sm:py-10">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <div className="rounded-[2rem] border border-white/20 bg-white shadow-[0_20px_80px_rgba(3,18,58,0.2)] overflow-hidden">
+              <div className="px-5 py-6 sm:px-8 sm:py-8 text-center">
+                <p className="text-sm font-medium text-[#3773c9]">Select the plan that&apos;s best for you.</p>
+                <h2 className="mt-2 font-unbounded text-2xl sm:text-3xl font-black text-slate-900">
+                  Choose your lineup.
+                </h2>
+                <p className="mx-auto mt-3 max-w-2xl text-sm sm:text-base text-slate-600">
+                  A clean, side-by-side view of the plans most artists and teams start with.
+                </p>
+              </div>
+
+              <div className="grid gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-3 lg:gap-0 lg:px-0">
+                {pricingShowcasePlans.map((plan, index) => (
+                  <motion.div
+                    key={plan.id}
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.35, delay: index * 0.08 }}
+                    className={`relative rounded-2xl border border-slate-200 p-5 sm:p-6 ${plan.surface} ${
+                      index === 1 ? 'lg:scale-[1.02] lg:z-10 lg:shadow-[0_18px_50px_rgba(8,15,40,0.12)]' : ''
+                    } ${index !== pricingShowcasePlans.length - 1 ? 'lg:border-r-0' : ''}`}
+                  >
+                    <div className="flex items-center justify-center">
+                      <span className={`inline-flex rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] ${plan.badgeTone}`}>
+                        {plan.badge}
+                      </span>
+                    </div>
+                    <div className="mt-4 text-center">
+                      <h3 className="font-unbounded text-2xl font-black text-slate-900">{plan.name}</h3>
+                      <p className="mt-4 text-sm text-slate-600">Starting at</p>
+                      <div className="mt-1 flex items-baseline justify-center gap-1">
+                        <span className="font-unbounded text-4xl font-black text-slate-900">{plan.price}</span>
+                        <span className="text-sm text-slate-500">{plan.period}</span>
+                      </div>
+                      <p className="mt-2 text-sm text-slate-600">{plan.description}</p>
+                    </div>
+                    <div className="mt-5">
+                      <Button
+                        onClick={() => handleCTA(getPlanCtaAction(plan.id))}
+                        className={`w-full rounded-xl py-6 text-sm font-semibold shadow-none ${plan.buttonClass}`}
+                        data-testid={`showcase-${plan.id}-cta`}
+                      >
+                        {plan.cta}
+                      </Button>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+
+              <div className="border-t border-slate-200">
+                <div className="grid grid-cols-[1.3fr_repeat(3,minmax(0,1fr))] bg-slate-50 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+                  <div className="px-4 py-4 sm:px-6">Recommended for</div>
+                  <div className="px-4 py-4 text-center sm:px-6">Label</div>
+                  <div className="px-4 py-4 text-center sm:px-6 bg-[#fff8e6]">Manager</div>
+                  <div className="px-4 py-4 text-center sm:px-6">Artist</div>
+                </div>
+
+                {pricingShowcaseFeatures.map((feature, index) => (
+                  <div
+                    key={feature.label}
+                    className={`grid grid-cols-[1.3fr_repeat(3,minmax(0,1fr))] border-t border-slate-200 ${
+                      index % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
+                    }`}
+                  >
+                    <div className="px-4 py-4 text-sm font-medium text-slate-900 sm:px-6">
+                      {feature.label}
+                    </div>
+                    {['label', 'manager', 'artist'].map((planId) => (
+                      <div
+                        key={`${feature.label}-${planId}`}
+                        className={`px-4 py-4 text-center sm:px-6 ${planId === 'manager' ? 'bg-[#fff8e6]' : ''}`}
+                      >
+                        {feature.values[planId] ? (
+                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white">
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
+                        ) : (
+                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-slate-500">
+                            <Minus className="h-3.5 w-3.5" />
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              <div className="px-5 py-4 text-center text-sm text-slate-600 sm:px-8">
+                Need Partner or Enterprise? Those options are still available below for application-based or custom setups.
+              </div>
             </div>
           </div>
         </div>
