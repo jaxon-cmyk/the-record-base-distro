@@ -649,9 +649,6 @@ export default function Pricing() {
                   </div>
                 ))}
               </div>
-            </div>
-          </div>
-        </div>
       </section>
 
       <section className="px-4 py-20">
@@ -727,8 +724,6 @@ export default function Pricing() {
                 ))}
               </div>
             </div>
-          </div>
-        </div>
       </section>
 
       <section className="py-20 border-t border-white/10">
