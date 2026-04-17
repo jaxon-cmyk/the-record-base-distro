@@ -7018,7 +7018,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     sublabel_name = (release_data.sublabel_name or "").strip() or None
     brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
-    plan_rules = get_plan_compliance_rules(get_effective_plan(user))
+    plan_rules = get_plan_compliance_rules(get_user_plan(user))
     
     title = normalize_tier_title(release_data.title)
     upc = (release_data.upc or "").strip() or None
@@ -8338,7 +8338,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     now = datetime.now(timezone.utc).isoformat()
     update_dict["updated_at"] = now
-    plan_rules = get_plan_compliance_rules(get_effective_plan(user))
+    plan_rules = get_plan_compliance_rules(get_user_plan(user))
 
     if "title" in update_dict:
         update_dict["title"] = normalize_tier_title(update_dict["title"])
