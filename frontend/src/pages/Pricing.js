@@ -649,7 +649,7 @@ export default function Pricing() {
                   </div>
                 ))}
               </div>
-      </section>
+            </section>
 
       <section className="px-4 py-20">
         <div className="mx-auto max-w-7xl">
