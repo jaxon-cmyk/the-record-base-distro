@@ -214,6 +214,7 @@ export const audienceAPI = {
 // Bank
 export const bankAPI = {
   getSummary: () => api.get('/bank/summary'),
+  savePayoutProfile: (data) => api.post('/bank/payout-profile', data),
   withdraw: (data) => api.post('/bank/withdraw', data),
   adjustEarnings: (data) => api.post('/bank/adjustments', data),
 };

@@ -5920,6 +5920,11 @@ class WithdrawalRequest(BaseModel):
     payment_details: str
 
 
+class PayoutProfileUpdate(BaseModel):
+    payment_method: str
+    payment_details: str
+
+
 class BankAdjustmentRequest(BaseModel):
     target_user_id: str
     amount: float
@@ -8809,6 +8814,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     }
 
 # Bank/Wallet routes
+ALLOWED_PAYOUT_METHODS = {"bank_transfer", "venmo", "cash_app"}
+
 @api_router.get("/bank/summary")
 async def get_bank_summary(request: Request):
     user = await get_current_user(request)
@@ -8842,6 +8849,7 @@ async def get_bank_summary(request: Request):
         "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
+        "payout_profile": user.get("payout_profile"),
         "splits": splits,
         "transaction_history": transactions,
         "transactions": transactions,
@@ -8851,6 +8859,32 @@ async def get_bank_summary(request: Request):
         "team_artist_breakdown": team_artist_breakdown,
         "team_artist_totals": team_artist_totals,
     }
+
+
+@api_router.post("/bank/payout-profile")
+async def save_payout_profile(payload: PayoutProfileUpdate, request: Request):
+    user = await get_current_user(request)
+    if user["role"] == "viewer" or not can_manage_artist_earnings(user):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    payment_method = (payload.payment_method or "").strip()
+    payment_details = (payload.payment_details or "").strip()
+    if payment_method not in ALLOWED_PAYOUT_METHODS:
+        raise HTTPException(status_code=400, detail="Please choose a valid payout method")
+    if not payment_details:
+        raise HTTPException(status_code=400, detail="Payment details are required")
+
+    now = datetime.now(timezone.utc).isoformat()
+    payout_profile = {
+        "payment_method": payment_method,
+        "payment_details": payment_details,
+        "updated_at": now,
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(user["_id"])},
+        {"$set": {"payout_profile": payout_profile, "updated_at": now}},
+    )
+    return {"message": "Payout profile saved", "payout_profile": payout_profile}
 
 
 @api_router.post("/bank/adjustments")
@@ -8912,6 +8946,14 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     available_funds = get_user_available_funds(user)
     if withdrawal.amount > available_funds:
         raise HTTPException(status_code=400, detail="Insufficient balance")
+
+    payout_profile = user.get("payout_profile") or {}
+    payment_method = (withdrawal.payment_method or "").strip() or (payout_profile.get("payment_method") or "")
+    payment_details = (withdrawal.payment_details or "").strip() or (payout_profile.get("payment_details") or "")
+    if payment_method not in ALLOWED_PAYOUT_METHODS:
+        raise HTTPException(status_code=400, detail="Please choose a valid payout method")
+    if not payment_details:
+        raise HTTPException(status_code=400, detail="Payment details are required")
     
     created_at = datetime.now(timezone.utc).isoformat()
     withdrawal_doc = {
@@ -8920,8 +8962,8 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
         "user_name": user.get("name"),
         "user_email": user.get("email"),
         "amount": withdrawal.amount,
-        "payment_method": withdrawal.payment_method,
-        "payment_details": withdrawal.payment_details,
+        "payment_method": payment_method,
+        "payment_details": payment_details,
         "status": "pending",
         "created_at": created_at
     }
@@ -8933,7 +8975,7 @@ async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
         source="Payout Request",
         entry_type="Withdrawal",
         status="pending",
-        description=f"Payout request via {withdrawal.payment_method}",
+        description=f"Payout request via {payment_method}",
         created_at=created_at,
     )
 

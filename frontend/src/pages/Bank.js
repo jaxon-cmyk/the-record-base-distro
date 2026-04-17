@@ -34,7 +34,9 @@ export default function Bank() {
   const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentDetails, setPaymentDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [savingPayoutProfile, setSavingPayoutProfile] = useState(false);
   const [error, setError] = useState('');
+  const [payoutProfileFeedback, setPayoutProfileFeedback] = useState('');
   const [complianceFile, setComplianceFile] = useState(null);
   const [complianceSubmitting, setComplianceSubmitting] = useState(false);
   const [complianceFeedback, setComplianceFeedback] = useState('');
@@ -44,7 +46,10 @@ export default function Bank() {
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction;
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
+  const savedPayoutProfile = summary?.payout_profile || null;
   const selectedMethod = payoutMethods.find((method) => method.value === paymentMethod);
+  const displayPaymentMethod = paymentMethod || savedPayoutProfile?.payment_method || '';
+  const displayPaymentDetails = paymentDetails || savedPayoutProfile?.payment_details || '';
 
   const loadSummary = useCallback(async () => {
     try {
@@ -65,9 +70,50 @@ export default function Bank() {
     }
   }, [canAccessBank, loadSummary]);
 
+  useEffect(() => {
+    if (savedPayoutProfile?.payment_method) {
+      setPaymentMethod(savedPayoutProfile.payment_method);
+    }
+    if (savedPayoutProfile?.payment_details) {
+      setPaymentDetails(savedPayoutProfile.payment_details);
+    }
+  }, [savedPayoutProfile?.payment_method, savedPayoutProfile?.payment_details]);
+
+  const handleSavePayoutProfile = async () => {
+    setError('');
+    setPayoutProfileFeedback('');
+
+    if (!paymentMethod.trim()) {
+      setError('Please select a payment method');
+      return;
+    }
+    if (!paymentDetails.trim()) {
+      setError('Please enter payment details');
+      return;
+    }
+
+    setSavingPayoutProfile(true);
+    try {
+      const { data } = await bankAPI.savePayoutProfile({
+        payment_method: paymentMethod,
+        payment_details: paymentDetails,
+      });
+      setSummary((current) => ({
+        ...(current || {}),
+        payout_profile: data.payout_profile,
+      }));
+      setPayoutProfileFeedback('Payout details saved. Future payout requests will reuse them.');
+      await refreshUser();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to save payout details');
+    } finally {
+      setSavingPayoutProfile(false);
+    }
+  };
+
   const handleWithdraw = async () => {
     setError('');
-    
+
     const amount = parseFloat(withdrawAmount);
     if (isNaN(amount) || amount <= 0) {
       setError('Please enter a valid amount');
@@ -95,8 +141,6 @@ export default function Bank() {
       });
       setWithdrawOpen(false);
       setWithdrawAmount('');
-      setPaymentMethod('');
-      setPaymentDetails('');
       await loadSummary();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to request withdrawal');
@@ -164,7 +208,7 @@ export default function Bank() {
                   Request Payout
                 </Button>
               </DialogTrigger>
-            <DialogContent className="bg-surface border-white/10">
+              <DialogContent className="bg-surface border-white/10">
                 <DialogHeader>
                   <DialogTitle className="text-white">Request Payout</DialogTitle>
                 </DialogHeader>
@@ -230,6 +274,11 @@ export default function Bank() {
                       className="mt-1 bg-surface-elevated border-white/10 text-white"
                       data-testid="payment-details"
                     />
+                    {savedPayoutProfile && (
+                      <p className="text-xs text-gray-500 mt-2">
+                        Prefilled from your saved payout details. Update the saved profile above if they change.
+                      </p>
+                    )}
                     <p className="text-xs text-gray-500 mt-2">
                       You can use any payout rail that works for you. Add clear instructions so the team can process it correctly.
                     </p>
@@ -347,11 +396,98 @@ export default function Bank() {
             ))}
           </div>
 
-          <div className="mt-5 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-            <p className="font-medium text-white mb-1">What this area does</p>
-            <p>
-              Use it to choose the payout rail, add the account details, and request the payout in one place.
-            </p>
+          <div className="mt-5 grid gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+            <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-medium text-white">Saved payout details</p>
+                  <p className="text-sm text-gray-400">
+                    {savedPayoutProfile ? 'These details will prefill payout requests.' : 'Enter your payout route once and keep reusing it.'}
+                  </p>
+                </div>
+                {savedPayoutProfile?.updated_at && (
+                  <span className="text-xs text-gray-500">
+                    Updated {new Date(savedPayoutProfile.updated_at).toLocaleDateString()}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <Label className="text-gray-300">Payout Method</Label>
+                  <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                    <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="saved-payment-method">
+                      <SelectValue placeholder="Select method" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {payoutMethods.map((method) => (
+                        <SelectItem key={method.value} value={method.value} className="text-white">
+                          {method.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label className="text-gray-300">Payout Details</Label>
+                  <Input
+                    value={paymentDetails}
+                    onChange={(e) => setPaymentDetails(e.target.value)}
+                    placeholder={
+                      paymentMethod === 'bank_transfer'
+                        ? 'Bank name, routing number, and account number'
+                        : paymentMethod === 'venmo'
+                        ? 'Venmo handle or email'
+                        : paymentMethod === 'cash_app'
+                        ? '$cashtag or phone number'
+                        : 'Enter the destination details'
+                    }
+                    className="mt-1 bg-surface-elevated border-white/10 text-white"
+                    data-testid="saved-payment-details"
+                  />
+                </div>
+              </div>
+
+              {payoutProfileFeedback && (
+                <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                  {payoutProfileFeedback}
+                </div>
+              )}
+
+              {displayPaymentMethod && displayPaymentDetails && (
+                <div className="mt-4 rounded-lg border border-white/10 bg-surface-elevated/70 px-4 py-3 text-sm text-gray-300">
+                  <p className="font-medium text-white">Current saved route</p>
+                  <p className="mt-1 capitalize">
+                    {payoutMethods.find((method) => method.value === displayPaymentMethod)?.label || displayPaymentMethod}
+                  </p>
+                  <p className="mt-1 break-words text-gray-400">{displayPaymentDetails}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+              <p className="font-medium text-white mb-1">How it works</p>
+              <p>
+                Save your payout route here first. When you request a payout, the Request Payout form will use the same details automatically.
+              </p>
+              <Button
+                type="button"
+                onClick={handleSavePayoutProfile}
+                disabled={savingPayoutProfile}
+                className="mt-4 w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                data-testid="save-payout-profile"
+              >
+                {savingPayoutProfile ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  'Save Payout Details'
+                )}
+              </Button>
+            </div>
           </div>
         </div>
 
