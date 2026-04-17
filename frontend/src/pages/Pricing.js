@@ -564,7 +564,6 @@ export default function Pricing() {
               </div>
             </div>
           </div>
-        </div>
       </section>
 
       <section className="py-20 border-t border-white/10">
