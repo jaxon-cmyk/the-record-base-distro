@@ -4526,6 +4526,16 @@ def get_compliance_drive_folder_id(user: dict) -> Optional[str]:
     return stored or None
 
 
+def resolve_user_record_id(user_id):
+    raw_id = user_id
+    if isinstance(raw_id, ObjectId):
+        return raw_id
+    text_id = str(raw_id or "").strip()
+    if ObjectId.is_valid(text_id):
+        return ObjectId(text_id)
+    return text_id
+
+
 async def log_compliance_event(*, admin_user: dict, artist_user: dict, action: str, occurred_at: datetime) -> None:
     admin_name = (admin_user.get("name") or admin_user.get("email") or "Admin").strip()
     artist_name = (
@@ -6217,7 +6227,10 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         "w9_uploaded_at": now.isoformat(),
         "updated_at": now.isoformat(),
     }
-    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_fields})
+    user_record_id = resolve_user_record_id(user.get("_id"))
+    update_result = await db.users.update_one({"_id": user_record_id}, {"$set": update_fields})
+    if not getattr(update_result, "matched_count", 0) and user_record_id != str(user_record_id):
+        await db.users.update_one({"_id": str(user_record_id)}, {"$set": update_fields})
     return {
         "message": "Compliance document uploaded",
         "uploaded": True,
@@ -8687,8 +8700,13 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         if not can_access_release(user, release):
             raise HTTPException(status_code=403, detail="Access denied")
         tracks = release.get("tracks") or []
+        if not isinstance(tracks, list):
+            raise HTTPException(status_code=400, detail="Release track list is invalid")
         if track_number < 1 or track_number > len(tracks):
             raise HTTPException(status_code=404, detail="Track not found")
+        track_entry = tracks[track_number - 1]
+        if not isinstance(track_entry, dict):
+            raise HTTPException(status_code=400, detail=f"Track {track_number} is invalid")
 
         extension = validate_upload_file(
             file,
@@ -8708,13 +8726,13 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         path.write_bytes(content)
 
         stored_path = str(path)
-        tracks[track_number - 1]["audio_path"] = stored_path
-        tracks[track_number - 1]["audio_uploaded"] = True
-        tracks[track_number - 1]["audio_url"] = build_public_upload_url(stored_path)
-        tracks[track_number - 1]["audio_original_filename"] = file.filename
-        tracks[track_number - 1]["audio_size_bytes"] = len(content)
-        tracks[track_number - 1]["audio_uploaded_at"] = datetime.now(timezone.utc).isoformat()
-        first_track_path = tracks[0].get("audio_path")
+        track_entry["audio_path"] = stored_path
+        track_entry["audio_uploaded"] = True
+        track_entry["audio_url"] = build_public_upload_url(stored_path)
+        track_entry["audio_original_filename"] = file.filename
+        track_entry["audio_size_bytes"] = len(content)
+        track_entry["audio_uploaded_at"] = datetime.now(timezone.utc).isoformat()
+        first_track_path = tracks[0].get("audio_path") if tracks and isinstance(tracks[0], dict) else None
         moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
         await db.releases.update_one(
             {"id": release_id},
@@ -11114,10 +11132,8 @@ async def get_compliance_queue(request: Request):
     return items
 
 
-@api_router.get("/admin/compliance/{user_id}/document")
-async def download_compliance_document(user_id: str, request: Request):
-    user = await get_current_user(request)
-    require_admin_panel_access(user, "compliance")
+async def _download_owner_only_compliance_document(user_id: str, request: Request):
+    await require_owner_vault_access(request)
 
     try:
         target_object_id = ObjectId(user_id)
@@ -11142,6 +11158,16 @@ async def download_compliance_document(user_id: str, request: Request):
     filename = doc_path.name
     headers = {"Content-Disposition": f'inline; filename="{filename}"'}
     return FileResponse(path=doc_path, media_type=media_type, filename=filename, headers=headers)
+
+
+@api_router.get("/admin/compliance/{user_id}/document")
+async def download_compliance_document(user_id: str, request: Request):
+    return await _download_owner_only_compliance_document(user_id, request)
+
+
+@api_router.get("/admin/owner-vault/{user_id}/document")
+async def download_owner_vault_document(user_id: str, request: Request):
+    return await _download_owner_only_compliance_document(user_id, request)
 
 
 @api_router.post("/admin/compliance/{user_id}/verify")

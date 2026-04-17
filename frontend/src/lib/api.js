@@ -325,6 +325,7 @@ export const adminAPI = {
   getUsers: () => api.get('/admin/users'),
   getComplianceQueue: () => api.get('/admin/compliance'),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
+  getOwnerVaultDocument: (userId) => api.get(`/admin/owner-vault/${userId}/document`, { responseType: 'blob' }),
   verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),
   getOwnerVault: () => api.get('/admin/owner-vault'),
   getOwnerVaultAccess: () => api.get('/admin/owner-vault/access'),

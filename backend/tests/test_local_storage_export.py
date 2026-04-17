@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from starlette.datastructures import UploadFile
 
 
@@ -86,9 +87,21 @@ class FakeReleasesCollection:
         return FakeCursor(items)
 
 
+class FakeReleaseUploadsCollection(FakeReleasesCollection):
+    pass
+
+
 class FakeDB:
     def __init__(self, docs):
         self.releases = FakeReleasesCollection(docs)
+
+
+class FakeUsersCollection:
+    def __init__(self, doc):
+        self.doc = dict(doc)
+
+    async def find_one(self, query, projection=None):
+        return dict(self.doc)
 
 
 def make_upload(filename: str, content: bytes) -> UploadFile:
@@ -616,3 +629,82 @@ def test_pre_save_page_fetch_works_for_upcoming_release_before_public_release(mo
     post_request = SimpleNamespace(method="POST", json=post_json)
     signup_result = run(server.public_release_pre_save("jeremiah-branham-glad-you-re-here", post_request))
     assert signup_result["message"] == "Pre-save request captured"
+
+
+def test_compliance_document_download_requires_owner_vault_access(monkeypatch, tmp_path):
+    doc_path = tmp_path / "w9.pdf"
+    doc_path.write_bytes(b"pdf-data")
+
+    user_id = "0123456789abcdef01234567"
+    target = {
+        "_id": user_id,
+        "compliance_document_path": str(doc_path),
+        "w9_document_path": str(doc_path),
+    }
+
+    fake_db = SimpleNamespace(users=FakeUsersCollection(target))
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "admin"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    with pytest.raises(server.HTTPException) as exc:
+        run(server.download_compliance_document(user_id, make_request()))
+
+    assert exc.value.status_code == 403
+
+
+def test_owner_vault_document_download_requires_unlocked_owner_access(monkeypatch, tmp_path):
+    doc_path = tmp_path / "w9.png"
+    doc_path.write_bytes(b"image-data")
+
+    user_id = "fedcba987654321001234567"
+    target = {
+        "_id": user_id,
+        "compliance_document_path": str(doc_path),
+        "w9_document_path": str(doc_path),
+    }
+
+    fake_db = SimpleNamespace(users=FakeUsersCollection(target))
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "owner-1", "role": "owner"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    unlocked_request = make_request()
+    unlocked_request.cookies = {
+        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1")
+    }
+
+    response = run(server.download_owner_vault_document(user_id, unlocked_request))
+
+    assert response.filename == doc_path.name
+
+
+def test_upload_track_audio_rejects_invalid_track_list(monkeypatch, tmp_path):
+    release = {
+        "id": "release-invalid-tracks",
+        "user_id": "user-1",
+        "team_id": None,
+        "tracks": "not-a-list",
+    }
+    fake_db = SimpleNamespace(releases=FakeReleaseUploadsCollection([release]))
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "user-1", "role": "artist"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    upload = make_upload("track1.mp3", b"audio-data")
+    request = make_request()
+
+    with pytest.raises(server.HTTPException) as exc:
+        run(server.upload_track_audio("release-invalid-tracks", 1, request, SimpleNamespace(add_task=lambda *args, **kwargs: None), upload))
+
+    assert exc.value.status_code == 400
+    assert "track list is invalid" in exc.value.detail.lower()

@@ -137,7 +137,7 @@ export default function AdminOwnerVault() {
         URL.revokeObjectURL(previewObjectUrlRef.current);
         previewObjectUrlRef.current = '';
       }
-      const { data } = await adminAPI.getComplianceDocument(item.id);
+      const { data } = await adminAPI.getOwnerVaultDocument(item.id);
       const objectUrl = URL.createObjectURL(data);
       previewObjectUrlRef.current = objectUrl;
       setPreviewUrl(objectUrl);
