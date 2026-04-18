@@ -60,7 +60,16 @@ export default function AdminOwnerVault() {
       setPasswordConfigured(Boolean(vaultAccess.data?.password_configured));
       setVaultUnlocked(Boolean(vaultAccess.data?.unlocked));
       setFilePasswordConfigured(Boolean(fileAccess.data?.password_configured));
-      setFileUnlocked(Boolean(fileAccess.data?.unlocked));
+      if (vaultAccess.data?.unlocked) {
+        try {
+          await adminAPI.lockOwnerVaultFiles();
+        } catch (lockErr) {
+          console.error('Failed to clear stale file unlock:', lockErr);
+        }
+      }
+      setFileUnlocked(false);
+      setSelectedItem(null);
+      setPreviewUrl('');
       if (vaultAccess.data?.unlocked) {
         await loadVault();
       } else {

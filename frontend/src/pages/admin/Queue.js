@@ -471,6 +471,7 @@ export default function AdminQueue() {
             {filteredReleases.map((release, i) => {
               const previewTrack = (release.tracks || []).find((track) => track.audio_url);
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
+              const videoPreviewUrl = release.video_preview_url || release.download_video_url;
               return (
               <motion.div
                 key={release.id}
@@ -602,7 +603,7 @@ export default function AdminQueue() {
                       </p>
                     </div>
 
-                    {isVideoRelease && release.download_video_url ? (
+                    {isVideoRelease && videoPreviewUrl ? (
                       <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
                         <div className="flex items-center gap-2 mb-2">
                           <Play className="w-4 h-4 text-amber-300" />
@@ -613,10 +614,21 @@ export default function AdminQueue() {
                         </p>
                         <video
                           controls
-                          preload="metadata"
-                          src={release.download_video_url}
+                          preload="auto"
+                          playsInline
+                          src={videoPreviewUrl}
                           className="w-full max-w-3xl rounded-lg border border-white/10 bg-black"
                         />
+                        {release.download_video_url && release.download_video_url !== videoPreviewUrl && (
+                          <a
+                            href={release.download_video_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex mt-2 text-xs text-[#66a8ff] hover:text-white"
+                          >
+                            Open original file
+                          </a>
+                        )}
                       </div>
                     ) : previewTrack?.audio_url && (
                       <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">

@@ -258,10 +258,11 @@ export function Layout({ children }) {
               {isAdmin && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" className="text-gray-400 hover:text-white px-2.5" data-testid="admin-menu-trigger">
-                      <Shield className="w-4 h-4 mr-2" />
-                      Admin Tools
-                      <ChevronDown className="w-4 h-4 ml-1" />
+                    <Button variant="ghost" className="flex-shrink-0 whitespace-nowrap text-gray-400 hover:text-white px-2.5" data-testid="admin-menu-trigger">
+                      <Shield className="w-4 h-4 mr-2 shrink-0" />
+                      <span className="hidden xl:inline">Admin Tools</span>
+                      <span className="xl:hidden">Admin</span>
+                      <ChevronDown className="w-4 h-4 ml-1 shrink-0" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent className="bg-surface border-white/10">

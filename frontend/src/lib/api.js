@@ -346,6 +346,7 @@ export const adminAPI = {
   unlockOwnerVault: (data) => api.post('/admin/owner-vault/unlock', data),
   setOwnerVaultPassword: (data) => api.post('/admin/owner-vault/password', data),
   unlockOwnerVaultFiles: (data) => api.post('/admin/owner-vault/file-unlock', data),
+  lockOwnerVaultFiles: () => api.post('/admin/owner-vault/file-lock'),
   setOwnerVaultFilePassword: (data) => api.post('/admin/owner-vault/file-password', data),
   deleteOwnerVaultDocument: (userId) => api.delete(`/admin/owner-vault/${userId}/document`),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),

@@ -942,6 +942,10 @@ def get_video_file_candidates(release_id: str) -> List[Path]:
     return sorted(VIDEO_UPLOAD_DIR.glob(f"{release_id}_video.*"))
 
 
+def get_video_preview_file_path(release_id: str) -> Path:
+    return VIDEO_UPLOAD_DIR / f"{release_id}_video_preview.mp4"
+
+
 def get_release_explicit_value(release_data: "ReleaseCreate") -> bool:
     if release_data.is_explicit is not None:
         return bool(release_data.is_explicit)
@@ -975,9 +979,12 @@ async def build_release_slug(title: str, primary_artists: Optional[List[str]], r
 
 def build_release_urls(release: dict) -> dict:
     release_ref = release.get("promo_slug") or release.get("id")
+    release_id = (release.get("id") or "").strip()
+    is_video_release = (release.get("distribution_mode") or "music").strip().lower() == "video"
     return {
         "smart_link_url": f"{FRONTEND_URL}/s/{release_ref}",
         "pre_save_url": f"{FRONTEND_URL}/pre-save/{release_ref}",
+        "video_preview_url": f"{PUBLIC_API_BASE_URL}/api/releases/{release_id}/video-preview" if is_video_release and release_id and release.get("video_path") else None,
     }
 
 
@@ -3133,6 +3140,52 @@ async def run_video_qc_check(video_path: str) -> dict:
         },
         "duration": duration,
     }
+
+
+async def ensure_video_preview_file(release: dict) -> Optional[Path]:
+    video_path = release.get("video_path")
+    if not video_path:
+        return None
+
+    source_path = Path(video_path)
+    if not source_path.exists() or not source_path.is_file():
+        return None
+
+    release_id = (release.get("id") or "").strip()
+    if not release_id:
+        return None
+
+    preview_path = get_video_preview_file_path(release_id)
+    if preview_path.exists() and preview_path.stat().st_size > 0:
+        return preview_path
+
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        return None
+
+    preview_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = preview_path.with_name(f"{preview_path.name}.part")
+    remove_file_if_exists(temp_path)
+
+    result = await run_media_command(
+        ffmpeg_path,
+        "-y",
+        "-i", str(source_path),
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "24",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-movflags", "+faststart",
+        str(temp_path),
+    )
+    if result["returncode"] != 0:
+        remove_file_if_exists(temp_path)
+        logger.warning("Video preview transcode failed for release %s: %s", release.get("id"), result["stderr"])
+        return None
+
+    os.replace(temp_path, preview_path)
+    return preview_path
 
 
 def format_track_context(track_target: dict) -> str:
@@ -8150,6 +8203,63 @@ async def stream_public_release_audio(release_id: str):
     )
 
 
+@api_router.get("/releases/{release_id}/video-preview")
+async def stream_release_video_preview(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if (release.get("distribution_mode") or "music").strip().lower() != "video":
+        raise HTTPException(status_code=400, detail="Video preview is only available for video releases")
+
+    preview_path = await ensure_video_preview_file(release)
+    if preview_path and preview_path.exists():
+        return FileResponse(
+            preview_path,
+            media_type="video/mp4",
+            content_disposition_type="inline",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+                "X-Robots-Tag": "noindex, nofollow, noarchive",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'",
+            },
+        )
+
+    video_path = release.get("video_path")
+    if not video_path:
+        raise HTTPException(status_code=404, detail="Video not available")
+
+    path = Path(video_path)
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Video file not found")
+
+    extension = path.suffix.lower()
+    media_type = {
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".m4v": "video/mp4",
+    }.get(extension, "application/octet-stream")
+
+    return FileResponse(
+        path,
+        media_type=media_type,
+        content_disposition_type="inline",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "X-Robots-Tag": "noindex, nofollow, noarchive",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
 @api_router.api_route("/public/releases/{release_ref}/pre-save", methods=["GET", "POST"])
 async def public_release_pre_save(release_ref: str, request: Request):
     release = await get_release_by_ref(release_ref)
@@ -12054,6 +12164,19 @@ async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, respons
         "message": "Owner vault files unlocked",
         "password_configured": True,
         "unlocked": True,
+    }
+
+
+@api_router.post("/admin/owner-vault/file-lock")
+async def lock_owner_vault_files(response: Response, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    response.delete_cookie(OWNER_VAULT_FILE_ACCESS_COOKIE, path="/")
+    return {
+        "message": "Owner vault files locked",
+        "unlocked": False,
     }
 
 
