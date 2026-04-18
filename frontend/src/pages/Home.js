@@ -191,6 +191,12 @@ export default function Home() {
                 </Button>
               </Link>
             </div>
+            <div className="mt-5">
+              <Link to="/music-note-badge" className="inline-flex items-center gap-2 text-sm text-[#9fc8ff] hover:text-white transition-colors">
+                Check Music Note badge eligibility
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
           </motion.div>
 
           {/* Stats */}

@@ -36,6 +36,7 @@ export function SiteFooter() {
               <Link to="/news" className="text-gray-400 transition-colors hover:text-white">News</Link>
               <Link to="/careers" className="text-gray-400 transition-colors hover:text-white">Careers</Link>
               <Link to="/contact" className="text-gray-400 transition-colors hover:text-white">Contact</Link>
+              <Link to="/music-note-badge" className="text-gray-400 transition-colors hover:text-white">Music Note Badge</Link>
               <Link to={user ? '/music' : '/takedown'} onClick={handleTakedownClick} className="text-gray-400 transition-colors hover:text-white">
                 Takedown Request
               </Link>

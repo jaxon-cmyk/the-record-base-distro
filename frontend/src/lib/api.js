@@ -105,6 +105,7 @@ export const publicAPI = {
   startSpotifyPreSave: (releaseId, data) => api.post(`/public/releases/${releaseId}/spotify-pre-save`, data),
   getPreSaveRelease: (releaseId) => api.get(`/public/releases/${releaseId}/pre-save`),
   getSiteStatus: () => api.get('/public/site-status'),
+  checkMusicNoteBadge: (youtubeUrl) => api.post('/public/music-note-badge-check', { youtube_url: youtubeUrl }),
   getHelpArticles: () => api.get('/help/articles'),
   getSiteAnnouncement: () => api.get('/public/site-announcement'),
   getLegalPage: (slug) => api.get(`/public/legal-pages/${slug}`),

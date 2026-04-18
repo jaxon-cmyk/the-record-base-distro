@@ -17,7 +17,7 @@ from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
 import uuid
 from datetime import datetime, timezone, timedelta
-from html import escape
+from html import escape, unescape
 import re
 import bcrypt
 import jwt
@@ -1555,6 +1555,306 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         if normalized.startswith("uploads/"):
             normalized = normalized[len("uploads/"):]
     return f"{PUBLIC_API_BASE_URL}/uploads/{normalized}"
+
+
+def _normalize_youtube_link(youtube_url: str):
+    raw_url = (youtube_url or "").strip()
+    if not raw_url:
+        return None, "Paste a YouTube link to run the check."
+
+    if not raw_url.startswith(("http://", "https://")):
+        raw_url = f"https://{raw_url}"
+
+    parsed = urlparse(raw_url)
+    host = (parsed.netloc or "").lower().split(":")[0]
+    if not host:
+        return None, "Paste a valid YouTube link."
+
+    youtube_hosts = {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+    }
+    if host not in youtube_hosts and not host.endswith(".youtube.com"):
+        return None, "This checker only works with YouTube links."
+
+    cleaned = parsed._replace(scheme="https", query="", fragment="")
+    return cleaned.geturl(), None
+
+
+def _youtube_link_type(parsed_url):
+    host = (parsed_url.netloc or "").lower().split(":")[0]
+    path = parsed_url.path or ""
+
+    if host == "youtu.be" or path.startswith(("/watch", "/shorts", "/embed", "/live")):
+        return "video"
+    if "/playlist" in path:
+        return "playlist"
+    if path.startswith(("/channel/", "/@", "/c/", "/user/")):
+        return "channel"
+    if host == "music.youtube.com" and path.startswith("/channel/"):
+        return "channel"
+    return "unknown"
+
+
+def _youtube_channel_url(parsed_url):
+    host = (parsed_url.netloc or "").lower().split(":")[0]
+    path = parsed_url.path or ""
+    segments = [segment for segment in path.split("/") if segment]
+    prefix = "https://www.youtube.com"
+
+    if path.startswith("/@") and segments:
+        return f"{prefix}/{segments[0]}"
+    if path.startswith("/channel/") and len(segments) >= 2:
+        return f"{prefix}/channel/{segments[1]}"
+    if path.startswith("/c/") and len(segments) >= 2:
+        return f"{prefix}/c/{segments[1]}"
+    if path.startswith("/user/") and len(segments) >= 2:
+        return f"{prefix}/user/{segments[1]}"
+    if host == "music.youtube.com" and path.startswith("/channel/") and len(segments) >= 2:
+        return f"{prefix}/channel/{segments[1]}"
+    return parsed_url._replace(scheme="https", netloc="www.youtube.com", query="", fragment="").geturl()
+
+
+def _extract_meta_content(html_text: str, meta_name: str) -> Optional[str]:
+    patterns = (
+        rf'<meta[^>]+(?:property|name)=["\']{re.escape(meta_name)}["\'][^>]+content=["\']([^"\']+)["\']',
+        rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']{re.escape(meta_name)}["\']',
+    )
+    for pattern in patterns:
+        match = re.search(pattern, html_text, re.IGNORECASE | re.DOTALL)
+        if match:
+            return unescape(match.group(1)).strip()
+    return None
+
+
+def _extract_html_title(html_text: str) -> Optional[str]:
+    match = re.search(r"<title[^>]*>(.*?)</title>", html_text, re.IGNORECASE | re.DOTALL)
+    if not match:
+        return None
+    title = unescape(match.group(1)).strip()
+    title = re.sub(r"\s*-\s*YouTube\s*$", "", title, flags=re.IGNORECASE).strip()
+    return title or None
+
+
+def evaluate_music_note_badge_eligibility(youtube_url: str) -> dict:
+    normalized_url, error = _normalize_youtube_link(youtube_url)
+    if error:
+        return {
+            "input_url": (youtube_url or "").strip(),
+            "normalized_url": None,
+            "detected_type": "invalid",
+            "eligible": False,
+            "headline": "Needs a valid YouTube link",
+            "summary": error,
+            "checks": [
+                {
+                    "key": "youtube_link",
+                    "label": "Valid YouTube link",
+                    "status": "fail",
+                    "reason": error,
+                }
+            ],
+            "recommendations": [error],
+            "channel": None,
+        }
+
+    parsed_url = urlparse(normalized_url)
+    detected_type = _youtube_link_type(parsed_url)
+    canonical_channel_url = _youtube_channel_url(parsed_url)
+    channel_handle = None
+    channel_id = None
+    path_segments = [segment for segment in (parsed_url.path or "").split("/") if segment]
+    if parsed_url.path.startswith("/@") and path_segments:
+        channel_handle = path_segments[0]
+    elif len(path_segments) >= 2 and path_segments[0] == "channel":
+        channel_id = path_segments[1]
+    elif len(path_segments) >= 2 and path_segments[0] in {"c", "user"}:
+        channel_handle = path_segments[1]
+
+    checks = [
+        {
+            "key": "youtube_link",
+            "label": "Valid YouTube link",
+            "status": "pass",
+            "reason": "The link points to YouTube.",
+        }
+    ]
+    recommendations = []
+    channel_data = {
+        "url": canonical_channel_url,
+        "title": None,
+        "handle": channel_handle,
+        "channel_id": channel_id,
+        "thumbnail_url": None,
+    }
+
+    if detected_type != "channel":
+        reason = "Paste an official artist channel link. Video, shorts, and playlist URLs do not qualify."
+        checks.extend([
+            {
+                "key": "channel_link",
+                "label": "Official artist channel link",
+                "status": "fail",
+                "reason": reason,
+            },
+            {
+                "key": "page_access",
+                "label": "Public channel page",
+                "status": "skipped",
+                "reason": "We only review public channel pages for this check.",
+            },
+            {
+                "key": "metadata",
+                "label": "Channel metadata available",
+                "status": "skipped",
+                "reason": "Use a channel URL so we can read public metadata.",
+            },
+            {
+                "key": "topic_channel",
+                "label": "Not a Topic channel",
+                "status": "skipped",
+                "reason": "Topic channels are evaluated only after a channel link is supplied.",
+            },
+        ])
+        recommendations.append("Use a channel URL like `https://www.youtube.com/@artistname` instead of a video link.")
+        return {
+            "input_url": normalized_url,
+            "normalized_url": normalized_url,
+            "detected_type": detected_type,
+            "eligible": False,
+            "headline": "Needs a channel link",
+            "summary": reason,
+            "checks": checks,
+            "recommendations": recommendations,
+            "channel": None,
+        }
+
+    page_html = ""
+    final_url = canonical_channel_url
+    try:
+        response = requests.get(
+            canonical_channel_url,
+            timeout=8,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; TheRecordBaseBadgeCheck/1.0; +https://therecordbase.com)",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        response.raise_for_status()
+        page_html = response.text or ""
+        final_url = response.url or canonical_channel_url
+    except Exception as exc:
+        reason = "We could not load the channel page. Make sure the channel is public and try again."
+        checks.extend([
+            {
+                "key": "channel_link",
+                "label": "Official artist channel link",
+                "status": "pass",
+                "reason": "The link looks like a channel URL.",
+            },
+            {
+                "key": "page_access",
+                "label": "Public channel page",
+                "status": "fail",
+                "reason": reason,
+            },
+            {
+                "key": "metadata",
+                "label": "Channel metadata available",
+                "status": "fail",
+                "reason": "We could not read public channel metadata from the page.",
+            },
+            {
+                "key": "topic_channel",
+                "label": "Not a Topic channel",
+                "status": "skipped",
+                "reason": "We could not inspect the page metadata.",
+            },
+        ])
+        recommendations.append("Make the channel public and check the link again.")
+        return {
+            "input_url": normalized_url,
+            "normalized_url": canonical_channel_url,
+            "detected_type": detected_type,
+            "eligible": False,
+            "headline": "Channel page could not be checked",
+            "summary": reason,
+            "checks": checks,
+            "recommendations": recommendations,
+            "channel": channel_data,
+            "error": str(exc),
+        }
+
+    channel_title = _extract_meta_content(page_html, "og:title") or _extract_html_title(page_html)
+    channel_image = _extract_meta_content(page_html, "og:image")
+    channel_title = (channel_title or "").strip() or None
+    channel_data.update(
+        {
+            "title": channel_title,
+            "thumbnail_url": channel_image,
+            "url": final_url,
+        }
+    )
+
+    title_lower = (channel_title or "").lower()
+    topic_channel = "topic" in title_lower or "/topic" in final_url.lower()
+    metadata_present = bool(channel_title)
+    topic_channel_passed = not topic_channel
+
+    checks.extend([
+        {
+            "key": "channel_link",
+            "label": "Official artist channel link",
+            "status": "pass",
+            "reason": "The URL resolves to a channel page.",
+        },
+        {
+            "key": "page_access",
+            "label": "Public channel page",
+            "status": "pass",
+            "reason": "The channel page is public and reachable.",
+        },
+        {
+            "key": "metadata",
+            "label": "Channel metadata available",
+            "status": "pass" if metadata_present else "fail",
+            "reason": f"Channel title: {channel_title}" if metadata_present else "We could not read a public channel title.",
+        },
+        {
+            "key": "topic_channel",
+            "label": "Not a Topic channel",
+            "status": "pass" if topic_channel_passed else "fail",
+            "reason": "The channel does not look like an auto-generated Topic channel." if topic_channel_passed else "This looks like a Topic channel, which does not qualify for the badge.",
+        },
+    ])
+
+    recommendations = []
+    if not metadata_present:
+        recommendations.append("Add or fix the public channel metadata so the channel title reads cleanly.")
+    if topic_channel:
+        recommendations.append("Use your official artist channel instead of a Topic channel.")
+    if not recommendations:
+        recommendations.append("This looks ready for Music Note badge review.")
+
+    eligible = metadata_present and topic_channel_passed
+    return {
+        "input_url": normalized_url,
+        "normalized_url": final_url,
+        "detected_type": detected_type,
+        "eligible": eligible,
+        "headline": "Eligible for Music Note review" if eligible else "Needs a quick cleanup",
+        "summary": (
+            "Your channel looks ready for a badge review."
+            if eligible
+            else "One or more metadata checks need attention before this channel qualifies."
+        ),
+        "checks": checks,
+        "recommendations": recommendations,
+        "channel": channel_data,
+    }
 
 
 def build_export_audio_url(release: dict) -> str:
@@ -7014,6 +7314,10 @@ class PublicTakedownRequestCreate(BaseModel):
     infringing_link: str
     reason: str
 
+
+class BadgeEligibilityCheckCreate(BaseModel):
+    youtube_url: str
+
 class WithdrawalRequest(BaseModel):
     amount: float
     payment_method: str
@@ -7046,7 +7350,11 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 @app.middleware("http")
 async def maintenance_mode_middleware(request: Request, call_next):
-    if MAINTENANCE_MODE and request.url.path.startswith("/api/") and request.url.path != "/api/public/site-status":
+    allowed_during_maintenance = {
+        "/api/public/site-status",
+        "/api/public/music-note-badge-check",
+    }
+    if MAINTENANCE_MODE and request.url.path.startswith("/api/") and request.url.path not in allowed_during_maintenance:
         return JSONResponse(
             status_code=503,
             content={
@@ -10729,6 +11037,11 @@ async def get_public_site_announcement():
 async def get_public_site_staff():
     cards = await load_site_staff_cards(include_inactive=False)
     return cards
+
+
+@api_router.post("/public/music-note-badge-check")
+async def check_music_note_badge(payload: BadgeEligibilityCheckCreate):
+    return evaluate_music_note_badge_eligibility(payload.youtube_url)
 
 
 @api_router.get("/admin/site-staff")

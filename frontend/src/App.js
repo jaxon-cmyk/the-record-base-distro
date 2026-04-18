@@ -10,6 +10,7 @@ import { publicAPI } from "./lib/api";
 // Public Pages
 import Home from "./pages/Home";
 import Pricing from "./pages/Pricing";
+import MusicNoteBadge from "./pages/MusicNoteBadge";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import ForgotPassword from "./pages/ForgotPassword";
@@ -126,6 +127,9 @@ function App() {
           {/* Public Routes */}
           <Route path="/" element={<Home />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/music-note-badge" element={<MusicNoteBadge />} />
+          <Route path="/badge-eligibility" element={<MusicNoteBadge />} />
+          <Route path="/metadata-health-check" element={<MusicNoteBadge />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
