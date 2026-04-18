@@ -353,10 +353,9 @@ export default function Upload() {
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
   const isVideoDistribution = selectedMode === 'video';
-  const videoDistributionPaid = Boolean(existingRelease?.video_distribution_payment_status === 'paid' || existingRelease?.video_distribution_paid_at);
-  const canBypassVideoPayment = ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
-  const videoUploadUnlocked = videoDistributionPaid || canBypassVideoPayment;
-  const videoSubmitButtonLabel = videoDistributionPaid || canBypassVideoPayment
+  const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
+  const videoUploadUnlocked = videoDistributionPaid;
+  const videoSubmitButtonLabel = videoDistributionPaid
     ? 'Submit Video'
     : 'Continue to Payment';
 
@@ -1112,10 +1111,6 @@ export default function Upload() {
         break;
       case 5:
         if (isVideoDistribution) {
-          if (!videoBetaAcknowledged) {
-            setError('Please acknowledge the video distribution checklist.');
-            return false;
-          }
           if (videoUploadUnlocked) {
             if (!videoFile && !existingRelease?.video_path) {
               setError('A video file is required for video distribution.');
@@ -1151,6 +1146,10 @@ export default function Upload() {
         break;
       default:
         break;
+    }
+    if (isVideoDistribution && currentStep === 6 && !videoBetaAcknowledged) {
+      setError('Please acknowledge the video distribution checklist.');
+      return false;
     }
     if (currentStep === 6 && !rightsCertified) {
       setError('You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
@@ -1567,20 +1566,6 @@ export default function Upload() {
                   </div>
                 )}
 
-                <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-4">
-                  <Checkbox
-                    checked={videoBetaAcknowledged}
-                    onCheckedChange={(checked) => setVideoBetaAcknowledged(Boolean(checked))}
-                    className="mt-1"
-                    data-testid="video-beta-acknowledged"
-                  />
-                  <div>
-                    <p className="text-sm font-medium text-white">I understand this release requires a $30 checkout before upload.</p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      Payment unlocks the video file upload and submission steps.
-                    </p>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -2853,6 +2838,23 @@ export default function Upload() {
                   </div>
                 </div>
 
+                <div className="rounded-lg border border-white/10 bg-surface p-4">
+                  <div className="flex items-start gap-3">
+                    <Checkbox
+                      checked={videoBetaAcknowledged}
+                      onCheckedChange={(checked) => setVideoBetaAcknowledged(Boolean(checked))}
+                      className="mt-1"
+                      data-testid="video-beta-acknowledged"
+                    />
+                    <div>
+                      <p className="text-white font-medium">Please acknowledge the video distribution checklist.</p>
+                      <p className="text-sm text-gray-400 mt-1">
+                        This confirms you understand the delivery requirements before payment and upload.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
                   <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Channel notes</p>
                   <p className="text-white">{vevoChannelAction === 'create' ? 'New Vevo channel request included.' : 'Existing Vevo channel reference attached.'}</p>
@@ -3252,7 +3254,7 @@ export default function Upload() {
             <p className="text-sm text-gray-400">
               {readiness.score >= 85
                 ? 'Strong shape. Review the remaining details and submit when ready.'
-                : 'Keep filling in metadata, credits, and assets to reduce review delays.'}
+              : 'Keep filling in metadata, credits, and assets to reduce review delays.'}
             </p>
           </div>
 
