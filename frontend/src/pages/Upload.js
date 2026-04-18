@@ -28,7 +28,7 @@ import {
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 
 const genres = [
@@ -310,7 +310,7 @@ const buildReadinessScore = ({
   vevoChannelAction,
   videoBetaAcknowledged,
   videoReady,
-  canAccessVideoDistribution,
+  videoDistributionPaid,
 }) => {
   if (distributionMode === 'video') {
     const checks = [
@@ -319,7 +319,7 @@ const buildReadinessScore = ({
       { label: 'Video file is uploaded', pass: videoReady },
       { label: 'Vevo channel action is selected', pass: Boolean(vevoChannelAction) },
       { label: 'Beta acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
-      { label: 'Enterprise access is confirmed', pass: Boolean(canAccessVideoDistribution) },
+      { label: 'Payment is complete', pass: Boolean(videoDistributionPaid) },
       { label: 'Rights certification is complete', pass: rightsCertified },
     ];
     const completed = checks.filter((check) => check.pass).length;
@@ -360,21 +360,11 @@ export default function Upload() {
   const [existingRelease, setExistingRelease] = useState(null);
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
-  const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const isVideoDistribution = selectedMode === 'video';
+  const videoDistributionPaid = Boolean(existingRelease?.video_distribution_payment_status === 'paid' || existingRelease?.video_distribution_paid_at);
+  const canBypassVideoPayment = ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
+  const videoUploadUnlocked = videoDistributionPaid || canBypassVideoPayment;
 
-  useEffect(() => {
-    if (canAccessVideoDistribution || !isVideoDistribution) return;
-
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('mode', 'music');
-    if (editingReleaseId) {
-      nextParams.set('releaseId', editingReleaseId);
-    }
-    setSearchParams(nextParams, { replace: true });
-    setError('Music video distribution is available to Enterprise accounts only.');
-  }, [canAccessVideoDistribution, editingReleaseId, isVideoDistribution, searchParams, setSearchParams]);
-  
   // Step 1: Metadata
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('');
@@ -457,7 +447,7 @@ export default function Upload() {
       return { ...step, description: 'Basic release info + Vevo channel setup' };
     }
     if (step.id === 5) {
-      return { ...step, name: 'Delivery', description: 'Vevo specs, assets, and beta checklist' };
+      return { ...step, name: 'Delivery', description: 'Vevo specs, assets, and delivery checklist' };
     }
     if (step.id === 6) {
       return { ...step, description: 'Video delivery confirmation' };
@@ -478,8 +468,8 @@ export default function Upload() {
     vevoChannelAction: isVideoDistribution ? vevoChannelAction : '',
     videoBetaAcknowledged,
     videoReady: isVideoDistribution ? Boolean(videoFile || existingRelease?.video_path) : true,
-    canAccessVideoDistribution,
-  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, canAccessVideoDistribution]);
+    videoDistributionPaid,
+  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, videoDistributionPaid]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const hasInvalidAllCaps = (value) => {
@@ -1128,12 +1118,14 @@ export default function Upload() {
       case 5:
         if (isVideoDistribution) {
           if (!videoBetaAcknowledged) {
-            setError('Please acknowledge the Enterprise beta video distribution checklist.');
+            setError('Please acknowledge the video distribution checklist.');
             return false;
           }
-          if (!videoFile && !existingRelease?.video_path) {
-            setError('A video file is required for video distribution.');
-            return false;
+          if (videoUploadUnlocked) {
+            if (!videoFile && !existingRelease?.video_path) {
+              setError('A video file is required for video distribution.');
+              return false;
+            }
           }
           if (videoFile) {
             const videoValidationError = validateVideoFile(videoFile);
@@ -1200,10 +1192,6 @@ export default function Upload() {
     let createdReleaseId = null;
     
     try {
-      if (isVideoDistribution && !canAccessVideoDistribution) {
-        throw new Error('Music video distribution is available to Enterprise accounts only.');
-      }
-
       // Prepare per-artist data
       const primaryData = primaryArtists.filter(a => a.name.trim()).map(a => ({
         name: a.name,
@@ -1319,6 +1307,17 @@ export default function Upload() {
         setReleaseId(release.id);
       }
 
+      if (isVideoDistribution && !videoUploadUnlocked) {
+        setUploadPhase('Starting Stripe checkout...');
+        setUploadProgress(20);
+        const { data: checkout } = await releasesAPI.createVideoCheckout(window.location.origin, releaseId);
+        if (!checkout?.url) {
+          throw new Error('Stripe checkout did not return a redirect URL.');
+        }
+        window.location.href = checkout.url;
+        return;
+      }
+
       if (artworkFile) {
         setUploadPhase('Uploading artwork...');
         setUploadProgress(25);
@@ -1375,6 +1374,22 @@ export default function Upload() {
       }
 
       if (isEditMode) {
+        if (isVideoDistribution) {
+          setUploadPhase('Submitting release...');
+          setUploadProgress(90);
+          await releasesAPI.submit(editingReleaseId);
+          setUploadPhase('Submission successful');
+          setUploadProgress(100);
+          setSuccessMessage('Your video release has been submitted for review.');
+          setTimeout(() => {
+            navigate('/music', {
+              state: {
+                successMessage: 'Your video release has been submitted for review.'
+              }
+            });
+          }, 1200);
+          return;
+        }
         setUploadPhase('Changes saved');
         setUploadProgress(100);
         setSuccessMessage('Release changes saved and sent back into review.');
@@ -1421,10 +1436,6 @@ export default function Upload() {
   };
 
   const setDistributionMode = (mode) => {
-    if (mode === 'video' && !canAccessVideoDistribution) {
-      setError('Music video distribution is available to Enterprise accounts only.');
-      return;
-    }
     const nextParams = new URLSearchParams(searchParams);
     if (mode === 'video') {
       nextParams.set('mode', 'video');
@@ -1443,16 +1454,16 @@ export default function Upload() {
     <div className="mb-6 rounded-2xl border border-amber-500/30 bg-[linear-gradient(135deg,rgba(245,158,11,0.14),rgba(9,9,11,0.9)_55%)] p-5 sm:p-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="max-w-3xl">
-          <p className="text-xs uppercase tracking-[0.24em] text-amber-300 mb-2">Enterprise beta</p>
+          <p className="text-xs uppercase tracking-[0.24em] text-amber-300 mb-2">Pay-per-video</p>
           <h2 className="font-unbounded text-xl sm:text-2xl text-white">Music video distribution for Vevo and Apple Music</h2>
           <p className="mt-3 text-sm sm:text-base text-gray-300 leading-7">
-            Review the delivery checklist, confirm whether you already have a Vevo channel, and let us know if you need a new one created as part of the upload process.
+            Review the delivery checklist, complete the $30 checkout, and upload the final video master to unlock submission.
           </p>
         </div>
         <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-200 lg:max-w-sm">
-          <p className="font-semibold text-white">Beta access</p>
+          <p className="font-semibold text-white">Payment unlock</p>
           <p className="mt-1 text-gray-300">
-            This flow is visible to everyone, but only Enterprise accounts can submit a video distribution request.
+            Payment is required before the video file upload and final submission are enabled.
           </p>
         </div>
       </div>
@@ -1552,9 +1563,9 @@ export default function Upload() {
             data-testid="video-beta-acknowledged"
           />
           <div>
-            <p className="text-sm font-medium text-white">I understand this video flow is in Enterprise beta.</p>
+            <p className="text-sm font-medium text-white">I understand this video flow requires a $30 checkout before upload.</p>
             <p className="text-xs text-gray-400 mt-1">
-              Submission is available only to Enterprise accounts. The checklist above is here to prep the delivery package.
+              Payment unlocks the upload area and submission. The checklist above is here to prep the delivery package.
             </p>
           </div>
         </div>
@@ -2320,56 +2331,69 @@ export default function Upload() {
                       Drop the final master video here in MP4, MOV, or M4V format.
                     </p>
                   </div>
-                  <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs uppercase tracking-[0.18em] text-amber-200">
-                    Required
+                  <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs uppercase tracking-[0.18em] ${
+                    videoUploadUnlocked
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  }`}>
+                    {videoUploadUnlocked ? 'Unlocked' : '$30 unlock'}
                   </span>
                 </div>
-                <label
-                  className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
-                    videoFile || existingRelease?.video_path
-                      ? 'border-[#0070f3]/50 bg-black/20'
-                      : 'border-white/20 hover:border-white/40 bg-black/10'
-                  }`}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    handleVideoChange(event.dataTransfer.files?.[0]);
-                  }}
-                >
-                  <input
-                    type="file"
-                    accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
-                    onChange={(e) => handleVideoChange(e.target.files?.[0])}
-                    className="hidden"
-                  />
-                  {videoFile ? (
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
-                        <Video className="w-7 h-7 text-[#0070f3]" />
+                {videoUploadUnlocked ? (
+                  <label
+                    className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
+                      videoFile || existingRelease?.video_path
+                        ? 'border-[#0070f3]/50 bg-black/20'
+                        : 'border-white/20 hover:border-white/40 bg-black/10'
+                    }`}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      handleVideoChange(event.dataTransfer.files?.[0]);
+                    }}
+                  >
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
+                      onChange={(e) => handleVideoChange(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    {videoFile ? (
+                      <div className="flex items-center gap-4">
+                        <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                          <Video className="w-7 h-7 text-[#0070f3]" />
+                        </div>
+                        <div>
+                          <p className="text-white font-medium">{videoFile.name}</p>
+                          <p className="text-sm text-gray-400">Click to change</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-white font-medium">{videoFile.name}</p>
-                        <p className="text-sm text-gray-400">Click to change</p>
+                    ) : existingRelease?.video_path ? (
+                      <div className="flex items-center gap-4">
+                        <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
+                          <Video className="w-7 h-7 text-emerald-300" />
+                        </div>
+                        <div>
+                          <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
+                          <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
+                        </div>
                       </div>
-                    </div>
-                  ) : existingRelease?.video_path ? (
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
-                        <Video className="w-7 h-7 text-emerald-300" />
+                    ) : (
+                      <div className="text-center">
+                        <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                        <p className="text-gray-300">Click or drop your video file</p>
+                        <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 500MB</p>
                       </div>
-                      <div>
-                        <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
-                        <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-center">
-                      <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
-                      <p className="text-gray-300">Click or drop your video file</p>
-                      <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 500MB</p>
-                    </div>
-                  )}
-                </label>
+                    )}
+                  </label>
+                ) : (
+                  <div className="mt-5 rounded-xl border border-dashed border-amber-500/30 bg-black/20 p-6 text-center">
+                    <p className="text-white font-medium">Complete the review step to start checkout</p>
+                    <p className="mt-2 text-sm text-gray-400">
+                      We will save this draft and send you to Stripe for the $30 video fee. Come back here after payment to upload the master file.
+                    </p>
+                  </div>
+                )}
                 {videoUploadStatus.message && (
                   <div className="mt-2 flex items-center gap-2 text-xs">
                     {videoUploadStatus.state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
@@ -2384,7 +2408,7 @@ export default function Upload() {
                     </p>
                   </div>
                 )}
-                {!videoFile && existingRelease?.video_path && (
+                {!videoFile && videoUploadUnlocked && existingRelease?.video_path && (
                   <p className="mt-2 text-xs text-emerald-300">
                     Existing video is already attached. Upload a new file only if you want to replace it.
                   </p>
@@ -2395,15 +2419,15 @@ export default function Upload() {
                   <div>
                     <h3 className="font-semibold text-white">Video Delivery Checklist</h3>
                     <p className="text-sm text-gray-400 mt-1">
-                      This beta flow collects the release details and channel setup so the delivery team can prep Vevo and Apple Music distribution.
+                      This payment flow collects the release details and channel setup so the delivery team can prep Vevo and Apple Music distribution.
                     </p>
                   </div>
                   <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs uppercase tracking-[0.18em] ${
-                    canAccessVideoDistribution
+                    videoDistributionPaid
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                       : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
                   }`}>
-                    {canAccessVideoDistribution ? 'Enterprise enabled' : 'Enterprise beta'}
+                    {videoDistributionPaid ? 'Paid' : 'Payment required'}
                   </span>
                 </div>
 
@@ -2424,7 +2448,7 @@ export default function Upload() {
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>Video delivery is currently a beta workflow.</span>
+                        <span>Video delivery is processed after the $30 checkout is complete.</span>
                       </li>
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -2871,7 +2895,7 @@ export default function Upload() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <h3 className="font-semibold text-white">Video Delivery Review</h3>
-                    <p className="text-sm text-gray-400">This request is queued for the beta delivery team once you submit it.</p>
+                    <p className="text-sm text-gray-400">This request is queued for the delivery team once you submit it.</p>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
                     <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Vevo channel</p>
@@ -3218,11 +3242,10 @@ export default function Upload() {
                       >
                         <Video className="w-4 h-4 mr-2" />
                         Upload Video
-                        {!canAccessVideoDistribution && <Lock className="w-3.5 h-3.5 ml-2 text-amber-300" />}
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
-                      Music video distribution is in Enterprise beta. You can preview the flow now, but only Enterprise accounts can submit it.
+                      Music video distribution uses a one-time $30 checkout. Start a video release to unlock the upload flow.
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
@@ -3353,7 +3376,9 @@ export default function Upload() {
                 </>
               ) : currentStep === 6 ? (
                 <>
-                  {isEditMode ? 'Save Changes' : 'Create Release'}
+                  {isVideoDistribution
+                    ? (videoUploadUnlocked ? 'Submit Video' : 'Create Draft & Pay $30')
+                    : (isEditMode ? 'Save Changes' : 'Create Release')}
                   <Check className="w-4 h-4 ml-2" />
                 </>
               ) : (

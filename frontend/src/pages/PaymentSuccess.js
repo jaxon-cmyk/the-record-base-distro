@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Music, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -12,18 +12,28 @@ export default function PaymentSuccess() {
   const [status, setStatus] = useState('polling');
   const [attempts, setAttempts] = useState(0);
   const [plan, setPlan] = useState('label');
+  const [releaseId, setReleaseId] = useState('');
+  const [flow, setFlow] = useState('');
+  const navigate = useNavigate();
   const { refreshUser } = useAuth();
 
   useEffect(() => {
     if (!sessionId) { setStatus('error'); return; }
+    setFlow(searchParams.get('flow') || '');
 
     const poll = async () => {
       try {
         const { data } = await paymentsAPI.checkStatus(sessionId);
         if (data.payment_status === 'paid') {
           setPlan(data.plan || 'label');
+          setReleaseId(data.release_id || '');
           await refreshUser();
           setStatus('success');
+          if ((searchParams.get('flow') || '') === 'video' && data.release_id) {
+            setTimeout(() => {
+              navigate(`/upload?mode=video&releaseId=${encodeURIComponent(data.release_id)}`, { replace: true });
+            }, 1200);
+          }
           return;
         }
         if (data.status === 'expired') {
@@ -41,7 +51,7 @@ export default function PaymentSuccess() {
     };
 
     poll();
-  }, [sessionId, attempts, refreshUser]);
+  }, [sessionId, attempts, refreshUser, navigate, searchParams]);
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4">
@@ -70,17 +80,33 @@ export default function PaymentSuccess() {
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center mx-auto mb-6">
               <CheckCircle2 className="w-10 h-10 text-emerald-400" />
             </div>
-            <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to {plan === 'manager' ? 'Manager' : 'Label'} Plan</h1>
-            <p className="text-gray-400 mb-8">
-              {plan === 'manager'
-                ? 'Your account has been upgraded. You now have manager-grade collaboration features, roster workflow support, and team access for coordinating artist releases.'
-                : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and royalty split tools on top of the artist-access features included for every plan.'}
-            </p>
-            <Link to="/dashboard">
-              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-dashboard">
-                Go to Dashboard
-              </Button>
-            </Link>
+            {flow === 'video' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Video Payment Complete</h1>
+                <p className="text-gray-400 mb-8">
+                  Your $30 video checkout is confirmed. We’re sending you back to the upload flow so you can attach the video file and finish the release.
+                </p>
+                <Link to={releaseId ? `/upload?mode=video&releaseId=${encodeURIComponent(releaseId)}` : '/upload?mode=video'}>
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-upload">
+                    Continue to Video Upload
+                  </Button>
+                </Link>
+              </>
+            ) : (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to {plan === 'manager' ? 'Manager' : 'Label'} Plan</h1>
+                <p className="text-gray-400 mb-8">
+                  {plan === 'manager'
+                    ? 'Your account has been upgraded. You now have manager-grade collaboration features, roster workflow support, and team access for coordinating artist releases.'
+                    : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and royalty split tools on top of the artist-access features included for every plan.'}
+                </p>
+                <Link to="/dashboard">
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-dashboard">
+                    Go to Dashboard
+                  </Button>
+                </Link>
+              </>
+            )}
           </div>
         )}
 

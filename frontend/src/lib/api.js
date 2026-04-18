@@ -143,6 +143,10 @@ export const paymentsAPI = {
     referral_slug: referralSlug || undefined,
     promo_code: promoCode || undefined,
   }),
+  createVideoCheckout: (originUrl, releaseId) => api.post('/payments/create-video-checkout', {
+    origin_url: originUrl,
+    release_id: releaseId,
+  }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };
 
@@ -337,8 +341,11 @@ export const adminAPI = {
   verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),
   getOwnerVault: () => api.get('/admin/owner-vault'),
   getOwnerVaultAccess: () => api.get('/admin/owner-vault/access'),
+  getOwnerVaultFileAccess: () => api.get('/admin/owner-vault/file-access'),
   unlockOwnerVault: (data) => api.post('/admin/owner-vault/unlock', data),
   setOwnerVaultPassword: (data) => api.post('/admin/owner-vault/password', data),
+  unlockOwnerVaultFiles: (data) => api.post('/admin/owner-vault/file-unlock', data),
+  setOwnerVaultFilePassword: (data) => api.post('/admin/owner-vault/file-password', data),
   deleteOwnerVaultDocument: (userId) => api.delete(`/admin/owner-vault/${userId}/document`),
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),

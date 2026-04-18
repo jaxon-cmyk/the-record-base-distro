@@ -755,13 +755,45 @@ def test_owner_vault_document_download_requires_unlocked_owner_access(monkeypatc
 
     unlocked_request = make_request()
     unlocked_request.cookies = {
-        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1")
+        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1"),
+        server.OWNER_VAULT_FILE_ACCESS_COOKIE: server.create_owner_vault_file_token("owner-1"),
     }
 
     response = run(server.download_owner_vault_document(user_id, unlocked_request))
 
     assert response.headers["content-disposition"] == f'inline; filename="{doc_path.name}"'
     assert response.body == b"image-data"
+
+
+def test_owner_vault_document_download_requires_file_password(monkeypatch, tmp_path):
+    doc_path = tmp_path / "w9.png"
+    doc_path.write_bytes(b"image-data")
+
+    user_id = "fedcba987654321001234567"
+    target = {
+        "_id": user_id,
+        "compliance_document_path": str(doc_path),
+        "w9_document_path": str(doc_path),
+    }
+
+    fake_db = SimpleNamespace(users=FakeUsersCollection(target))
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "owner-1", "role": "owner"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    vault_only_request = make_request()
+    vault_only_request.cookies = {
+        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1")
+    }
+
+    with pytest.raises(server.HTTPException) as exc:
+        run(server.download_owner_vault_document(user_id, vault_only_request))
+
+    assert exc.value.status_code == 403
+    assert "file password" in exc.value.detail.lower()
 
 
 def test_compliance_upload_encrypts_file_and_download_decrypts_it(monkeypatch, tmp_path):
@@ -810,7 +842,8 @@ def test_compliance_upload_encrypts_file_and_download_decrypts_it(monkeypatch, t
 
     owner_request = make_request()
     owner_request.cookies = {
-        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1")
+        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1"),
+        server.OWNER_VAULT_FILE_ACCESS_COOKIE: server.create_owner_vault_file_token("owner-1"),
     }
 
     async def fake_owner(_request):

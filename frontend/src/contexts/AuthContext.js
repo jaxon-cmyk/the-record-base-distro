@@ -40,7 +40,7 @@ export function AuthProvider({ children }) {
     setUser(data);
     cacheUser(data);
     return data;
-  }, [cacheUser]);
+  }, []);
 
   const checkAuth = useCallback(async () => {
     try {

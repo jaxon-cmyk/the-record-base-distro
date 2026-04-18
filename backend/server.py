@@ -90,6 +90,11 @@ PAID_PLAN_CONFIG = {
     },
 }
 
+VIDEO_DISTRIBUTION_CONFIG = {
+    "price_id": os.environ.get("STRIPE_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_VIDEO"),
+    "display_name": "Video Distribution",
+}
+
 
 def get_paid_plan_config(plan: str) -> dict:
     config = PAID_PLAN_CONFIG.get(plan)
@@ -98,6 +103,12 @@ def get_paid_plan_config(plan: str) -> dict:
     if not config.get("price_id"):
         raise HTTPException(status_code=500, detail=f"Stripe price is not configured for the {plan} plan")
     return config
+
+
+def get_video_distribution_config() -> dict:
+    if not VIDEO_DISTRIBUTION_CONFIG.get("price_id"):
+        raise HTTPException(status_code=500, detail="Stripe price is not configured for video distribution")
+    return VIDEO_DISTRIBUTION_CONFIG
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -361,7 +372,9 @@ def _delete_drive_file(file_id: str) -> None:
 
 
 OWNER_VAULT_ACCESS_COOKIE = "owner_vault_access"
+OWNER_VAULT_FILE_ACCESS_COOKIE = "owner_vault_file_access"
 OWNER_VAULT_SETTINGS_KEY = "owner_vault_password"
+OWNER_VAULT_FILE_SETTINGS_KEY = "owner_vault_file_password"
 
 
 def create_owner_vault_token(user_id: str) -> str:
@@ -369,8 +382,20 @@ def create_owner_vault_token(user_id: str) -> str:
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
 
+def create_owner_vault_file_token(user_id: str) -> str:
+    payload = {"sub": user_id, "type": "owner_vault_file"}
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+
 async def get_owner_vault_password_hash() -> Optional[str]:
     record = await db.site_settings.find_one({"key": OWNER_VAULT_SETTINGS_KEY}, {"_id": 0})
+    if not record:
+        return None
+    return (record.get("password_hash") or "").strip() or None
+
+
+async def get_owner_vault_file_password_hash() -> Optional[str]:
+    record = await db.site_settings.find_one({"key": OWNER_VAULT_FILE_SETTINGS_KEY}, {"_id": 0})
     if not record:
         return None
     return (record.get("password_hash") or "").strip() or None
@@ -390,6 +415,20 @@ async def require_owner_vault_access(request: Request) -> dict:
         raise HTTPException(status_code=403, detail="Owner vault password required")
     if payload.get("type") != "owner_vault" or not payload.get("sub"):
         raise HTTPException(status_code=403, detail="Owner vault password required")
+    return user
+
+
+async def require_owner_vault_file_access(request: Request) -> dict:
+    user = await require_owner_vault_access(request)
+    access_token = request.cookies.get(OWNER_VAULT_FILE_ACCESS_COOKIE)
+    if not access_token:
+        raise HTTPException(status_code=403, detail="Owner vault file password required")
+    try:
+        payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=403, detail="Owner vault file password required")
+    if payload.get("type") != "owner_vault_file" or not payload.get("sub"):
+        raise HTTPException(status_code=403, detail="Owner vault file password required")
     return user
 
 
@@ -844,6 +883,16 @@ def can_access_release(user: dict, release: dict) -> bool:
         return True
     effective_team_id = get_effective_team_id(user)
     return bool(effective_team_id and release.get("team_id") and effective_team_id == release.get("team_id"))
+
+
+def can_access_video_distribution(user: dict, release: Optional[dict] = None) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if not release:
+        return False
+    if (release.get("video_distribution_payment_status") or "").strip().lower() == "paid":
+        return True
+    return bool(release.get("video_distribution_paid_at"))
 
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
@@ -4822,6 +4871,15 @@ class OwnerVaultUnlockRequest(BaseModel):
     password: str
 
 
+class OwnerVaultFilePasswordUpdate(BaseModel):
+    current_password: Optional[str] = None
+    new_password: str
+
+
+class OwnerVaultFileUnlockRequest(BaseModel):
+    password: str
+
+
 class MarketingSettings(BaseModel):
     theme_key: Optional[str] = "midnight"
     accent_color: Optional[str] = "#0070f3"
@@ -6300,6 +6358,7 @@ async def logout(response: Response):
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
     response.delete_cookie(OWNER_VAULT_ACCESS_COOKIE, path="/")
+    response.delete_cookie(OWNER_VAULT_FILE_ACCESS_COOKIE, path="/")
     return {"message": "Logged out"}
 
 
@@ -6588,6 +6647,7 @@ async def create_checkout(request: Request):
         "amount": None,
         "currency": "usd",
         "plan": plan,
+        "purpose": "plan_subscription",
         "price_id": plan_config["price_id"],
         "payment_status": "pending",
         "referral_slug": referral_page.get("slug") if referral_page else None,
@@ -6598,6 +6658,91 @@ async def create_checkout(request: Request):
     })
     
     return {"url": session.url, "session_id": session.id}
+
+
+@api_router.post("/payments/create-video-checkout")
+async def create_video_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    release_id = (body.get("release_id") or "").strip()
+
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release ID required")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if (release.get("distribution_mode") or "music").strip().lower() != "video":
+        raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
+
+    if can_access_video_distribution(user, release):
+        raise HTTPException(status_code=400, detail="This video release is already paid for")
+
+    video_config = get_video_distribution_config()
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=video"
+    cancel_url = f"{origin_url}/upload?mode=video&releaseId={release_id}"
+
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "video_distribution",
+        "release_id": release_id,
+        "price_id": video_config["price_id"],
+    }
+
+    session_kwargs = {
+        "mode": "payment",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [
+            {
+                "price": video_config["price_id"],
+                "quantity": 1,
+            }
+        ],
+        "metadata": metadata,
+    }
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for video release %s", release_id)
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": None,
+        "amount_total": None,
+        "currency": "usd",
+        "purpose": "video_distribution",
+        "release_id": release_id,
+        "price_id": video_config["price_id"],
+        "payment_status": "pending",
+        "status": "open",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "video_distribution_payment_status": "pending",
+            "video_distribution_checkout_session_id": session.id,
+            "video_distribution_price_id": video_config["price_id"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }}
+    )
+
+    return {"url": session.url, "session_id": session.id, "release_id": release_id}
 
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
@@ -6628,24 +6773,40 @@ async def check_payment_status(session_id: str, request: Request):
             }}
         )
 
-        # Upgrade user to label plan if paid (only once)
         if payment_status == "paid":
-            plan = (txn.get("plan") or "label").strip().lower()
-            if plan not in SELF_SERVE_PAID_PLANS:
-                plan = "label"
-            await db.users.update_one(
-                {"_id": ObjectId(txn["user_id"])},
-                {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
-            )
-            referral_slug = (txn.get("referral_slug") or "").strip().lower()
-            if referral_slug:
-                await db.affiliate_pages.update_one(
-                    {"slug": referral_slug},
-                    {
-                        "$inc": {"conversion_count": 1},
-                        "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
-                    },
+            purpose = (txn.get("purpose") or "plan_subscription").strip().lower()
+            if purpose == "video_distribution":
+                release_id = (txn.get("release_id") or "").strip()
+                if release_id:
+                    await db.releases.update_one(
+                        {"id": release_id},
+                        {"$set": {
+                            "video_distribution_payment_status": "paid",
+                            "video_distribution_paid_at": datetime.now(timezone.utc).isoformat(),
+                            "video_distribution_checkout_session_id": session_id,
+                            "video_distribution_amount_total": amount_total,
+                            "video_distribution_currency": currency,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }}
+                    )
+            else:
+                # Upgrade user to label plan if paid (only once)
+                plan = (txn.get("plan") or "label").strip().lower()
+                if plan not in SELF_SERVE_PAID_PLANS:
+                    plan = "label"
+                await db.users.update_one(
+                    {"_id": ObjectId(txn["user_id"])},
+                    {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
                 )
+                referral_slug = (txn.get("referral_slug") or "").strip().lower()
+                if referral_slug:
+                    await db.affiliate_pages.update_one(
+                        {"slug": referral_slug},
+                        {
+                            "$inc": {"conversion_count": 1},
+                            "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
+                        },
+                    )
     
     return {
         "status": status,
@@ -6653,6 +6814,8 @@ async def check_payment_status(session_id: str, request: Request):
         "amount_total": amount_total,
         "currency": currency,
         "plan": txn.get("plan") if txn else None,
+        "purpose": txn.get("purpose") if txn else None,
+        "release_id": txn.get("release_id") if txn else None,
     }
 
 
@@ -6758,8 +6921,7 @@ async def stripe_webhook(request: Request):
             metadata = webhook_response.metadata or {}
             user_id = metadata.get("user_id")
             plan = (metadata.get("plan") or "label").strip().lower()
-            if plan not in SELF_SERVE_PAID_PLANS:
-                plan = "label"
+            purpose = (metadata.get("purpose") or "plan_subscription").strip().lower()
             
             # Update transaction
             await db.payment_transactions.update_one(
@@ -6767,16 +6929,34 @@ async def stripe_webhook(request: Request):
                 {"$set": {
                     "payment_status": "paid",
                     "event_type": webhook_response.event_type,
+                    "amount_total": getattr(webhook_response, "amount_total", None),
+                    "currency": getattr(webhook_response, "currency", None),
                     "updated_at": datetime.now(timezone.utc).isoformat()
                 }}
             )
-            
-            # Upgrade user plan
-            if user_id:
-                await db.users.update_one(
-                    {"_id": ObjectId(user_id)},
-                    {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
-                )
+
+            if purpose == "video_distribution":
+                release_id = (metadata.get("release_id") or "").strip()
+                if release_id:
+                    await db.releases.update_one(
+                        {"id": release_id},
+                        {"$set": {
+                            "video_distribution_payment_status": "paid",
+                            "video_distribution_paid_at": datetime.now(timezone.utc).isoformat(),
+                            "video_distribution_checkout_session_id": webhook_response.session_id,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }}
+                    )
+            else:
+                if plan not in SELF_SERVE_PAID_PLANS:
+                    plan = "label"
+                
+                # Upgrade user plan
+                if user_id:
+                    await db.users.update_one(
+                        {"_id": ObjectId(user_id)},
+                        {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                    )
 
         return {"status": "ok"}
     except Exception as e:
@@ -7182,8 +7362,6 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot create releases")
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
-    if distribution_mode == "video" and not has_video_distribution_access(user):
-        raise HTTPException(status_code=403, detail="Music video distribution is available to Enterprise accounts only")
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     if distribution_mode == "video":
@@ -7288,6 +7466,12 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
         "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
+        "video_distribution_payment_status": "unpaid" if distribution_mode == "video" else None,
+        "video_distribution_paid_at": None,
+        "video_distribution_checkout_session_id": None,
+        "video_distribution_amount_total": None,
+        "video_distribution_currency": None,
+        "video_distribution_price_id": None,
         "admin_priority": "normal",
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
@@ -8524,8 +8708,6 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_plan(user))
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
-    if distribution_mode == "video" and not has_video_distribution_access(user):
-        raise HTTPException(status_code=403, detail="Music video distribution is available to Enterprise accounts only")
     vevo_channel_action = (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action") or "").strip().lower() or None
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     if distribution_mode == "video":
@@ -8714,8 +8896,11 @@ async def submit_release(release_id: str, request: Request):
     tracks = release.get("tracks") or []
     if tracks and any(not track.get("audio_path") for track in tracks):
         raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
-    if (release.get("distribution_mode") or "music").strip().lower() == "video" and not release.get("video_path"):
-        raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
+    if (release.get("distribution_mode") or "music").strip().lower() == "video":
+        if not can_access_video_distribution(user, release):
+            raise HTTPException(status_code=403, detail="Please complete video payment before submission")
+        if not release.get("video_path"):
+            raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
@@ -8906,8 +9091,8 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
             raise HTTPException(status_code=403, detail="Access denied")
         if (release.get("distribution_mode") or "music").strip().lower() != "video":
             raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
-        if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Music video distribution is available to Enterprise accounts only")
+        if not can_access_video_distribution(user, release):
+            raise HTTPException(status_code=403, detail="Please complete video payment before uploading the file")
 
         ext = validate_upload_file(
             file,
@@ -11388,7 +11573,7 @@ async def get_compliance_queue(request: Request):
 
 
 async def _download_owner_only_compliance_document(user_id: str, request: Request):
-    await require_owner_vault_access(request)
+    await require_owner_vault_file_access(request)
 
     try:
         target_object_id = ObjectId(user_id)
@@ -11542,6 +11727,26 @@ async def get_owner_vault_access(request: Request):
     }
 
 
+@api_router.get("/admin/owner-vault/file-access")
+async def get_owner_vault_file_access(request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+    password_hash = await get_owner_vault_file_password_hash()
+    unlocked = False
+    access_token = request.cookies.get(OWNER_VAULT_FILE_ACCESS_COOKIE)
+    if access_token:
+        try:
+            payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+            unlocked = payload.get("type") == "owner_vault_file" and bool(payload.get("sub"))
+        except jwt.InvalidTokenError:
+            unlocked = False
+    return {
+        "password_configured": bool(password_hash),
+        "unlocked": unlocked,
+    }
+
+
 @api_router.post("/admin/owner-vault/unlock")
 async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Response, request: Request):
     user = await get_current_user(request)
@@ -11558,6 +11763,37 @@ async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Respons
     response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=False, samesite="lax", path="/")
     return {
         "message": "Owner vault unlocked",
+        "password_configured": True,
+        "unlocked": True,
+    }
+
+
+@api_router.post("/admin/owner-vault/file-unlock")
+async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, response: Response, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    vault_access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
+    if not vault_access_token:
+        raise HTTPException(status_code=403, detail="Owner vault password required")
+    try:
+        vault_payload = jwt.decode(vault_access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=403, detail="Owner vault password required")
+    if vault_payload.get("type") != "owner_vault" or not vault_payload.get("sub"):
+        raise HTTPException(status_code=403, detail="Owner vault password required")
+
+    password_hash = await get_owner_vault_file_password_hash()
+    if not password_hash:
+        raise HTTPException(status_code=400, detail="Owner vault file password has not been set yet")
+    if not verify_password(payload.password, password_hash):
+        raise HTTPException(status_code=401, detail="Invalid owner vault file password")
+
+    file_access_token = create_owner_vault_file_token(str(user.get("_id") or ""))
+    response.set_cookie(key=OWNER_VAULT_FILE_ACCESS_COOKIE, value=file_access_token, httponly=True, secure=False, samesite="lax", path="/")
+    return {
+        "message": "Owner vault files unlocked",
         "password_configured": True,
         "unlocked": True,
     }
@@ -11598,11 +11834,44 @@ async def set_owner_vault_password(payload: OwnerVaultPasswordUpdate, request: R
     }
 
 
-@api_router.delete("/admin/owner-vault/{user_id}/document")
-async def delete_owner_vault_document(user_id: str, request: Request):
+@api_router.post("/admin/owner-vault/file-password")
+async def set_owner_vault_file_password(payload: OwnerVaultFilePasswordUpdate, request: Request):
     user = await get_current_user(request)
     if user.get("role") != "owner":
         raise HTTPException(status_code=403, detail="Owner access required")
+
+    new_password = (payload.new_password or "").strip()
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="Owner vault file password must be at least 8 characters")
+
+    existing_hash = await get_owner_vault_file_password_hash()
+    current_password = (payload.current_password or "").strip()
+    if existing_hash:
+        if not current_password:
+            raise HTTPException(status_code=400, detail="Current owner vault file password is required")
+        if not verify_password(current_password, existing_hash):
+            raise HTTPException(status_code=401, detail="Invalid current owner vault file password")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.site_settings.update_one(
+        {"key": OWNER_VAULT_FILE_SETTINGS_KEY},
+        {"$set": {
+            "key": OWNER_VAULT_FILE_SETTINGS_KEY,
+            "password_hash": hash_password(new_password),
+            "updated_at": now,
+            "updated_by": user.get("email"),
+        }},
+        upsert=True,
+    )
+    return {
+        "message": "Owner vault file password saved",
+        "password_configured": True,
+    }
+
+
+@api_router.delete("/admin/owner-vault/{user_id}/document")
+async def delete_owner_vault_document(user_id: str, request: Request):
+    user = await require_owner_vault_file_access(request)
 
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:

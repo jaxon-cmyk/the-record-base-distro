@@ -6,18 +6,17 @@ import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
   Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
-  CalendarClock, AlertTriangle, Link2, Fingerprint, Video, Lock
+  CalendarClock, AlertTriangle, Link2, Fingerprint, Video
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, ResponsiveContainer
 } from 'recharts';
-import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasVideoDistributionAccess as canAccessVideoDistribution } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess } from '../lib/entitlements';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -33,7 +32,6 @@ export default function Dashboard() {
 
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
-  const hasVideoDistributionAccess = canAccessVideoDistribution(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
@@ -224,38 +222,16 @@ export default function Dashboard() {
                 Upload Music
               </Button>
             </Link>
-            {hasVideoDistributionAccess ? (
-              <Link to="/upload?mode=video">
-                <Button
-                  variant="outline"
-                  className="w-full sm:w-auto border-white/10 text-white hover:bg-white/5"
-                  data-testid="dashboard-upload-video-btn"
-                >
-                  <Video className="w-4 h-4 mr-2" />
-                  Upload Video
-                </Button>
-              </Link>
-            ) : (
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="outline"
-                      disabled
-                      className="w-full sm:w-auto border-white/10 text-gray-400 opacity-70 cursor-not-allowed"
-                      data-testid="dashboard-upload-video-btn"
-                    >
-                      <Video className="w-4 h-4 mr-2" />
-                      Upload Video
-                      <Lock className="w-3.5 h-3.5 ml-2 text-amber-300" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
-                    Music video distribution is Enterprise only.
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            )}
+            <Link to="/upload?mode=video">
+              <Button
+                variant="outline"
+                className="w-full sm:w-auto border-white/10 text-white hover:bg-white/5"
+                data-testid="dashboard-upload-video-btn"
+              >
+                <Video className="w-4 h-4 mr-2" />
+                Upload Video
+              </Button>
+            </Link>
           </div>
         </div>
 

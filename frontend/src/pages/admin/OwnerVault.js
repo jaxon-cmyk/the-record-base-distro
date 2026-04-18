@@ -14,6 +14,8 @@ export default function AdminOwnerVault() {
   const [accessLoading, setAccessLoading] = useState(true);
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const [passwordConfigured, setPasswordConfigured] = useState(false);
+  const [fileUnlocked, setFileUnlocked] = useState(false);
+  const [filePasswordConfigured, setFilePasswordConfigured] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedItem, setSelectedItem] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -22,9 +24,14 @@ export default function AdminOwnerVault() {
   const [deletingId, setDeletingId] = useState(null);
   const [unlocking, setUnlocking] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [fileUnlocking, setFileUnlocking] = useState(false);
+  const [filePasswordSaving, setFilePasswordSaving] = useState(false);
   const [unlockPassword, setUnlockPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [fileUnlockPassword, setFileUnlockPassword] = useState('');
+  const [fileCurrentPassword, setFileCurrentPassword] = useState('');
+  const [fileNewPassword, setFileNewPassword] = useState('');
   const [error, setError] = useState('');
   const previewObjectUrlRef = useRef('');
 
@@ -46,10 +53,15 @@ export default function AdminOwnerVault() {
     setAccessLoading(true);
     setError('');
     try {
-      const { data } = await adminAPI.getOwnerVaultAccess();
-      setPasswordConfigured(Boolean(data?.password_configured));
-      setVaultUnlocked(Boolean(data?.unlocked));
-      if (data?.unlocked) {
+      const [vaultAccess, fileAccess] = await Promise.all([
+        adminAPI.getOwnerVaultAccess(),
+        adminAPI.getOwnerVaultFileAccess(),
+      ]);
+      setPasswordConfigured(Boolean(vaultAccess.data?.password_configured));
+      setVaultUnlocked(Boolean(vaultAccess.data?.unlocked));
+      setFilePasswordConfigured(Boolean(fileAccess.data?.password_configured));
+      setFileUnlocked(Boolean(fileAccess.data?.unlocked));
+      if (vaultAccess.data?.unlocked) {
         await loadVault();
       } else {
         setLoading(false);
@@ -57,6 +69,8 @@ export default function AdminOwnerVault() {
     } catch (err) {
       setPasswordConfigured(false);
       setVaultUnlocked(false);
+      setFilePasswordConfigured(false);
+      setFileUnlocked(false);
       setLoading(false);
       setError(err.response?.data?.detail || 'Failed to load owner vault access.');
     } finally {
@@ -121,12 +135,66 @@ export default function AdminOwnerVault() {
     }
   };
 
+  const handleUnlockFiles = async () => {
+    if (!fileUnlockPassword.trim()) {
+      setError('Enter the file password.');
+      return;
+    }
+    setFileUnlocking(true);
+    setError('');
+    try {
+      await adminAPI.unlockOwnerVaultFiles({ password: fileUnlockPassword.trim() });
+      setFileUnlocked(true);
+      setFileUnlockPassword('');
+      await loadVault();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to unlock files.');
+    } finally {
+      setFileUnlocking(false);
+    }
+  };
+
+  const handleSaveFilePassword = async () => {
+    if (!fileNewPassword.trim()) {
+      setError('Enter a new file password.');
+      return;
+    }
+    if (fileNewPassword.trim().length < 8) {
+      setError('Owner vault file password must be at least 8 characters.');
+      return;
+    }
+    setFilePasswordSaving(true);
+    setError('');
+    try {
+      await adminAPI.setOwnerVaultFilePassword({
+        current_password: fileCurrentPassword.trim() || null,
+        new_password: fileNewPassword.trim(),
+      });
+      await adminAPI.unlockOwnerVaultFiles({ password: fileNewPassword.trim() });
+      setFilePasswordConfigured(true);
+      setFileUnlocked(true);
+      setFileCurrentPassword('');
+      setFileNewPassword('');
+      await loadVault();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to save file password.');
+    } finally {
+      setFilePasswordSaving(false);
+    }
+  };
+
   const handleView = async (item) => {
     if (!item?.id) return;
     if (!item.compliance_document_path || item.compliance_document_removed_at) {
       setSelectedItem(item);
       setPreviewUrl('');
       setError('This W-9 was deleted off-platform.');
+      return;
+    }
+    if (!fileUnlocked) {
+      setSelectedItem(item);
+      setPreviewUrl('');
+      setError('Unlock the file password before viewing documents.');
       return;
     }
     setSelectedItem(item);
@@ -211,7 +279,7 @@ export default function AdminOwnerVault() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white">Owner Area</h1>
-              <p className="text-gray-400 text-sm">Private owner-only access to local compliance storage.</p>
+              <p className="text-gray-400 text-sm">Private owner-only access to local compliance storage. Files require a second password to open.</p>
             </div>
           </div>
         </div>
@@ -311,7 +379,7 @@ export default function AdminOwnerVault() {
                         type="button"
                         variant="outline"
                         onClick={() => handleView(item)}
-                        disabled={!hasDocument}
+                        disabled={!hasDocument || !fileUnlocked}
                         className="border-white/10 bg-surface-elevated text-white hover:bg-white/5"
                       >
                         <Eye className="w-4 h-4 mr-2" />
@@ -321,7 +389,7 @@ export default function AdminOwnerVault() {
                         type="button"
                         variant="outline"
                         onClick={() => handleDelete(item)}
-                        disabled={deletingId === item.id || !hasDocument}
+                        disabled={deletingId === item.id || !hasDocument || !fileUnlocked}
                         className="border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-white"
                       >
                         {deletingId === item.id ? (
@@ -336,7 +404,7 @@ export default function AdminOwnerVault() {
                       <Button
                         type="button"
                         onClick={() => handleVerify(item)}
-                        disabled={verifyingId === item.id || verified}
+                        disabled={verifyingId === item.id || verified || !fileUnlocked}
                         className="bg-amber-500 hover:bg-amber-600 text-white"
                       >
                         {verifyingId === item.id ? (
@@ -373,6 +441,59 @@ export default function AdminOwnerVault() {
               <p className="text-sm text-gray-400">Select a document to inspect it privately.</p>
             </div>
             {previewLoading && <Loader2 className="w-5 h-5 text-[#0070f3] animate-spin" />}
+          </div>
+
+          <div className="mb-4 rounded-xl border border-white/10 bg-surface-elevated p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-unbounded text-sm text-white">File Password</h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  {filePasswordConfigured
+                    ? 'Unlock this before previewing W-9 files.'
+                    : 'Set the first password for W-9 access.'}
+                </p>
+              </div>
+              <Lock className={`w-4 h-4 ${fileUnlocked ? 'text-emerald-300' : 'text-amber-300'}`} />
+            </div>
+            <div className="mt-3 space-y-3">
+              {filePasswordConfigured ? (
+                <Input
+                  type="password"
+                  value={fileUnlockPassword}
+                  onChange={(e) => setFileUnlockPassword(e.target.value)}
+                  placeholder="File password"
+                  className="bg-surface border-white/10 text-white"
+                />
+              ) : (
+                <>
+                  <Input
+                    type="password"
+                    value={fileCurrentPassword}
+                    onChange={(e) => setFileCurrentPassword(e.target.value)}
+                    placeholder="Current file password (optional)"
+                    className="bg-surface border-white/10 text-white"
+                  />
+                  <Input
+                    type="password"
+                    value={fileNewPassword}
+                    onChange={(e) => setFileNewPassword(e.target.value)}
+                    placeholder="New file password"
+                    className="bg-surface border-white/10 text-white"
+                  />
+                </>
+              )}
+              <Button
+                type="button"
+                onClick={filePasswordConfigured ? handleUnlockFiles : handleSaveFilePassword}
+                disabled={filePasswordConfigured ? fileUnlocking : filePasswordSaving}
+                className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+              >
+                {filePasswordConfigured
+                  ? (fileUnlocking ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <KeyRound className="w-4 h-4 mr-2" />)
+                  : (filePasswordSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <KeyRound className="w-4 h-4 mr-2" />)}
+                {filePasswordConfigured ? (fileUnlocked ? 'Files Unlocked' : 'Unlock Files') : 'Set File Password'}
+              </Button>
+            </div>
           </div>
 
           {selectedItem ? (
@@ -439,6 +560,7 @@ export default function AdminOwnerVault() {
                   </Button>
                 </div>
               </div>
+
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-white/10 bg-surface-elevated p-10 text-center text-gray-400">
