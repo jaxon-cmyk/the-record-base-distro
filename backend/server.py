@@ -2444,6 +2444,21 @@ def validate_upload_file(file: UploadFile, *, allowed_extensions: set[str], max_
     return extension
 
 
+async def stream_upload_file_to_path(file: UploadFile, path: Path, *, max_bytes: int, chunk_size: int = 8 * 1024 * 1024) -> int:
+    bytes_written = 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            bytes_written += len(chunk)
+            if bytes_written > max_bytes:
+                raise HTTPException(status_code=400, detail="Video file exceeds the 5GB upload limit")
+            handle.write(chunk)
+    return bytes_written
+
+
 def normalize_site_staff_page(value: Optional[str]) -> str:
     normalized = (value or "").strip().lower()
     if normalized not in {"pricing", "careers"}:
@@ -9153,18 +9168,24 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
         ext = validate_upload_file(
             file,
             allowed_extensions={"mp4", "mov", "m4v"},
-            max_bytes=500 * 1024 * 1024,
+            max_bytes=5 * 1024 * 1024 * 1024,
             label="Video file",
         )
-        content = await file.read()
-        if len(content) > 500 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Video file exceeds the 500MB upload limit")
-
-        for existing_path in get_video_file_candidates(release_id):
-            remove_file_if_exists(existing_path)
 
         path = get_video_file_path(release_id, ext)
-        path.write_bytes(content)
+        temp_path = path.with_name(f"{path.name}.part")
+        for existing_path in get_video_file_candidates(release_id):
+            remove_file_if_exists(existing_path)
+        try:
+            bytes_written = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=5 * 1024 * 1024 * 1024,
+            )
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
         stored_path = str(path)
 
         await db.releases.update_one(
@@ -9172,7 +9193,7 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
             {"$set": {
                 "video_path": stored_path,
                 "video_original_filename": file.filename,
-                "video_size_bytes": len(content),
+                "video_size_bytes": bytes_written,
                 "video_uploaded_at": datetime.now(timezone.utc).isoformat(),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }}

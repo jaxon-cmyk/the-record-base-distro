@@ -184,7 +184,7 @@ const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
 const MAX_ARTWORK_BYTES = 15 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
 
 const sanitizeForMatch = (value = '') => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -207,7 +207,7 @@ const validateVideoFile = (file) => {
   if (!file) return '';
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (!['mp4', 'mov', 'm4v'].includes(extension || '')) return 'Video must be MP4, MOV, or M4V.';
-  if (file.size > MAX_VIDEO_BYTES) return 'Video must be 500MB or smaller.';
+  if (file.size > MAX_VIDEO_BYTES) return 'Video must be 5GB or smaller.';
   return '';
 };
 
@@ -2311,7 +2311,7 @@ export default function Upload() {
                       <div className="text-center">
                         <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
                         <p className="text-gray-300">Click or drop your video file</p>
-                        <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 500MB</p>
+                        <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 5GB</p>
                       </div>
                     )}
                   </label>
