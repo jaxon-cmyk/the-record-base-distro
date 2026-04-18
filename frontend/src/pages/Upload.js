@@ -26,7 +26,7 @@ import {
   ExternalLink, Instagram, RefreshCcw, UploadCloud, Video
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { releasesAPI } from '../lib/api';
+import { paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
@@ -1304,7 +1304,7 @@ export default function Upload() {
       if (isVideoDistribution && !videoUploadUnlocked) {
         setUploadPhase('Starting Stripe checkout...');
         setUploadProgress(20);
-        const { data: checkout } = await releasesAPI.createVideoCheckout(window.location.origin, releaseId);
+        const { data: checkout } = await paymentsAPI.createVideoCheckout(window.location.origin, releaseId);
         if (!checkout?.url) {
           throw new Error('Stripe checkout did not return a redirect URL.');
         }
