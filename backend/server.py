@@ -8964,14 +8964,15 @@ async def submit_release(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
+    distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
     tracks = release.get("tracks") or []
-    if tracks and any(not track.get("audio_path") for track in tracks):
-        raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
-    if (release.get("distribution_mode") or "music").strip().lower() == "video":
+    if distribution_mode == "video":
         if user.get("role") not in INTERNAL_ROLES and not await has_paid_video_distribution_transaction(release_id):
             raise HTTPException(status_code=403, detail="Please complete video payment before submission")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
+    elif tracks and any(not track.get("audio_path") for track in tracks):
+        raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
