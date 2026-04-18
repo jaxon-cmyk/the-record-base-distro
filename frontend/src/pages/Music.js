@@ -142,6 +142,16 @@ export default function MusicCatalog() {
     }
   };
 
+  const handleDeleteRelease = async (releaseId, title) => {
+    if (!window.confirm(`Delete "${title}"? This will permanently remove the draft and cannot be undone.`)) return;
+    try {
+      await releasesAPI.delete(releaseId);
+      loadReleases();
+    } catch (err) {
+      console.error('Failed to delete release:', err);
+    }
+  };
+
   const filteredReleases = releases.filter((r) =>
     ((r.distribution_mode || 'music').toLowerCase() === catalogType) &&
     (
@@ -479,16 +489,28 @@ export default function MusicCatalog() {
                         </a>
                       )}
 
-                      {release.status !== 'takedown_requested' && !isViewer && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleRequestTakedown(release.id, release.title)}
-                          className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
-                          data-testid={`request-takedown-${release.id}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
+                      {!isViewer && (
+                        (['draft', 'owner_review', 'pending', 'approved', 'rejected', 'store_rejected'].includes((release.status || '').toLowerCase()) ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDeleteRelease(release.id, release.title)}
+                            className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                            data-testid={`delete-release-${release.id}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        ) : release.status !== 'takedown_requested' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleRequestTakedown(release.id, release.title)}
+                            className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                            data-testid={`request-takedown-${release.id}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        ) : null)
                       )}
                     </div>
                   </div>
