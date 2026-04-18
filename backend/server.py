@@ -895,6 +895,29 @@ def can_access_video_distribution(user: dict, release: Optional[dict] = None) ->
     return bool(release.get("video_distribution_paid_at"))
 
 
+def is_release_marked_video_paid(release: Optional[dict]) -> bool:
+    if not release:
+        return False
+    if (release.get("video_distribution_payment_status") or "").strip().lower() == "paid":
+        return True
+    return bool(release.get("video_distribution_paid_at"))
+
+
+async def has_paid_video_distribution_transaction(release_id: str) -> bool:
+    release_id = (release_id or "").strip()
+    if not release_id:
+        return False
+    txn = await db.payment_transactions.find_one(
+        {
+            "release_id": release_id,
+            "purpose": "video_distribution",
+            "payment_status": "paid",
+        },
+        {"_id": 0},
+    )
+    return bool(txn)
+
+
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
     return AUDIO_UPLOAD_DIR / f"{release_id}_audio.{extension}"
 
@@ -6680,8 +6703,26 @@ async def create_video_checkout(request: Request):
     if (release.get("distribution_mode") or "music").strip().lower() != "video":
         raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
 
-    if can_access_video_distribution(user, release):
+    release_marked_paid = is_release_marked_video_paid(release)
+    paid_transaction_exists = await has_paid_video_distribution_transaction(release_id)
+    if release_marked_paid and paid_transaction_exists:
         raise HTTPException(status_code=400, detail="This video release is already paid for")
+    if release_marked_paid and not paid_transaction_exists:
+        logger.warning(
+            "Clearing stale video payment state for release %s before creating checkout",
+            release_id,
+        )
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "video_distribution_payment_status": "unpaid",
+                "video_distribution_paid_at": None,
+                "video_distribution_checkout_session_id": None,
+                "video_distribution_amount_total": None,
+                "video_distribution_currency": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
+        )
 
     video_config = get_video_distribution_config()
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=video"
@@ -8897,7 +8938,7 @@ async def submit_release(release_id: str, request: Request):
     if tracks and any(not track.get("audio_path") for track in tracks):
         raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
     if (release.get("distribution_mode") or "music").strip().lower() == "video":
-        if not can_access_video_distribution(user, release):
+        if user.get("role") not in INTERNAL_ROLES and not await has_paid_video_distribution_transaction(release_id):
             raise HTTPException(status_code=403, detail="Please complete video payment before submission")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
@@ -9091,7 +9132,7 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
             raise HTTPException(status_code=403, detail="Access denied")
         if (release.get("distribution_mode") or "music").strip().lower() != "video":
             raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
-        if not can_access_video_distribution(user, release):
+        if user.get("role") not in INTERNAL_ROLES and not await has_paid_video_distribution_transaction(release_id):
             raise HTTPException(status_code=403, detail="Please complete video payment before uploading the file")
 
         ext = validate_upload_file(
