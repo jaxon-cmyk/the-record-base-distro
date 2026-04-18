@@ -180,7 +180,7 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/videos" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredAccess="video_distribution">
               <Videos />
             </ProtectedRoute>
           } />

@@ -90,6 +90,6 @@ export function hasArtistRosterAccess(user) {
 }
 
 export function hasVideoDistributionAccess(user) {
-  // Video distribution is now pay-per-release; only internal roles bypass the paywall.
-  return INTERNAL_ROLES.has(user?.role);
+  if (INTERNAL_ROLES.has(user?.role)) return true;
+  return getEffectivePlan(user) === 'enterprise';
 }

@@ -26,9 +26,9 @@ import {
   ExternalLink, Instagram, RefreshCcw, UploadCloud, Video
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { paymentsAPI, releasesAPI } from '../lib/api';
+import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 
 const genres = [
@@ -355,17 +355,15 @@ export default function Upload() {
   const [existingRelease, setExistingRelease] = useState(null);
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
+  const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const selectedMode = (
     searchParams.get('mode') === 'video'
     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
   ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
   const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
-  const videoUploadUnlocked = videoDistributionPaid;
-  const videoSubmitButtonLabel = videoDistributionPaid
-    ? 'Submit Video'
-    : 'Continue to Payment';
-  const [videoPromoCodeInput, setVideoPromoCodeInput] = useState('');
+  const videoUploadUnlocked = canAccessVideoDistribution;
+  const videoSubmitButtonLabel = 'Submit Video';
 
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -433,6 +431,15 @@ export default function Upload() {
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
   const [videoFile, setVideoFile] = useState(null);
   const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });
+
+  useEffect(() => {
+    if (!isVideoDistribution || canAccessVideoDistribution) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('mode', 'music');
+    setSearchParams(nextParams, { replace: true });
+    setCurrentStep(1);
+    setError('Video distribution uploads are only available on the Enterprise plan.');
+  }, [canAccessVideoDistribution, isVideoDistribution, searchParams, setSearchParams]);
 
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
@@ -1309,19 +1316,8 @@ export default function Upload() {
         setReleaseId(release.id);
       }
 
-      if (isVideoDistribution && !videoUploadUnlocked) {
-        setUploadPhase('Starting Stripe checkout...');
-        setUploadProgress(20);
-        const { data: checkout } = await paymentsAPI.createVideoCheckout(
-          window.location.origin,
-          releaseId,
-          videoPromoCodeInput.trim(),
-        );
-        if (!checkout?.url) {
-          throw new Error('Stripe checkout did not return a redirect URL.');
-        }
-        window.location.href = checkout.url;
-        return;
+      if (isVideoDistribution && !canAccessVideoDistribution) {
+        throw new Error('Video distribution uploads are only available on the Enterprise plan.');
       }
 
       if (artworkFile) {
@@ -2268,73 +2264,52 @@ export default function Upload() {
                     </p>
                   </div>
                 </div>
-                {videoUploadUnlocked ? (
-                  <label
-                    className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
-                      videoFile || existingRelease?.video_path
-                        ? 'border-[#0070f3]/50 bg-black/20'
-                        : 'border-white/20 hover:border-white/40 bg-black/10'
-                    }`}
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      handleVideoChange(event.dataTransfer.files?.[0]);
-                    }}
-                  >
-                    <input
-                      type="file"
-                      accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
-                      onChange={(e) => handleVideoChange(e.target.files?.[0])}
-                      className="hidden"
-                    />
-                    {videoFile ? (
-                      <div className="flex items-center gap-4">
-                        <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
-                          <Video className="w-7 h-7 text-[#0070f3]" />
-                        </div>
-                        <div>
-                          <p className="text-white font-medium">{videoFile.name}</p>
-                          <p className="text-sm text-gray-400">Click to change</p>
-                        </div>
+                <label
+                  className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
+                    videoFile || existingRelease?.video_path
+                      ? 'border-[#0070f3]/50 bg-black/20'
+                      : 'border-white/20 hover:border-white/40 bg-black/10'
+                  }`}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    handleVideoChange(event.dataTransfer.files?.[0]);
+                  }}
+                >
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
+                    onChange={(e) => handleVideoChange(e.target.files?.[0])}
+                    className="hidden"
+                  />
+                  {videoFile ? (
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                        <Video className="w-7 h-7 text-[#0070f3]" />
                       </div>
-                    ) : existingRelease?.video_path ? (
-                      <div className="flex items-center gap-4">
-                        <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
-                          <Video className="w-7 h-7 text-emerald-300" />
-                        </div>
-                        <div>
-                          <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
-                          <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
-                        </div>
+                      <div>
+                        <p className="text-white font-medium">{videoFile.name}</p>
+                        <p className="text-sm text-gray-400">Click to change</p>
                       </div>
-                    ) : (
-                      <div className="text-center">
-                        <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
-                        <p className="text-gray-300">Click or drop your video file</p>
-                        <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 5GB</p>
-                      </div>
-                    )}
-                  </label>
-                ) : (
-                  <div className="mt-5 rounded-xl border border-dashed border-white/20 bg-surface p-6 text-center">
-                    <p className="text-white font-medium">Continue to payment to unlock upload</p>
-                    <p className="mt-2 text-sm text-gray-400">
-                      We will save this draft and send you to Stripe for the $30 video fee. Come back here after payment to upload the master file.
-                    </p>
-                    <div className="mt-4 max-w-sm mx-auto text-left">
-                      <Label className="text-gray-300">Coupon / promo code</Label>
-                      <Input
-                        value={videoPromoCodeInput}
-                        onChange={(e) => setVideoPromoCodeInput(e.target.value)}
-                        placeholder="Enter code if you have one"
-                        className="mt-1 bg-surface border-white/10 text-white"
-                      />
-                      <p className="mt-2 text-xs text-gray-500">
-                        Leave this blank to let Stripe show its own promotion-code field at checkout.
-                      </p>
                     </div>
-                  </div>
-                )}
+                  ) : existingRelease?.video_path ? (
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
+                        <Video className="w-7 h-7 text-emerald-300" />
+                      </div>
+                      <div>
+                        <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
+                        <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center">
+                      <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                      <p className="text-gray-300">Click or drop your video file</p>
+                      <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 5GB</p>
+                    </div>
+                  )}
+                </label>
                 {videoUploadStatus.message && (
                   <div className="mt-2 flex items-center gap-2 text-xs">
                     {videoUploadStatus.state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
@@ -3184,21 +3159,26 @@ export default function Upload() {
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant={isVideoDistribution ? 'default' : 'outline'}
-                        onClick={() => setDistributionMode('video')}
-                        className={isVideoDistribution
-                          ? 'bg-amber-500 hover:bg-amber-400 text-black'
-                          : 'border-white/10 text-white hover:bg-white/5'}
-                        data-testid="upload-mode-video"
-                      >
-                        <Video className="w-4 h-4 mr-2" />
-                        Upload Video
-                      </Button>
+                      <span>
+                        <Button
+                          type="button"
+                          variant={isVideoDistribution ? 'default' : 'outline'}
+                          onClick={() => setDistributionMode('video')}
+                          disabled={!canAccessVideoDistribution}
+                          className={isVideoDistribution
+                            ? 'bg-amber-500 hover:bg-amber-400 text-black'
+                            : 'border-white/10 text-white hover:bg-white/5'}
+                          data-testid="upload-mode-video"
+                        >
+                          <Video className="w-4 h-4 mr-2" />
+                          Upload Video
+                        </Button>
+                      </span>
                     </TooltipTrigger>
                     <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
-                      Music video distribution uses a one-time $30 checkout. Start a video release to unlock the upload flow.
+                      {canAccessVideoDistribution
+                        ? 'Video distribution uploads are available on the Enterprise plan.'
+                        : 'Upgrade to Enterprise to unlock video distribution uploads.'}
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>

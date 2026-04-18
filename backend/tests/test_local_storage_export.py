@@ -212,6 +212,8 @@ def test_create_release_normalizes_pasted_store_profile_links(monkeypatch):
 def test_create_release_persists_video_distribution_fields(monkeypatch):
     fake_db = FakeDB([])
     monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "sync_release_split_records", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
 
     async def fake_user(_request):
         return {
@@ -242,6 +244,40 @@ def test_create_release_persists_video_distribution_fields(monkeypatch):
     assert stored["vevo_channel_action"] == "create"
     assert stored["video_beta_acknowledged"] is True
     assert stored["vevo_channel_reference"] is None
+    assert stored["video_distribution_payment_status"] == "included"
+
+
+def test_create_release_blocks_non_enterprise_video_distribution(monkeypatch):
+    fake_db = FakeDB([])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {
+            "_id": "user-video-blocked",
+            "team_id": None,
+            "plan": "artist",
+            "label_name": None,
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.ReleaseCreate(
+        title="Blocked Video Release",
+        distribution_mode="video",
+        genre="Pop",
+        language="English",
+        release_date="2026-04-07",
+        primary_artists=["Blocked Artist"],
+        rights_certified=True,
+        vevo_channel_action="create",
+        video_beta_acknowledged=True,
+    )
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        run(server.create_release(payload, make_request()))
+
+    assert exc_info.value.status_code == 403
+    assert "Enterprise plan" in exc_info.value.detail
 
 
 def test_update_release_normalizes_pasted_store_profile_links(monkeypatch):
@@ -368,6 +404,33 @@ def test_upload_video_replaces_existing_file(monkeypatch, tmp_path):
     assert response["url"] == "https://api.therecordbase.com/uploads/video/release-video_video.mp4"
     assert fake_db.releases.docs["release-video"]["video_path"] == str(new_video)
     assert fake_db.releases.docs["release-video"]["video_original_filename"] == "master.mp4"
+
+
+def test_upload_video_blocks_non_enterprise_access(monkeypatch, tmp_path):
+    video_dir = tmp_path / "video"
+    video_dir.mkdir()
+
+    release = {
+        "id": "release-video-blocked",
+        "user_id": "user-video-blocked",
+        "distribution_mode": "video",
+        "video_path": None,
+    }
+    fake_db = FakeDB([release])
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "VIDEO_UPLOAD_DIR", video_dir)
+
+    async def fake_user(_request):
+        return {"_id": "user-video-blocked", "role": "artist", "plan": "artist"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    with pytest.raises(server.HTTPException) as exc_info:
+        run(server.upload_video("release-video-blocked", make_request(), make_upload("master.mp4", b"new-video")))
+
+    assert exc_info.value.status_code == 403
+    assert "Enterprise plan" in exc_info.value.detail
 
 
 def test_delete_release_requests_takedown(monkeypatch, tmp_path):

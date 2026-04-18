@@ -5166,6 +5166,11 @@ def get_user_plan(user: dict) -> str:
     return ""
 
 
+def has_video_distribution_access(user: Optional[dict]) -> bool:
+    normalized_user = user or {}
+    return normalized_user.get("role") in INTERNAL_ROLES or get_user_plan(normalized_user) == "enterprise"
+
+
 def get_admin_plan(user: Optional[dict], release: Optional[dict] = None) -> str:
     plan = get_user_plan(user or {})
     if not plan and user and (user.get("role") or "").strip().lower() in {"label_owner", "label_manager"}:
@@ -7536,8 +7541,12 @@ async def create_video_checkout(request: Request):
         raise HTTPException(status_code=404, detail="Release not found")
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
+    if not has_video_distribution_access(user):
+        raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
     if (release.get("distribution_mode") or "music").strip().lower() != "video":
         raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
+    if user.get("role") not in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Enterprise video distribution does not require a separate checkout")
 
     release_marked_paid = is_release_marked_video_paid(release)
     paid_transaction_exists = await has_paid_video_distribution_transaction(release_id)
@@ -8256,6 +8265,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     if distribution_mode == "video":
+        if not has_video_distribution_access(user):
+            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
         if not release_data.video_beta_acknowledged:
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
@@ -8357,7 +8368,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
         "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
-        "video_distribution_payment_status": "unpaid" if distribution_mode == "video" else None,
+        "video_distribution_payment_status": "included" if distribution_mode == "video" else None,
         "video_distribution_paid_at": None,
         "video_distribution_checkout_session_id": None,
         "video_distribution_amount_total": None,
@@ -9659,12 +9670,16 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     vevo_channel_action = (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action") or "").strip().lower() or None
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     if distribution_mode == "video":
+        if not has_video_distribution_access(user):
+            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
         if not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
+        if (release.get("video_distribution_payment_status") or "").strip().lower() not in {"paid", "included"}:
+            update_dict["video_distribution_payment_status"] = "included"
 
     if "title" in update_dict:
         update_dict["title"] = normalize_tier_title(update_dict["title"])
@@ -9846,8 +9861,8 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
     tracks = release.get("tracks") or []
     if distribution_mode == "video":
-        if user.get("role") not in INTERNAL_ROLES and not await has_paid_video_distribution_transaction(release_id):
-            raise HTTPException(status_code=403, detail="Please complete video payment before submission")
+        if not has_video_distribution_access(user):
+            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
     elif tracks and any(not track.get("audio_path") for track in tracks):
@@ -10046,8 +10061,8 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
             raise HTTPException(status_code=403, detail="Access denied")
         if (release.get("distribution_mode") or "music").strip().lower() != "video":
             raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
-        if user.get("role") not in INTERNAL_ROLES and not await has_paid_video_distribution_transaction(release_id):
-            raise HTTPException(status_code=403, detail="Please complete video payment before uploading the file")
+        if not has_video_distribution_access(user):
+            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
 
         ext = validate_upload_file(
             file,

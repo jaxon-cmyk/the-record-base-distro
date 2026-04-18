@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { hasVideoDistributionAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { 
@@ -30,6 +31,7 @@ const statusConfig = {
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
+  const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -209,15 +211,17 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
             <Disc className="w-4 h-4 mr-2" />
             Music
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => updateCatalogType('video')}
-            className={isVideoCatalog ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
-          >
-            <Video className="w-4 h-4 mr-2" />
-            Videos
-          </Button>
+          {canAccessVideoDistribution && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => updateCatalogType('video')}
+              className={isVideoCatalog ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
+            >
+              <Video className="w-4 h-4 mr-2" />
+              Videos
+            </Button>
+          )}
         </div>
 
         {/* Filters */}
