@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -27,11 +27,12 @@ const statusConfig = {
   deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
 };
 
-export default function MusicCatalog() {
+export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
   const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submittingReleaseId, setSubmittingReleaseId] = useState('');
@@ -41,7 +42,10 @@ export default function MusicCatalog() {
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [errorMessage, setErrorMessage] = useState('');
   const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
-  const catalogType = searchParams.get('type') === 'video' ? 'video' : 'music';
+  const queryCatalogType = searchParams.get('type');
+  const catalogType = queryCatalogType === 'video' || queryCatalogType === 'music'
+    ? queryCatalogType
+    : defaultCatalogType;
   const isVideoCatalog = catalogType === 'video';
   const catalogTitle = isVideoCatalog ? 'Video Catalog' : 'Music Catalog';
   const catalogSubtitle = isVideoCatalog
@@ -57,13 +61,7 @@ export default function MusicCatalog() {
   const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const bulkActionVisible = !isVideoCatalog;
   const updateCatalogType = (nextType) => {
-    const nextParams = new URLSearchParams(searchParams);
-    if (nextType === 'video') {
-      nextParams.set('type', 'video');
-    } else {
-      nextParams.delete('type');
-    }
-    setSearchParams(nextParams, { replace: true });
+    navigate(nextType === 'video' ? '/videos' : '/music');
   };
 
   const loadReleases = useCallback(async () => {

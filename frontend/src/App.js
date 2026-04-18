@@ -40,6 +40,7 @@ import OnboardingProfile from "./pages/onboarding/Profile";
 import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Music from "./pages/Music";
+import Videos from "./pages/Videos";
 import Bank from "./pages/Bank";
 import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
@@ -176,6 +177,11 @@ function App() {
           <Route path="/music" element={
             <ProtectedRoute>
               <Music />
+            </ProtectedRoute>
+          } />
+          <Route path="/videos" element={
+            <ProtectedRoute>
+              <Videos />
             </ProtectedRoute>
           } />
           <Route path="/bank" element={

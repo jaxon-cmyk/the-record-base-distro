@@ -4,7 +4,7 @@ import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users, 
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -128,6 +128,7 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
+      { path: '/videos', label: 'Videos', icon: Video },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/tools', label: 'Tools', icon: Wrench },
@@ -136,7 +137,7 @@ export function Layout({ children }) {
       { path: '/support', label: 'Support', icon: HelpCircle },
     ];
     return isViewer
-      ? baseItems.filter((item) => ['/dashboard', '/music', '/bank'].includes(item.path))
+      ? baseItems.filter((item) => ['/dashboard', '/music', '/videos', '/bank'].includes(item.path))
       : baseItems;
   };
 

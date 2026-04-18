@@ -1,6 +1,9 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai', 'audio_qc', 'similarity'].includes(insight.source)) {
+  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai', 'audio_qc', 'similarity', 'video_qc'].includes(insight.source)) {
+    return null;
+  }
+  if ((release?.distribution_mode || '').toLowerCase() === 'video' && insight.source === 'youtube_probe') {
     return null;
   }
   return insight;
@@ -30,6 +33,7 @@ function formatCheckSummary(result, fallback) {
 export function getModerationChecks(release) {
   const details = release?.moderation_details || {};
   const crossTrackFindings = Array.isArray(details.cross_track_findings) ? details.cross_track_findings : [];
+  const isVideoDistribution = (release?.distribution_mode || '').toLowerCase() === 'video';
   const tracks = Array.isArray(details.tracks) && details.tracks.length > 0
     ? details.tracks
     : [{
@@ -40,6 +44,34 @@ export function getModerationChecks(release) {
       acoustid: details.acoustid,
       youtube_probe: details.youtube_probe,
     }];
+
+  if (isVideoDistribution) {
+    const videoChecks = [
+      {
+        key: 'video-free-ai',
+        label: 'Video Free AI Check',
+        status: formatCheckStatus(details.free_ai),
+        summary: formatCheckSummary(details.free_ai, 'Metadata heuristic scan passed.'),
+      },
+      {
+        key: 'video-file-qc',
+        label: 'Video File QC',
+        status: formatCheckStatus(details.video_qc),
+        summary: formatCheckSummary(details.video_qc, 'Video file inspection passed.'),
+      },
+    ];
+
+    return videoChecks.concat(
+      crossTrackFindings.length > 0
+        ? [{
+          key: 'cross-track-similarity',
+          label: 'Cross-Track Similarity',
+          status: 'flagged',
+          summary: crossTrackFindings[0],
+        }]
+        : []
+    );
+  }
 
   return tracks.flatMap((track) => ([
     {

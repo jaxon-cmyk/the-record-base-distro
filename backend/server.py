@@ -2872,6 +2872,46 @@ def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]
 
 def build_release_moderation_insight(release: dict) -> Optional[dict]:
     details = release.get("moderation_details") or {}
+    if is_video_distribution_release(release):
+        video_qc_result = details.get("video_qc") or {}
+        free_ai_result = details.get("free_ai") or {}
+
+        if free_ai_result and free_ai_result.get("passed") is False:
+            return {
+                "source": "free_ai",
+                "status": "flagged",
+                "reason": free_ai_result.get("reason"),
+                "findings": free_ai_result.get("findings") or [],
+                "warnings": free_ai_result.get("warnings") or [],
+            }
+
+        if video_qc_result and video_qc_result.get("passed") is False:
+            return {
+                "source": "video_qc",
+                "status": "flagged",
+                "reason": video_qc_result.get("reason"),
+                "findings": video_qc_result.get("findings") or [],
+            }
+
+        if video_qc_result and video_qc_result.get("passed") is True:
+            return {
+                "source": "video_qc",
+                "status": "passed",
+                "reason": video_qc_result.get("reason"),
+                "findings": video_qc_result.get("findings") or [],
+            }
+
+        if free_ai_result:
+            return {
+                "source": "free_ai",
+                "status": "passed" if free_ai_result.get("passed") else "flagged",
+                "reason": free_ai_result.get("reason"),
+                "findings": free_ai_result.get("findings") or [],
+                "warnings": free_ai_result.get("warnings") or [],
+            }
+
+        return None
+
     track_results = details.get("tracks") or []
     highlighted_track = next(
         (
@@ -3002,7 +3042,16 @@ def should_hold_for_internal_manual_review(reason: Optional[str], details: Optio
     if "could not be retrieved for inspection after multiple retries" in normalized_raw_error:
         return True
 
+    video_raw_error = ((details or {}).get("video_qc") or {}).get("raw_error")
+    normalized_video_raw_error = (video_raw_error or "").strip().lower()
+    if "could not be retrieved for inspection after multiple retries" in normalized_video_raw_error:
+        return True
+
     return False
+
+
+def is_video_distribution_release(release: Optional[dict]) -> bool:
+    return (release or {}).get("distribution_mode", "music").strip().lower() == "video"
 
 
 def get_release_audio_targets(release: dict) -> List[dict]:
@@ -3029,6 +3078,61 @@ def get_release_audio_targets(release: dict) -> List[dict]:
         }]
 
     return []
+
+
+async def run_video_qc_check(video_path: str) -> dict:
+    ffprobe_path = resolve_media_binary("ffprobe", FFPROBE_BINARY_PATH)
+    if not ffprobe_path:
+        return {"passed": False, "reason": "ffprobe is not installed.", "checker": "video_qc"}
+
+    result = await run_ffprobe_json(video_path)
+    if not result.get("passed"):
+        return {
+            "passed": False,
+            "reason": result.get("reason") or "ffprobe could not inspect the video file.",
+            "raw_error": result.get("raw_error"),
+            "checker": "video_qc",
+        }
+
+    payload = result.get("payload") or {}
+    streams = payload.get("streams") or []
+    video_stream = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
+    audio_stream = next((stream for stream in streams if stream.get("codec_type") == "audio"), None)
+    findings = []
+
+    if not video_stream:
+        findings.append("No video stream was detected.")
+    if not audio_stream:
+        findings.append("No audio stream was detected.")
+
+    if findings:
+        return {
+            "passed": False,
+            "reason": findings[0],
+            "findings": findings,
+            "checker": "video_qc",
+        }
+
+    duration = payload.get("format", {}).get("duration")
+    return {
+        "passed": True,
+        "reason": f"Video file is readable and contains audio/video streams{f' ({duration}s)' if duration else ''}.",
+        "findings": [],
+        "checker": "video_qc",
+        "streams": {
+            "video": {
+                "codec_name": video_stream.get("codec_name"),
+                "width": video_stream.get("width"),
+                "height": video_stream.get("height"),
+            },
+            "audio": {
+                "codec_name": audio_stream.get("codec_name"),
+                "sample_rate": audio_stream.get("sample_rate"),
+                "channels": audio_stream.get("channels"),
+            },
+        },
+        "duration": duration,
+    }
 
 
 def format_track_context(track_target: dict) -> str:
@@ -3687,6 +3791,9 @@ async def set_release_moderation_state(release_id: str, status: str, reason: Opt
 async def run_release_moderation_pipeline(release_id: str):
     try:
         release = await db.releases.find_one({"id": release_id})
+        if release and is_video_distribution_release(release):
+            await run_video_distribution_moderation_pipeline(release_id)
+            return
         audio_targets = get_release_audio_targets(release or {})
         if not release or not audio_targets:
             return
@@ -3855,6 +3962,68 @@ async def run_release_moderation_pipeline(release_id: str):
     except Exception as e:
         logger.error(f"Moderation pipeline failed for {release_id}: {e}")
         await set_release_moderation_state(release_id, "FLAGGED", "Moderation pipeline error.", {"error": str(e)})
+
+
+async def run_video_distribution_moderation_pipeline(release_id: str):
+    try:
+        release = await db.releases.find_one({"id": release_id})
+        if not release or not is_video_distribution_release(release):
+            return
+
+        await set_release_moderation_state(release_id, "PROCESSING", None)
+
+        video_path = release.get("video_path")
+        if not video_path:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                "A video file is required before review can continue.",
+                {"error": "Missing video file."},
+            )
+            return
+
+        free_ai_result = run_free_ai_metadata_check(release, {"track_number": 1, "title": release.get("title") or "Video"})
+        video_qc_result = await run_video_qc_check(video_path)
+
+        if not free_ai_result["passed"]:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                f'Video metadata failed AI review: {free_ai_result["reason"]}.',
+                {
+                    "free_ai": free_ai_result,
+                    "video_qc": video_qc_result,
+                    "video_review": {"title": release.get("title"), "video_path": video_path},
+                },
+            )
+            return
+
+        if not video_qc_result["passed"]:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                f'Video file failed inspection: {video_qc_result["reason"]}.',
+                {
+                    "free_ai": free_ai_result,
+                    "video_qc": video_qc_result,
+                    "video_review": {"title": release.get("title"), "video_path": video_path},
+                },
+            )
+            return
+
+        await set_release_moderation_state(
+            release_id,
+            "CLEARED",
+            None,
+            {
+                "free_ai": free_ai_result,
+                "video_qc": video_qc_result,
+                "video_review": {"title": release.get("title"), "video_path": video_path},
+            },
+        )
+    except Exception as e:
+        logger.error(f"Video moderation pipeline failed for {release_id}: {e}")
+        await set_release_moderation_state(release_id, "FLAGGED", "Video moderation pipeline error.", {"error": str(e)})
 
 # Email helper
 async def send_notification_email(to_email: str, subject: str, html: str):
@@ -8944,6 +9113,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
 
     if should_resubmit_for_review and update_dict.get("moderation_status") == "PROCESSING" and updated_release.get("audio_path"):
         background_tasks.add_task(run_release_moderation_pipeline, release_id)
+    if should_resubmit_for_review and update_dict.get("moderation_status") == "PROCESSING" and is_video_distribution_release(updated_release) and updated_release.get("video_path"):
+        background_tasks.add_task(run_video_distribution_moderation_pipeline, release_id)
 
     if should_resubmit_for_review:
         return {
@@ -8954,7 +9125,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     return {"message": "Release updated"}
 
 @api_router.post("/releases/{release_id}/submit")
-async def submit_release(release_id: str, request: Request):
+async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot submit releases")
     release = await db.releases.find_one({"id": release_id})
@@ -8990,6 +9161,10 @@ async def submit_release(release_id: str, request: Request):
     )
     if next_status == "owner_review":
         return {"message": "Release submitted for owner review"}
+    if is_video_distribution_release(release):
+        background_tasks.add_task(run_video_distribution_moderation_pipeline, release_id)
+    else:
+        background_tasks.add_task(run_release_moderation_pipeline, release_id)
     return {"message": "Release submitted for review"}
 
 
@@ -11021,11 +11196,16 @@ async def get_admin_release_library(request: Request):
 
 
 @api_router.get("/admin/queue")
-async def get_admin_queue(request: Request):
+async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Query(None)):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
 
-    releases = await db.releases.find({"status": "pending"}, {"_id": 0}).to_list(250)
+    query = {"status": "pending"}
+    normalized_distribution_mode = (distribution_mode or "").strip().lower()
+    if normalized_distribution_mode in {"music", "video"}:
+        query["distribution_mode"] = normalized_distribution_mode
+
+    releases = await db.releases.find(query, {"_id": 0}).to_list(250)
     user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
     owners = []
     for user_id in user_ids:

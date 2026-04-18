@@ -209,8 +209,12 @@ export default function AdminExport() {
 
       return (
         <p className="text-xs text-red-300 mt-2 line-clamp-3">
-          {acoustIdInsight.source === 'pipeline' ? 'Pipeline error: ' : 'Probe error: '}
-          {acoustIdInsight.error}
+          {acoustIdInsight.source === 'pipeline'
+            ? 'Pipeline error: '
+            : acoustIdInsight.source === 'video_qc'
+              ? 'Video QC error: '
+              : 'Probe error: '}
+          {acoustIdInsight.error || acoustIdInsight.reason || 'Unknown issue'}
         </p>
       );
     }
@@ -218,7 +222,11 @@ export default function AdminExport() {
     return (
       <div className="rounded-xl border border-white/10 bg-surface-elevated p-4">
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
-          {acoustIdInsight.source === 'pipeline' ? 'Moderation Insight' : 'AcoustID Insight'}
+          {acoustIdInsight.source === 'pipeline'
+            ? 'Moderation Insight'
+            : acoustIdInsight.source === 'video_qc'
+              ? 'Video QC Insight'
+              : 'AcoustID Insight'}
         </p>
         {acoustIdInsight.status === 'matched' ? (
           <>
@@ -249,9 +257,11 @@ export default function AdminExport() {
             <p className="text-sm text-white">
               {acoustIdInsight.source === 'pipeline'
                 ? 'The moderation pipeline failed before it could finish.'
+                : acoustIdInsight.source === 'video_qc'
+                  ? 'Video inspection found a file issue to review.'
                 : 'Probe failed before a match could be identified.'}
             </p>
-            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error}</p>
+            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error || acoustIdInsight.reason}</p>
           </>
         )}
       </div>

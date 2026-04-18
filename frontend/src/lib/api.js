@@ -281,7 +281,7 @@ export const toolsAPI = {
 export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
-  getQueue: () => api.get('/admin/queue'),
+  getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
   generateCareerListing: (data) => api.post('/admin/careers/listings/generate', data),

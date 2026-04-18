@@ -785,7 +785,7 @@ export default function Dashboard() {
                 My Music
               </Button>
             </Link>
-            <Link to="/music?type=video">
+            <Link to="/videos">
               <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
                 <Video className="w-4 h-4 mr-2 text-amber-300" />
                 My Videos

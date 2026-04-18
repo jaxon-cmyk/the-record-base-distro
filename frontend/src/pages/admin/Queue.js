@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { getPlanSortRank } from '../../lib/entitlements';
@@ -31,6 +32,7 @@ const moderationConfig = {
 };
 
 export default function AdminQueue() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -39,20 +41,33 @@ export default function AdminQueue() {
   const [actionLoading, setActionLoading] = useState(false);
   const [queueDrafts, setQueueDrafts] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
+  const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
+  const isVideoQueue = queueType === 'video';
 
   useEffect(() => {
     loadQueue();
-  }, []);
+  }, [queueType]);
 
   const loadQueue = async () => {
+    setLoading(true);
     try {
-      const { data } = await adminAPI.getQueue();
+      const { data } = await adminAPI.getQueue(queueType);
       setReleases(data);
     } catch (err) {
       console.error('Failed to load queue:', err);
     } finally {
       setLoading(false);
     }
+  };
+
+  const setQueueType = (nextType) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextType === 'video') {
+      nextParams.set('type', 'video');
+    } else {
+      nextParams.delete('type');
+    }
+    setSearchParams(nextParams, { replace: true });
   };
 
   const handleApprove = async (releaseId) => {
@@ -230,6 +245,8 @@ export default function AdminQueue() {
             ? 'Moderation Insight'
             : acoustIdInsight.source === 'youtube_probe'
               ? 'YouTube Content ID Insight'
+              : acoustIdInsight.source === 'video_qc'
+                ? 'Video QC Insight'
               : acoustIdInsight.source === 'free_ai'
                 ? 'Free AI Check'
                 : acoustIdInsight.source === 'audio_qc'
@@ -318,6 +335,17 @@ export default function AdminQueue() {
             <p className="text-sm text-white">Cross-track duplicate or similarity risk was detected.</p>
             <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
           </>
+        ) : acoustIdInsight.source === 'video_qc' ? (
+          <>
+            <p className="text-sm text-white">
+              {acoustIdInsight.status === 'passed'
+                ? 'Video inspection passed.'
+                : 'Video inspection found a file issue to review.'}
+            </p>
+            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${acoustIdInsight.status === 'passed' ? 'text-emerald-300' : 'text-red-300'}`}>
+              {acoustIdInsight.reason || acoustIdInsight.error || 'Video file inspection completed.'}
+            </p>
+          </>
         ) : (
           <>
             <p className="text-sm text-white">
@@ -383,13 +411,34 @@ export default function AdminQueue() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-queue-title">
-                Release Queue
+                {isVideoQueue ? 'Video Queue' : 'Release Queue'}
               </h1>
               <p className="text-gray-400 text-sm">
-                Review and approve pending releases
+                {isVideoQueue
+                  ? 'Review pending music video releases, preview the master, and clear the queue.'
+                  : 'Review and approve pending releases'}
               </p>
             </div>
           </div>
+        </div>
+
+        <div className="mb-6 inline-flex rounded-lg border border-white/10 bg-surface p-1">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setQueueType('music')}
+            className={!isVideoQueue ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-400 hover:text-white'}
+          >
+            Music
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setQueueType('video')}
+            className={isVideoQueue ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
+          >
+            Videos
+          </Button>
         </div>
 
         {/* Search */}
@@ -414,13 +463,14 @@ export default function AdminQueue() {
             <CheckCircle2 className="w-16 h-16 text-emerald-500/50 mx-auto mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">Queue is empty</h3>
             <p className="text-gray-400">
-              No releases pending approval at this time
+              {isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
             </p>
           </div>
         ) : (
           <div className="space-y-4">
             {filteredReleases.map((release, i) => {
               const previewTrack = (release.tracks || []).find((track) => track.audio_url);
+              const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               return (
               <motion.div
                 key={release.id}
@@ -552,7 +602,23 @@ export default function AdminQueue() {
                       </p>
                     </div>
 
-                    {previewTrack?.audio_url && (
+                    {isVideoRelease && release.download_video_url ? (
+                      <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
+                        <div className="flex items-center gap-2 mb-2">
+                          <Play className="w-4 h-4 text-amber-300" />
+                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Video Preview</p>
+                        </div>
+                        <p className="text-xs text-gray-400 mb-2">
+                          {release.video_original_filename || 'Uploaded video'}
+                        </p>
+                        <video
+                          controls
+                          preload="metadata"
+                          src={release.download_video_url}
+                          className="w-full max-w-3xl rounded-lg border border-white/10 bg-black"
+                        />
+                      </div>
+                    ) : previewTrack?.audio_url && (
                       <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
                         <div className="flex items-center gap-2 mb-2">
                           <Play className="w-4 h-4 text-[#66a8ff]" />
