@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
-import { formatAcoustIdScore, getAcoustIdInsight } from '../../lib/moderation';
+import { formatAcoustIdScore, getAcoustIdInsight, getVideoScanHeadline, getVideoScanSupportNote } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -262,12 +262,21 @@ export default function AdminExport() {
               {acoustIdInsight.source === 'pipeline'
                 ? 'The moderation pipeline failed before it could finish.'
                 : acoustIdInsight.source === 'video_text_ai'
-                  ? 'Video frame scan found visible text or overlays to review.'
+                  ? getVideoScanHeadline(acoustIdInsight)
                 : acoustIdInsight.source === 'video_qc'
                   ? 'Video inspection found a file issue to review.'
                 : 'Probe failed before a match could be identified.'}
             </p>
-            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error || acoustIdInsight.reason}</p>
+            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
+              acoustIdInsight.source === 'video_text_ai' && acoustIdInsight.status === 'unavailable'
+                ? 'text-gray-400'
+                : 'text-red-300'
+            }`}>{acoustIdInsight.error || acoustIdInsight.reason}</p>
+            {acoustIdInsight.source === 'video_text_ai' && getVideoScanSupportNote(acoustIdInsight) && (
+              <p className="text-xs text-gray-400 mt-2 whitespace-pre-wrap break-words">
+                Admin note: {getVideoScanSupportNote(acoustIdInsight)}
+              </p>
+            )}
           </>
         )}
       </div>

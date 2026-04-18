@@ -16,6 +16,22 @@ export function formatAcoustIdScore(score) {
   return score.toFixed(2);
 }
 
+export function getVideoScanHeadline(insight) {
+  if (!insight || insight.source !== 'video_text_ai') return null;
+  if (insight.status === 'passed') return 'Video frame scan passed.';
+  if (insight.status === 'unavailable') return 'Video frame scan is unavailable due to provider or model setup.';
+  return 'Video frame scan found visible text or overlays to review.';
+}
+
+export function getVideoScanSupportNote(insight) {
+  if (!insight || insight.source !== 'video_text_ai') return null;
+  if (insight.support_action) return insight.support_action;
+  if (insight.status === 'unavailable' && insight.provider === 'ollama') {
+    return 'This scan needs a vision-capable Ollama model such as llava or llama3.2-vision.';
+  }
+  return null;
+}
+
 function formatCheckStatus(result) {
   if (!result) return 'pending';
   if (result.available === false || result.auth_error) return 'unavailable';

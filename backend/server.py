@@ -36,6 +36,7 @@ import hashlib
 import shutil
 import traceback
 import tempfile
+import requests
 import resend
 import stripe
 from functools import lru_cache
@@ -2922,11 +2923,13 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "status": "unavailable",
                 "reason": video_text_ai_result.get("reason"),
                 "error": video_text_ai_result.get("error"),
+                "error_code": video_text_ai_result.get("error_code"),
                 "findings": video_text_ai_result.get("findings") or [],
                 "warnings": video_text_ai_result.get("warnings") or [],
                 "provider": video_text_ai_result.get("provider"),
                 "model": video_text_ai_result.get("model"),
                 "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
+                "support_action": video_text_ai_result.get("support_action"),
             }
 
         if video_text_ai_result and video_text_ai_result.get("passed") is False:
@@ -2939,6 +2942,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "provider": video_text_ai_result.get("provider"),
                 "model": video_text_ai_result.get("model"),
                 "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
+                "support_action": video_text_ai_result.get("support_action"),
             }
 
         if video_text_ai_result and video_text_ai_result.get("passed") is True:
@@ -2951,6 +2955,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "provider": video_text_ai_result.get("provider"),
                 "model": video_text_ai_result.get("model"),
                 "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
+                "support_action": video_text_ai_result.get("support_action"),
             }
 
         if video_qc_result and video_qc_result.get("passed") is False:
@@ -2980,6 +2985,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "model": video_text_ai_result.get("model"),
                 "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
                 "available": video_text_ai_result.get("available", True),
+                "support_action": video_text_ai_result.get("support_action"),
             }
 
         if free_ai_result:
@@ -3297,21 +3303,184 @@ def _encode_image_base64(path: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode("ascii")
 
 
+VIDEO_SCAN_OLLAMA_VISION_HINTS = (
+    "vision",
+    "llava",
+    "bakllava",
+    "moondream",
+    "minicpm-v",
+    "qwen-vl",
+    "qwen2-vl",
+    "qwen2.5-vl",
+    "llama3.2-vision",
+    "granite3.2-vision",
+)
+
+
+def build_video_text_ai_unavailable_result(
+    reason: str,
+    *,
+    provider: Optional[str],
+    model: Optional[str],
+    frames_reviewed: int,
+    frame_timestamps: List[float],
+    error: Optional[str] = None,
+    error_code: Optional[str] = None,
+    warnings: Optional[List[str]] = None,
+    support_action: Optional[str] = None,
+) -> dict:
+    return {
+        "passed": None,
+        "status": "unavailable",
+        "reason": reason,
+        "checker": "video_text_ai",
+        "provider": provider,
+        "model": model,
+        "error": error,
+        "error_code": error_code,
+        "warnings": warnings or [],
+        "support_action": support_action,
+        "frames_reviewed": frames_reviewed,
+        "frame_timestamps": frame_timestamps,
+        "available": False,
+    }
+
+
+def ollama_model_name_looks_vision_capable(model: str) -> bool:
+    normalized = (model or "").strip().lower()
+    return any(hint in normalized for hint in VIDEO_SCAN_OLLAMA_VISION_HINTS)
+
+
+def classify_ollama_error_message(message: Optional[str], model: Optional[str] = None) -> tuple[str, str, Optional[str]]:
+    raw_message = (message or "").strip()
+    normalized = raw_message.lower()
+    quoted_model = f'"{model}"' if model else "the configured Ollama model"
+
+    if any(marker in normalized for marker in ("not found", "pull", "manifest", "no such file")):
+        return (
+            f"Ollama model {quoted_model} was not found.",
+            "ollama_model_not_found",
+            "Use a vision-capable Ollama model such as llava or llama3.2-vision, then update VIDEO_MODERATION_AI_MODEL.",
+        )
+    if any(marker in normalized for marker in ("vision", "image", "multimodal", "does not support", "unsupported image")):
+        return (
+            f"Ollama model {quoted_model} is not vision-capable for video frame scanning.",
+            "ollama_model_not_vision",
+            "Switch VIDEO_MODERATION_AI_MODEL to a vision-capable Ollama model such as llava or llama3.2-vision.",
+        )
+    if any(marker in normalized for marker in ("connection refused", "failed to establish a new connection", "max retries exceeded", "name or service not known")):
+        return (
+            "Ollama is not reachable right now.",
+            "ollama_unreachable",
+            "Confirm the Ollama service is running and OLLAMA_HOST points to the correct server.",
+        )
+    if "json" in normalized and any(marker in normalized for marker in ("invalid", "decode", "parse")):
+        return (
+            "The AI provider returned invalid JSON for the video frame scan.",
+            "invalid_json_response",
+            "Use a model that can follow JSON-only vision prompts reliably, or switch providers.",
+        )
+    return (
+        raw_message or "Video visual AI scan is unavailable because the provider returned an unexpected error.",
+        "provider_error",
+        None,
+    )
+
+
+async def inspect_ollama_model_for_video_scan(ollama_host: str, model: str) -> dict:
+    try:
+        response = await asyncio.to_thread(
+            requests.post,
+            f"{ollama_host}/api/show",
+            json={"name": model},
+            timeout=30,
+        )
+    except requests.exceptions.RequestException as exc:
+        reason, error_code, support_action = classify_ollama_error_message(str(exc), model)
+        return {
+            "ok": False,
+            "reason": reason,
+            "error_code": error_code,
+            "support_action": support_action,
+            "error": str(exc)[:220],
+            "warnings": [],
+        }
+
+    response_text = response.text or ""
+    try:
+        body = response.json() if response_text else {}
+    except ValueError:
+        return {
+            "ok": False,
+            "reason": "Ollama returned invalid JSON while checking the configured model.",
+            "error_code": "invalid_json_response",
+            "support_action": "Confirm the Ollama endpoint is healthy and returns valid JSON for /api/show.",
+            "error": response_text[:220] or None,
+            "warnings": [],
+        }
+
+    body_error = str((body or {}).get("error") or "").strip()
+    if response.status_code >= 400 or body_error:
+        reason, error_code, support_action = classify_ollama_error_message(body_error or response_text, model)
+        return {
+            "ok": False,
+            "reason": reason,
+            "error_code": error_code,
+            "support_action": support_action,
+            "error": (body_error or response_text)[:220] or None,
+            "warnings": [],
+        }
+
+    metadata_blob = json.dumps(body, ensure_ascii=False).lower()
+    vision_capable = ollama_model_name_looks_vision_capable(model) or any(
+        marker in metadata_blob
+        for marker in ("vision", "image", "multimodal", "projector", "clip", "llava", "moondream", "minicpm-v")
+    )
+    if not vision_capable:
+        return {
+            "ok": False,
+            "reason": f'Ollama model "{model}" is not vision-capable for video frame scanning.',
+            "error_code": "ollama_model_not_vision",
+            "support_action": "Use a vision-capable Ollama model such as llava or llama3.2-vision for VIDEO_MODERATION_AI_MODEL.",
+            "error": None,
+            "warnings": [],
+        }
+
+    warnings = []
+    if not any(marker in metadata_blob for marker in ("vision", "image", "multimodal", "projector", "clip")):
+        warnings.append(
+            f'Ollama model "{model}" may be vision-capable, but its metadata did not clearly advertise image support.'
+        )
+
+    return {
+        "ok": True,
+        "warnings": warnings,
+    }
+
+
 async def run_video_text_ai_scan(video_path: str) -> dict:
     ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
     if not ffmpeg_path:
-        return {"passed": False, "reason": "ffmpeg is not installed.", "checker": "video_text_ai", "provider": "unavailable", "available": False}
+        return build_video_text_ai_unavailable_result(
+            "ffmpeg is not installed.",
+            provider="unavailable",
+            model=None,
+            frames_reviewed=0,
+            frame_timestamps=[],
+            error_code="ffmpeg_missing",
+        )
 
     probe_result = await run_ffprobe_json(video_path)
     if not probe_result.get("passed"):
-        return {
-            "passed": False,
-            "reason": probe_result.get("reason") or "ffprobe could not inspect the video file.",
-            "raw_error": probe_result.get("raw_error"),
-            "checker": "video_text_ai",
-            "provider": "unavailable",
-            "available": False,
-        }
+        return build_video_text_ai_unavailable_result(
+            probe_result.get("reason") or "ffprobe could not inspect the video file.",
+            provider="unavailable",
+            model=None,
+            frames_reviewed=0,
+            frame_timestamps=[],
+            error=probe_result.get("raw_error"),
+            error_code="ffprobe_unavailable",
+        )
 
     payload = probe_result.get("payload") or {}
     try:
@@ -3348,43 +3517,39 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 frame_paths.append(frame_path)
 
         if not frame_paths:
-            return {
-                "passed": False,
-                "reason": "Could not extract video frames for AI inspection.",
-                "checker": "video_text_ai",
-                "provider": "unavailable",
-                "available": False,
-            }
+            return build_video_text_ai_unavailable_result(
+                "Could not extract video frames for AI inspection.",
+                provider="unavailable",
+                model=None,
+                frames_reviewed=0,
+                frame_timestamps=sample_points,
+                error_code="frame_extraction_failed",
+            )
 
         model = get_video_scan_model()
         provider = get_video_scan_provider()
         enabled = os.environ.get("VIDEO_MODERATION_AI_ENABLED", os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true")).lower() not in {"0", "false", "no"}
 
         if not enabled:
-            return {
-                "passed": True,
-                "reason": "Video AI text scan is disabled.",
-                "findings": [],
-                "warnings": [],
-                "checker": "video_text_ai",
-                "provider": "disabled",
-                "model": None,
-                "frames_reviewed": len(frame_paths),
-                "frame_timestamps": sample_points,
-                "available": False,
-            }
+            return build_video_text_ai_unavailable_result(
+                "Video visual AI scan is disabled.",
+                provider="disabled",
+                model=None,
+                frames_reviewed=len(frame_paths),
+                frame_timestamps=sample_points,
+                error_code="scan_disabled",
+            )
 
         if not model:
-            return {
-                "passed": False,
-                "reason": "Set VIDEO_MODERATION_AI_MODEL to enable video text scanning.",
-                "checker": "video_text_ai",
-                "provider": "fallback",
-                "model": None,
-                "frames_reviewed": len(frame_paths),
-                "frame_timestamps": sample_points,
-                "available": False,
-            }
+            return build_video_text_ai_unavailable_result(
+                "Set VIDEO_MODERATION_AI_MODEL to enable video frame scanning.",
+                provider="fallback",
+                model=None,
+                frames_reviewed=len(frame_paths),
+                frame_timestamps=sample_points,
+                error_code="model_not_configured",
+                support_action="Configure VIDEO_MODERATION_AI_MODEL with a vision-capable model before relying on this scan.",
+            )
 
         try:
             system_prompt = (
@@ -3408,8 +3573,26 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 ensure_ascii=False,
             )
 
+            provider_warnings: List[str] = []
+            support_action = None
+
             if provider == "ollama":
                 ollama_host = (os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_API_BASE") or "http://localhost:11434").strip().rstrip("/")
+                model_check = await inspect_ollama_model_for_video_scan(ollama_host, model)
+                if not model_check.get("ok"):
+                    return build_video_text_ai_unavailable_result(
+                        model_check.get("reason") or "Video visual AI scan is unavailable because the Ollama model could not be used.",
+                        provider=provider,
+                        model=model,
+                        frames_reviewed=len(frame_paths),
+                        frame_timestamps=sample_points,
+                        error=model_check.get("error"),
+                        error_code=model_check.get("error_code"),
+                        warnings=model_check.get("warnings") or [],
+                        support_action=model_check.get("support_action"),
+                    )
+                provider_warnings = model_check.get("warnings") or []
+                support_action = "Use a vision-capable Ollama model such as llava or llama3.2-vision for this scan."
                 chat_payload = {
                     "model": model,
                     "stream": False,
@@ -3430,22 +3613,47 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                     json=chat_payload,
                     timeout=180,
                 )
-                response.raise_for_status()
-                body = response.json()
+                response_text = response.text or ""
+                try:
+                    body = response.json() if response_text else {}
+                except ValueError:
+                    return build_video_text_ai_unavailable_result(
+                        "Ollama returned invalid JSON while processing the video frame scan.",
+                        provider=provider,
+                        model=model,
+                        frames_reviewed=len(frame_paths),
+                        frame_timestamps=sample_points,
+                        error=response_text[:220] or None,
+                        error_code="invalid_json_response",
+                        warnings=provider_warnings,
+                        support_action=support_action,
+                    )
+                body_error = str((body or {}).get("error") or "").strip()
+                if response.status_code >= 400 or body_error:
+                    reason, error_code, inferred_support_action = classify_ollama_error_message(body_error or response_text, model)
+                    return build_video_text_ai_unavailable_result(
+                        reason,
+                        provider=provider,
+                        model=model,
+                        frames_reviewed=len(frame_paths),
+                        frame_timestamps=sample_points,
+                        error=(body_error or response_text)[:220] or None,
+                        error_code=error_code,
+                        warnings=provider_warnings,
+                        support_action=inferred_support_action or support_action,
+                    )
                 text = ((body or {}).get("message") or {}).get("content") or ""
             else:
                 api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
                 if not api_key:
-                    return {
-                        "passed": False,
-                        "reason": "Set OPENAI_API_KEY for OpenAI video scanning or switch VIDEO_MODERATION_AI_PROVIDER to ollama.",
-                        "checker": "video_text_ai",
-                        "provider": "fallback",
-                        "model": None,
-                        "frames_reviewed": len(frame_paths),
-                        "frame_timestamps": sample_points,
-                        "available": False,
-                    }
+                    return build_video_text_ai_unavailable_result(
+                        "Set OPENAI_API_KEY for OpenAI video scanning or switch VIDEO_MODERATION_AI_PROVIDER to ollama.",
+                        provider="fallback",
+                        model=None,
+                        frames_reviewed=len(frame_paths),
+                        frame_timestamps=sample_points,
+                        error_code="openai_not_configured",
+                    )
 
                 from openai import OpenAI  # type: ignore
 
@@ -3477,7 +3685,23 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                     max_tokens=450,
                 )
                 text = (completion.choices[0].message.content or "").strip()
-            parsed = parse_json_object(text) or {}
+            parsed = parse_json_object(text)
+            if not parsed:
+                reason = "The AI provider returned an invalid JSON response for the video frame scan."
+                error_code = "invalid_json_response"
+                if provider == "ollama":
+                    reason, error_code, support_action = classify_ollama_error_message(text, model)
+                return build_video_text_ai_unavailable_result(
+                    reason,
+                    provider=provider,
+                    model=model,
+                    frames_reviewed=len(frame_paths),
+                    frame_timestamps=sample_points,
+                    error=(text or "")[:220] or None,
+                    error_code=error_code,
+                    warnings=provider_warnings,
+                    support_action=support_action,
+                )
 
             findings = parsed.get("findings") or []
             warnings = parsed.get("warnings") or []
@@ -3493,27 +3717,41 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 "passed": passed,
                 "reason": reason,
                 "findings": findings if isinstance(findings, list) else [str(findings)],
-                "warnings": warnings if isinstance(warnings, list) else [str(warnings)],
                 "visible_text_samples": visible_text_samples if isinstance(visible_text_samples, list) else [str(visible_text_samples)],
                 "checker": "video_text_ai",
                 "provider": provider,
                 "model": model,
+                "status": "passed" if passed else "flagged",
                 "frames_reviewed": len(frame_paths),
                 "frame_timestamps": sample_points,
+                "warnings": (warnings if isinstance(warnings, list) else [str(warnings)]) + provider_warnings,
+                "support_action": support_action,
             }
+        except requests.exceptions.RequestException as exc:
+            logger.exception("Video text AI scan failed for %s", video_path)
+            reason = "Ollama is not reachable right now." if provider == "ollama" else "Video visual AI provider is not reachable right now."
+            support_action = "Confirm the Ollama service is running and OLLAMA_HOST points to the correct server." if provider == "ollama" else None
+            return build_video_text_ai_unavailable_result(
+                reason,
+                provider=provider,
+                model=model or None,
+                frames_reviewed=len(frame_paths),
+                frame_timestamps=sample_points,
+                error=str(exc)[:220],
+                error_code="provider_unreachable",
+                support_action=support_action,
+            )
         except Exception as exc:
             logger.exception("Video text AI scan failed for %s", video_path)
-            return {
-                "passed": False,
-                "reason": "Video text AI scan failed.",
-                "checker": "video_text_ai",
-                "provider": "fallback_error",
-                "model": model or None,
-                "error": str(exc)[:220],
-                "frames_reviewed": len(frame_paths),
-                "frame_timestamps": sample_points,
-                "available": False,
-            }
+            return build_video_text_ai_unavailable_result(
+                "Video visual AI scan is unavailable because the provider returned an unexpected error.",
+                provider=provider or "fallback_error",
+                model=model or None,
+                frames_reviewed=len(frame_paths),
+                frame_timestamps=sample_points,
+                error=str(exc)[:220],
+                error_code="provider_error",
+            )
 
 
 def format_track_context(track_target: dict) -> str:
@@ -4381,7 +4619,21 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
             )
             return
 
-        if not video_text_ai_result["passed"]:
+        if video_text_ai_result.get("available") is False:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                f'Video visual AI scan is unavailable: {video_text_ai_result.get("reason") or "Provider misconfiguration or outage."}',
+                {
+                    "free_ai": free_ai_result,
+                    "video_text_ai": video_text_ai_result,
+                    "video_qc": video_qc_result,
+                    "video_review": {"title": release.get("title"), "video_path": video_path},
+                },
+            )
+            return
+
+        if video_text_ai_result.get("passed") is False:
             await set_release_moderation_state(
                 release_id,
                 "FLAGGED",

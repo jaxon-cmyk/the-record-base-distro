@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { getPlanSortRank } from '../../lib/entitlements';
-import { formatAcoustIdScore, getAcoustIdInsight, getModerationChecks } from '../../lib/moderation';
+import { formatAcoustIdScore, getAcoustIdInsight, getModerationChecks, getVideoScanHeadline, getVideoScanSupportNote } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
@@ -322,13 +322,7 @@ export default function AdminQueue() {
           </>
         ) : acoustIdInsight.source === 'video_text_ai' ? (
           <>
-            <p className="text-sm text-white">
-              {acoustIdInsight.status === 'passed'
-                ? 'Video frame scan passed.'
-                : acoustIdInsight.status === 'unavailable'
-                  ? 'Video frame scan is unavailable right now.'
-                : 'Video frame scan found visible text or overlays to review.'}
-            </p>
+            <p className="text-sm text-white">{getVideoScanHeadline(acoustIdInsight)}</p>
             <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
               acoustIdInsight.status === 'passed'
                 ? 'text-emerald-300'
@@ -343,6 +337,11 @@ export default function AdminQueue() {
                 {acoustIdInsight.provider ? `Provider: ${acoustIdInsight.provider}` : null}
                 {acoustIdInsight.provider && acoustIdInsight.model ? ' · ' : null}
                 {acoustIdInsight.model ? `Model: ${acoustIdInsight.model}` : null}
+              </p>
+            )}
+            {getVideoScanSupportNote(acoustIdInsight) && (
+              <p className="text-xs text-gray-400 mt-2 whitespace-pre-wrap break-words">
+                Admin note: {getVideoScanSupportNote(acoustIdInsight)}
               </p>
             )}
             {acoustIdInsight.status !== 'unavailable' && Array.isArray(acoustIdInsight.visible_text_samples) && acoustIdInsight.visible_text_samples.length > 0 && (
