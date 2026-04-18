@@ -2916,6 +2916,19 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "warnings": free_ai_result.get("warnings") or [],
             }
 
+        if video_text_ai_result and video_text_ai_result.get("available") is False:
+            return {
+                "source": "video_text_ai",
+                "status": "unavailable",
+                "reason": video_text_ai_result.get("reason"),
+                "error": video_text_ai_result.get("error"),
+                "findings": video_text_ai_result.get("findings") or [],
+                "warnings": video_text_ai_result.get("warnings") or [],
+                "provider": video_text_ai_result.get("provider"),
+                "model": video_text_ai_result.get("model"),
+                "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
+            }
+
         if video_text_ai_result and video_text_ai_result.get("passed") is False:
             return {
                 "source": "video_text_ai",
@@ -2966,6 +2979,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "provider": video_text_ai_result.get("provider"),
                 "model": video_text_ai_result.get("model"),
                 "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
+                "available": video_text_ai_result.get("available", True),
             }
 
         if free_ai_result:
@@ -3286,7 +3300,7 @@ def _encode_image_base64(path: Path) -> str:
 async def run_video_text_ai_scan(video_path: str) -> dict:
     ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
     if not ffmpeg_path:
-        return {"passed": False, "reason": "ffmpeg is not installed.", "checker": "video_text_ai", "provider": "unavailable"}
+        return {"passed": False, "reason": "ffmpeg is not installed.", "checker": "video_text_ai", "provider": "unavailable", "available": False}
 
     probe_result = await run_ffprobe_json(video_path)
     if not probe_result.get("passed"):
@@ -3296,6 +3310,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
             "raw_error": probe_result.get("raw_error"),
             "checker": "video_text_ai",
             "provider": "unavailable",
+            "available": False,
         }
 
     payload = probe_result.get("payload") or {}
@@ -3338,6 +3353,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 "reason": "Could not extract video frames for AI inspection.",
                 "checker": "video_text_ai",
                 "provider": "unavailable",
+                "available": False,
             }
 
         model = get_video_scan_model()
@@ -3355,6 +3371,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 "model": None,
                 "frames_reviewed": len(frame_paths),
                 "frame_timestamps": sample_points,
+                "available": False,
             }
 
         if not model:
@@ -3366,6 +3383,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 "model": None,
                 "frames_reviewed": len(frame_paths),
                 "frame_timestamps": sample_points,
+                "available": False,
             }
 
         try:
@@ -3426,6 +3444,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                         "model": None,
                         "frames_reviewed": len(frame_paths),
                         "frame_timestamps": sample_points,
+                        "available": False,
                     }
 
                 from openai import OpenAI  # type: ignore
@@ -3493,6 +3512,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                 "error": str(exc)[:220],
                 "frames_reviewed": len(frame_paths),
                 "frame_timestamps": sample_points,
+                "available": False,
             }
 
 

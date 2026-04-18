@@ -325,9 +325,17 @@ export default function AdminQueue() {
             <p className="text-sm text-white">
               {acoustIdInsight.status === 'passed'
                 ? 'Video frame scan passed.'
+                : acoustIdInsight.status === 'unavailable'
+                  ? 'Video frame scan is unavailable right now.'
                 : 'Video frame scan found visible text or overlays to review.'}
             </p>
-            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${acoustIdInsight.status === 'passed' ? 'text-emerald-300' : 'text-amber-200'}`}>
+            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
+              acoustIdInsight.status === 'passed'
+                ? 'text-emerald-300'
+                : acoustIdInsight.status === 'unavailable'
+                  ? 'text-gray-400'
+                  : 'text-amber-200'
+            }`}>
               {acoustIdInsight.reason || acoustIdInsight.error || 'Sampled frame scan completed.'}
             </p>
             {(acoustIdInsight.provider || acoustIdInsight.model) && (
@@ -337,7 +345,7 @@ export default function AdminQueue() {
                 {acoustIdInsight.model ? `Model: ${acoustIdInsight.model}` : null}
               </p>
             )}
-            {Array.isArray(acoustIdInsight.visible_text_samples) && acoustIdInsight.visible_text_samples.length > 0 && (
+            {acoustIdInsight.status !== 'unavailable' && Array.isArray(acoustIdInsight.visible_text_samples) && acoustIdInsight.visible_text_samples.length > 0 && (
               <p className="text-xs text-gray-400 mt-2 whitespace-pre-wrap break-words">
                 Text samples: {acoustIdInsight.visible_text_samples.join(' • ')}
               </p>
