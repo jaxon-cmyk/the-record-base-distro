@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from starlette.datastructures import UploadFile
+from starlette.datastructures import Headers, UploadFile
 
 
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
@@ -104,8 +104,9 @@ class FakeUsersCollection:
         return dict(self.doc)
 
 
-def make_upload(filename: str, content: bytes) -> UploadFile:
-    return UploadFile(filename=filename, file=io.BytesIO(content))
+def make_upload(filename: str, content: bytes, content_type: str | None = None) -> UploadFile:
+    headers = Headers({"content-type": content_type}) if content_type else None
+    return UploadFile(filename=filename, file=io.BytesIO(content), headers=headers)
 
 
 def make_request():
@@ -292,20 +293,24 @@ def test_update_release_normalizes_pasted_store_profile_links(monkeypatch):
 def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     audio_dir = tmp_path / "audio"
     artwork_dir = tmp_path / "artwork"
+    video_dir = tmp_path / "video"
     audio_dir.mkdir()
     artwork_dir.mkdir()
+    video_dir.mkdir()
 
     release = {
         "id": "release-1",
         "user_id": "user-1",
         "audio_path": None,
         "artwork_path": None,
+        "tracks": [{}],
     }
     fake_db = FakeDB([release])
 
     monkeypatch.setattr(server, "db", fake_db)
     monkeypatch.setattr(server, "AUDIO_UPLOAD_DIR", audio_dir)
     monkeypatch.setattr(server, "ARTWORK_UPLOAD_DIR", artwork_dir)
+    monkeypatch.setattr(server, "VIDEO_UPLOAD_DIR", video_dir)
     monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
 
     async def fake_user(_request):
@@ -331,19 +336,57 @@ def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     assert artwork_response["url"] == "https://api.therecordbase.com/uploads/artwork/release-1_artwork.jpg"
 
 
+def test_upload_video_replaces_existing_file(monkeypatch, tmp_path):
+    video_dir = tmp_path / "video"
+    video_dir.mkdir()
+
+    release = {
+        "id": "release-video",
+        "user_id": "user-video",
+        "distribution_mode": "video",
+        "video_path": None,
+    }
+    fake_db = FakeDB([release])
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "VIDEO_UPLOAD_DIR", video_dir)
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
+
+    async def fake_user(_request):
+        return {"_id": "user-video", "role": "artist", "plan": "enterprise"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    old_video = video_dir / "release-video_video.mov"
+    old_video.write_bytes(b"old-video")
+
+    response = run(server.upload_video("release-video", make_request(), make_upload("master.mp4", b"new-video")))
+
+    new_video = video_dir / "release-video_video.mp4"
+    assert not old_video.exists()
+    assert new_video.read_bytes() == b"new-video"
+    assert response["url"] == "https://api.therecordbase.com/uploads/video/release-video_video.mp4"
+    assert fake_db.releases.docs["release-video"]["video_path"] == str(new_video)
+    assert fake_db.releases.docs["release-video"]["video_original_filename"] == "master.mp4"
+
+
 def test_delete_release_requests_takedown(monkeypatch, tmp_path):
     audio_path = tmp_path / "audio" / "release-2_audio.wav"
     artwork_path = tmp_path / "artwork" / "release-2_artwork.png"
+    video_path = tmp_path / "video" / "release-2_video.mp4"
     audio_path.parent.mkdir()
     artwork_path.parent.mkdir()
+    video_path.parent.mkdir()
     audio_path.write_bytes(b"audio")
     artwork_path.write_bytes(b"artwork")
+    video_path.write_bytes(b"video")
 
     release = {
         "id": "release-2",
         "user_id": "user-2",
         "audio_path": str(audio_path),
         "artwork_path": str(artwork_path),
+        "video_path": str(video_path),
     }
     fake_db = FakeDB([release])
 
@@ -717,7 +760,70 @@ def test_owner_vault_document_download_requires_unlocked_owner_access(monkeypatc
 
     response = run(server.download_owner_vault_document(user_id, unlocked_request))
 
-    assert response.filename == doc_path.name
+    assert response.headers["content-disposition"] == f'inline; filename="{doc_path.name}"'
+    assert response.body == b"image-data"
+
+
+def test_compliance_upload_encrypts_file_and_download_decrypts_it(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COMPLIANCE_FILE_ENCRYPTION_SECRET", "test-compliance-secret")
+
+    plaintext = b"%PDF-1.7\nThis is a test W-9 file."
+    upload = make_upload("w9.pdf", plaintext, "application/pdf")
+
+    class FakeUsersCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one(self, query, projection=None):
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    target_user = {
+        "_id": "0123456789abcdef01234567",
+        "name": "Compliance Artist",
+        "email": "artist@example.com",
+        "role": "artist",
+        "legal_name": "Compliance Artist",
+    }
+    fake_db = SimpleNamespace(users=FakeUsersCollection(target_user))
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return dict(target_user)
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    upload_result = run(server.upload_compliance_document(make_request(), upload))
+
+    stored_path = Path(upload_result["file_path"])
+    assert stored_path.suffix == ".enc"
+    assert stored_path.exists()
+    assert stored_path.read_bytes() != plaintext
+    assert not stored_path.read_bytes().startswith(b"%PDF")
+
+    encrypted_record = dict(fake_db.users.doc)
+    assert encrypted_record["compliance_document_path"].endswith(".enc")
+
+    owner_request = make_request()
+    owner_request.cookies = {
+        server.OWNER_VAULT_ACCESS_COOKIE: server.create_owner_vault_token("owner-1")
+    }
+
+    async def fake_owner(_request):
+        return {"_id": "owner-1", "role": "owner"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_owner)
+
+    response = run(server.download_owner_vault_document("0123456789abcdef01234567", owner_request))
+
+    assert response.media_type == "application/pdf"
+    assert response.headers["content-disposition"].startswith('inline; filename="0123456789abcdef01234567_Compliance_Artist_TaxForm_')
+    assert response.headers["content-disposition"].endswith('.pdf"')
+    assert response.body == plaintext
 
 
 def test_upload_track_audio_rejects_invalid_track_list(monkeypatch, tmp_path):

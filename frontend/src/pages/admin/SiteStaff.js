@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Crown, Loader2, Plus, Save, Trash2, Sparkles, Users, Building2 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
@@ -73,32 +73,7 @@ export default function AdminSiteStaff() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  useEffect(() => {
-    loadCards({ openFirst: true });
-  }, []);
-
-  const loadCards = async ({ openFirst = false } = {}) => {
-    setLoading(true);
-    try {
-      const { data } = await adminAPI.getSiteStaff();
-      setCards(Array.isArray(data) ? data : []);
-      if (openFirst && !selectedId && data?.length) {
-        openCard(data[0]);
-      }
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load site staff cards.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const resetForm = () => {
-    setSelectedId('');
-    setForm(emptyForm);
-    setSelectedImageFile(null);
-  };
-
-  const openCard = (card) => {
+  const openCard = useCallback((card) => {
     setSelectedId(card.id || card.slot_key || '');
     setForm({
       slot_key: card.slot_key || '',
@@ -115,6 +90,31 @@ export default function AdminSiteStaff() {
       abbreviation: card.abbreviation || '',
       active: card.active !== false,
     });
+    setSelectedImageFile(null);
+  }, []);
+
+  const loadCards = useCallback(async ({ openFirst = false } = {}) => {
+    setLoading(true);
+    try {
+      const { data } = await adminAPI.getSiteStaff();
+      setCards(Array.isArray(data) ? data : []);
+      if (openFirst && data?.length) {
+        openCard(data[0]);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load site staff cards.');
+    } finally {
+      setLoading(false);
+    }
+  }, [openCard]);
+
+  useEffect(() => {
+    loadCards({ openFirst: true });
+  }, [loadCards]);
+
+  const resetForm = () => {
+    setSelectedId('');
+    setForm(emptyForm);
     setSelectedImageFile(null);
   };
 

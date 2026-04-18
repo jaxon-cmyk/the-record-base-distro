@@ -183,6 +183,14 @@ export const releasesAPI = {
       onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total))
     });
   },
+  uploadVideo: (id, file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/video`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
+    });
+  },
   uploadAudio: (id, file, onProgress) => {
     const formData = new FormData();
     formData.append('file', file);

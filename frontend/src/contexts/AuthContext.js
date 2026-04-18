@@ -72,7 +72,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [cacheUser, getCachedUser]);
+  }, [cacheUser, fetchCurrentUser, getCachedUser]);
 
   useEffect(() => {
     checkAuth();

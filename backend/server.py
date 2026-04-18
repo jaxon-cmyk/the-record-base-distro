@@ -44,6 +44,7 @@ from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 try:
     from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionRequest
 except ImportError:
@@ -101,11 +102,14 @@ def get_paid_plan_config(plan: str) -> dict:
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
+VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
+COMPLIANCE_FILE_ENCRYPTION_MAGIC = b"TRBENC1"
+COMPLIANCE_FILE_NONCE_SIZE = 12
 GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID = (
     os.environ.get("GOOGLE_DRIVE_COMPLIANCE_FOLDER_ID")
     or "1X57fQ1yEvoycfpMMFcyKuQ-cWPpHQqFd"
@@ -138,6 +142,7 @@ MAINTENANCE_MESSAGE = os.environ.get(
 def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -857,6 +862,14 @@ def get_artwork_file_candidates(release_id: str) -> List[Path]:
     return sorted(ARTWORK_UPLOAD_DIR.glob(f"{release_id}_artwork.*"))
 
 
+def get_video_file_path(release_id: str, extension: str = "mp4") -> Path:
+    return VIDEO_UPLOAD_DIR / f"{release_id}_video.{extension}"
+
+
+def get_video_file_candidates(release_id: str) -> List[Path]:
+    return sorted(VIDEO_UPLOAD_DIR.glob(f"{release_id}_video.*"))
+
+
 def get_release_explicit_value(release_data: "ReleaseCreate") -> bool:
     if release_data.is_explicit is not None:
         return bool(release_data.is_explicit)
@@ -1432,7 +1445,7 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         return ""
 
     path_obj = Path(file_path)
-    if path_obj.parent.name in {"audio", "artwork", "resumes"}:
+    if path_obj.parent.name in {"audio", "artwork", "video", "resumes"}:
         normalized = f"{path_obj.parent.name}/{path_obj.name}"
     else:
         normalized = file_path.replace("\\", "/").lstrip("/")
@@ -1996,9 +2009,16 @@ def cleanup_release_files(release: dict) -> None:
     artwork_path = release.get("artwork_path")
     if artwork_path:
         remove_file_if_exists(Path(artwork_path))
+    else:
+        for candidate in get_artwork_file_candidates(release["id"]):
+            remove_file_if_exists(candidate)
 
-    for candidate in get_artwork_file_candidates(release["id"]):
-        remove_file_if_exists(candidate)
+    video_path = release.get("video_path")
+    if video_path:
+        remove_file_if_exists(Path(video_path))
+    else:
+        for candidate in get_video_file_candidates(release["id"]):
+            remove_file_if_exists(candidate)
 
 
 async def get_release_owner(release: dict) -> Optional[dict]:
@@ -4602,6 +4622,37 @@ def validate_compliance_upload(file: UploadFile) -> str:
     return extension
 
 
+def get_compliance_encryption_secret() -> str:
+    return os.environ.get("COMPLIANCE_FILE_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
+
+
+def get_compliance_encryption_key() -> bytes:
+    return hashlib.sha256(get_compliance_encryption_secret().encode("utf-8")).digest()
+
+
+def encrypt_compliance_document(contents: bytes) -> bytes:
+    nonce = secrets.token_bytes(COMPLIANCE_FILE_NONCE_SIZE)
+    ciphertext = AESGCM(get_compliance_encryption_key()).encrypt(nonce, contents, None)
+    return COMPLIANCE_FILE_ENCRYPTION_MAGIC + nonce + ciphertext
+
+
+def is_encrypted_compliance_document(contents: bytes) -> bool:
+    return contents.startswith(COMPLIANCE_FILE_ENCRYPTION_MAGIC)
+
+
+def decrypt_compliance_document(contents: bytes) -> bytes:
+    if not is_encrypted_compliance_document(contents):
+        return contents
+    prefix_len = len(COMPLIANCE_FILE_ENCRYPTION_MAGIC)
+    nonce = contents[prefix_len:prefix_len + COMPLIANCE_FILE_NONCE_SIZE]
+    ciphertext = contents[prefix_len + COMPLIANCE_FILE_NONCE_SIZE:]
+    return AESGCM(get_compliance_encryption_key()).decrypt(nonce, ciphertext, None)
+
+
+def build_compliance_storage_path(stored_name: str) -> Path:
+    return COMPLIANCE_UPLOAD_DIR / f"{stored_name}.enc"
+
+
 def resolve_compliance_document_path(user: dict) -> Optional[Path]:
     stored_path = (user.get("compliance_document_path") or user.get("w9_document_path") or "").strip()
     if not stored_path:
@@ -4952,6 +5003,7 @@ def serialize_release(release: dict) -> dict:
     serialized.update(build_release_urls(serialized))
     serialized["download_audio_url"] = build_public_upload_url(serialized.get("audio_path"))
     serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
+    serialized["download_video_url"] = build_public_upload_url(serialized.get("video_path"))
     serialized["platform_links"] = build_platform_links(serialized)
     serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
@@ -6315,7 +6367,7 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     legal_name = _sanitize_drive_component(user.get("legal_name") or user.get("artist_name") or user.get("name") or "Unknown", fallback="Unknown")
     stored_name = f"{user['_id']}_{legal_name}_TaxForm_{timestamp}{extension}"
-    stored_path = COMPLIANCE_UPLOAD_DIR / stored_name
+    stored_path = build_compliance_storage_path(stored_name)
 
     contents = await file.read()
     await file.close()
@@ -6323,7 +6375,7 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         raise HTTPException(status_code=400, detail="Compliance document is empty")
 
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    stored_path.write_bytes(contents)
+    stored_path.write_bytes(encrypt_compliance_document(contents))
     del contents
 
     now = datetime.now(timezone.utc)
@@ -6331,8 +6383,8 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
         "w9_uploaded": True,
         "w9_verified": False,
         "compliance_status": "PENDING",
-        "compliance_document_path": f"secure_docs/compliance/{stored_name}",
-        "w9_document_path": f"secure_docs/compliance/{stored_name}",
+        "compliance_document_path": f"secure_docs/compliance/{stored_name}.enc",
+        "w9_document_path": f"secure_docs/compliance/{stored_name}.enc",
         "compliance_drive_file_id": None,
         "w9_drive_file_id": None,
         "compliance_drive_folder_id": None,
@@ -7243,6 +7295,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "rights_certified_at": datetime.now(timezone.utc).isoformat(),
         "rights_certified_ip": request.client.host if request.client else None,
         "artwork_path": None,
+        "video_path": None,
         "audio_path": None,
         "status": "draft",
         "takedown_date": None,
@@ -8661,6 +8714,8 @@ async def submit_release(release_id: str, request: Request):
     tracks = release.get("tracks") or []
     if tracks and any(not track.get("audio_path") for track in tracks):
         raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
+    if (release.get("distribution_mode") or "music").strip().lower() == "video" and not release.get("video_path"):
+        raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
@@ -8837,6 +8892,57 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
     except Exception as exc:
         logger.exception("Artwork upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Artwork upload failed: {exc}")
+
+
+@api_router.post("/releases/{release_id}/video")
+async def upload_video(release_id: str, request: Request, file: UploadFile = File(...)):
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload video")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        if (release.get("distribution_mode") or "music").strip().lower() != "video":
+            raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
+        if not has_video_distribution_access(user):
+            raise HTTPException(status_code=403, detail="Music video distribution is available to Enterprise accounts only")
+
+        ext = validate_upload_file(
+            file,
+            allowed_extensions={"mp4", "mov", "m4v"},
+            max_bytes=500 * 1024 * 1024,
+            label="Video file",
+        )
+        content = await file.read()
+        if len(content) > 500 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Video file exceeds the 500MB upload limit")
+
+        for existing_path in get_video_file_candidates(release_id):
+            remove_file_if_exists(existing_path)
+
+        path = get_video_file_path(release_id, ext)
+        path.write_bytes(content)
+        stored_path = str(path)
+
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "video_path": stored_path,
+                "video_original_filename": file.filename,
+                "video_size_bytes": len(content),
+                "video_uploaded_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
+        )
+
+        return {"message": "Video uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Video upload failed for release %s", release_id)
+        raise HTTPException(status_code=500, detail=f"Video upload failed: {exc}")
 
 @api_router.post("/releases/{release_id}/tracks/{track_number}/audio")
 async def upload_track_audio(release_id: str, track_number: int, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
@@ -11297,16 +11403,23 @@ async def _download_owner_only_compliance_document(user_id: str, request: Reques
     if not doc_path or not doc_path.exists():
         raise HTTPException(status_code=404, detail="Compliance document not found")
 
-    suffix = doc_path.suffix.lower()
+    raw_contents = doc_path.read_bytes()
+    if is_encrypted_compliance_document(raw_contents):
+        try:
+            raw_contents = decrypt_compliance_document(raw_contents)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Failed to decrypt compliance document") from exc
+
+    suffix = Path(doc_path.name.removesuffix(".enc")).suffix.lower()
     media_type = {
         ".pdf": "application/pdf",
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".png": "image/png",
     }.get(suffix, "application/octet-stream")
-    filename = doc_path.name
+    filename = doc_path.name.removesuffix(".enc")
     headers = {"Content-Disposition": f'inline; filename="{filename}"'}
-    return FileResponse(path=doc_path, media_type=media_type, filename=filename, headers=headers)
+    return Response(content=raw_contents, media_type=media_type, headers=headers)
 
 
 @api_router.get("/admin/compliance/{user_id}/document")
@@ -11403,7 +11516,7 @@ async def get_owner_vault(request: Request):
         })
 
     return {
-        "storage_mode": "local",
+        "storage_mode": "local-encrypted",
         "storage_path": str(COMPLIANCE_UPLOAD_DIR),
         "items": items,
     }

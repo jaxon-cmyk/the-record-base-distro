@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   BadgePercent,
@@ -63,33 +63,7 @@ export default function AdminAffiliates() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  useEffect(() => {
-    loadPages();
-  }, []);
-
-  const loadPages = async (openFirst = false) => {
-    setLoading(true);
-    try {
-      const { data } = await adminAPI.getAffiliates();
-      const nextPages = Array.isArray(data) ? data : [];
-      setPages(nextPages);
-      if (openFirst && nextPages.length && !selectedId) {
-        openPage(nextPages[0]);
-      }
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load referral pages.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const resetForm = () => {
-    setSelectedId('');
-    setForm(emptyForm);
-    setSelectedImageFile(null);
-  };
-
-  const openPage = (page) => {
+  const openPage = useCallback((page) => {
     setSelectedId(page.id || page.slug || '');
     setForm({
       slug: page.slug || '',
@@ -106,7 +80,33 @@ export default function AdminAffiliates() {
       order_index: Number(page.order_index || 0),
     });
     setSelectedImageFile(null);
+  }, []);
+
+  const loadPages = useCallback(async (openFirst = false) => {
+    setLoading(true);
+    try {
+      const { data } = await adminAPI.getAffiliates();
+      const nextPages = Array.isArray(data) ? data : [];
+      setPages(nextPages);
+      if (openFirst && nextPages.length) {
+        openPage(nextPages[0]);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load referral pages.');
+    } finally {
+      setLoading(false);
+    }
+  }, [openPage]);
+
+  const resetForm = () => {
+    setSelectedId('');
+    setForm(emptyForm);
+    setSelectedImageFile(null);
   };
+
+  useEffect(() => {
+    loadPages();
+  }, [loadPages]);
 
   const uploadImageIfNeeded = async () => {
     if (!selectedImageFile) return form.image_url.trim();

@@ -224,26 +224,38 @@ export default function Dashboard() {
                 Upload Music
               </Button>
             </Link>
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Link to="/upload?mode=video">
+            {hasVideoDistributionAccess ? (
+              <Link to="/upload?mode=video">
+                <Button
+                  variant="outline"
+                  className="w-full sm:w-auto border-white/10 text-white hover:bg-white/5"
+                  data-testid="dashboard-upload-video-btn"
+                >
+                  <Video className="w-4 h-4 mr-2" />
+                  Upload Video
+                </Button>
+              </Link>
+            ) : (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
                     <Button
                       variant="outline"
-                      className={`w-full sm:w-auto border-white/10 ${hasVideoDistributionAccess ? 'text-white hover:bg-white/5' : 'text-gray-300 hover:bg-white/5'}`}
+                      disabled
+                      className="w-full sm:w-auto border-white/10 text-gray-400 opacity-70 cursor-not-allowed"
                       data-testid="dashboard-upload-video-btn"
                     >
                       <Video className="w-4 h-4 mr-2" />
                       Upload Video
-                      {!hasVideoDistributionAccess && <Lock className="w-3.5 h-3.5 ml-2 text-amber-300" />}
+                      <Lock className="w-3.5 h-3.5 ml-2 text-amber-300" />
                     </Button>
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
-                  Music video distribution is in Enterprise beta. Everyone can preview the flow, but only Enterprise accounts can submit it.
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
+                    Music video distribution is Enterprise only.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
           </div>
         </div>
 

@@ -192,6 +192,7 @@ const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
 const MAX_ARTWORK_BYTES = 15 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 
 const sanitizeForMatch = (value = '') => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -207,6 +208,14 @@ const validateAudioFile = (file) => {
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (!['wav', 'mp3', 'flac', 'm4a'].includes(extension || '')) return 'Audio must be WAV, MP3, FLAC, or M4A.';
   if (file.size > MAX_AUDIO_BYTES) return 'Audio must be 200MB or smaller.';
+  return '';
+};
+
+const validateVideoFile = (file) => {
+  if (!file) return '';
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  if (!['mp4', 'mov', 'm4v'].includes(extension || '')) return 'Video must be MP4, MOV, or M4V.';
+  if (file.size > MAX_VIDEO_BYTES) return 'Video must be 500MB or smaller.';
   return '';
 };
 
@@ -300,12 +309,14 @@ const buildReadinessScore = ({
   distributionMode,
   vevoChannelAction,
   videoBetaAcknowledged,
+  videoReady,
   canAccessVideoDistribution,
 }) => {
   if (distributionMode === 'video') {
     const checks = [
       { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
       { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
+      { label: 'Video file is uploaded', pass: videoReady },
       { label: 'Vevo channel action is selected', pass: Boolean(vevoChannelAction) },
       { label: 'Beta acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
       { label: 'Enterprise access is confirmed', pass: Boolean(canAccessVideoDistribution) },
@@ -351,6 +362,18 @@ export default function Upload() {
   const isViewer = user?.role === 'viewer';
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const isVideoDistribution = selectedMode === 'video';
+
+  useEffect(() => {
+    if (canAccessVideoDistribution || !isVideoDistribution) return;
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('mode', 'music');
+    if (editingReleaseId) {
+      nextParams.set('releaseId', editingReleaseId);
+    }
+    setSearchParams(nextParams, { replace: true });
+    setError('Music video distribution is available to Enterprise accounts only.');
+  }, [canAccessVideoDistribution, editingReleaseId, isVideoDistribution, searchParams, setSearchParams]);
   
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -416,6 +439,8 @@ export default function Upload() {
   const [vevoChannelAction, setVevoChannelAction] = useState('existing');
   const [vevoChannelReference, setVevoChannelReference] = useState('');
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
+  const [videoFile, setVideoFile] = useState(null);
+  const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });
 
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
@@ -452,8 +477,9 @@ export default function Upload() {
     distributionMode: isVideoDistribution ? 'video' : 'music',
     vevoChannelAction: isVideoDistribution ? vevoChannelAction : '',
     videoBetaAcknowledged,
+    videoReady: isVideoDistribution ? Boolean(videoFile || existingRelease?.video_path) : true,
     canAccessVideoDistribution,
-  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, canAccessVideoDistribution]);
+  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, canAccessVideoDistribution]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const hasInvalidAllCaps = (value) => {
@@ -518,6 +544,12 @@ export default function Upload() {
         setVevoChannelAction((data.vevo_channel_action || 'existing').toLowerCase());
         setVevoChannelReference(data.vevo_channel_reference || '');
         setVideoBetaAcknowledged(Boolean(data.video_beta_acknowledged));
+        setVideoFile(null);
+        setVideoUploadStatus(
+          data.video_original_filename
+            ? { state: 'done', message: `${data.video_original_filename} already attached.` }
+            : { state: 'idle', message: '' }
+        );
         setRightsCertified(true);
         setSocialMediaSoundPack(Boolean(data.social_media_sound_pack));
         setSocialMediaSoundPackRights(Boolean(data.social_media_sound_pack_rights_confirmed));
@@ -752,6 +784,20 @@ export default function Upload() {
       setArtworkUploadStatus({ state: 'error', message: err.message || 'Invalid artwork file.' });
       setError(err.message || 'Invalid artwork file.');
     }
+  };
+
+  const handleVideoChange = (file) => {
+    if (!file) return;
+    setError('');
+    const videoValidationError = validateVideoFile(file);
+    if (videoValidationError) {
+      setError(videoValidationError);
+      setVideoUploadStatus({ state: 'error', message: videoValidationError });
+      return;
+    }
+
+    setVideoFile(file);
+    setVideoUploadStatus({ state: 'ready', message: `${file.name} queued.` });
   };
 
   const handleTrackAudioChange = (index, file) => {
@@ -1085,6 +1131,17 @@ export default function Upload() {
             setError('Please acknowledge the Enterprise beta video distribution checklist.');
             return false;
           }
+          if (!videoFile && !existingRelease?.video_path) {
+            setError('A video file is required for video distribution.');
+            return false;
+          }
+          if (videoFile) {
+            const videoValidationError = validateVideoFile(videoFile);
+            if (videoValidationError) {
+              setError(videoValidationError);
+              return false;
+            }
+          }
           break;
         }
         if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
@@ -1275,6 +1332,20 @@ export default function Upload() {
         );
         setArtworkUploadStatus({ state: 'done', message: 'Artwork uploaded.' });
       }
+
+      if (isVideoDistribution && videoFile) {
+        setUploadPhase('Uploading video...');
+        setUploadProgress(35);
+        setVideoUploadStatus({ state: 'uploading', message: 'Uploading video...' });
+        await uploadWithRetry(
+          (attempt) => releasesAPI.uploadVideo(releaseId, videoFile, (progress) => {
+            setUploadProgress(Math.max(15, Math.min(45, progress)));
+            setUploadPhase(`Uploading video${attempt > 1 ? ` (attempt ${attempt})` : ''}...`);
+          }),
+          (attempt) => setVideoUploadStatus({ state: 'retrying', message: `Retrying video upload (attempt ${attempt + 1}/3)...` }),
+        );
+        setVideoUploadStatus({ state: 'done', message: 'Video uploaded.' });
+      }
       
       for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
         const track = tracks[trackIndex];
@@ -1350,6 +1421,10 @@ export default function Upload() {
   };
 
   const setDistributionMode = (mode) => {
+    if (mode === 'video' && !canAccessVideoDistribution) {
+      setError('Music video distribution is available to Enterprise accounts only.');
+      return;
+    }
     const nextParams = new URLSearchParams(searchParams);
     if (mode === 'video') {
       nextParams.set('mode', 'video');
@@ -2240,6 +2315,84 @@ export default function Upload() {
               <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
+                    <h3 className="font-semibold text-white">Video File Upload</h3>
+                    <p className="text-sm text-gray-400 mt-1">
+                      Drop the final master video here in MP4, MOV, or M4V format.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs uppercase tracking-[0.18em] text-amber-200">
+                    Required
+                  </span>
+                </div>
+                <label
+                  className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
+                    videoFile || existingRelease?.video_path
+                      ? 'border-[#0070f3]/50 bg-black/20'
+                      : 'border-white/20 hover:border-white/40 bg-black/10'
+                  }`}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    handleVideoChange(event.dataTransfer.files?.[0]);
+                  }}
+                >
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
+                    onChange={(e) => handleVideoChange(e.target.files?.[0])}
+                    className="hidden"
+                  />
+                  {videoFile ? (
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                        <Video className="w-7 h-7 text-[#0070f3]" />
+                      </div>
+                      <div>
+                        <p className="text-white font-medium">{videoFile.name}</p>
+                        <p className="text-sm text-gray-400">Click to change</p>
+                      </div>
+                    </div>
+                  ) : existingRelease?.video_path ? (
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
+                        <Video className="w-7 h-7 text-emerald-300" />
+                      </div>
+                      <div>
+                        <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
+                        <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center">
+                      <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                      <p className="text-gray-300">Click or drop your video file</p>
+                      <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 500MB</p>
+                    </div>
+                  )}
+                </label>
+                {videoUploadStatus.message && (
+                  <div className="mt-2 flex items-center gap-2 text-xs">
+                    {videoUploadStatus.state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
+                    <p className={
+                      videoUploadStatus.state === 'error'
+                        ? 'text-red-300'
+                        : videoUploadStatus.state === 'done'
+                          ? 'text-emerald-300'
+                          : 'text-gray-400'
+                    }>
+                      {videoUploadStatus.message}
+                    </p>
+                  </div>
+                )}
+                {!videoFile && existingRelease?.video_path && (
+                  <p className="mt-2 text-xs text-emerald-300">
+                    Existing video is already attached. Upload a new file only if you want to replace it.
+                  </p>
+                )}
+              </div>
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
                     <h3 className="font-semibold text-white">Video Delivery Checklist</h3>
                     <p className="text-sm text-gray-400 mt-1">
                       This beta flow collects the release details and channel setup so the delivery team can prep Vevo and Apple Music distribution.
@@ -2707,6 +2860,9 @@ export default function Upload() {
                 </p>
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
+                {isVideoDistribution && (
+                  <p className="text-gray-400">Video File: <span className="text-white">{videoFile?.name || existingRelease?.video_original_filename || (existingRelease?.video_path ? 'Existing video attached' : 'Missing file')}</span></p>
+                )}
               </div>
             </div>
 

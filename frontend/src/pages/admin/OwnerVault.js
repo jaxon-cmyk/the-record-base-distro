@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle2, Crown, Eye, FileText, KeyRound, Loader2, Lock } from 'lucide-react';
 import { Layout } from '../../components/Layout';
@@ -28,16 +28,21 @@ export default function AdminOwnerVault() {
   const [error, setError] = useState('');
   const previewObjectUrlRef = useRef('');
 
-  useEffect(() => {
-    loadAccess();
-    return () => {
-      if (previewObjectUrlRef.current) {
-        URL.revokeObjectURL(previewObjectUrlRef.current);
-      }
-    };
+  const loadVault = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await adminAPI.getOwnerVault();
+      setItems(Array.isArray(data?.items) ? data.items : []);
+      setStorageMode(data?.storage_mode || 'local');
+      setStoragePath(data?.storage_path || '');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load owner vault.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const loadAccess = async () => {
+  const loadAccess = useCallback(async () => {
     setAccessLoading(true);
     setError('');
     try {
@@ -57,21 +62,16 @@ export default function AdminOwnerVault() {
     } finally {
       setAccessLoading(false);
     }
-  };
+  }, [loadVault]);
 
-  const loadVault = async () => {
-    setLoading(true);
-    try {
-      const { data } = await adminAPI.getOwnerVault();
-      setItems(Array.isArray(data?.items) ? data.items : []);
-      setStorageMode(data?.storage_mode || 'local');
-      setStoragePath(data?.storage_path || '');
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load owner vault.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    loadAccess();
+    return () => {
+      if (previewObjectUrlRef.current) {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
+      }
+    };
+  }, [loadAccess]);
 
   const handleUnlock = async () => {
     if (!unlockPassword.trim()) {
