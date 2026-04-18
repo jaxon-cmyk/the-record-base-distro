@@ -263,6 +263,10 @@ const matchAudioFilesToTracks = (files, currentTracks) => {
 };
 
 const getApiErrorMessage = (err, fallback = 'Something went wrong') => {
+  if (err?.response?.status === 413) {
+    return 'The upload was too large for the server request limit. Increase nginx client_max_body_size on the server and reload nginx.';
+  }
+
   const data = err?.response?.data;
 
   if (typeof data?.detail === 'string' && data.detail.trim()) {
