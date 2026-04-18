@@ -6689,6 +6689,7 @@ async def create_video_checkout(request: Request):
     body = await request.json()
     origin_url = body.get("origin_url", "")
     release_id = (body.get("release_id") or "").strip()
+    promo_code_input = (body.get("promo_code") or "").strip()
 
     if not origin_url:
         raise HTTPException(status_code=400, detail="Origin URL required")
@@ -6736,6 +6737,16 @@ async def create_video_checkout(request: Request):
         "price_id": video_config["price_id"],
     }
 
+    discounts = None
+    if promo_code_input:
+        promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
+        if promo_code_id:
+            discounts = [{"promotion_code": promo_code_id}]
+            metadata["promo_code"] = promo_code_input
+        else:
+            metadata["promo_code"] = promo_code_input
+            metadata["promo_code_lookup"] = "not_found"
+
     session_kwargs = {
         "mode": "payment",
         "success_url": success_url,
@@ -6750,6 +6761,10 @@ async def create_video_checkout(request: Request):
         ],
         "metadata": metadata,
     }
+    if discounts:
+        session_kwargs["discounts"] = discounts
+    else:
+        session_kwargs["allow_promotion_codes"] = True
 
     try:
         session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)

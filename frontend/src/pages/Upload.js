@@ -358,6 +358,7 @@ export default function Upload() {
   const videoSubmitButtonLabel = videoDistributionPaid
     ? 'Submit Video'
     : 'Continue to Payment';
+  const [videoPromoCodeInput, setVideoPromoCodeInput] = useState('');
 
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -1304,7 +1305,11 @@ export default function Upload() {
       if (isVideoDistribution && !videoUploadUnlocked) {
         setUploadPhase('Starting Stripe checkout...');
         setUploadProgress(20);
-        const { data: checkout } = await paymentsAPI.createVideoCheckout(window.location.origin, releaseId);
+        const { data: checkout } = await paymentsAPI.createVideoCheckout(
+          window.location.origin,
+          releaseId,
+          videoPromoCodeInput.trim(),
+        );
         if (!checkout?.url) {
           throw new Error('Stripe checkout did not return a redirect URL.');
         }
@@ -2309,6 +2314,18 @@ export default function Upload() {
                     <p className="mt-2 text-sm text-gray-400">
                       We will save this draft and send you to Stripe for the $30 video fee. Come back here after payment to upload the master file.
                     </p>
+                    <div className="mt-4 max-w-sm mx-auto text-left">
+                      <Label className="text-gray-300">Coupon / promo code</Label>
+                      <Input
+                        value={videoPromoCodeInput}
+                        onChange={(e) => setVideoPromoCodeInput(e.target.value)}
+                        placeholder="Enter code if you have one"
+                        className="mt-1 bg-surface border-white/10 text-white"
+                      />
+                      <p className="mt-2 text-xs text-gray-500">
+                        Leave this blank to let Stripe show its own promotion-code field at checkout.
+                      </p>
+                    </div>
                   </div>
                 )}
                 {videoUploadStatus.message && (

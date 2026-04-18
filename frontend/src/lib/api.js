@@ -143,9 +143,10 @@ export const paymentsAPI = {
     referral_slug: referralSlug || undefined,
     promo_code: promoCode || undefined,
   }),
-  createVideoCheckout: (originUrl, releaseId) => api.post('/payments/create-video-checkout', {
+  createVideoCheckout: (originUrl, releaseId, promoCode = '') => api.post('/payments/create-video-checkout', {
     origin_url: originUrl,
     release_id: releaseId,
+    promo_code: promoCode || undefined,
   }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };
