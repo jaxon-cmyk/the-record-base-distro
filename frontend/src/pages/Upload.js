@@ -2357,7 +2357,7 @@ export default function Upload() {
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>Video delivery is processed after the $30 checkout is complete.</span>
+                        <span>Video delivery is processed after the $30 checkout for this release is complete.</span>
                       </li>
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />

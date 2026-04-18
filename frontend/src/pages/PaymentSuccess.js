@@ -89,7 +89,7 @@ export default function PaymentSuccess() {
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Video Payment Complete</h1>
                 <p className="text-gray-400 mb-8">
-                  Your $30 video checkout is confirmed. We’re sending you back to the upload flow so you can attach the video file and finish the release.
+                  Your $30 video checkout for this release is confirmed. We’re sending you back to the upload flow so you can attach the video file and finish the release.
                 </p>
                 <Link
                   to={releaseId ? `/upload?mode=video&releaseId=${encodeURIComponent(releaseId)}` : '/upload?mode=video'}

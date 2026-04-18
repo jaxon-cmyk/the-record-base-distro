@@ -8368,7 +8368,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
         "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
-        "video_distribution_payment_status": "included" if distribution_mode == "video" else None,
+        "video_distribution_payment_status": "unpaid" if distribution_mode == "video" else None,
         "video_distribution_paid_at": None,
         "video_distribution_checkout_session_id": None,
         "video_distribution_amount_total": None,
@@ -9678,8 +9678,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
             raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
-        if (release.get("video_distribution_payment_status") or "").strip().lower() not in {"paid", "included"}:
-            update_dict["video_distribution_payment_status"] = "included"
+        if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
+            update_dict["video_distribution_payment_status"] = "unpaid"
 
     if "title" in update_dict:
         update_dict["title"] = normalize_tier_title(update_dict["title"])
