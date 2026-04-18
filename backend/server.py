@@ -35,6 +35,7 @@ import copy
 import hashlib
 import shutil
 import traceback
+import tempfile
 import resend
 import stripe
 from functools import lru_cache
@@ -943,7 +944,29 @@ def get_video_file_candidates(release_id: str) -> List[Path]:
 
 
 def get_video_preview_file_path(release_id: str) -> Path:
-    return VIDEO_UPLOAD_DIR / f"{release_id}_video_preview.mp4"
+    return VIDEO_UPLOAD_DIR / f"{release_id}_video_preview_v2.mp4"
+
+
+def get_video_scan_model() -> str:
+    return (
+        os.environ.get("VIDEO_MODERATION_AI_MODEL")
+        or os.environ.get("ADMIN_VIDEO_AI_MODEL")
+        or os.environ.get("ADMIN_QUEUE_AI_MODEL")
+        or ""
+    ).strip()
+
+
+def get_video_scan_provider() -> str:
+    provider = (
+        os.environ.get("VIDEO_MODERATION_AI_PROVIDER")
+        or os.environ.get("ADMIN_VIDEO_AI_PROVIDER")
+        or ""
+    ).strip().lower()
+    if provider in {"openai", "ollama"}:
+        return provider
+    if (os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_API_BASE") or "").strip():
+        return "ollama"
+    return "openai"
 
 
 def get_release_explicit_value(release_data: "ReleaseCreate") -> bool:
@@ -2881,6 +2904,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
     details = release.get("moderation_details") or {}
     if is_video_distribution_release(release):
         video_qc_result = details.get("video_qc") or {}
+        video_text_ai_result = details.get("video_text_ai") or {}
         free_ai_result = details.get("free_ai") or {}
 
         if free_ai_result and free_ai_result.get("passed") is False:
@@ -2890,6 +2914,30 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "reason": free_ai_result.get("reason"),
                 "findings": free_ai_result.get("findings") or [],
                 "warnings": free_ai_result.get("warnings") or [],
+            }
+
+        if video_text_ai_result and video_text_ai_result.get("passed") is False:
+            return {
+                "source": "video_text_ai",
+                "status": "flagged",
+                "reason": video_text_ai_result.get("reason"),
+                "findings": video_text_ai_result.get("findings") or [],
+                "warnings": video_text_ai_result.get("warnings") or [],
+                "provider": video_text_ai_result.get("provider"),
+                "model": video_text_ai_result.get("model"),
+                "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
+            }
+
+        if video_text_ai_result and video_text_ai_result.get("passed") is True:
+            return {
+                "source": "video_text_ai",
+                "status": "passed",
+                "reason": video_text_ai_result.get("reason"),
+                "findings": video_text_ai_result.get("findings") or [],
+                "warnings": video_text_ai_result.get("warnings") or [],
+                "provider": video_text_ai_result.get("provider"),
+                "model": video_text_ai_result.get("model"),
+                "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
             }
 
         if video_qc_result and video_qc_result.get("passed") is False:
@@ -2906,6 +2954,18 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
                 "status": "passed",
                 "reason": video_qc_result.get("reason"),
                 "findings": video_qc_result.get("findings") or [],
+            }
+
+        if video_text_ai_result:
+            return {
+                "source": "video_text_ai",
+                "status": "passed" if video_text_ai_result.get("passed") else "flagged",
+                "reason": video_text_ai_result.get("reason"),
+                "findings": video_text_ai_result.get("findings") or [],
+                "warnings": video_text_ai_result.get("warnings") or [],
+                "provider": video_text_ai_result.get("provider"),
+                "model": video_text_ai_result.get("model"),
+                "visible_text_samples": video_text_ai_result.get("visible_text_samples") or [],
             }
 
         if free_ai_result:
@@ -3171,21 +3231,269 @@ async def ensure_video_preview_file(release: dict) -> Optional[Path]:
         ffmpeg_path,
         "-y",
         "-i", str(source_path),
+        "-map", "0:v:0",
+        "-map", "0:a?",
+        "-vf", "scale='min(1280,iw)':-2,format=yuv420p",
         "-c:v", "libx264",
+        "-profile:v", "baseline",
+        "-level", "3.0",
         "-preset", "veryfast",
-        "-crf", "24",
+        "-crf", "26",
         "-c:a", "aac",
+        "-ar", "44100",
+        "-ac", "2",
         "-b:a", "128k",
         "-movflags", "+faststart",
         str(temp_path),
     )
     if result["returncode"] != 0:
-        remove_file_if_exists(temp_path)
-        logger.warning("Video preview transcode failed for release %s: %s", release.get("id"), result["stderr"])
-        return None
+        fallback_result = await run_media_command(
+            ffmpeg_path,
+            "-y",
+            "-i", str(source_path),
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-vf", "scale='min(960,iw)':-2,format=yuv420p",
+            "-c:v", "mpeg4",
+            "-q:v", "5",
+            "-c:a", "aac",
+            "-ar", "44100",
+            "-ac", "2",
+            "-b:a", "128k",
+            "-movflags", "+faststart",
+            str(temp_path),
+        )
+        if fallback_result["returncode"] != 0:
+            remove_file_if_exists(temp_path)
+            logger.warning("Video preview transcode failed for release %s: %s", release.get("id"), result["stderr"])
+            logger.warning("Video preview fallback transcode failed for release %s: %s", release.get("id"), fallback_result["stderr"])
+            return None
 
     os.replace(temp_path, preview_path)
     return preview_path
+
+
+def _encode_image_data_url(path: Path) -> str:
+    image_bytes = path.read_bytes()
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    return f"data:image/jpeg;base64,{encoded}"
+
+
+def _encode_image_base64(path: Path) -> str:
+    return base64.b64encode(path.read_bytes()).decode("ascii")
+
+
+async def run_video_text_ai_scan(video_path: str) -> dict:
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        return {"passed": False, "reason": "ffmpeg is not installed.", "checker": "video_text_ai", "provider": "unavailable"}
+
+    probe_result = await run_ffprobe_json(video_path)
+    if not probe_result.get("passed"):
+        return {
+            "passed": False,
+            "reason": probe_result.get("reason") or "ffprobe could not inspect the video file.",
+            "raw_error": probe_result.get("raw_error"),
+            "checker": "video_text_ai",
+            "provider": "unavailable",
+        }
+
+    payload = probe_result.get("payload") or {}
+    try:
+        duration = float(payload.get("format", {}).get("duration") or 0) or 0.0
+    except (TypeError, ValueError):
+        duration = 0.0
+
+    sample_points = []
+    if duration > 0:
+        sample_points = [max(1.0, duration * 0.15), max(1.0, duration * 0.5), max(1.0, duration * 0.85)]
+    else:
+        sample_points = [1.0, 5.0, 10.0]
+
+    sample_points = sorted({
+        round(min(max(point, 0.5), max(duration - 0.5, 0.5)), 2)
+        for point in sample_points
+    })
+
+    with tempfile.TemporaryDirectory(prefix="trb-video-scan-") as temp_dir:
+        temp_dir_path = Path(temp_dir)
+        frame_paths: List[Path] = []
+        for index, timestamp in enumerate(sample_points, start=1):
+            frame_path = temp_dir_path / f"frame_{index:02d}.jpg"
+            result = await run_media_command(
+                ffmpeg_path,
+                "-y",
+                "-ss", str(timestamp),
+                "-i", video_path,
+                "-frames:v", "1",
+                "-q:v", "2",
+                str(frame_path),
+            )
+            if result["returncode"] == 0 and frame_path.exists() and frame_path.stat().st_size > 0:
+                frame_paths.append(frame_path)
+
+        if not frame_paths:
+            return {
+                "passed": False,
+                "reason": "Could not extract video frames for AI inspection.",
+                "checker": "video_text_ai",
+                "provider": "unavailable",
+            }
+
+        model = get_video_scan_model()
+        provider = get_video_scan_provider()
+        enabled = os.environ.get("VIDEO_MODERATION_AI_ENABLED", os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true")).lower() not in {"0", "false", "no"}
+
+        if not enabled:
+            return {
+                "passed": True,
+                "reason": "Video AI text scan is disabled.",
+                "findings": [],
+                "warnings": [],
+                "checker": "video_text_ai",
+                "provider": "disabled",
+                "model": None,
+                "frames_reviewed": len(frame_paths),
+                "frame_timestamps": sample_points,
+            }
+
+        if not model:
+            return {
+                "passed": False,
+                "reason": "Set VIDEO_MODERATION_AI_MODEL to enable video text scanning.",
+                "checker": "video_text_ai",
+                "provider": "fallback",
+                "model": None,
+                "frames_reviewed": len(frame_paths),
+                "frame_timestamps": sample_points,
+            }
+
+        try:
+            system_prompt = (
+                "You review sampled frames from a music video for readable on-screen text and visual overlays.\n"
+                "Rules:\n"
+                "- Look for subtitles, captions, watermarks, logo bugs, title cards, screenshots, social media handles, URLs, phone numbers, and other embedded text.\n"
+                "- Do not treat ordinary scene text as an automatic failure.\n"
+                "- Flag only if the text/watermarks/logos/overlays are prominent, suggest reused source footage, or create a moderation concern.\n"
+                "- Return JSON only with keys: passed, reason, findings, warnings, visible_text_samples, provider, model, frames_reviewed.\n"
+                "- findings should be a short array of notable observations.\n"
+                "- visible_text_samples should include short snippets of readable text if present.\n"
+                "- If no readable text is visible, say so in the reason and leave visible_text_samples empty.\n"
+            )
+            prompt_payload = json.dumps(
+                {
+                    "video_path": video_path,
+                    "frame_count": len(frame_paths),
+                    "frame_timestamps": sample_points,
+                    "task": "Inspect these frames for visible text, subtitles, watermarks, logos, and other on-screen overlays.",
+                },
+                ensure_ascii=False,
+            )
+
+            if provider == "ollama":
+                ollama_host = (os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_API_BASE") or "http://localhost:11434").strip().rstrip("/")
+                chat_payload = {
+                    "model": model,
+                    "stream": False,
+                    "format": "json",
+                    "options": {"temperature": 0.1},
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {
+                            "role": "user",
+                            "content": prompt_payload,
+                            "images": [_encode_image_base64(frame_path) for frame_path in frame_paths],
+                        },
+                    ],
+                }
+                response = await asyncio.to_thread(
+                    requests.post,
+                    f"{ollama_host}/api/chat",
+                    json=chat_payload,
+                    timeout=180,
+                )
+                response.raise_for_status()
+                body = response.json()
+                text = ((body or {}).get("message") or {}).get("content") or ""
+            else:
+                api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+                if not api_key:
+                    return {
+                        "passed": False,
+                        "reason": "Set OPENAI_API_KEY for OpenAI video scanning or switch VIDEO_MODERATION_AI_PROVIDER to ollama.",
+                        "checker": "video_text_ai",
+                        "provider": "fallback",
+                        "model": None,
+                        "frames_reviewed": len(frame_paths),
+                        "frame_timestamps": sample_points,
+                    }
+
+                from openai import OpenAI  # type: ignore
+
+                client = OpenAI(api_key=api_key)
+                user_parts = [
+                    {
+                        "type": "text",
+                        "text": prompt_payload,
+                    }
+                ]
+                for frame_path in frame_paths:
+                    user_parts.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": _encode_image_data_url(frame_path),
+                                "detail": "high",
+                            },
+                        }
+                    )
+
+                completion = client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_parts},
+                    ],
+                    temperature=0.1,
+                    max_tokens=450,
+                )
+                text = (completion.choices[0].message.content or "").strip()
+            parsed = parse_json_object(text) or {}
+
+            findings = parsed.get("findings") or []
+            warnings = parsed.get("warnings") or []
+            visible_text_samples = parsed.get("visible_text_samples") or []
+            passed = bool(parsed.get("passed", True))
+            reason = (parsed.get("reason") or "").strip() or (
+                "No readable on-screen text was detected in the sampled frames."
+                if passed
+                else "Readable on-screen text was detected."
+            )
+
+            return {
+                "passed": passed,
+                "reason": reason,
+                "findings": findings if isinstance(findings, list) else [str(findings)],
+                "warnings": warnings if isinstance(warnings, list) else [str(warnings)],
+                "visible_text_samples": visible_text_samples if isinstance(visible_text_samples, list) else [str(visible_text_samples)],
+                "checker": "video_text_ai",
+                "provider": provider,
+                "model": model,
+                "frames_reviewed": len(frame_paths),
+                "frame_timestamps": sample_points,
+            }
+        except Exception as exc:
+            logger.exception("Video text AI scan failed for %s", video_path)
+            return {
+                "passed": False,
+                "reason": "Video text AI scan failed.",
+                "checker": "video_text_ai",
+                "provider": "fallback_error",
+                "model": model or None,
+                "error": str(exc)[:220],
+                "frames_reviewed": len(frame_paths),
+                "frame_timestamps": sample_points,
+            }
 
 
 def format_track_context(track_target: dict) -> str:
@@ -4036,6 +4344,7 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
             return
 
         free_ai_result = run_free_ai_metadata_check(release, {"track_number": 1, "title": release.get("title") or "Video"})
+        video_text_ai_result = await run_video_text_ai_scan(video_path)
         video_qc_result = await run_video_qc_check(video_path)
 
         if not free_ai_result["passed"]:
@@ -4045,6 +4354,21 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
                 f'Video metadata failed AI review: {free_ai_result["reason"]}.',
                 {
                     "free_ai": free_ai_result,
+                    "video_text_ai": video_text_ai_result,
+                    "video_qc": video_qc_result,
+                    "video_review": {"title": release.get("title"), "video_path": video_path},
+                },
+            )
+            return
+
+        if not video_text_ai_result["passed"]:
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                f'Video text scan flagged visible text: {video_text_ai_result["reason"]}.',
+                {
+                    "free_ai": free_ai_result,
+                    "video_text_ai": video_text_ai_result,
                     "video_qc": video_qc_result,
                     "video_review": {"title": release.get("title"), "video_path": video_path},
                 },
@@ -4058,6 +4382,7 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
                 f'Video file failed inspection: {video_qc_result["reason"]}.',
                 {
                     "free_ai": free_ai_result,
+                    "video_text_ai": video_text_ai_result,
                     "video_qc": video_qc_result,
                     "video_review": {"title": release.get("title"), "video_path": video_path},
                 },
@@ -4070,6 +4395,7 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
             None,
             {
                 "free_ai": free_ai_result,
+                "video_text_ai": video_text_ai_result,
                 "video_qc": video_qc_result,
                 "video_review": {"title": release.get("title"), "video_path": video_path},
             },

@@ -211,6 +211,8 @@ export default function AdminExport() {
         <p className="text-xs text-red-300 mt-2 line-clamp-3">
           {acoustIdInsight.source === 'pipeline'
             ? 'Pipeline error: '
+            : acoustIdInsight.source === 'video_text_ai'
+              ? 'Video visual AI error: '
             : acoustIdInsight.source === 'video_qc'
               ? 'Video QC error: '
               : 'Probe error: '}
@@ -224,6 +226,8 @@ export default function AdminExport() {
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
           {acoustIdInsight.source === 'pipeline'
             ? 'Moderation Insight'
+            : acoustIdInsight.source === 'video_text_ai'
+              ? 'Video Visual AI Insight'
             : acoustIdInsight.source === 'video_qc'
               ? 'Video QC Insight'
               : 'AcoustID Insight'}
@@ -257,6 +261,8 @@ export default function AdminExport() {
             <p className="text-sm text-white">
               {acoustIdInsight.source === 'pipeline'
                 ? 'The moderation pipeline failed before it could finish.'
+                : acoustIdInsight.source === 'video_text_ai'
+                  ? 'Video frame scan found visible text or overlays to review.'
                 : acoustIdInsight.source === 'video_qc'
                   ? 'Video inspection found a file issue to review.'
                 : 'Probe failed before a match could be identified.'}

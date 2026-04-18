@@ -1,6 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai', 'audio_qc', 'similarity', 'video_qc'].includes(insight.source)) {
+  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
     return null;
   }
   if ((release?.distribution_mode || '').toLowerCase() === 'video' && insight.source === 'youtube_probe') {
@@ -52,6 +52,17 @@ export function getModerationChecks(release) {
         label: 'Video Free AI Check',
         status: formatCheckStatus(details.free_ai),
         summary: formatCheckSummary(details.free_ai, 'Metadata heuristic scan passed.'),
+      },
+      {
+        key: 'video-text-ai',
+        label: 'Video Visual AI Scan',
+        status: formatCheckStatus(details.video_text_ai),
+        summary: formatCheckSummary(
+          details.video_text_ai,
+          details.video_text_ai?.provider && details.video_text_ai?.model
+            ? `${details.video_text_ai.provider === 'ollama' ? 'Ollama' : 'OpenAI'} ${details.video_text_ai.model} reviewed sampled frames and found no concerning text.`
+            : 'Sampled frame review passed.'
+        ),
       },
       {
         key: 'video-file-qc',

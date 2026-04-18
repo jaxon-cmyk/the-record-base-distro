@@ -245,6 +245,8 @@ export default function AdminQueue() {
             ? 'Moderation Insight'
             : acoustIdInsight.source === 'youtube_probe'
               ? 'YouTube Content ID Insight'
+              : acoustIdInsight.source === 'video_text_ai'
+                ? 'Video Visual AI Insight'
               : acoustIdInsight.source === 'video_qc'
                 ? 'Video QC Insight'
               : acoustIdInsight.source === 'free_ai'
@@ -316,6 +318,29 @@ export default function AdminQueue() {
                   <li key={finding}>• {finding}</li>
                 ))}
               </ul>
+            )}
+          </>
+        ) : acoustIdInsight.source === 'video_text_ai' ? (
+          <>
+            <p className="text-sm text-white">
+              {acoustIdInsight.status === 'passed'
+                ? 'Video frame scan passed.'
+                : 'Video frame scan found visible text or overlays to review.'}
+            </p>
+            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${acoustIdInsight.status === 'passed' ? 'text-emerald-300' : 'text-amber-200'}`}>
+              {acoustIdInsight.reason || acoustIdInsight.error || 'Sampled frame scan completed.'}
+            </p>
+            {(acoustIdInsight.provider || acoustIdInsight.model) && (
+              <p className="text-xs text-gray-400 mt-2">
+                {acoustIdInsight.provider ? `Provider: ${acoustIdInsight.provider}` : null}
+                {acoustIdInsight.provider && acoustIdInsight.model ? ' · ' : null}
+                {acoustIdInsight.model ? `Model: ${acoustIdInsight.model}` : null}
+              </p>
+            )}
+            {Array.isArray(acoustIdInsight.visible_text_samples) && acoustIdInsight.visible_text_samples.length > 0 && (
+              <p className="text-xs text-gray-400 mt-2 whitespace-pre-wrap break-words">
+                Text samples: {acoustIdInsight.visible_text_samples.join(' • ')}
+              </p>
             )}
           </>
         ) : acoustIdInsight.source === 'audio_qc' ? (
