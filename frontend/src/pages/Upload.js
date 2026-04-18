@@ -342,7 +342,6 @@ export default function Upload() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const editingReleaseId = searchParams.get('releaseId');
-  const selectedMode = searchParams.get('mode') === 'video' ? 'video' : 'music';
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -352,6 +351,10 @@ export default function Upload() {
   const [existingRelease, setExistingRelease] = useState(null);
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
+  const selectedMode = (
+    searchParams.get('mode') === 'video'
+    || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
+  ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
   const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
   const videoUploadUnlocked = videoDistributionPaid;
