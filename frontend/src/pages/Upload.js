@@ -364,6 +364,9 @@ export default function Upload() {
   const videoDistributionPaid = Boolean(existingRelease?.video_distribution_payment_status === 'paid' || existingRelease?.video_distribution_paid_at);
   const canBypassVideoPayment = ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user?.role);
   const videoUploadUnlocked = videoDistributionPaid || canBypassVideoPayment;
+  const videoSubmitButtonLabel = videoDistributionPaid || canBypassVideoPayment
+    ? 'Submit Video'
+    : 'Continue to Payment';
 
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -3377,7 +3380,7 @@ export default function Upload() {
               ) : currentStep === 6 ? (
                 <>
                   {isVideoDistribution
-                    ? (videoUploadUnlocked ? 'Submit Video' : 'Create Draft & Pay $30')
+                    ? videoSubmitButtonLabel
                     : (isEditMode ? 'Save Changes' : 'Create Release')}
                   <Check className="w-4 h-4 ml-2" />
                 </>
