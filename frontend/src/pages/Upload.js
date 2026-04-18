@@ -23,7 +23,7 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Lock
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
@@ -64,14 +64,6 @@ const videoAudioSpecs = [
   'Channels: Stereo (Left/Right).',
   'Sample rate: 44.1 kHz or 48 kHz.',
   'Bit rate: 320 kbps CBR.',
-];
-
-const videoContentRules = [
-  'No on-screen text overlays, social handles, URLs, or promotional callouts.',
-  'No director or MTV-style corner credits.',
-  'No static images or album-cover-only slideshows.',
-  'No intro or outro title cards.',
-  'Content must be 100% original and fully cleared.',
 ];
 
 const videoAssetChecklist = [
@@ -1453,129 +1445,6 @@ export default function Upload() {
     setError('');
   };
 
-  const renderVideoDistributionBanner = () => (
-    <div className="mb-6 rounded-2xl border border-amber-500/30 bg-[linear-gradient(135deg,rgba(245,158,11,0.14),rgba(9,9,11,0.9)_55%)] p-5 sm:p-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div className="max-w-3xl">
-          <p className="text-xs uppercase tracking-[0.24em] text-amber-300 mb-2">Pay-per-video</p>
-          <h2 className="font-unbounded text-xl sm:text-2xl text-white">Music video distribution for Vevo and Apple Music</h2>
-          <p className="mt-3 text-sm sm:text-base text-gray-300 leading-7">
-            Review the delivery checklist, complete the $30 checkout, and upload the final video master to unlock submission.
-          </p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-200 lg:max-w-sm">
-          <p className="font-semibold text-white">Payment unlock</p>
-          <p className="mt-1 text-gray-300">
-            Payment is required before the video file upload and final submission are enabled.
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-3">
-        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Video master</p>
-          <ul className="mt-3 space-y-2 text-sm text-gray-300">
-            {videoDeliverySpecs.map((item) => (
-              <li key={item} className="flex gap-2">
-                <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#0070f3]" />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Audio spec</p>
-          <ul className="mt-3 space-y-2 text-sm text-gray-300">
-            {videoAudioSpecs.map((item) => (
-              <li key={item} className="flex gap-2">
-                <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Content rules</p>
-          <ul className="mt-3 space-y-2 text-sm text-gray-300">
-            {videoContentRules.map((item) => (
-              <li key={item} className="flex gap-2">
-                <span className="mt-1 h-1.5 w-1.5 rounded-full bg-amber-300" />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-
-      <div className="mt-5 rounded-xl border border-white/10 bg-surface-elevated p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-white">Vevo channel setup</p>
-            <p className="text-xs text-gray-400 mt-1">Choose your channel path now so the delivery team knows whether to create a new Vevo channel.</p>
-          </div>
-          <RadioGroup
-            value={vevoChannelAction}
-            onValueChange={setVevoChannelAction}
-            className="grid gap-3 sm:grid-cols-2"
-          >
-            <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
-              <RadioGroupItem value="existing" id="vevo-existing" className="mt-1" />
-              <label htmlFor="vevo-existing" className="cursor-pointer">
-                <p className="text-sm text-white font-medium">I already have a Vevo channel</p>
-                <p className="text-xs text-gray-500 mt-1">Use this if the channel is already set up.</p>
-              </label>
-            </div>
-            <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
-              <RadioGroupItem value="create" id="vevo-create" className="mt-1" />
-              <label htmlFor="vevo-create" className="cursor-pointer">
-                <p className="text-sm text-white font-medium">Create a new Vevo channel</p>
-                <p className="text-xs text-gray-500 mt-1">Pick this if you do not have a channel yet.</p>
-              </label>
-            </div>
-          </RadioGroup>
-        </div>
-
-        {vevoChannelAction === 'existing' ? (
-          <div className="mt-4">
-            <Label htmlFor="vevoChannelReference" className="text-gray-300">Vevo channel ID or URL</Label>
-            <Input
-              id="vevoChannelReference"
-              value={vevoChannelReference}
-              onChange={(e) => setVevoChannelReference(e.target.value)}
-              placeholder="Paste your existing Vevo channel reference"
-              className="mt-1 bg-surface border-white/10 text-white"
-              data-testid="vevo-channel-reference"
-            />
-          </div>
-        ) : (
-          <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-100">
-            <p className="font-semibold text-white">New channel timing</p>
-            <p className="mt-1">
-              New Vevo channels must be submitted at least 21 days before your release date. Existing channels need at least 10 business days.
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4">
-        <div className="flex items-start gap-3">
-          <Checkbox
-            checked={videoBetaAcknowledged}
-            onCheckedChange={(checked) => setVideoBetaAcknowledged(Boolean(checked))}
-            className="mt-1"
-            data-testid="video-beta-acknowledged"
-          />
-          <div>
-            <p className="text-sm font-medium text-white">I understand this video flow requires a $30 checkout before upload.</p>
-            <p className="text-xs text-gray-400 mt-1">
-              Payment unlocks the upload area and submission. The checklist above is here to prep the delivery package.
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
   const renderStep = () => {
     switch (currentStep) {
       case 1:
@@ -1645,7 +1514,75 @@ export default function Upload() {
               </div>
             </div>
 
-            {isVideoDistribution && renderVideoDistributionBanner()}
+            {isVideoDistribution && (
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Video distribution</p>
+                    <p className="text-sm text-gray-400 mt-1">
+                      Set your Vevo channel details here, then continue to payment.
+                    </p>
+                  </div>
+                </div>
+
+                <RadioGroup
+                  value={vevoChannelAction}
+                  onValueChange={setVevoChannelAction}
+                  className="grid gap-3 sm:grid-cols-2"
+                >
+                  <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-3">
+                    <RadioGroupItem value="existing" id="vevo-existing" className="mt-1" />
+                    <label htmlFor="vevo-existing" className="cursor-pointer">
+                      <p className="text-sm text-white font-medium">I already have a Vevo channel</p>
+                      <p className="text-xs text-gray-500 mt-1">Use this if the channel is already set up.</p>
+                    </label>
+                  </div>
+                  <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-3">
+                    <RadioGroupItem value="create" id="vevo-create" className="mt-1" />
+                    <label htmlFor="vevo-create" className="cursor-pointer">
+                      <p className="text-sm text-white font-medium">Create a new Vevo channel</p>
+                      <p className="text-xs text-gray-500 mt-1">Pick this if you do not have a channel yet.</p>
+                    </label>
+                  </div>
+                </RadioGroup>
+
+                {vevoChannelAction === 'existing' ? (
+                  <div>
+                    <Label htmlFor="vevoChannelReference" className="text-gray-300">Vevo channel ID or URL</Label>
+                    <Input
+                      id="vevoChannelReference"
+                      value={vevoChannelReference}
+                      onChange={(e) => setVevoChannelReference(e.target.value)}
+                      placeholder="Paste your existing Vevo channel reference"
+                      className="mt-1 bg-surface border-white/10 text-white"
+                      data-testid="vevo-channel-reference"
+                    />
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
+                    <p className="font-semibold text-white">New channel timing</p>
+                    <p className="mt-1">
+                      New Vevo channels must be submitted at least 21 days before your release date. Existing channels need at least 10 business days.
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-4">
+                  <Checkbox
+                    checked={videoBetaAcknowledged}
+                    onCheckedChange={(checked) => setVideoBetaAcknowledged(Boolean(checked))}
+                    className="mt-1"
+                    data-testid="video-beta-acknowledged"
+                  />
+                  <div>
+                    <p className="text-sm font-medium text-white">I understand this release requires a $30 checkout before upload.</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Payment unlocks the video file upload and submission steps.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {canUseReleaseBranding && (
               <div>
@@ -2325,22 +2262,14 @@ export default function Upload() {
         if (isVideoDistribution) {
           return (
             <div className="space-y-6">
-              {renderVideoDistributionBanner()}
               <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <h3 className="font-semibold text-white">Video File Upload</h3>
+                    <h3 className="font-semibold text-white">Video Upload</h3>
                     <p className="text-sm text-gray-400 mt-1">
                       Drop the final master video here in MP4, MOV, or M4V format.
                     </p>
                   </div>
-                  <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs uppercase tracking-[0.18em] ${
-                    videoUploadUnlocked
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                  }`}>
-                    {videoUploadUnlocked ? 'Unlocked' : '$30 unlock'}
-                  </span>
                 </div>
                 {videoUploadUnlocked ? (
                   <label
@@ -2390,8 +2319,8 @@ export default function Upload() {
                     )}
                   </label>
                 ) : (
-                  <div className="mt-5 rounded-xl border border-dashed border-amber-500/30 bg-black/20 p-6 text-center">
-                    <p className="text-white font-medium">Complete the review step to start checkout</p>
+                  <div className="mt-5 rounded-xl border border-dashed border-white/20 bg-surface p-6 text-center">
+                    <p className="text-white font-medium">Continue to payment to unlock upload</p>
                     <p className="mt-2 text-sm text-gray-400">
                       We will save this draft and send you to Stripe for the $30 video fee. Come back here after payment to upload the master file.
                     </p>
@@ -2420,22 +2349,15 @@ export default function Upload() {
               <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <h3 className="font-semibold text-white">Video Delivery Checklist</h3>
+                    <h3 className="font-semibold text-white">Video Details</h3>
                     <p className="text-sm text-gray-400 mt-1">
-                      This payment flow collects the release details and channel setup so the delivery team can prep Vevo and Apple Music distribution.
+                      These are the release details and channel setup needed for video distribution.
                     </p>
                   </div>
-                  <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs uppercase tracking-[0.18em] ${
-                    videoDistributionPaid
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                  }`}>
-                    {videoDistributionPaid ? 'Paid' : 'Payment required'}
-                  </span>
                 </div>
 
                 <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div className="rounded-lg border border-white/10 bg-surface p-4">
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Required assets</p>
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       {videoAssetChecklist.map((item) => (
@@ -2446,7 +2368,7 @@ export default function Upload() {
                       ))}
                     </ul>
                   </div>
-                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div className="rounded-lg border border-white/10 bg-surface p-4">
                     <p className="text-xs uppercase tracking-[0.2em] text-gray-500">What you can expect</p>
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       <li className="flex gap-2">
@@ -2465,7 +2387,7 @@ export default function Upload() {
                   </div>
                 </div>
 
-                <div className="mt-5 rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                <div className="mt-5 rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
                   <p className="font-semibold text-white">Channel choice</p>
                   <p className="mt-1 text-gray-400">
                     Your selected channel setup was captured in Step 1. If you need to change it, go back and adjust the Vevo section.
