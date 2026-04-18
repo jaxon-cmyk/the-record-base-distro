@@ -772,24 +772,30 @@ export default function Dashboard() {
               data-testid="quick-actions"
             >
               <h2 className="font-unbounded font-semibold text-white mb-4">Quick actions</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
                 <Link to="/upload">
                   <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
                     <Music className="w-4 h-4 mr-2 text-[#0070f3]" />
                     New Release
                   </Button>
                 </Link>
-                <Link to="/music">
-                  <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
-                    <Disc className="w-4 h-4 mr-2 text-[#0070f3]" />
-                    My Music
-                  </Button>
-                </Link>
-                <Link to="/tools">
-                  <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
-                    <TrendingUp className="w-4 h-4 mr-2 text-[#0070f3]" />
-                    Tools
-                  </Button>
+            <Link to="/music">
+              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
+                <Disc className="w-4 h-4 mr-2 text-[#0070f3]" />
+                My Music
+              </Button>
+            </Link>
+            <Link to="/music?type=video">
+              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
+                <Video className="w-4 h-4 mr-2 text-amber-300" />
+                My Videos
+              </Button>
+            </Link>
+            <Link to="/tools">
+              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
+                <TrendingUp className="w-4 h-4 mr-2 text-[#0070f3]" />
+                Tools
+              </Button>
                 </Link>
                 <Link to="/support">
                   <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">

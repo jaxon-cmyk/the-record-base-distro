@@ -31,7 +31,12 @@ export default function PaymentSuccess() {
           setStatus('success');
           if ((searchParams.get('flow') || '') === 'video' && data.release_id) {
             setTimeout(() => {
-              navigate(`/upload?mode=video&releaseId=${encodeURIComponent(data.release_id)}`, { replace: true });
+              navigate(`/upload?mode=video&releaseId=${encodeURIComponent(data.release_id)}`, {
+                replace: true,
+                state: {
+                  successMessage: 'Video payment complete. Your release is unlocked and ready for the final upload.',
+                },
+              });
             }, 1200);
           }
           return;
@@ -86,7 +91,12 @@ export default function PaymentSuccess() {
                 <p className="text-gray-400 mb-8">
                   Your $30 video checkout is confirmed. We’re sending you back to the upload flow so you can attach the video file and finish the release.
                 </p>
-                <Link to={releaseId ? `/upload?mode=video&releaseId=${encodeURIComponent(releaseId)}` : '/upload?mode=video'}>
+                <Link
+                  to={releaseId ? `/upload?mode=video&releaseId=${encodeURIComponent(releaseId)}` : '/upload?mode=video'}
+                  state={{
+                    successMessage: 'Video payment complete. Your release is unlocked and ready for the final upload.',
+                  }}
+                >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-upload">
                     Continue to Video Upload
                   </Button>

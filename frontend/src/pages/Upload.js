@@ -318,7 +318,7 @@ const buildReadinessScore = ({
       { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
       { label: 'Video file is uploaded', pass: videoReady },
       { label: 'Vevo channel action is selected', pass: Boolean(vevoChannelAction) },
-      { label: 'Beta acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
+      { label: 'Checklist acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
       { label: 'Payment is complete', pass: Boolean(videoDistributionPaid) },
       { label: 'Rights certification is complete', pass: rightsCertified },
     ];
@@ -1164,7 +1164,7 @@ export default function Upload() {
       setError('You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
       return false;
     }
-    if (currentStep === 6 && socialMediaSoundPack && !socialMediaSoundPackRights) {
+    if (!isVideoDistribution && currentStep === 6 && socialMediaSoundPack && !socialMediaSoundPackRights) {
       setError('Please confirm that you own or have the rights to the sounds included in the Social Media Sound Pack');
       return false;
     }
@@ -1269,8 +1269,8 @@ export default function Upload() {
         original_upc: isTransfer ? (originalUpc.trim() || null) : null,
         original_isrc: isTransfer ? (originalIsrc.trim() || null) : null,
         rights_certified: rightsCertified,
-        social_media_sound_pack: socialMediaSoundPack,
-        social_media_sound_pack_rights_confirmed: socialMediaSoundPack ? socialMediaSoundPackRights : false,
+        social_media_sound_pack: isVideoDistribution ? false : socialMediaSoundPack,
+        social_media_sound_pack_rights_confirmed: isVideoDistribution ? false : (socialMediaSoundPack ? socialMediaSoundPackRights : false),
         primary_artists: primaryData,
         featured_artists: featuredData,
         producers: producers.filter(a => a.trim()),
@@ -3072,63 +3072,65 @@ export default function Upload() {
               )}
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold text-white">Additional Features</h3>
-                  <p className="text-sm text-gray-400 mt-1">Free extras you can enable on this release.</p>
-                </div>
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs uppercase tracking-[0.18em] text-emerald-300">
-                  Free
-                </span>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-surface px-4 py-4">
-                <div className="flex items-start gap-3">
-                  <Checkbox
-                    checked={socialMediaSoundPack}
-                    onCheckedChange={(checked) => {
-                      const nextChecked = Boolean(checked);
-                      setSocialMediaSoundPack(nextChecked);
-                      if (!nextChecked) {
-                        setSocialMediaSoundPackRights(false);
-                      }
-                    }}
-                    className="mt-1"
-                    data-testid="social-media-sound-pack-checkbox"
-                  />
-                  <div className="flex-1">
-                    <p className="text-white font-medium">Social Media Sound Pack</p>
-                    <p className="text-sm text-gray-500 mt-1">
-                      Add the free social media sound pack to help with short-form content and promo clips.
-                    </p>
-                    <p className="text-xs text-gray-500 mt-2">
-                      If you forget to request it now, you can ask for Social Media Pack later from Tools.
-                    </p>
+            {!isVideoDistribution && (
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold text-white">Additional Features</h3>
+                    <p className="text-sm text-gray-400 mt-1">Free extras you can enable on this release.</p>
                   </div>
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs uppercase tracking-[0.18em] text-emerald-300">
+                    Free
+                  </span>
                 </div>
-
-                {socialMediaSoundPack && (
-                  <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-4">
-                    <div className="flex items-start gap-3">
-                      <Checkbox
-                        checked={socialMediaSoundPackRights}
-                        onCheckedChange={(checked) => setSocialMediaSoundPackRights(Boolean(checked))}
-                        className="mt-1"
-                        data-testid="social-media-sound-pack-rights-checkbox"
-                      />
-                      <div>
-                        <p className="text-white font-medium">
-                          I own or have the rights to all sounds, samples, and clips included in this pack.
-                        </p>
-                        <p className="text-xs text-amber-100 mt-1">
-                          Please only enable this if you have the rights cleared.
-                        </p>
-                      </div>
+                <div className="rounded-lg border border-white/10 bg-surface px-4 py-4">
+                  <div className="flex items-start gap-3">
+                    <Checkbox
+                      checked={socialMediaSoundPack}
+                      onCheckedChange={(checked) => {
+                        const nextChecked = Boolean(checked);
+                        setSocialMediaSoundPack(nextChecked);
+                        if (!nextChecked) {
+                          setSocialMediaSoundPackRights(false);
+                        }
+                      }}
+                      className="mt-1"
+                      data-testid="social-media-sound-pack-checkbox"
+                    />
+                    <div className="flex-1">
+                      <p className="text-white font-medium">Social Media Sound Pack</p>
+                      <p className="text-sm text-gray-500 mt-1">
+                        Add the free social media sound pack to help with short-form content and promo clips.
+                      </p>
+                      <p className="text-xs text-gray-500 mt-2">
+                        If you forget to request it now, you can ask for Social Media Pack later from Tools.
+                      </p>
                     </div>
                   </div>
-                )}
+
+                  {socialMediaSoundPack && (
+                    <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-4">
+                      <div className="flex items-start gap-3">
+                        <Checkbox
+                          checked={socialMediaSoundPackRights}
+                          onCheckedChange={(checked) => setSocialMediaSoundPackRights(Boolean(checked))}
+                          className="mt-1"
+                          data-testid="social-media-sound-pack-rights-checkbox"
+                        />
+                        <div>
+                          <p className="text-white font-medium">
+                            I own or have the rights to all sounds, samples, and clips included in this pack.
+                          </p>
+                          <p className="text-xs text-amber-100 mt-1">
+                            Please only enable this if you have the rights cleared.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
               <div className="flex items-start gap-3">

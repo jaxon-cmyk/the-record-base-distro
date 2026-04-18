@@ -7366,7 +7366,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     if distribution_mode == "video":
         if not release_data.video_beta_acknowledged:
-            raise HTTPException(status_code=400, detail="Please acknowledge the Enterprise beta video distribution checklist")
+            raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
@@ -8712,7 +8712,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     if distribution_mode == "video":
         if not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
-            raise HTTPException(status_code=400, detail="Please acknowledge the Enterprise beta video distribution checklist")
+            raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
         if vevo_channel_action == "existing" and not vevo_channel_reference:

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,9 +8,9 @@ import { Input } from '../components/ui/input';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
-import {
+import { 
   Disc, Search, Filter, Loader2, Calendar,
-  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2
+  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2, Video
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -31,6 +31,7 @@ export default function MusicCatalog() {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submittingReleaseId, setSubmittingReleaseId] = useState('');
@@ -40,6 +41,30 @@ export default function MusicCatalog() {
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [errorMessage, setErrorMessage] = useState('');
   const [showTakedownInfo, setShowTakedownInfo] = useState(Boolean(location.state?.showTakedownInfo));
+  const catalogType = searchParams.get('type') === 'video' ? 'video' : 'music';
+  const isVideoCatalog = catalogType === 'video';
+  const catalogTitle = isVideoCatalog ? 'Video Catalog' : 'Music Catalog';
+  const catalogSubtitle = isVideoCatalog
+    ? 'Manage your music video releases, payment status, and delivery queue.'
+    : 'Manage your releases and track their status.';
+  const catalogEmptyTitle = isVideoCatalog ? 'No videos yet' : 'No releases yet';
+  const catalogEmptyDescription = isVideoCatalog
+    ? 'Start your first video release and it will appear here as soon as the draft is created.'
+    : 'Start distributing your music to 150+ platforms';
+  const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First Video' : 'Create Your First Release';
+  const catalogEmptyActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
+  const primaryActionLabel = isVideoCatalog ? 'New Video' : 'New Release';
+  const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
+  const bulkActionVisible = !isVideoCatalog;
+  const updateCatalogType = (nextType) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextType === 'video') {
+      nextParams.set('type', 'video');
+    } else {
+      nextParams.delete('type');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   const loadReleases = useCallback(async () => {
     setLoading(true);
@@ -118,8 +143,11 @@ export default function MusicCatalog() {
   };
 
   const filteredReleases = releases.filter((r) =>
-    r.title.toLowerCase().includes(search.toLowerCase()) ||
-    r.primary_artists?.some((a) => a.toLowerCase().includes(search.toLowerCase()))
+    ((r.distribution_mode || 'music').toLowerCase() === catalogType) &&
+    (
+      (r.title || '').toLowerCase().includes(search.toLowerCase()) ||
+      (r.primary_artists || []).some((a) => (a || '').toLowerCase().includes(search.toLowerCase()))
+    )
   );
   const calendarGroups = useMemo(() => {
     const groups = {};
@@ -140,25 +168,48 @@ export default function MusicCatalog() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="music-title">
-              Music Catalog
+              {catalogTitle}
             </h1>
             <p className="text-gray-400 mt-1">
-              Manage your releases and track their status
+              {catalogSubtitle}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
-            <Link to="/upload/bulk">
-              <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                Bulk Upload
-              </Button>
-            </Link>
-            <Link to="/upload">
+            {bulkActionVisible && (
+              <Link to="/upload/bulk">
+                <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                  Bulk Upload
+                </Button>
+              </Link>
+            )}
+            <Link to={primaryActionLink}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-release-btn">
-                <Disc className="w-4 h-4 mr-2" />
-                New Release
+                {isVideoCatalog ? <Video className="w-4 h-4 mr-2" /> : <Disc className="w-4 h-4 mr-2" />}
+                {primaryActionLabel}
               </Button>
             </Link>
           </div>
+        </div>
+
+        <div className="mb-6 flex flex-wrap gap-2 rounded-lg border border-white/10 bg-surface p-1 w-fit">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => updateCatalogType('music')}
+            className={!isVideoCatalog ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'text-gray-400 hover:text-white'}
+          >
+            <Disc className="w-4 h-4 mr-2" />
+            Music
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => updateCatalogType('video')}
+            className={isVideoCatalog ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
+          >
+            <Video className="w-4 h-4 mr-2" />
+            Videos
+          </Button>
         </div>
 
         {/* Filters */}
@@ -193,7 +244,7 @@ export default function MusicCatalog() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search releases..."
+              placeholder={isVideoCatalog ? 'Search videos...' : 'Search releases...'}
               className="pl-10 bg-surface border-white/10 text-white"
               data-testid="search-input"
             />
@@ -231,15 +282,19 @@ export default function MusicCatalog() {
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>
         ) : filteredReleases.length === 0 ? (
-          <div className="text-center py-20">
-            <Disc className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-            <h3 className="text-xl font-semibold text-white mb-2">No releases yet</h3>
+              <div className="text-center py-20">
+                {isVideoCatalog ? (
+                  <Video className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+                ) : (
+                  <Disc className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+                )}
+            <h3 className="text-xl font-semibold text-white mb-2">{catalogEmptyTitle}</h3>
             <p className="text-gray-400 mb-6">
-              Start distributing your music to 150+ platforms
+              {catalogEmptyDescription}
             </p>
-            <Link to="/upload">
+            <Link to={catalogEmptyActionLink}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                Create Your First Release
+                {catalogEmptyActionLabel}
               </Button>
             </Link>
           </div>
