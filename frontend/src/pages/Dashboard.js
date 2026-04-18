@@ -6,17 +6,18 @@ import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
   Music, TrendingUp, DollarSign, Clock, 
   Disc, Play, Loader2, ArrowUpRight, BarChart3, Building2, CheckCircle2, Users, ShieldCheck, Sparkles,
-  CalendarClock, AlertTriangle, Link2, Fingerprint
+  CalendarClock, AlertTriangle, Link2, Fingerprint, Video, Lock
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, ResponsiveContainer
 } from 'recharts';
-import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasVideoDistributionAccess as canAccessVideoDistribution } from '../lib/entitlements';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -32,6 +33,7 @@ export default function Dashboard() {
 
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
+  const hasVideoDistributionAccess = canAccessVideoDistribution(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
@@ -215,12 +217,34 @@ export default function Dashboard() {
               Everything you need to keep releases moving is right here. Start a new upload, check what’s ready, or come back whenever it fits your day.
             </p>
           </div>
-          <Link to="/upload">
-            <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="dashboard-upload-btn">
-              <Music className="w-4 h-4 mr-2" />
-              New Release
-            </Button>
-          </Link>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <Link to="/upload?mode=music">
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white w-full sm:w-auto" data-testid="dashboard-upload-music-btn">
+                <Music className="w-4 h-4 mr-2" />
+                Upload Music
+              </Button>
+            </Link>
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link to="/upload?mode=video">
+                    <Button
+                      variant="outline"
+                      className={`w-full sm:w-auto border-white/10 ${hasVideoDistributionAccess ? 'text-white hover:bg-white/5' : 'text-gray-300 hover:bg-white/5'}`}
+                      data-testid="dashboard-upload-video-btn"
+                    >
+                      <Video className="w-4 h-4 mr-2" />
+                      Upload Video
+                      {!hasVideoDistributionAccess && <Lock className="w-3.5 h-3.5 ml-2 text-amber-300" />}
+                    </Button>
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
+                  Music video distribution is in Enterprise beta. Everyone can preview the flow, but only Enterprise accounts can submit it.
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
         </div>
 
         {loading ? (
@@ -679,7 +703,7 @@ export default function Dashboard() {
                           axisLine={false}
                           tickFormatter={(value) => `$${value}`}
                         />
-                        <Tooltip
+                        <ChartTooltip
                           contentStyle={{
                             backgroundColor: '#1a1d24',
                             border: '1px solid rgba(255,255,255,0.1)',

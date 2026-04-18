@@ -208,6 +208,41 @@ def test_create_release_normalizes_pasted_store_profile_links(monkeypatch):
     assert stored["primary_artists_full"][0]["appleId"] == "1452946818"
 
 
+def test_create_release_persists_video_distribution_fields(monkeypatch):
+    fake_db = FakeDB([])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {
+            "_id": "user-video",
+            "team_id": None,
+            "plan": "enterprise",
+            "label_name": "Video Label",
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.ReleaseCreate(
+        title="Video Release",
+        distribution_mode="video",
+        genre="Pop",
+        language="English",
+        release_date="2026-04-07",
+        primary_artists=["Video Artist"],
+        rights_certified=True,
+        vevo_channel_action="create",
+        video_beta_acknowledged=True,
+    )
+
+    result = run(server.create_release(payload, make_request()))
+    stored = fake_db.releases.docs[result["id"]]
+
+    assert stored["distribution_mode"] == "video"
+    assert stored["vevo_channel_action"] == "create"
+    assert stored["video_beta_acknowledged"] is True
+    assert stored["vevo_channel_reference"] is None
+
+
 def test_update_release_normalizes_pasted_store_profile_links(monkeypatch):
     release = {
         "id": "release-links",

@@ -744,6 +744,10 @@ def require_non_viewer(user: dict, detail: str = "Viewer accounts are read-only"
         raise HTTPException(status_code=403, detail=detail)
 
 
+def has_video_distribution_access(user: dict) -> bool:
+    return user.get("role") in INTERNAL_ROLES or get_user_plan(user) == "enterprise"
+
+
 def get_active_ban_message(user: dict) -> Optional[str]:
     banned_at = user.get("banned_at")
     banned_until = user.get("banned_until")
@@ -2780,6 +2784,16 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
     )
     match_details = extract_acoustid_match_details(acoustid_result)
 
+    if acoustid_result.get("auth_error") or acoustid_result.get("available") is False:
+        return {
+            "source": "acoustid",
+            "status": "unavailable",
+            "reason": acoustid_result.get("reason") or "AcoustID probe credentials or API access are unavailable.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+            "support_action": "Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
+        }
+
     if match_details:
         return {
             "source": "acoustid",
@@ -2812,6 +2826,15 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
     youtube_result = (highlighted_track or {}).get("youtube_probe") or details.get("youtube_probe") or {}
     youtube_raw = youtube_result.get("raw") or {}
     youtube_reason = youtube_result.get("reason") or youtube_raw.get("reason")
+    if youtube_result.get("auth_error") or youtube_result.get("available") is False:
+        return {
+            "source": "youtube_probe",
+            "status": "unavailable",
+            "reason": youtube_reason or "YouTube probe credentials expired or were revoked.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+            "support_action": "Reauthorize the YouTube probe account before relying on Content ID checks.",
+        }
     if youtube_reason and youtube_result.get("passed") is False:
         return {
             "source": "youtube_probe",
@@ -3379,17 +3402,60 @@ async def run_acoustid_check(audio_path: str) -> dict:
         env={**os.environ, "ACOUSTID_API_KEY": ACOUSTID_API_KEY, "ACOUSTID_JSON_ONLY": "1"},
     )
     stdout, stderr = await process.communicate()
+    error_text = stderr.decode().strip()
+
+    def is_auth_or_config_error(text: str) -> bool:
+        lowered = (text or "").lower()
+        return any(
+            marker in lowered
+            for marker in (
+                "invalid api key",
+                "missing acoustid_api_key",
+                "unauthorized",
+                "forbidden",
+                "401",
+                "403",
+                "invalid_grant",
+                "credentials",
+            )
+        )
 
     if process.returncode != 0:
-        error_text = stderr.decode().strip()
         logger.error(f"AcoustID probe failed: {error_text}")
+        if is_auth_or_config_error(error_text):
+            return {
+                "passed": None,
+                "available": False,
+                "auth_error": True,
+                "reason": "AcoustID probe credentials or API access are unavailable. Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
+                "raw_error": error_text,
+            }
         return {"passed": False, "reason": "AcoustID probe failed.", "raw_error": error_text}
 
     try:
         payload = json.loads(stdout.decode().strip() or "{}")
     except json.JSONDecodeError:
-        logger.error(f"AcoustID probe returned invalid JSON: {stdout.decode().strip()}")
+        error_text = stdout.decode().strip()
+        logger.error(f"AcoustID probe returned invalid JSON: {error_text}")
+        if is_auth_or_config_error(error_text):
+            return {
+                "passed": None,
+                "available": False,
+                "auth_error": True,
+                "reason": "AcoustID probe credentials or API access are unavailable. Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
+                "raw_error": error_text,
+            }
         return {"passed": False, "reason": "AcoustID probe returned invalid data."}
+
+    if is_auth_or_config_error(json.dumps(payload) + "\n" + error_text):
+        return {
+            "passed": None,
+            "available": False,
+            "auth_error": True,
+            "reason": "AcoustID probe credentials or API access are unavailable. Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
+            "raw_error": error_text or json.dumps(payload),
+            "raw": payload,
+        }
 
     return {
         "passed": bool(payload.get("passed")),
@@ -3419,10 +3485,33 @@ async def run_youtube_probe_check(audio_path: str, artwork_path: Optional[str] =
         env={**os.environ, "YT_PROBE_JSON_ONLY": "1"},
     )
     stdout, stderr = await process.communicate()
+    error_text = stderr.decode().strip()
+
+    def is_auth_error(text: str) -> bool:
+        lowered = (text or "").lower()
+        return any(
+            marker in lowered
+            for marker in (
+                "invalid_grant",
+                "invalid grant",
+                "unauthorized_client",
+                "invalid_client",
+                "refresh token",
+                "reauthorize",
+                "credentials",
+            )
+        )
 
     if process.returncode != 0:
-        error_text = stderr.decode().strip()
         logger.error(f"YouTube probe failed: {error_text}")
+        if is_auth_error(error_text):
+            return {
+                "passed": None,
+                "available": False,
+                "auth_error": True,
+                "reason": "YouTube probe credentials expired or were revoked. Reauthorize the probe account before relying on Content ID checks.",
+                "raw_error": error_text,
+            }
         return {
             "passed": False,
             "reason": error_text or "YouTube Content ID probe failed.",
@@ -3434,6 +3523,14 @@ async def run_youtube_probe_check(audio_path: str, artwork_path: Optional[str] =
     except json.JSONDecodeError:
         error_text = stdout.decode().strip()
         logger.error(f"YouTube probe returned invalid JSON: {error_text}")
+        if is_auth_error(error_text):
+            return {
+                "passed": None,
+                "available": False,
+                "auth_error": True,
+                "reason": "YouTube probe credentials expired or were revoked. Reauthorize the probe account before relying on Content ID checks.",
+                "raw_error": error_text,
+            }
         return {
             "passed": False,
             "reason": "YouTube Content ID probe returned invalid data.",
@@ -3444,6 +3541,16 @@ async def run_youtube_probe_check(audio_path: str, artwork_path: Optional[str] =
         return {
             "passed": False,
             "reason": payload.get("reason") or "Copyright Match (YouTube Content ID)",
+            "raw": payload,
+        }
+
+    if is_auth_error(json.dumps(payload) + "\n" + error_text):
+        return {
+            "passed": None,
+            "available": False,
+            "auth_error": True,
+            "reason": "YouTube probe credentials expired or were revoked. Reauthorize the probe account before relying on Content ID checks.",
+            "raw_error": error_text or json.dumps(payload),
             "raw": payload,
         }
 
@@ -3554,7 +3661,7 @@ async def run_release_moderation_pipeline(release_id: str):
 
             acoustid_result = await run_acoustid_check(target["audio_path"])
             first_acoustid_result = first_acoustid_result or acoustid_result
-            if not acoustid_result["passed"]:
+            if acoustid_result.get("passed") is False:
                 track_results.append({
                     "track_number": target["track_number"],
                     "title": target["title"],
@@ -3590,7 +3697,7 @@ async def run_release_moderation_pipeline(release_id: str):
                 "acoustid": acoustid_result,
                 "youtube_probe": youtube_result,
             })
-            if not youtube_result["passed"]:
+            if youtube_result.get("passed") is False:
                 await set_release_moderation_state(
                     release_id,
                     "FLAGGED",
@@ -4676,6 +4783,7 @@ class ReleaseCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     title: str
+    distribution_mode: Optional[str] = "music"
     genre: str
     language: str
     release_date: str
@@ -4711,11 +4819,15 @@ class ReleaseCreate(BaseModel):
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
+    vevo_channel_action: Optional[str] = None
+    vevo_channel_reference: Optional[str] = None
+    video_beta_acknowledged: Optional[bool] = None
     marketing_settings: Optional[MarketingSettings] = None
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
     status: Optional[str] = None
+    distribution_mode: Optional[str] = None
     genre: Optional[str] = None
     language: Optional[str] = None
     release_time: Optional[str] = None
@@ -4742,6 +4854,9 @@ class ReleaseUpdate(BaseModel):
     assigned_artist_key: Optional[str] = None
     assigned_artist_name: Optional[str] = None
     internal_notes: Optional[str] = None
+    vevo_channel_action: Optional[str] = None
+    vevo_channel_reference: Optional[str] = None
+    video_beta_acknowledged: Optional[bool] = None
     marketing_settings: Optional[MarketingSettings] = None
 
 
@@ -7014,6 +7129,18 @@ async def update_admin_career_application(application_id: str, update_data: Care
 async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot create releases")
+    distribution_mode = (release_data.distribution_mode or "music").strip().lower()
+    if distribution_mode == "video" and not has_video_distribution_access(user):
+        raise HTTPException(status_code=403, detail="Music video distribution is available to Enterprise accounts only")
+    vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
+    vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
+    if distribution_mode == "video":
+        if not release_data.video_beta_acknowledged:
+            raise HTTPException(status_code=400, detail="Please acknowledge the Enterprise beta video distribution checklist")
+        if vevo_channel_action not in {None, "existing", "create"}:
+            raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
+        if vevo_channel_action == "existing" and not vevo_channel_reference:
+            raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
     parent_label_name = get_release_brand_name(user)
     sublabel_name = (release_data.sublabel_name or "").strip() or None
     brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
@@ -7071,6 +7198,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "sublabel_name": sublabel_name,
         "label_name": brand_name,
         "title": title,
+        "distribution_mode": distribution_mode,
         "genre": release_data.genre,
         "language": release_data.language,
         "release_date": release_data.release_date,
@@ -7105,6 +7233,9 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
         "assigned_artist_name": (release_data.assigned_artist_name or "").strip() or None,
         "internal_notes": (release_data.internal_notes or "").strip() or None,
+        "vevo_channel_action": vevo_channel_action,
+        "vevo_channel_reference": vevo_channel_reference,
+        "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
         "admin_priority": "normal",
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
@@ -8334,11 +8465,23 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
-    
+
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     now = datetime.now(timezone.utc).isoformat()
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_plan(user))
+    distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
+    if distribution_mode == "video" and not has_video_distribution_access(user):
+        raise HTTPException(status_code=403, detail="Music video distribution is available to Enterprise accounts only")
+    vevo_channel_action = (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action") or "").strip().lower() or None
+    vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
+    if distribution_mode == "video":
+        if not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
+            raise HTTPException(status_code=400, detail="Please acknowledge the Enterprise beta video distribution checklist")
+        if vevo_channel_action not in {None, "existing", "create"}:
+            raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
+        if vevo_channel_action == "existing" and not vevo_channel_reference:
+            raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
 
     if "title" in update_dict:
         update_dict["title"] = normalize_tier_title(update_dict["title"])
@@ -8431,6 +8574,12 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["assigned_artist_name"] = (update_dict.get("assigned_artist_name") or "").strip() or None
     if "internal_notes" in update_dict:
         update_dict["internal_notes"] = (update_dict.get("internal_notes") or "").strip() or None
+    if "vevo_channel_action" in update_dict:
+        update_dict["vevo_channel_action"] = (update_dict.get("vevo_channel_action") or "").strip().lower() or None
+    if "vevo_channel_reference" in update_dict:
+        update_dict["vevo_channel_reference"] = (update_dict.get("vevo_channel_reference") or "").strip() or None
+    if "video_beta_acknowledged" in update_dict:
+        update_dict["video_beta_acknowledged"] = bool(update_dict["video_beta_acknowledged"]) if distribution_mode == "video" else None
     if "marketing_settings" in update_dict:
         update_dict["marketing_settings"] = normalize_marketing_settings(update_dict.get("marketing_settings"))
     if "spotify_uri" in update_dict:

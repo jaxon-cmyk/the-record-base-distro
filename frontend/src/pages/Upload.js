@@ -23,12 +23,12 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Lock
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 
 const genres = [
@@ -49,6 +49,35 @@ const languages = [
 const creditRoles = [
   'Composer', 'Lyricist', 'Producer', 'Mixer', 'Mastering Engineer',
   'Vocalist', 'Instrumentalist', 'Arranger', 'Recording Engineer'
+];
+
+const videoDeliverySpecs = [
+  'Format: .mov (ProRes 422 HQ preferred) or .mp4 (H.264).',
+  'Resolution: Minimum 1920x1080. 4K (3840x2160) is highly recommended.',
+  'Frame rate: Native frame rate, progressive only.',
+  'Bit rate: Minimum 24 Mbps for H.264 or 50+ Mbps for ProRes.',
+  'No vertical videos: Use standard widescreen 16:9 only.',
+];
+
+const videoAudioSpecs = [
+  'Audio format: AAC or LPCM.',
+  'Channels: Stereo (Left/Right).',
+  'Sample rate: 44.1 kHz or 48 kHz.',
+  'Bit rate: 320 kbps CBR.',
+];
+
+const videoContentRules = [
+  'No on-screen text overlays, social handles, URLs, or promotional callouts.',
+  'No director or MTV-style corner credits.',
+  'No static images or album-cover-only slideshows.',
+  'No intro or outro title cards.',
+  'Content must be 100% original and fully cleared.',
+];
+
+const videoAssetChecklist = [
+  'Video thumbnail: 1920x1080 still frame taken directly from the video.',
+  'Vevo artist profile photo: 2400x2400 square high-resolution press photo.',
+  'Vevo channel banner: 2560x1440 with the artist name centered safely for mobile.',
 ];
 
 const steps = [
@@ -268,7 +297,26 @@ const buildReadinessScore = ({
   artworkReady,
   tracks,
   rightsCertified,
+  distributionMode,
+  vevoChannelAction,
+  videoBetaAcknowledged,
+  canAccessVideoDistribution,
 }) => {
+  if (distributionMode === 'video') {
+    const checks = [
+      { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
+      { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
+      { label: 'Vevo channel action is selected', pass: Boolean(vevoChannelAction) },
+      { label: 'Beta acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
+      { label: 'Enterprise access is confirmed', pass: Boolean(canAccessVideoDistribution) },
+      { label: 'Rights certification is complete', pass: rightsCertified },
+    ];
+    const completed = checks.filter((check) => check.pass).length;
+    return {
+      score: Math.round((completed / checks.length) * 100),
+      checks,
+    };
+  }
   const checks = [
     { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
     { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
@@ -289,8 +337,9 @@ export default function Upload() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const editingReleaseId = searchParams.get('releaseId');
+  const selectedMode = searchParams.get('mode') === 'video' ? 'video' : 'music';
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -300,6 +349,8 @@ export default function Upload() {
   const [existingRelease, setExistingRelease] = useState(null);
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
+  const canAccessVideoDistribution = hasVideoDistributionAccess(user);
+  const isVideoDistribution = selectedMode === 'video';
   
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -362,6 +413,9 @@ export default function Upload() {
   const [internalNotes, setInternalNotes] = useState('');
   const [pLine, setPLine] = useState('');
   const [cLine, setCLine] = useState('');
+  const [vevoChannelAction, setVevoChannelAction] = useState('existing');
+  const [vevoChannelReference, setVevoChannelReference] = useState('');
+  const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
 
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
@@ -370,6 +424,21 @@ export default function Upload() {
   const releaseTitleLabel = isSingleRelease ? 'Single Title *' : 'Album Release Title *';
   const releaseTitlePlaceholder = isSingleRelease ? 'Enter single title' : 'Enter album release title';
   const reviewTitleLabel = isSingleRelease ? 'Single Title' : 'Album Release Title';
+  const releaseModeTitleLabel = isVideoDistribution ? 'Video Title *' : releaseTitleLabel;
+  const releaseModePlaceholder = isVideoDistribution ? 'Enter video title' : releaseTitlePlaceholder;
+  const flowSteps = useMemo(() => steps.map((step) => {
+    if (!isVideoDistribution) return step;
+    if (step.id === 1) {
+      return { ...step, description: 'Basic release info + Vevo channel setup' };
+    }
+    if (step.id === 5) {
+      return { ...step, name: 'Delivery', description: 'Vevo specs, assets, and beta checklist' };
+    }
+    if (step.id === 6) {
+      return { ...step, description: 'Video delivery confirmation' };
+    }
+    return step;
+  }), [isVideoDistribution]);
   const effectiveGenre = genre === 'Other' ? customGenre.trim() : genre;
   const readiness = useMemo(() => buildReadinessScore({
     title,
@@ -380,7 +449,11 @@ export default function Upload() {
     artworkReady: Boolean(artworkFile || existingRelease?.artwork_path),
     tracks,
     rightsCertified,
-  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified]);
+    distributionMode: isVideoDistribution ? 'video' : 'music',
+    vevoChannelAction: isVideoDistribution ? vevoChannelAction : '',
+    videoBetaAcknowledged,
+    canAccessVideoDistribution,
+  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, canAccessVideoDistribution]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const hasInvalidAllCaps = (value) => {
@@ -442,6 +515,9 @@ export default function Upload() {
         setInternalNotes(data.internal_notes || '');
         setPLine(data.p_line || '');
         setCLine(data.c_line || '');
+        setVevoChannelAction((data.vevo_channel_action || 'existing').toLowerCase());
+        setVevoChannelReference(data.vevo_channel_reference || '');
+        setVideoBetaAcknowledged(Boolean(data.video_beta_acknowledged));
         setRightsCertified(true);
         setSocialMediaSoundPack(Boolean(data.social_media_sound_pack));
         setSocialMediaSoundPackRights(Boolean(data.social_media_sound_pack_rights_confirmed));
@@ -949,6 +1025,23 @@ export default function Upload() {
           if (!originalUpc.trim()) { setError('Original UPC is required for transfers'); return false; }
           if (!originalIsrc.trim()) { setError('Original ISRC is required for transfers'); return false; }
         }
+        if (isVideoDistribution) {
+          if (!vevoChannelAction) {
+            setError('Choose whether you already have a Vevo channel or need us to create one.');
+            return false;
+          }
+          if (vevoChannelAction === 'existing' && !vevoChannelReference.trim()) {
+            setError('Please add your existing Vevo channel ID or URL.');
+            return false;
+          }
+          if (vevoChannelAction === 'create' && releaseDate) {
+            const releaseDays = Math.floor((new Date(releaseDate).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+            if (releaseDays < 21) {
+              setError('New Vevo channels must be submitted at least 21 days before the release date.');
+              return false;
+            }
+          }
+        }
         break;
       case 2:
         if (primaryArtists.filter(a => a.name.trim()).length === 0) {
@@ -987,6 +1080,13 @@ export default function Upload() {
         }
         break;
       case 5:
+        if (isVideoDistribution) {
+          if (!videoBetaAcknowledged) {
+            setError('Please acknowledge the Enterprise beta video distribution checklist.');
+            return false;
+          }
+          break;
+        }
         if (!artworkFile && !existingRelease?.artwork_path) { setError('Artwork is required'); return false; }
         if (artworkFile) {
           const artworkValidationError = validateArtworkFile(artworkFile);
@@ -1043,6 +1143,10 @@ export default function Upload() {
     let createdReleaseId = null;
     
     try {
+      if (isVideoDistribution && !canAccessVideoDistribution) {
+        throw new Error('Music video distribution is available to Enterprise accounts only.');
+      }
+
       // Prepare per-artist data
       const primaryData = primaryArtists.filter(a => a.name.trim()).map(a => ({
         name: a.name,
@@ -1062,7 +1166,7 @@ export default function Upload() {
         .map((artist) => artist.name.trim())
         .filter(Boolean);
 
-      const trackPayload = tracks.map((track, index) => {
+      const trackPayload = isVideoDistribution ? [] : tracks.map((track, index) => {
         const trackContributors = (track.guestContributors || [])
           .map((artist) => normalizeContributorEntry(artist))
           .filter((artist) => artist.name?.trim());
@@ -1090,7 +1194,9 @@ export default function Upload() {
         };
       });
 
-      const featuredData = trackPayload
+      const featuredData = isVideoDistribution
+        ? []
+        : trackPayload
         .flatMap((track) => track.featured_artists || [])
         .reduce((acc, artist) => {
           const key = (artist.name || '').trim().toLowerCase();
@@ -1104,6 +1210,7 @@ export default function Upload() {
 
       const releaseData = {
         title,
+        distribution_mode: isVideoDistribution ? 'video' : 'music',
         genre: effectiveGenre,
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
@@ -1136,6 +1243,9 @@ export default function Upload() {
         assigned_artist_key: assignedArtistKey || null,
         assigned_artist_name: savedRosterArtists.find((artist) => artist.key === assignedArtistKey)?.name || null,
         internal_notes: internalNotes.trim() || null,
+        vevo_channel_action: isVideoDistribution ? vevoChannelAction : null,
+        vevo_channel_reference: isVideoDistribution ? (vevoChannelReference.trim() || null) : null,
+        video_beta_acknowledged: isVideoDistribution ? videoBetaAcknowledged : null,
         p_line: canCustomizePlines ? pLine.trim() || null : null,
         c_line: canCustomizePlines ? cLine.trim() || null : null,
       };
@@ -1224,7 +1334,9 @@ export default function Upload() {
       }, 1200);
     } catch (err) {
       const fallbackMessage = createdReleaseId
-        ? 'Your release draft was created, but the upload did not finish. Please check the saved draft in Music and try the remaining upload step again.'
+        ? (isVideoDistribution
+          ? 'Your video distribution draft was created, but the request did not finish. Please check the saved draft in Music and try again.'
+          : 'Your release draft was created, but the upload did not finish. Please check the saved draft in Music and try the remaining upload step again.')
         : 'Failed to create release';
       const apiMessage = getApiErrorMessage(err, fallbackMessage);
       const phasePrefix = uploadPhase ? `${uploadPhase} failed.` : '';
@@ -1237,18 +1349,156 @@ export default function Upload() {
     }
   };
 
+  const setDistributionMode = (mode) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (mode === 'video') {
+      nextParams.set('mode', 'video');
+    } else {
+      nextParams.set('mode', 'music');
+    }
+    if (editingReleaseId) {
+      nextParams.set('releaseId', editingReleaseId);
+    }
+    setSearchParams(nextParams, { replace: true });
+    setCurrentStep(1);
+    setError('');
+  };
+
+  const renderVideoDistributionBanner = () => (
+    <div className="mb-6 rounded-2xl border border-amber-500/30 bg-[linear-gradient(135deg,rgba(245,158,11,0.14),rgba(9,9,11,0.9)_55%)] p-5 sm:p-6">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="max-w-3xl">
+          <p className="text-xs uppercase tracking-[0.24em] text-amber-300 mb-2">Enterprise beta</p>
+          <h2 className="font-unbounded text-xl sm:text-2xl text-white">Music video distribution for Vevo and Apple Music</h2>
+          <p className="mt-3 text-sm sm:text-base text-gray-300 leading-7">
+            Review the delivery checklist, confirm whether you already have a Vevo channel, and let us know if you need a new one created as part of the upload process.
+          </p>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-200 lg:max-w-sm">
+          <p className="font-semibold text-white">Beta access</p>
+          <p className="mt-1 text-gray-300">
+            This flow is visible to everyone, but only Enterprise accounts can submit a video distribution request.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-4 xl:grid-cols-3">
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Video master</p>
+          <ul className="mt-3 space-y-2 text-sm text-gray-300">
+            {videoDeliverySpecs.map((item) => (
+              <li key={item} className="flex gap-2">
+                <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#0070f3]" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Audio spec</p>
+          <ul className="mt-3 space-y-2 text-sm text-gray-300">
+            {videoAudioSpecs.map((item) => (
+              <li key={item} className="flex gap-2">
+                <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Content rules</p>
+          <ul className="mt-3 space-y-2 text-sm text-gray-300">
+            {videoContentRules.map((item) => (
+              <li key={item} className="flex gap-2">
+                <span className="mt-1 h-1.5 w-1.5 rounded-full bg-amber-300" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="mt-5 rounded-xl border border-white/10 bg-surface-elevated p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-white">Vevo channel setup</p>
+            <p className="text-xs text-gray-400 mt-1">Choose your channel path now so the delivery team knows whether to create a new Vevo channel.</p>
+          </div>
+          <RadioGroup
+            value={vevoChannelAction}
+            onValueChange={setVevoChannelAction}
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+              <RadioGroupItem value="existing" id="vevo-existing" className="mt-1" />
+              <label htmlFor="vevo-existing" className="cursor-pointer">
+                <p className="text-sm text-white font-medium">I already have a Vevo channel</p>
+                <p className="text-xs text-gray-500 mt-1">Use this if the channel is already set up.</p>
+              </label>
+            </div>
+            <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+              <RadioGroupItem value="create" id="vevo-create" className="mt-1" />
+              <label htmlFor="vevo-create" className="cursor-pointer">
+                <p className="text-sm text-white font-medium">Create a new Vevo channel</p>
+                <p className="text-xs text-gray-500 mt-1">Pick this if you do not have a channel yet.</p>
+              </label>
+            </div>
+          </RadioGroup>
+        </div>
+
+        {vevoChannelAction === 'existing' ? (
+          <div className="mt-4">
+            <Label htmlFor="vevoChannelReference" className="text-gray-300">Vevo channel ID or URL</Label>
+            <Input
+              id="vevoChannelReference"
+              value={vevoChannelReference}
+              onChange={(e) => setVevoChannelReference(e.target.value)}
+              placeholder="Paste your existing Vevo channel reference"
+              className="mt-1 bg-surface border-white/10 text-white"
+              data-testid="vevo-channel-reference"
+            />
+          </div>
+        ) : (
+          <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-100">
+            <p className="font-semibold text-white">New channel timing</p>
+            <p className="mt-1">
+              New Vevo channels must be submitted at least 21 days before your release date. Existing channels need at least 10 business days.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4">
+        <div className="flex items-start gap-3">
+          <Checkbox
+            checked={videoBetaAcknowledged}
+            onCheckedChange={(checked) => setVideoBetaAcknowledged(Boolean(checked))}
+            className="mt-1"
+            data-testid="video-beta-acknowledged"
+          />
+          <div>
+            <p className="text-sm font-medium text-white">I understand this video flow is in Enterprise beta.</p>
+            <p className="text-xs text-gray-400 mt-1">
+              Submission is available only to Enterprise accounts. The checklist above is here to prep the delivery package.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   const renderStep = () => {
     switch (currentStep) {
       case 1:
         return (
           <div className="space-y-6">
             <div>
-              <Label htmlFor="title" className="text-gray-300">{releaseTitleLabel}</Label>
+              <Label htmlFor="title" className="text-gray-300">{releaseModeTitleLabel}</Label>
               <Input
                 id="title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder={releaseTitlePlaceholder}
+                placeholder={releaseModePlaceholder}
                 className="mt-1 bg-surface border-white/10 text-white"
                 data-testid="upload-title"
               />
@@ -1305,6 +1555,8 @@ export default function Upload() {
                 </Select>
               </div>
             </div>
+
+            {isVideoDistribution && renderVideoDistributionBanner()}
 
             {canUseReleaseBranding && (
               <div>
@@ -1981,6 +2233,68 @@ export default function Upload() {
         );
 
       case 5:
+        if (isVideoDistribution) {
+          return (
+            <div className="space-y-6">
+              {renderVideoDistributionBanner()}
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h3 className="font-semibold text-white">Video Delivery Checklist</h3>
+                    <p className="text-sm text-gray-400 mt-1">
+                      This beta flow collects the release details and channel setup so the delivery team can prep Vevo and Apple Music distribution.
+                    </p>
+                  </div>
+                  <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs uppercase tracking-[0.18em] ${
+                    canAccessVideoDistribution
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  }`}>
+                    {canAccessVideoDistribution ? 'Enterprise enabled' : 'Enterprise beta'}
+                  </span>
+                </div>
+
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Required assets</p>
+                    <ul className="mt-3 space-y-2 text-sm text-gray-300">
+                      {videoAssetChecklist.map((item) => (
+                        <li key={item} className="flex gap-2">
+                          <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#0070f3]" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">What you can expect</p>
+                    <ul className="mt-3 space-y-2 text-sm text-gray-300">
+                      <li className="flex gap-2">
+                        <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        <span>Video delivery is currently a beta workflow.</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        <span>Existing Vevo channels need 10 business days before release.</span>
+                      </li>
+                      <li className="flex gap-2">
+                        <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        <span>New channels need at least 21 days before release.</span>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="mt-5 rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                  <p className="font-semibold text-white">Channel choice</p>
+                  <p className="mt-1 text-gray-400">
+                    Your selected channel setup was captured in Step 1. If you need to change it, go back and adjust the Vevo section.
+                  </p>
+                </div>
+              </div>
+            </div>
+          );
+        }
         return (
           <div className="space-y-6">
             {/* Artwork */}
@@ -2380,28 +2694,85 @@ export default function Upload() {
             </div>
 
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-              <h3 className="font-semibold text-white mb-3">Album Summary</h3>
+              <h3 className="font-semibold text-white mb-3">{isVideoDistribution ? 'Video Summary' : 'Album Summary'}</h3>
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
                 <p className="text-gray-400">{reviewTitleLabel}: <span className="text-white">{title || '—'}</span></p>
-                <p className="text-gray-400">Tracks: <span className="text-white">{tracks.length}</span></p>
+                <p className="text-gray-400">
+                  {isVideoDistribution ? 'Channel setup' : 'Tracks'}:
+                  <span className="text-white ml-1">
+                    {isVideoDistribution
+                      ? (vevoChannelAction === 'create' ? 'New channel requested' : 'Existing channel supplied')
+                      : tracks.length}
+                  </span>
+                </p>
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
               </div>
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-              <div className="flex items-center justify-between gap-3 mb-4">
-                <div>
-                  <h3 className="font-semibold text-white">Track Metadata</h3>
-                  <p className="text-sm text-gray-400">Review every track before submitting the release.</p>
+            {isVideoDistribution ? (
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h3 className="font-semibold text-white">Video Delivery Review</h3>
+                    <p className="text-sm text-gray-400">This request is queued for the beta delivery team once you submit it.</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Vevo channel</p>
+                    <p className="mt-1 text-white">{vevoChannelAction === 'create' ? 'Create a new channel' : 'Use existing channel'}</p>
+                  </div>
                 </div>
-                <p className="text-sm text-gray-400">
-                  <span className="text-white font-medium">{tracks.length}</span> track{tracks.length === 1 ? '' : 's'}
-                </p>
-              </div>
 
-              <div className="space-y-3">
-                {tracks.map((track, trackIndex) => {
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Specs</p>
+                    <ul className="space-y-2">
+                      {videoDeliverySpecs.concat(videoAudioSpecs).map((item) => (
+                        <li key={item} className="flex gap-2">
+                          <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#0070f3]" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Visual assets</p>
+                    <ul className="space-y-2">
+                      {videoAssetChecklist.map((item) => (
+                        <li key={item} className="flex gap-2">
+                          <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Channel notes</p>
+                  <p className="text-white">{vevoChannelAction === 'create' ? 'New Vevo channel request included.' : 'Existing Vevo channel reference attached.'}</p>
+                  {vevoChannelAction === 'existing' && vevoChannelReference.trim() && (
+                    <p className="mt-1 text-gray-400 font-mono break-all">{vevoChannelReference.trim()}</p>
+                  )}
+                  <p className="mt-2 text-gray-400">
+                    New channels need 21 days before release. Existing channels need 10 business days.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="font-semibold text-white">Track Metadata</h3>
+                    <p className="text-sm text-gray-400">Review every track before submitting the release.</p>
+                  </div>
+                  <p className="text-sm text-gray-400">
+                    <span className="text-white font-medium">{tracks.length}</span> track{tracks.length === 1 ? '' : 's'}
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {tracks.map((track, trackIndex) => {
                   const trackArtistNames = [
                     ...(track.inheritedPrimaryArtists || []),
                     ...((track.guestContributors || [])
@@ -2466,9 +2837,10 @@ export default function Upload() {
                       )}
                     </div>
                   );
-                })}
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Branding Preview */}
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
@@ -2653,28 +3025,68 @@ export default function Upload() {
         <div className="mb-8 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
-              {isEditMode ? 'Edit Release' : 'New Release'}
+              {isEditMode ? 'Edit Release' : isVideoDistribution ? 'New Video Distribution' : 'New Release'}
             </h1>
             <p className="text-gray-400 mt-1">
-              {isEditMode ? 'Update release metadata, assets, and promo details' : 'Distribute your music to 150+ platforms'}
+              {isEditMode
+                ? 'Update release metadata, assets, and promo details'
+                : isVideoDistribution
+                  ? 'Prepare a Vevo and Apple Music video delivery request'
+                  : 'Distribute your music to 150+ platforms'}
             </p>
           </div>
           {!isEditMode && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => navigate('/upload/bulk')}
-              className="border-white/10 text-white hover:bg-white/5"
-            >
-              Bulk Upload
-            </Button>
+            <div className="flex flex-col sm:items-end gap-3">
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant={isVideoDistribution ? 'outline' : 'default'}
+                  onClick={() => setDistributionMode('music')}
+                  className={isVideoDistribution ? 'border-white/10 text-white hover:bg-white/5' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
+                  data-testid="upload-mode-music"
+                >
+                  <Music className="w-4 h-4 mr-2" />
+                  Upload Music
+                </Button>
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant={isVideoDistribution ? 'default' : 'outline'}
+                        onClick={() => setDistributionMode('video')}
+                        className={isVideoDistribution
+                          ? 'bg-amber-500 hover:bg-amber-400 text-black'
+                          : 'border-white/10 text-white hover:bg-white/5'}
+                        data-testid="upload-mode-video"
+                      >
+                        <Video className="w-4 h-4 mr-2" />
+                        Upload Video
+                        {!canAccessVideoDistribution && <Lock className="w-3.5 h-3.5 ml-2 text-amber-300" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
+                      Music video distribution is in Enterprise beta. You can preview the flow now, but only Enterprise accounts can submit it.
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => navigate('/upload/bulk')}
+                className="border-white/10 text-white hover:bg-white/5"
+              >
+                Bulk Upload
+              </Button>
+            </div>
           )}
         </div>
 
         {/* Progress Steps */}
         <div className="mb-8">
           <div className="flex items-center justify-between">
-            {steps.map((step, i) => (
+            {flowSteps.map((step, i) => (
               <div key={step.id} className="flex items-center">
                 <div className="flex flex-col items-center">
                   <button
@@ -2694,7 +3106,7 @@ export default function Upload() {
                   </button>
                   <span className="text-xs text-gray-400 mt-2 hidden sm:block">{step.name}</span>
                 </div>
-                {i < steps.length - 1 && (
+                {i < flowSteps.length - 1 && (
                   <div 
                     className={`h-0.5 w-12 sm:w-20 mx-2 ${
                       currentStep > step.id ? 'bg-[#0070f3]' : 'bg-white/10'
@@ -2716,9 +3128,9 @@ export default function Upload() {
         >
           <div className="mb-6">
             <h2 className="font-unbounded text-xl font-semibold text-white">
-              {steps[currentStep - 1].name}
+              {flowSteps[currentStep - 1].name}
             </h2>
-            <p className="text-gray-400 text-sm">{steps[currentStep - 1].description}</p>
+            <p className="text-gray-400 text-sm">{flowSteps[currentStep - 1].description}</p>
           </div>
 
           <div className="mb-6 rounded-lg border border-white/10 bg-surface-elevated p-4" data-testid="upload-readiness-card">

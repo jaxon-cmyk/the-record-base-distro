@@ -88,3 +88,8 @@ export function hasArtistRosterAccess(user) {
   }
   return true;
 }
+
+export function hasVideoDistributionAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role)) return true;
+  return getEffectivePlan(user) === 'enterprise';
+}

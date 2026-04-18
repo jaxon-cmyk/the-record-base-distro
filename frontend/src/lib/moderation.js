@@ -15,11 +15,15 @@ export function formatAcoustIdScore(score) {
 
 function formatCheckStatus(result) {
   if (!result) return 'pending';
+  if (result.available === false || result.auth_error) return 'unavailable';
   return result.passed === false ? 'flagged' : 'passed';
 }
 
 function formatCheckSummary(result, fallback) {
   if (!result) return fallback;
+  if (result.available === false || result.auth_error) {
+    return result.reason || 'This probe is unavailable until it is reconfigured.';
+  }
   return result.reason || fallback;
 }
 

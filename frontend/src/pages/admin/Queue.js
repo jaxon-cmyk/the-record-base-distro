@@ -25,6 +25,7 @@ const formatPlanLabel = (plan) => (plan || 'unknown').replace(/_/g, ' ').replace
 const moderationConfig = {
   CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
   FLAGGED: { label: 'Flagged', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
+  UNAVAILABLE: { label: 'Unavailable', className: 'bg-amber-500/10 text-amber-200 border border-amber-500/30' },
   PROCESSING: { label: 'Scanning', className: 'bg-amber-500/10 text-amber-200 border border-amber-500/30' },
   PENDING: { label: 'Pending Scan', className: 'bg-surface-elevated text-gray-300 border border-white/10' },
 };
@@ -266,9 +267,26 @@ export default function AdminQueue() {
               </a>
             )}
           </>
+        ) : (acoustIdInsight.source === 'youtube_probe' || acoustIdInsight.source === 'acoustid') && acoustIdInsight.status === 'unavailable' ? (
+          <>
+            <p className="text-sm text-white">
+              {acoustIdInsight.source === 'acoustid'
+                ? 'AcoustID probe is unavailable until it is reconfigured.'
+                : 'YouTube probe is unavailable until the account is reauthorized.'}
+            </p>
+            <p className="text-xs text-amber-200 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
+            {acoustIdInsight.support_action && (
+              <p className="text-xs text-gray-400 mt-2">{acoustIdInsight.support_action}</p>
+            )}
+          </>
         ) : acoustIdInsight.source === 'youtube_probe' ? (
           <>
             <p className="text-sm text-white">YouTube probe found a possible Content ID issue.</p>
+            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
+          </>
+        ) : acoustIdInsight.source === 'acoustid' ? (
+          <>
+            <p className="text-sm text-white">AcoustID found a possible fingerprint match.</p>
             <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
           </>
         ) : acoustIdInsight.source === 'free_ai' ? (
@@ -331,11 +349,19 @@ export default function AdminQueue() {
                 <span className={`text-[11px] uppercase tracking-[0.18em] ${
                   check.status === 'flagged'
                     ? 'text-red-300'
+                    : check.status === 'unavailable'
+                      ? 'text-amber-200'
                     : check.status === 'pending'
                       ? 'text-amber-200'
                       : 'text-emerald-300'
                 }`}>
-                  {check.status === 'flagged' ? 'Flagged' : check.status === 'pending' ? 'Pending' : 'Passed'}
+                  {check.status === 'flagged'
+                    ? 'Flagged'
+                    : check.status === 'unavailable'
+                      ? 'Unavailable'
+                      : check.status === 'pending'
+                        ? 'Pending'
+                        : 'Passed'}
                 </span>
               </div>
               <p className="text-xs text-gray-400 mt-1">{check.summary}</p>
