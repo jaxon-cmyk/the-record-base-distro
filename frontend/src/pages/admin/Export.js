@@ -15,11 +15,14 @@ import { adminAPI } from '../../lib/api';
 import { formatAcoustIdScore, getAcoustIdInsight, getVideoScanHeadline, getVideoScanSupportNote } from '../../lib/moderation';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { Textarea } from '../../components/ui/textarea';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '../../components/ui/dialog';
 import { Checkbox } from '../../components/ui/checkbox';
 
@@ -133,6 +136,8 @@ export default function AdminExport() {
   const [copiedField, setCopiedField] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
+  const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const loadPageData = async () => {
     setLoading(true);
@@ -454,6 +459,40 @@ export default function AdminExport() {
       window.setTimeout(() => setSuccessMessage(''), 2500);
     } catch (err) {
       console.error('Failed to mark as distributed:', err);
+    } finally {
+      setActionLoading('');
+    }
+  };
+
+  const openRejectDialog = (release) => {
+    setSelectedRelease(null);
+    setRejectDialogRelease(release);
+    setRejectReason(release?.moderation_reason || '');
+  };
+
+  const closeRejectDialog = () => {
+    setRejectDialogRelease(null);
+    setRejectReason('');
+  };
+
+  const handleRejectRelease = async () => {
+    if (!rejectDialogRelease) return;
+
+    const reason = rejectReason.trim();
+    if (!reason) return;
+
+    setActionLoading(rejectDialogRelease.id);
+    try {
+      await adminAPI.rejectRelease(rejectDialogRelease.id, { reason });
+      setSuccessMessage(`${rejectDialogRelease.title} rejected and the owner was emailed.`);
+      if (selectedRelease?.id === rejectDialogRelease.id) {
+        setSelectedRelease(null);
+      }
+      closeRejectDialog();
+      await loadPageData();
+      window.setTimeout(() => setSuccessMessage(''), 2500);
+    } catch (err) {
+      console.error('Failed to reject release:', err);
     } finally {
       setActionLoading('');
     }
@@ -802,6 +841,19 @@ export default function AdminExport() {
 
                 <div className="flex flex-col sm:flex-row gap-3">
                   <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => openRejectDialog(selectedRelease)}
+                    disabled={actionLoading === selectedRelease.id}
+                    className="border-red-500/20 text-red-300 hover:bg-red-500/10"
+                  >
+                    {actionLoading === selectedRelease.id ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : null}
+                    Reject Release
+                  </Button>
+                  <Button
+                    type="button"
                     onClick={() => handleMarkDistributed(selectedRelease)}
                     disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status === 'FLAGGED'}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
@@ -814,12 +866,63 @@ export default function AdminExport() {
                   )}
                   Mark as Distributed
                   </Button>
-                  <Button variant="ghost" onClick={() => setSelectedRelease(null)} className="text-gray-300 hover:text-white">
+                  <Button type="button" variant="ghost" onClick={() => setSelectedRelease(null)} className="text-gray-300 hover:text-white">
                     Close
                   </Button>
                 </div>
               </div>
             )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={!!rejectDialogRelease}
+          onOpenChange={(open) => {
+            if (!open) closeRejectDialog();
+          }}
+        >
+          <DialogContent className="bg-[#111111] border-white/10 text-white max-w-xl">
+            <DialogHeader>
+              <DialogTitle className="font-unbounded text-lg">Reject Release</DialogTitle>
+              <DialogDescription className="text-gray-400">
+                Explain why this release is being rejected. The owner will receive an email with your note.
+              </DialogDescription>
+            </DialogHeader>
+
+            {rejectDialogRelease && (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Release</p>
+                  <p className="text-white font-medium">{rejectDialogRelease.title}</p>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Reason</p>
+                  <Textarea
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    placeholder="Explain what needs to be fixed before this can move forward..."
+                    className="min-h-[140px] bg-surface-elevated border-white/10 text-white resize-y"
+                  />
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="gap-3 sm:gap-3">
+              <Button type="button" variant="ghost" onClick={closeRejectDialog} className="text-gray-300 hover:text-white">
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleRejectRelease}
+                disabled={!rejectReason.trim() || actionLoading === rejectDialogRelease?.id}
+                className="bg-red-500 hover:bg-red-600 text-white"
+              >
+                {actionLoading === rejectDialogRelease?.id ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : null}
+                Send Rejection
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       </div>

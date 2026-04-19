@@ -1,9 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'pipeline', 'youtube_probe', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
-    return null;
-  }
-  if ((release?.distribution_mode || '').toLowerCase() === 'video' && insight.source === 'youtube_probe') {
+  if (!insight || !['acoustid', 'pipeline', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
     return null;
   }
   return insight;
@@ -58,7 +55,6 @@ export function getModerationChecks(release) {
       free_ai: details.free_ai,
       audio_qc: details.audio_qc,
       acoustid: details.acoustid,
-      youtube_probe: details.youtube_probe,
     }];
 
   if (isVideoDistribution) {
@@ -118,12 +114,6 @@ export function getModerationChecks(release) {
       label: `Track ${track.track_number} AcoustID`,
       status: formatCheckStatus(track.acoustid),
       summary: formatCheckSummary(track.acoustid, 'Fingerprint scan passed.'),
-    },
-    {
-      key: `youtube-${track.track_number}`,
-      label: `Track ${track.track_number} YouTube Content ID`,
-      status: formatCheckStatus(track.youtube_probe),
-      summary: formatCheckSummary(track.youtube_probe, 'No Content ID claim detected in probe window.'),
     },
   ])).concat(
     crossTrackFindings.length > 0

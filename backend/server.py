@@ -137,7 +137,6 @@ ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_repo
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "cMGHrkOUyA")
-YOUTUBE_PROBE_SCRIPT = Path(os.environ.get("YOUTUBE_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "youtube-copyright-probe.js"))
 ACOUSTID_PROBE_SCRIPT = Path(os.environ.get("ACOUSTID_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "acoustid-probe.js"))
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
@@ -3305,7 +3304,6 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             track for track in track_results
             if extract_acoustid_match_details((track.get("acoustid") or {}))
             or not (track.get("audio_qc") or {}).get("passed", True)
-            or not (track.get("youtube_probe") or {}).get("passed", True)
             or not (track.get("free_ai") or {}).get("passed", True)
             or track.get("similarity_warning")
         ),
@@ -3357,28 +3355,6 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "track_title": (highlighted_track or {}).get("title"),
         }
 
-    youtube_result = (highlighted_track or {}).get("youtube_probe") or details.get("youtube_probe") or {}
-    youtube_raw = youtube_result.get("raw") or {}
-    youtube_reason = youtube_result.get("reason") or youtube_raw.get("reason")
-    if youtube_result.get("auth_error") or youtube_result.get("available") is False:
-        return {
-            "source": "youtube_probe",
-            "status": "unavailable",
-            "reason": youtube_reason or "YouTube probe credentials expired or were revoked.",
-            "track_number": (highlighted_track or {}).get("track_number"),
-            "track_title": (highlighted_track or {}).get("title"),
-            "support_action": "Reauthorize the YouTube probe account before relying on Content ID checks.",
-        }
-    if youtube_reason and youtube_result.get("passed") is False:
-        return {
-            "source": "youtube_probe",
-            "status": "rejected",
-            "reason": youtube_reason,
-            "video_id": (youtube_raw or {}).get("videoId"),
-            "track_number": (highlighted_track or {}).get("track_number"),
-            "track_title": (highlighted_track or {}).get("title"),
-        }
-
     free_ai_result = (highlighted_track or {}).get("free_ai") or details.get("free_ai") or {}
     if free_ai_result and free_ai_result.get("passed") is False:
         return {
@@ -3422,11 +3398,6 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
 def should_hold_for_internal_manual_review(reason: Optional[str], details: Optional[dict] = None) -> bool:
     normalized_reason = (reason or "").strip().lower()
     if "uploaded video could not be retrieved for inspection after multiple retries" in normalized_reason:
-        return True
-
-    raw_error = ((details or {}).get("youtube_probe") or {}).get("raw_error")
-    normalized_raw_error = (raw_error or "").strip().lower()
-    if "could not be retrieved for inspection after multiple retries" in normalized_raw_error:
         return True
 
     video_raw_error = ((details or {}).get("video_qc") or {}).get("raw_error")
@@ -4254,8 +4225,6 @@ def extract_best_acoustid_candidate(result: Optional[dict]) -> Optional[dict]:
         "title": recording.get("title") or "Unknown track",
         "artist_text": ", ".join(artists),
     }
-
-
 async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
     findings = []
     warnings = []
@@ -4438,10 +4407,7 @@ async def send_release_flagged_email(release: dict, reason: Optional[str], detai
 
     matched_summary = None
     if details:
-        matched_summary = (
-            get_moderation_match_summary(details.get("acoustid"))
-            or get_moderation_match_summary(details.get("youtube_probe"))
-        )
+        matched_summary = get_moderation_match_summary(details.get("acoustid"))
 
     release_title = release.get("title", "Your release")
     artist_names = ", ".join(extract_artist_names(release))
@@ -4595,98 +4561,6 @@ async def run_acoustid_check(audio_path: str) -> dict:
     }
 
 
-async def run_youtube_probe_check(audio_path: str, artwork_path: Optional[str] = None) -> dict:
-    if not YOUTUBE_PROBE_SCRIPT.exists():
-        return {"passed": False, "reason": "YouTube probe script is missing."}
-
-    command = [
-        "node",
-        str(YOUTUBE_PROBE_SCRIPT),
-        str(audio_path),
-    ]
-    if artwork_path:
-        command.append(str(artwork_path))
-    command.append("--json-only")
-
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "YT_PROBE_JSON_ONLY": "1"},
-    )
-    stdout, stderr = await process.communicate()
-    error_text = stderr.decode().strip()
-
-    def is_auth_error(text: str) -> bool:
-        lowered = (text or "").lower()
-        return any(
-            marker in lowered
-            for marker in (
-                "invalid_grant",
-                "invalid grant",
-                "unauthorized_client",
-                "invalid_client",
-                "refresh token",
-                "reauthorize",
-                "credentials",
-            )
-        )
-
-    if process.returncode != 0:
-        logger.error(f"YouTube probe failed: {error_text}")
-        if is_auth_error(error_text):
-            return {
-                "passed": None,
-                "available": False,
-                "auth_error": True,
-                "reason": "YouTube probe credentials expired or were revoked. Reauthorize the probe account before relying on Content ID checks.",
-                "raw_error": error_text,
-            }
-        return {
-            "passed": False,
-            "reason": error_text or "YouTube Content ID probe failed.",
-            "raw_error": error_text,
-        }
-
-    try:
-        payload = json.loads(stdout.decode().strip() or "{}")
-    except json.JSONDecodeError:
-        error_text = stdout.decode().strip()
-        logger.error(f"YouTube probe returned invalid JSON: {error_text}")
-        if is_auth_error(error_text):
-            return {
-                "passed": None,
-                "available": False,
-                "auth_error": True,
-                "reason": "YouTube probe credentials expired or were revoked. Reauthorize the probe account before relying on Content ID checks.",
-                "raw_error": error_text,
-            }
-        return {
-            "passed": False,
-            "reason": "YouTube Content ID probe returned invalid data.",
-            "raw_error": error_text,
-        }
-
-    if payload.get("result") == "REJECTED":
-        return {
-            "passed": False,
-            "reason": payload.get("reason") or "Copyright Match (YouTube Content ID)",
-            "raw": payload,
-        }
-
-    if is_auth_error(json.dumps(payload) + "\n" + error_text):
-        return {
-            "passed": None,
-            "available": False,
-            "auth_error": True,
-            "reason": "YouTube probe credentials expired or were revoked. Reauthorize the probe account before relying on Content ID checks.",
-            "raw_error": error_text or json.dumps(payload),
-            "raw": payload,
-        }
-
-    return {"passed": True, "reason": None, "raw": payload}
-
-
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
     internal_manual_review = status == "FLAGGED" and should_hold_for_internal_manual_review(reason, details)
     update_payload = {
@@ -4731,7 +4605,6 @@ async def run_release_moderation_pipeline(release_id: str):
 
         track_results = []
         first_acoustid_result = None
-        first_youtube_result = None
         first_free_ai_result = None
         first_audio_qc_result = None
 
@@ -4750,7 +4623,6 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
                     "acoustid": None,
-                    "youtube_probe": None,
                 })
                 await set_release_moderation_state(
                     release_id,
@@ -4761,7 +4633,6 @@ async def run_release_moderation_pipeline(release_id: str):
                         "free_ai": first_free_ai_result,
                         "audio_qc": first_audio_qc_result,
                         "acoustid": first_acoustid_result,
-                        "youtube_probe": first_youtube_result,
                         "tracks": track_results,
                     },
                 )
@@ -4775,7 +4646,6 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
                     "acoustid": None,
-                    "youtube_probe": None,
                 })
                 await set_release_moderation_state(
                     release_id,
@@ -4786,7 +4656,6 @@ async def run_release_moderation_pipeline(release_id: str):
                         "free_ai": first_free_ai_result,
                         "audio_qc": first_audio_qc_result,
                         "acoustid": first_acoustid_result,
-                        "youtube_probe": first_youtube_result,
                         "tracks": track_results,
                     },
                 )
@@ -4802,7 +4671,6 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
                     "acoustid": acoustid_result,
-                    "youtube_probe": None,
                 })
                 await set_release_moderation_state(
                     release_id,
@@ -4813,14 +4681,11 @@ async def run_release_moderation_pipeline(release_id: str):
                         "free_ai": first_free_ai_result,
                         "audio_qc": first_audio_qc_result,
                         "acoustid": first_acoustid_result,
-                        "youtube_probe": first_youtube_result,
                         "tracks": track_results,
                     },
                 )
                 return
 
-            youtube_result = await run_youtube_probe_check(target["audio_path"], release.get("artwork_path"))
-            first_youtube_result = first_youtube_result or youtube_result
             track_results.append({
                 "track_number": target["track_number"],
                 "title": target["title"],
@@ -4828,23 +4693,7 @@ async def run_release_moderation_pipeline(release_id: str):
                 "free_ai": free_ai_result,
                 "audio_qc": audio_qc_result,
                 "acoustid": acoustid_result,
-                "youtube_probe": youtube_result,
             })
-            if youtube_result.get("passed") is False:
-                await set_release_moderation_state(
-                    release_id,
-                    "FLAGGED",
-                    f'{format_track_context(target)} failed moderation: {youtube_result["reason"] or "YouTube Content ID probe failed."}',
-                    {
-                        "levenshtein": levenshtein_result,
-                        "free_ai": first_free_ai_result,
-                        "audio_qc": first_audio_qc_result,
-                        "acoustid": first_acoustid_result,
-                        "youtube_probe": first_youtube_result,
-                        "tracks": track_results,
-                    },
-                )
-                return
 
         cross_track_findings = evaluate_cross_track_audio_risks(track_results)
         if cross_track_findings:
@@ -4857,7 +4706,6 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": first_free_ai_result,
                     "audio_qc": first_audio_qc_result,
                     "acoustid": first_acoustid_result,
-                    "youtube_probe": first_youtube_result,
                     "cross_track_findings": cross_track_findings,
                     "tracks": track_results,
                 },
@@ -4873,7 +4721,6 @@ async def run_release_moderation_pipeline(release_id: str):
                 "free_ai": first_free_ai_result,
                 "audio_qc": first_audio_qc_result,
                 "acoustid": first_acoustid_result,
-                "youtube_probe": first_youtube_result,
                 "cross_track_findings": [],
                 "tracks": track_results,
             },
@@ -5168,6 +5015,32 @@ async def send_release_approval_status_email(*, to_email: str, release: dict, st
             <a href="{command_center_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
                 Review Collaboration Thread
             </a>
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
+async def send_release_rejected_email(*, to_email: str, release: dict, reason: str) -> None:
+    release_title = release.get("title", "Untitled Release")
+    subject = f"Action Required: {release_title} needs updates"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            Action Required On Your Submission
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            Your release <strong>{escape(release_title)}</strong> was rejected and needs updates before it can move forward.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Rejection reason</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{escape(reason or 'No reason provided.').replace(chr(10), '<br/>')}</p>
+        </div>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+            Log in to The Record Base, make the requested changes, and resubmit when ready.
         </p>
     </div>
     """
@@ -6135,6 +6008,10 @@ class ReleaseUpdate(BaseModel):
 class MarkDistributedRequest(BaseModel):
     upc: Optional[str] = None
     isrc: Optional[str] = None
+
+
+class RejectReleaseRequest(BaseModel):
+    reason: Optional[str] = None
 
 
 class MarkStoreRejectedRequest(BaseModel):
@@ -13542,6 +13419,63 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         "spotify_pre_saves": spotify_result,
         "live_notification_count": notified_count,
     }
+
+
+@api_router.post("/admin/releases/{release_id}/reject-release")
+async def reject_release_from_export(release_id: str, payload: RejectReleaseRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    reason = (payload.reason or "").strip() or "Rejected by the admin team."
+    rejected_at = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "status": "rejected",
+        "edit_pending_review": False,
+        "rejection_reason": reason,
+        "rejected_by": user.get("_id"),
+        "rejected_at": rejected_at,
+        "updated_at": rejected_at,
+    }
+
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = {**release, **update_fields}
+    await log_activity_event(
+        action="release_rejected",
+        message=f'Rejected "{release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release,
+        metadata={"status": "rejected", "reason": reason},
+    )
+    await log_audit_event(
+        actor_user=user,
+        action="authorized",
+        subject=f"Release {release.get('title', 'Untitled Release')}",
+        note="Rejected release from export queue",
+        department="Distribution",
+        occurred_at=datetime.now(timezone.utc),
+    )
+
+    release_owner = await get_release_owner(release)
+    if release_owner and release_owner.get("email"):
+        await send_release_rejected_email(
+            to_email=release_owner["email"],
+            release=release,
+            reason=reason,
+        )
+        await create_user_notification(
+            user_email=release_owner["email"],
+            title=f'Change requested: {release.get("title", "Your release")}',
+            body=reason,
+            notification_type="release_rejected",
+            link=f'/upload?releaseId={release_id}',
+            metadata={"release_id": release_id},
+        )
+
+    return {"message": "Release rejected", "rejected_at": rejected_at}
 
 
 @api_router.post("/admin/releases/{release_id}/mark-store-rejected")

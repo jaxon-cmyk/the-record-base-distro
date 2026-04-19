@@ -645,6 +645,51 @@ def test_mark_release_distributed_updates_codes_and_export_flags(monkeypatch):
     assert stored["exported_at"] is not None
 
 
+def test_reject_release_from_export_updates_status_and_emails_owner(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "_id": "mongo-release-7",
+            "id": "release-7",
+            "status": "approved",
+            "title": "Rejected Release",
+            "user_id": "user-7",
+        }
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    async def fake_owner(_release):
+        return {"email": "artist@example.com"}
+
+    emailed = {}
+
+    async def fake_rejected_email(*, to_email, release, reason):
+        emailed["to_email"] = to_email
+        emailed["release_id"] = release["id"]
+        emailed["reason"] = reason
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "get_release_owner", fake_owner)
+    monkeypatch.setattr(server, "send_release_rejected_email", fake_rejected_email)
+    monkeypatch.setattr(server, "create_user_notification", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(server, "log_audit_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+
+    payload = server.RejectReleaseRequest(reason="Artwork needs another pass.")
+    response = run(server.reject_release_from_export("release-7", payload, make_request()))
+
+    assert response["message"] == "Release rejected"
+    stored = fake_db.releases.docs["release-7"]
+    assert stored["status"] == "rejected"
+    assert stored["rejection_reason"] == "Artwork needs another pass."
+    assert stored["rejected_at"] is not None
+    assert emailed["to_email"] == "artist@example.com"
+    assert emailed["release_id"] == "release-7"
+    assert emailed["reason"] == "Artwork needs another pass."
+
+
 def test_export_csv_includes_public_urls_branding_and_artist_rules(monkeypatch):
     fake_db = FakeDB([
         {

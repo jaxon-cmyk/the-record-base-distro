@@ -243,19 +243,17 @@ export default function AdminQueue() {
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
           {acoustIdInsight.source === 'pipeline'
             ? 'Moderation Insight'
-            : acoustIdInsight.source === 'youtube_probe'
-              ? 'YouTube Content ID Insight'
-              : acoustIdInsight.source === 'video_text_ai'
-                ? 'Video Visual AI Insight'
+            : acoustIdInsight.source === 'video_text_ai'
+              ? 'Video Visual AI Insight'
               : acoustIdInsight.source === 'video_qc'
                 ? 'Video QC Insight'
-              : acoustIdInsight.source === 'free_ai'
-                ? 'Free AI Check'
-                : acoustIdInsight.source === 'audio_qc'
-                  ? 'Audio QC Insight'
-                  : acoustIdInsight.source === 'similarity'
-                    ? 'Similarity Insight'
-                : 'AcoustID Insight'}
+                : acoustIdInsight.source === 'free_ai'
+                  ? 'Free AI Check'
+                  : acoustIdInsight.source === 'audio_qc'
+                    ? 'Audio QC Insight'
+                    : acoustIdInsight.source === 'similarity'
+                      ? 'Similarity Insight'
+                      : 'AcoustID Insight'}
         </p>
         {acoustIdInsight.track_number && (
           <p className="text-xs text-gray-400 mb-2">
@@ -286,22 +284,13 @@ export default function AdminQueue() {
               </a>
             )}
           </>
-        ) : (acoustIdInsight.source === 'youtube_probe' || acoustIdInsight.source === 'acoustid') && acoustIdInsight.status === 'unavailable' ? (
+        ) : acoustIdInsight.source === 'acoustid' && acoustIdInsight.status === 'unavailable' ? (
           <>
-            <p className="text-sm text-white">
-              {acoustIdInsight.source === 'acoustid'
-                ? 'AcoustID probe is unavailable until it is reconfigured.'
-                : 'YouTube probe is unavailable until the account is reauthorized.'}
-            </p>
+            <p className="text-sm text-white">AcoustID probe is unavailable until it is reconfigured.</p>
             <p className="text-xs text-amber-200 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
             {acoustIdInsight.support_action && (
               <p className="text-xs text-gray-400 mt-2">{acoustIdInsight.support_action}</p>
             )}
-          </>
-        ) : acoustIdInsight.source === 'youtube_probe' ? (
-          <>
-            <p className="text-sm text-white">YouTube probe found a possible Content ID issue.</p>
-            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
           </>
         ) : acoustIdInsight.source === 'acoustid' ? (
           <>
