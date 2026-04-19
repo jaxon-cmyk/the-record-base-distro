@@ -136,8 +136,7 @@ GOOGLE_DRIVE_VERIFIED_FOLDER_NAME = "Verified_Archives"
 ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
-ACOUSTID_API_KEY = os.environ.get("ACOUSTID_API_KEY", "cMGHrkOUyA")
-ACOUSTID_PROBE_SCRIPT = Path(os.environ.get("ACOUSTID_PROBE_SCRIPT", Path(__file__).resolve().parent.parent / "tools" / "acoustid-probe.js"))
+FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
@@ -3156,25 +3155,23 @@ def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[di
         return None
 
     raw = result.get("raw") or {}
-    best_result = next((entry for entry in raw.get("results", []) if float(entry.get("score", 0) or 0) > 0.8), None)
-    if not best_result:
+    match = raw.get("match") or {}
+    if not match:
         return None
 
-    recording = (best_result.get("recordings") or [{}])[0]
-    matched_title = recording.get("title") or "Unknown track"
-    matched_artists = [artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name")]
-    artist_text = ", ".join(matched_artists)
-    recording_id = recording.get("id")
-    release = (recording.get("releases") or [{}])[0]
+    matched_title = match.get("track_title") or match.get("title") or "Unknown track"
+    matched_artists = (match.get("artist_text") or "").split(", ") if match.get("artist_text") else []
+    artist_text = match.get("artist_text") or ""
+    recording_id = match.get("release_id") or match.get("track_id") or match.get("id")
 
     return {
         "title": matched_title,
         "artists": matched_artists,
         "artist_text": artist_text,
         "recording_id": recording_id,
-        "link": f"https://musicbrainz.org/recording/{recording_id}" if recording_id else None,
-        "release_title": release.get("title"),
-        "score": float(best_result.get("score", 0) or 0),
+        "link": None,
+        "release_title": match.get("release_title"),
+        "score": float(match.get("score", 1) or 1),
     }
 
 
@@ -3318,17 +3315,17 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
 
     if acoustid_result.get("auth_error") or acoustid_result.get("available") is False:
         return {
-            "source": "acoustid",
+            "source": "chromaprint",
             "status": "unavailable",
-            "reason": acoustid_result.get("reason") or "AcoustID probe credentials or API access are unavailable.",
+            "reason": acoustid_result.get("reason") or "Chromaprint catalog access is unavailable.",
             "track_number": (highlighted_track or {}).get("track_number"),
             "track_title": (highlighted_track or {}).get("title"),
-            "support_action": "Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
+            "support_action": "Install fpcalc and make sure the approved Chromaprint catalog is reachable.",
         }
 
     if match_details:
         return {
-            "source": "acoustid",
+            "source": "chromaprint",
             "status": "matched",
             "title": match_details["title"],
             "artists": match_details["artists"],
@@ -3338,7 +3335,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "recording_id": match_details.get("recording_id"),
             "link": match_details.get("link"),
             "claimant": None,
-            "claimant_note": "AcoustID provides recording metadata, not a legal rights claimant.",
+            "claimant_note": "Chromaprint stores approved-release metadata, not a legal rights claimant.",
             "track_number": (highlighted_track or {}).get("track_number"),
             "track_title": (highlighted_track or {}).get("title"),
         }
@@ -3379,7 +3376,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
     raw_error = acoustid_result.get("raw_error")
     if raw_error:
         return {
-            "source": "acoustid",
+            "source": "chromaprint",
             "status": "probe_failed",
             "error": raw_error,
         }
@@ -4105,6 +4102,7 @@ def resolve_media_binary(binary_name: str, env_path: str = "") -> Optional[str]:
     common_paths = [
         f"/usr/bin/{binary_name}",
         f"/usr/local/bin/{binary_name}",
+        str(Path(__file__).resolve().parent.parent / "tools" / "bin" / binary_name),
     ]
     for candidate in common_paths:
         if Path(candidate).exists():
@@ -4213,17 +4211,144 @@ def compute_audio_file_sha1(audio_path: str) -> str:
 
 def extract_best_acoustid_candidate(result: Optional[dict]) -> Optional[dict]:
     raw = (result or {}).get("raw") or {}
-    candidates = raw.get("results") or []
-    if not candidates:
+    match = raw.get("match") or {}
+    if not match:
         return None
-    best = max(candidates, key=lambda item: float(item.get("score", 0) or 0))
-    recording = (best.get("recordings") or [{}])[0]
-    artists = [artist.get("name", "") for artist in recording.get("artists", []) if artist.get("name")]
     return {
-        "score": float(best.get("score", 0) or 0),
-        "recording_id": recording.get("id"),
-        "title": recording.get("title") or "Unknown track",
-        "artist_text": ", ".join(artists),
+        "score": float(match.get("score", 1) or 1),
+        "recording_id": match.get("release_id") or match.get("track_id") or match.get("id"),
+        "title": match.get("title") or "Unknown track",
+        "artist_text": match.get("artist_text") or "",
+        "release_title": match.get("release_title"),
+    }
+
+
+def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
+    process = subprocess.run(
+        [fpcalc_path, "-json", audio_path],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if process.returncode != 0:
+        raise RuntimeError(process.stderr.decode(errors="ignore").strip() or "fpcalc failed.")
+
+    try:
+        payload = json.loads(process.stdout.decode().strip() or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(process.stdout.decode(errors="ignore").strip() or "fpcalc returned invalid JSON.") from exc
+
+    fingerprint = payload.get("fingerprint")
+    duration = payload.get("duration")
+    if not fingerprint or duration in {None, ""}:
+        raise RuntimeError("fpcalc returned incomplete fingerprint data.")
+
+    return {
+        "fingerprint": fingerprint,
+        "duration": float(duration),
+        "raw": payload,
+    }
+
+
+def _get_chromaprint_catalog_collection():
+    return db.chromaprint_catalog
+
+
+async def _store_chromaprint_catalog_entries(release: dict) -> dict:
+    audio_targets = get_release_audio_targets(release)
+    if not audio_targets:
+        return {"stored": 0, "available": False, "reason": "No audio targets available."}
+
+    fpcalc_path = resolve_media_binary("fpcalc", FPCALC_BINARY_PATH)
+    if not fpcalc_path:
+        return {
+            "stored": 0,
+            "available": False,
+            "reason": "fpcalc is not installed.",
+            "support_action": "Install Chromaprint/fpcalc to store approved fingerprints.",
+        }
+
+    records = []
+    for target in audio_targets:
+        if not Path(target["audio_path"]).exists():
+            continue
+        try:
+            fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, target["audio_path"], fpcalc_path)
+        except Exception as exc:
+            logger.warning("Chromaprint fingerprinting failed for %s: %s", target["audio_path"], exc)
+            continue
+
+        records.append({
+            "id": str(uuid.uuid4()),
+            "release_id": release["id"],
+            "track_id": target.get("track_id"),
+            "track_number": target["track_number"],
+            "track_title": target["title"],
+            "artist_text": ", ".join(extract_artist_names(release)),
+            "release_title": release.get("title") or "Unknown release",
+            "fingerprint": fpcalc_result["fingerprint"],
+            "duration": fpcalc_result["duration"],
+            "audio_path": target["audio_path"],
+            "status": "approved",
+            "approved_at": release.get("approved_at"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    if not records:
+        return {"stored": 0, "available": True, "reason": "No fingerprints were generated."}
+
+    catalog = _get_chromaprint_catalog_collection()
+    await catalog.delete_many({"release_id": release["id"]})
+    await catalog.insert_many(records)
+    return {"stored": len(records), "available": True}
+
+
+async def _delete_chromaprint_catalog_entries(release_id: str) -> dict:
+    catalog = _get_chromaprint_catalog_collection()
+    result = await catalog.delete_many({"release_id": release_id})
+    return {"deleted": result.deleted_count if hasattr(result, "deleted_count") else 0}
+
+
+async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
+    fpcalc_path = resolve_media_binary("fpcalc", FPCALC_BINARY_PATH)
+    if not fpcalc_path:
+        return {
+            "passed": None,
+            "available": False,
+            "reason": "fpcalc is not installed.",
+            "support_action": "Install Chromaprint/fpcalc before relying on fingerprint checks.",
+        }
+
+    if not Path(audio_path).exists():
+        return {"passed": False, "reason": f"Audio file not found: {audio_path}"}
+
+    try:
+        fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path)
+    except Exception as exc:
+        logger.warning("Chromaprint fingerprinting failed: %s", exc)
+        return {"passed": None, "available": False, "reason": str(exc)}
+
+    catalog = _get_chromaprint_catalog_collection()
+    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": "approved"}, {"_id": 0})
+    if match:
+        artist_text = match.get("artist_text") or ""
+        title = match.get("track_title") or "Unknown track"
+        reason = f'Chromaprint match found: "{title}"{f" by {artist_text}" if artist_text else ""}'
+        return {
+            "passed": False,
+            "reason": reason,
+            "score": 1.0,
+            "raw": {
+                "query": fpcalc_result["raw"],
+                "match": match,
+            },
+        }
+
+    return {
+        "passed": True,
+        "reason": "No Chromaprint catalog match detected.",
+        "raw": {"query": fpcalc_result["raw"]},
     }
 async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
     findings = []
@@ -4484,81 +4609,12 @@ async def run_levenshtein_check(release: dict) -> dict:
     return {"passed": True, "reason": None}
 
 
+async def run_chromaprint_check(audio_path: str) -> dict:
+    return await _find_chromaprint_catalog_match(audio_path)
+
+
 async def run_acoustid_check(audio_path: str) -> dict:
-    if not ACOUSTID_PROBE_SCRIPT.exists():
-        return {"passed": False, "reason": "AcoustID probe script is missing."}
-
-    process = await asyncio.create_subprocess_exec(
-        "node",
-        str(ACOUSTID_PROBE_SCRIPT),
-        str(audio_path),
-        "--json-only",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "ACOUSTID_API_KEY": ACOUSTID_API_KEY, "ACOUSTID_JSON_ONLY": "1"},
-    )
-    stdout, stderr = await process.communicate()
-    error_text = stderr.decode().strip()
-
-    def is_auth_or_config_error(text: str) -> bool:
-        lowered = (text or "").lower()
-        return any(
-            marker in lowered
-            for marker in (
-                "invalid api key",
-                "missing acoustid_api_key",
-                "unauthorized",
-                "forbidden",
-                "401",
-                "403",
-                "invalid_grant",
-                "credentials",
-            )
-        )
-
-    if process.returncode != 0:
-        logger.error(f"AcoustID probe failed: {error_text}")
-        if is_auth_or_config_error(error_text):
-            return {
-                "passed": None,
-                "available": False,
-                "auth_error": True,
-                "reason": "AcoustID probe credentials or API access are unavailable. Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
-                "raw_error": error_text,
-            }
-        return {"passed": False, "reason": "AcoustID probe failed.", "raw_error": error_text}
-
-    try:
-        payload = json.loads(stdout.decode().strip() or "{}")
-    except json.JSONDecodeError:
-        error_text = stdout.decode().strip()
-        logger.error(f"AcoustID probe returned invalid JSON: {error_text}")
-        if is_auth_or_config_error(error_text):
-            return {
-                "passed": None,
-                "available": False,
-                "auth_error": True,
-                "reason": "AcoustID probe credentials or API access are unavailable. Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
-                "raw_error": error_text,
-            }
-        return {"passed": False, "reason": "AcoustID probe returned invalid data."}
-
-    if is_auth_or_config_error(json.dumps(payload) + "\n" + error_text):
-        return {
-            "passed": None,
-            "available": False,
-            "auth_error": True,
-            "reason": "AcoustID probe credentials or API access are unavailable. Reconfigure ACOUSTID_API_KEY before relying on fingerprint checks.",
-            "raw_error": error_text or json.dumps(payload),
-            "raw": payload,
-        }
-
-    return {
-        "passed": bool(payload.get("passed")),
-        "reason": payload.get("reason"),
-        "raw": payload.get("raw"),
-        "raw_error": payload.get("raw_error"),
-    }
+    return await run_chromaprint_check(audio_path)
 
 
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
@@ -4661,7 +4717,7 @@ async def run_release_moderation_pipeline(release_id: str):
                 )
                 return
 
-            acoustid_result = await run_acoustid_check(target["audio_path"])
+            acoustid_result = await run_chromaprint_check(target["audio_path"])
             first_acoustid_result = first_acoustid_result or acoustid_result
             if acoustid_result.get("passed") is False:
                 track_results.append({
@@ -12287,6 +12343,7 @@ async def purge_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
+    await _delete_chromaprint_catalog_entries(release_id)
     cleanup_release_files(release)
     await db.releases.delete_one({"id": release_id})
     return {"message": "Release purged"}
@@ -12314,6 +12371,16 @@ async def approve_release(release_id: str, request: Request):
             "approved_at": approved_at,
         }}
     )
+    updated_release = {
+        **release,
+        "status": "approved",
+        "edit_pending_review": False,
+        "approved_by": user["_id"],
+        "approved_at": approved_at,
+    }
+    chromaprint_result = await _store_chromaprint_catalog_entries(updated_release)
+    if chromaprint_result.get("available") is False:
+        logger.warning("Chromaprint catalog unavailable while approving %s: %s", release_id, chromaprint_result.get("reason"))
 
     release_owner = await get_release_owner(release)
     if release_owner and release_owner.get("email"):
@@ -12372,6 +12439,7 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
             "rejected_at": datetime.now(timezone.utc).isoformat(),
         }}
     )
+    await _delete_chromaprint_catalog_entries(release_id)
 
     release_owner = await get_release_owner(release)
     if release_owner and release_owner.get("email"):
@@ -13443,6 +13511,7 @@ async def reject_release_from_export(release_id: str, payload: RejectReleaseRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
+    await _delete_chromaprint_catalog_entries(release_id)
     await log_activity_event(
         action="release_rejected",
         message=f'Rejected "{release.get("title", "Untitled Release")}".',
@@ -13501,6 +13570,7 @@ async def mark_release_store_rejected(release_id: str, payload: MarkStoreRejecte
             }
         },
     )
+    await _delete_chromaprint_catalog_entries(release_id)
     return {"message": "Release marked as rejected by stores", "rejected_at": rejected_at}
 
 

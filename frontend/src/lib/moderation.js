@@ -1,6 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'pipeline', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
+  if (!insight || !['acoustid', 'chromaprint', 'pipeline', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
     return null;
   }
   return insight;
@@ -54,7 +54,7 @@ export function getModerationChecks(release) {
       title: release?.title || 'Track 1',
       free_ai: details.free_ai,
       audio_qc: details.audio_qc,
-      acoustid: details.acoustid,
+      acoustid: details.chromaprint || details.acoustid,
     }];
 
   if (isVideoDistribution) {
@@ -111,7 +111,7 @@ export function getModerationChecks(release) {
     },
     {
       key: `acoustid-${track.track_number}`,
-      label: `Track ${track.track_number} AcoustID`,
+      label: `Track ${track.track_number} Chromaprint`,
       status: formatCheckStatus(track.acoustid),
       summary: formatCheckSummary(track.acoustid, 'Fingerprint scan passed.'),
     },

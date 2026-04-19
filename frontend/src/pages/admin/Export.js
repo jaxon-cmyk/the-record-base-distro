@@ -231,11 +231,13 @@ export default function AdminExport() {
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
           {acoustIdInsight.source === 'pipeline'
             ? 'Moderation Insight'
+            : acoustIdInsight.source === 'chromaprint'
+              ? 'Chromaprint Insight'
             : acoustIdInsight.source === 'video_text_ai'
               ? 'Video Visual AI Insight'
             : acoustIdInsight.source === 'video_qc'
               ? 'Video QC Insight'
-              : 'AcoustID Insight'}
+              : 'Chromaprint Insight'}
         </p>
         {acoustIdInsight.status === 'matched' ? (
           <>

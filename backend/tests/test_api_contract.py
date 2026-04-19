@@ -175,27 +175,15 @@ def test_run_audio_qc_check_allows_short_outro_silence(monkeypatch):
     assert all("outro silence" not in item.lower() for item in result["findings"])
 
 
-def test_run_acoustid_check_marks_auth_errors_unavailable(monkeypatch):
-    class DummyProcess:
-        returncode = 1
+def test_run_chromaprint_check_marks_missing_fpcalc_unavailable(monkeypatch):
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: None)
 
-        async def communicate(self):
-            return (
-                b"",
-                b"AcoustID lookup failed with status 403: invalid api key",
-            )
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        return DummyProcess()
-
-    monkeypatch.setattr(server.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
-
-    result = asyncio.run(server.run_acoustid_check("/tmp/audio.wav"))
+    result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
 
     assert result["passed"] is None
     assert result["available"] is False
-    assert result["auth_error"] is True
-    assert "Reconfigure" in result["reason"]
+    assert "fpcalc" in result["reason"].lower()
+    assert "install" in result["support_action"].lower()
 
 
 def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
