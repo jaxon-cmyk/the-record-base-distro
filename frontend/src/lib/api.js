@@ -321,7 +321,7 @@ export const adminAPI = {
   exportPendingCount: () => api.get('/admin/export/pending-count'),
   getPendingSubmissions: () => api.get('/admin/export/pending'),
   markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),
-  rejectRelease: (id, data) => api.post(`/admin/releases/${id}/reject-release`, data),
+  rejectReleaseFromExport: (id, data) => api.post(`/admin/releases/${id}/reject-release`, data),
   // Special Access
   getSpecialAccessRequests: () => api.get('/admin/special-access'),
   updateSpecialAccessRequest: (id, status) => api.patch(`/admin/special-access/${id}?status=${status}`),

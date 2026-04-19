@@ -138,6 +138,7 @@ PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.thereco
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
 FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
+CATALOG_RECONCILIATION_INTERVAL_SECONDS = max(120, int(os.environ.get("CATALOG_RECONCILIATION_INTERVAL_SECONDS", "120")))
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
@@ -4873,6 +4874,72 @@ async def _backfill_internal_approved_catalog_entries() -> dict:
     }
 
 
+async def _backfill_chromaprint_catalog_entries() -> dict:
+    processed = 0
+    stored = 0
+    skipped = 0
+    failures = []
+    async for release in db.releases.find({"status": "approved"}):
+        processed += 1
+        try:
+            result = await _store_chromaprint_catalog_entries(release)
+            if result.get("available") is False:
+                skipped += 1
+                continue
+            stored += int(result.get("stored") or 0)
+        except Exception as exc:
+            skipped += 1
+            failures.append(f"{release.get('id')}: {exc}")
+            logger.warning("Failed to backfill Chromaprint catalog for %s: %s", release.get("id"), exc)
+    return {
+        "processed": processed,
+        "stored": stored,
+        "skipped": skipped,
+        "failures": failures,
+    }
+
+
+async def _reconcile_approved_catalogs() -> dict:
+    internal_catalog_backfill = await _backfill_internal_approved_catalog_entries()
+    chromaprint_backfill = await _backfill_chromaprint_catalog_entries()
+    return {
+        "internal": internal_catalog_backfill,
+        "chromaprint": chromaprint_backfill,
+    }
+
+
+async def _catalog_reconciliation_loop() -> None:
+    try:
+        while not _catalog_reconciliation_stop.is_set():
+            try:
+                summary = await _reconcile_approved_catalogs()
+                logger.info(
+                    "Approved catalog reconciliation run complete: internal=%s approved releases, chromaprint=%s approved releases.",
+                    summary["internal"]["processed"],
+                    summary["chromaprint"]["processed"],
+                )
+                if summary["internal"]["failures"] or summary["chromaprint"]["failures"]:
+                    logger.warning(
+                        "Approved catalog reconciliation finished with %s internal failures and %s chromaprint failures.",
+                        len(summary["internal"]["failures"]),
+                        len(summary["chromaprint"]["failures"]),
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("Approved catalog reconciliation loop failed: %s", exc)
+
+            try:
+                await asyncio.wait_for(
+                    _catalog_reconciliation_stop.wait(),
+                    timeout=CATALOG_RECONCILIATION_INTERVAL_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                continue
+    except asyncio.CancelledError:
+        return
+
+
 async def _find_internal_approved_catalog_match(release: dict, track_target: dict) -> Optional[dict]:
     catalog = _get_internal_approved_catalog_collection()
     track_title = (track_target.get("title") or "").strip()
@@ -8000,6 +8067,8 @@ class ResetPasswordRequest(BaseModel):
 # Create the app
 app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
+_catalog_reconciliation_task: Optional[asyncio.Task] = None
+_catalog_reconciliation_stop = asyncio.Event()
 ensure_upload_dirs()
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
@@ -15037,6 +15106,8 @@ async def seed_help_articles():
 
 @app.on_event("startup")
 async def startup():
+    global _catalog_reconciliation_task
+    _catalog_reconciliation_stop.clear()
     ensure_upload_dirs()
     await db.users.create_index("email", unique=True)
     await db.login_attempts.create_index("identifier")
@@ -15055,20 +15126,34 @@ async def startup():
     )
     await seed_admin()
     await seed_help_articles()
-    internal_catalog_backfill = await _backfill_internal_approved_catalog_entries()
-    if internal_catalog_backfill["processed"]:
+    reconciliation_summary = await _reconcile_approved_catalogs()
+    if reconciliation_summary["internal"]["processed"] or reconciliation_summary["chromaprint"]["processed"]:
         logger.info(
-            "Backfilled internal approved catalog for %s approved releases (%s tracks).",
-            internal_catalog_backfill["processed"],
-            internal_catalog_backfill["stored"],
+            "Backfilled approved catalogs for %s internal releases (%s tracks) and %s chromaprint releases (%s tracks).",
+            reconciliation_summary["internal"]["processed"],
+            reconciliation_summary["internal"]["stored"],
+            reconciliation_summary["chromaprint"]["processed"],
+            reconciliation_summary["chromaprint"]["stored"],
         )
-    if internal_catalog_backfill["failures"]:
+    if reconciliation_summary["internal"]["failures"] or reconciliation_summary["chromaprint"]["failures"]:
         logger.warning(
-            "Internal approved catalog backfill completed with %s failures.",
-            len(internal_catalog_backfill["failures"]),
+            "Approved catalog backfill completed with %s internal failures and %s chromaprint failures.",
+            len(reconciliation_summary["internal"]["failures"]),
+            len(reconciliation_summary["chromaprint"]["failures"]),
         )
+    if _catalog_reconciliation_task is None or _catalog_reconciliation_task.done():
+        _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
 async def shutdown():
+    global _catalog_reconciliation_task
+    _catalog_reconciliation_stop.set()
+    if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
+        _catalog_reconciliation_task.cancel()
+        try:
+            await _catalog_reconciliation_task
+        except asyncio.CancelledError:
+            pass
+    _catalog_reconciliation_task = None
     client.close()

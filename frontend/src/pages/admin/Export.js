@@ -518,7 +518,7 @@ export default function AdminExport() {
 
     setActionLoading(rejectDialogRelease.id);
     try {
-      await adminAPI.rejectRelease(rejectDialogRelease.id, { reason });
+      await adminAPI.rejectReleaseFromExport(rejectDialogRelease.id, { reason });
       setSuccessMessage(`${rejectDialogRelease.title} rejected and the owner was emailed.`);
       if (selectedRelease?.id === rejectDialogRelease.id) {
         setSelectedRelease(null);
