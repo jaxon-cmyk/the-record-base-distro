@@ -3388,14 +3388,6 @@ async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
     track_isrc = sanitize_export_code(track_target.get("isrc"))
     release_upc = sanitize_export_code(release.get("upc"))
 
-    if not (spotify_is_configured() or apple_music_is_configured()):
-        return {
-            "passed": None,
-            "available": False,
-            "reason": "Spotify and Apple Music metadata lookups are not configured.",
-            "support_action": "Set SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, and APPLE_MUSIC_DEVELOPER_TOKEN to enable metadata matching.",
-        }
-
     provider_errors = []
 
     async def _attempt(provider_name: str, coro):
@@ -3407,6 +3399,48 @@ async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
         except Exception as exc:
             provider_errors.append(f"{provider_name}: {exc}")
             return None
+
+    internal_match = await _attempt("internal approved catalog", _find_internal_approved_catalog_match(release, track_target))
+    if internal_match:
+        candidate_title = internal_match.get("track_title") or track_title
+        candidate_artist_text = internal_match.get("artist_text") or release_artist_text
+        return _build_metadata_match_result(
+            provider="internal approved catalog",
+            match_type="approved_catalog",
+            title=candidate_title,
+            artist_text=candidate_artist_text,
+            link=None,
+            release_title=internal_match.get("release_title") or release_title,
+            raw_query={
+                "title": track_title,
+                "artist_text": track_artist_text,
+                "isrc": track_isrc,
+                "upc": release_upc,
+            },
+            raw_match=internal_match,
+        )
+
+    external_providers = []
+    if spotify_is_configured():
+        external_providers.append("spotify")
+    if apple_music_is_configured():
+        external_providers.append("apple music")
+
+    if not external_providers:
+        return {
+            "passed": True,
+            "reason": "No platform metadata match detected.",
+            "providers_checked": ["internal approved catalog"],
+            "warnings": provider_errors,
+            "raw": {
+                "query": {
+                    "title": track_title,
+                    "artist_text": track_artist_text,
+                    "isrc": track_isrc,
+                    "upc": release_upc,
+                },
+            },
+        }
 
     if track_isrc:
         spotify_song = await _attempt("spotify", spotify_find_track_by_isrc(track_isrc))
@@ -3510,7 +3544,7 @@ async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
     return {
         "passed": True,
         "reason": "No platform metadata match detected.",
-        "providers_checked": [name for name in ("spotify", "apple music") if (name == "spotify" and spotify_is_configured()) or (name == "apple music" and apple_music_is_configured())],
+        "providers_checked": ["internal approved catalog", *external_providers],
         "warnings": provider_errors,
         "raw": {
             "query": {
@@ -4740,6 +4774,155 @@ def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
 
 def _get_chromaprint_catalog_collection():
     return db.chromaprint_catalog
+
+
+def _get_internal_approved_catalog_collection():
+    return db.approved_release_catalog
+
+
+def _track_artist_text_for_release(track: dict, release: dict) -> str:
+    primary_artist_names = []
+    for artist in track.get("primary_artists") or release.get("primary_artists_full") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist).strip()
+        if name:
+            primary_artist_names.append(name)
+
+    featured_artist_names = []
+    for artist in track.get("featured_artists_full") or release.get("featured_artists_full") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist).strip()
+        if name:
+            featured_artist_names.append(f"feat. {name}")
+
+    parts = [*primary_artist_names, *featured_artist_names]
+    if parts:
+        return ", ".join(parts)
+    return ", ".join(extract_artist_names(release))
+
+
+async def _store_internal_approved_catalog_entries(release: dict) -> dict:
+    tracks = get_release_audio_targets(release)
+    if not tracks:
+        return {"stored": 0, "available": False, "reason": "No track metadata available."}
+
+    records = []
+    release_upc = sanitize_export_code(release.get("upc"))
+    release_title = (release.get("title") or "Unknown release").strip()
+    release_artists = ", ".join(extract_artist_names(release))
+    for target in tracks:
+        track_title = (target.get("title") or "").strip() or f'Track {target.get("track_number") or 1}'
+        track_artist_text = _track_artist_text_for_release(target, release) or release_artists
+        records.append({
+            "id": str(uuid.uuid4()),
+            "release_id": release["id"],
+            "track_id": target.get("track_id"),
+            "track_number": target.get("track_number"),
+            "track_title": track_title,
+            "artist_text": track_artist_text,
+            "release_title": release_title,
+            "track_isrc": sanitize_export_code(target.get("isrc")),
+            "release_upc": release_upc,
+            "normalized_track_title": normalize_catalog_text(track_title),
+            "normalized_artist_text": normalize_catalog_text(track_artist_text),
+            "normalized_release_title": normalize_catalog_text(release_title),
+            "status": "approved",
+            "approved_at": release.get("approved_at"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    catalog = _get_internal_approved_catalog_collection()
+    await catalog.delete_many({"release_id": release["id"]})
+    await catalog.insert_many(records)
+    return {"stored": len(records), "available": True}
+
+
+async def _delete_internal_approved_catalog_entries(release_id: str) -> dict:
+    catalog = _get_internal_approved_catalog_collection()
+    result = await catalog.delete_many({"release_id": release_id})
+    return {"deleted": result.deleted_count if hasattr(result, "deleted_count") else 0}
+
+
+async def _backfill_internal_approved_catalog_entries() -> dict:
+    processed = 0
+    stored = 0
+    skipped = 0
+    failures = []
+    async for release in db.releases.find({"status": "approved"}):
+        processed += 1
+        try:
+            result = await _store_internal_approved_catalog_entries(release)
+            if result.get("available") is False:
+                skipped += 1
+                continue
+            stored += int(result.get("stored") or 0)
+        except Exception as exc:
+            skipped += 1
+            failures.append(f"{release.get('id')}: {exc}")
+            logger.warning("Failed to backfill internal approved catalog for %s: %s", release.get("id"), exc)
+    return {
+        "processed": processed,
+        "stored": stored,
+        "skipped": skipped,
+        "failures": failures,
+    }
+
+
+async def _find_internal_approved_catalog_match(release: dict, track_target: dict) -> Optional[dict]:
+    catalog = _get_internal_approved_catalog_collection()
+    track_title = (track_target.get("title") or "").strip()
+    release_title = (release.get("title") or "").strip()
+    release_artists = extract_artist_names(release)
+    track_artist_text = _track_artist_text_for_release(track_target, release)
+    track_isrc = sanitize_export_code(track_target.get("isrc"))
+    release_upc = sanitize_export_code(release.get("upc"))
+
+    if track_isrc:
+        match = await catalog.find_one({"status": "approved", "track_isrc": track_isrc}, {"_id": 0})
+        if match:
+            return match
+
+    if release_upc and (track_target.get("track_number") in {1, None}):
+        match = await catalog.find_one({"status": "approved", "release_upc": release_upc, "track_number": track_target.get("track_number")}, {"_id": 0})
+        if match:
+            return match
+
+    if track_title:
+        candidates = await catalog.find(
+            {
+                "status": "approved",
+                "normalized_track_title": normalize_catalog_text(track_title),
+            },
+            {"_id": 0},
+        ).to_list(25)
+        for candidate in candidates:
+            candidate_artist_text = candidate.get("artist_text") or ""
+            if normalize_catalog_text(candidate.get("track_title") or "") != normalize_catalog_text(track_title):
+                continue
+            if candidate_artist_text and release_artists and not catalog_artist_overlap(candidate_artist_text, release_artists):
+                continue
+            if candidate.get("normalized_release_title") and release_title and candidate.get("normalized_release_title") != normalize_catalog_text(release_title):
+                continue
+            return candidate
+
+        if track_artist_text:
+            candidates = await catalog.find(
+                {
+                    "status": "approved",
+                    "normalized_track_title": normalize_catalog_text(track_title),
+                    "normalized_artist_text": normalize_catalog_text(track_artist_text),
+                },
+                {"_id": 0},
+            ).to_list(25)
+            if candidates:
+                return candidates[0]
+
+    return None
 
 
 async def _store_chromaprint_catalog_entries(release: dict) -> dict:
@@ -10607,6 +10790,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
             "exported_at": None,
             "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
         })
+        await _delete_internal_approved_catalog_entries(release_id)
+        await _delete_chromaprint_catalog_entries(release_id)
 
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
     updated_release = await db.releases.find_one({"id": release_id})
@@ -12887,6 +13072,7 @@ async def purge_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
+    await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
     cleanup_release_files(release)
     await db.releases.delete_one({"id": release_id})
@@ -12922,6 +13108,9 @@ async def approve_release(release_id: str, request: Request):
         "approved_by": user["_id"],
         "approved_at": approved_at,
     }
+    internal_catalog_result = await _store_internal_approved_catalog_entries(updated_release)
+    if internal_catalog_result.get("available") is False:
+        logger.warning("Internal approved catalog unavailable while approving %s: %s", release_id, internal_catalog_result.get("reason"))
     chromaprint_result = await _store_chromaprint_catalog_entries(updated_release)
     if chromaprint_result.get("available") is False:
         logger.warning("Chromaprint catalog unavailable while approving %s: %s", release_id, chromaprint_result.get("reason"))
@@ -12983,6 +13172,7 @@ async def reject_release(release_id: str, request: Request, reason: str = Query(
             "rejected_at": datetime.now(timezone.utc).isoformat(),
         }}
     )
+    await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
 
     release_owner = await get_release_owner(release)
@@ -14055,6 +14245,7 @@ async def reject_release_from_export(release_id: str, payload: RejectReleaseRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
+    await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
     await log_activity_event(
         action="release_rejected",
@@ -14114,6 +14305,7 @@ async def mark_release_store_rejected(release_id: str, payload: MarkStoreRejecte
             }
         },
     )
+    await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
     return {"message": "Release marked as rejected by stores", "rejected_at": rejected_at}
 
@@ -14863,6 +15055,18 @@ async def startup():
     )
     await seed_admin()
     await seed_help_articles()
+    internal_catalog_backfill = await _backfill_internal_approved_catalog_entries()
+    if internal_catalog_backfill["processed"]:
+        logger.info(
+            "Backfilled internal approved catalog for %s approved releases (%s tracks).",
+            internal_catalog_backfill["processed"],
+            internal_catalog_backfill["stored"],
+        )
+    if internal_catalog_backfill["failures"]:
+        logger.warning(
+            "Internal approved catalog backfill completed with %s failures.",
+            len(internal_catalog_backfill["failures"]),
+        )
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")

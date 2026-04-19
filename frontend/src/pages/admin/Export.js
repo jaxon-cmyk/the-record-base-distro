@@ -252,7 +252,13 @@ export default function AdminExport() {
             )}
             {acoustIdInsight.provider && (
               <p className="text-xs text-gray-400 mt-1">
-                Provider: {acoustIdInsight.provider === 'apple music' ? 'Apple Music' : acoustIdInsight.provider === 'spotify' ? 'Spotify' : acoustIdInsight.provider}
+                Provider: {acoustIdInsight.provider === 'apple music'
+                  ? 'Apple Music'
+                  : acoustIdInsight.provider === 'spotify'
+                    ? 'Spotify'
+                    : acoustIdInsight.provider === 'internal approved catalog'
+                      ? 'Internal Approved Catalog'
+                      : acoustIdInsight.provider}
               </p>
             )}
             {formatAcoustIdScore(acoustIdInsight.score) && (
@@ -292,7 +298,13 @@ export default function AdminExport() {
             }`}>{acoustIdInsight.error || acoustIdInsight.reason}</p>
             {acoustIdInsight.source === 'metadata_match' && acoustIdInsight.status !== 'unavailable' && acoustIdInsight.provider && (
               <p className="text-xs text-gray-400 mt-2">
-                Provider: {acoustIdInsight.provider === 'apple music' ? 'Apple Music' : acoustIdInsight.provider === 'spotify' ? 'Spotify' : acoustIdInsight.provider}
+                Provider: {acoustIdInsight.provider === 'apple music'
+                  ? 'Apple Music'
+                  : acoustIdInsight.provider === 'spotify'
+                    ? 'Spotify'
+                    : acoustIdInsight.provider === 'internal approved catalog'
+                      ? 'Internal Approved Catalog'
+                      : acoustIdInsight.provider}
               </p>
             )}
             {acoustIdInsight.source === 'video_text_ai' && getVideoScanSupportNote(acoustIdInsight) && (

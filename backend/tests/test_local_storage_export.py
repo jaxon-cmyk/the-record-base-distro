@@ -665,12 +665,18 @@ def test_approve_release_indexes_chromaprint_catalog(monkeypatch):
 
     captured = {}
 
+    async def fake_store_internal_catalog(release):
+        captured["internal_release_id"] = release["id"]
+        captured["internal_approved_at"] = release["approved_at"]
+        return {"stored": 1, "available": True}
+
     async def fake_store_catalog(release):
         captured["release_id"] = release["id"]
         captured["approved_at"] = release["approved_at"]
         return {"stored": 1, "available": True}
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "_store_internal_approved_catalog_entries", fake_store_internal_catalog)
     monkeypatch.setattr(server, "_store_chromaprint_catalog_entries", fake_store_catalog)
 
     response = run(server.approve_release("release-6a", make_request()))
@@ -678,6 +684,8 @@ def test_approve_release_indexes_chromaprint_catalog(monkeypatch):
     assert response["message"] == "Release approved"
     stored = fake_db.releases.docs["release-6a"]
     assert stored["status"] == "approved"
+    assert captured["internal_release_id"] == "release-6a"
+    assert captured["internal_approved_at"] == stored["approved_at"]
     assert captured["release_id"] == "release-6a"
     assert captured["approved_at"] == stored["approved_at"]
 
@@ -711,12 +719,17 @@ def test_reject_release_from_export_updates_status_and_emails_owner(monkeypatch)
         emailed["deleted_release_id"] = release_id
         return {"deleted": 1}
 
+    async def fake_delete_internal_catalog(release_id):
+        emailed["deleted_internal_release_id"] = release_id
+        return {"deleted": 1}
+
     monkeypatch.setattr(server, "get_current_user", fake_user)
     monkeypatch.setattr(server, "get_release_owner", fake_owner)
     monkeypatch.setattr(server, "send_release_rejected_email", fake_rejected_email)
     monkeypatch.setattr(server, "create_user_notification", lambda *_args, **_kwargs: asyncio.sleep(0))
     monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
     monkeypatch.setattr(server, "log_audit_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(server, "_delete_internal_approved_catalog_entries", fake_delete_internal_catalog)
     monkeypatch.setattr(server, "_delete_chromaprint_catalog_entries", fake_delete_catalog)
 
     payload = server.RejectReleaseRequest(reason="Artwork needs another pass.")
@@ -730,6 +743,7 @@ def test_reject_release_from_export_updates_status_and_emails_owner(monkeypatch)
     assert emailed["to_email"] == "artist@example.com"
     assert emailed["release_id"] == "release-7"
     assert emailed["reason"] == "Artwork needs another pass."
+    assert emailed["deleted_internal_release_id"] == "release-7"
     assert emailed["deleted_release_id"] == "release-7"
 
 

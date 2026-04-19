@@ -288,9 +288,77 @@ def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):
     assert "Spotify metadata match found" in result["reason"]
 
 
+def test_run_metadata_match_check_matches_internal_approved_catalog(monkeypatch):
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: False)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
+
+    class FakeCatalog:
+        async def find_one(self, query, projection=None):
+            if query.get("track_isrc") == "USXX00000001":
+                return {
+                    "id": "internal-1",
+                    "release_id": "release-1",
+                    "track_id": "track-1",
+                    "track_number": 1,
+                    "track_title": "Independent Song",
+                    "artist_text": "Independent Artist",
+                    "release_title": "Independent Release",
+                    "track_isrc": "USXX00000001",
+                    "release_upc": "123456789012",
+                    "normalized_track_title": "independent song",
+                    "normalized_artist_text": "independent artist",
+                    "normalized_release_title": "independent release",
+                    "status": "approved",
+                }
+            return None
+
+        async def find(self, *args, **kwargs):
+            class _Cursor:
+                async def to_list(self, limit):
+                    return []
+
+            return _Cursor()
+
+    monkeypatch.setattr(server.db, "approved_release_catalog", FakeCatalog(), raising=False)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Independent Song",
+                "upc": "123456789012",
+                "primary_artists": ["Independent Artist"],
+                "primary_artists_full": [{"name": "Independent Artist"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Independent Song",
+                "isrc": "USXX00000001",
+                "primary_artists": [{"name": "Independent Artist"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    assert result["passed"] is False
+    assert result["provider"] == "internal approved catalog"
+    assert result["match_type"] == "approved_catalog"
+    assert "Internal approved catalog metadata match found" in result["reason"]
+
+
 def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: True)
+
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+        def find(self, *args, **kwargs):
+            class _Cursor:
+                async def to_list(self, limit):
+                    return []
+
+            return _Cursor()
 
     async def fake_spotify_find_track_by_isrc(isrc):
         return None
@@ -316,6 +384,7 @@ def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
     monkeypatch.setattr(server, "apple_music_find_song_by_isrc", fake_apple_find_song_by_isrc)
     monkeypatch.setattr(server, "apple_music_find_album_by_upc", fake_apple_find_album_by_upc)
     monkeypatch.setattr(server, "apple_music_search_song_by_title_artist", fake_apple_search_song_by_title_artist)
+    monkeypatch.setattr(server.db, "approved_release_catalog", FakeCatalog(), raising=False)
 
     result = asyncio.run(
         server.run_metadata_match_check(
@@ -338,33 +407,6 @@ def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
     assert result["passed"] is True
     assert result["reason"] == "No platform metadata match detected."
     assert result["warnings"] == []
-
-
-def test_run_metadata_match_check_marks_unavailable_without_credentials(monkeypatch):
-    monkeypatch.setattr(server, "spotify_is_configured", lambda: False)
-    monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
-
-    result = asyncio.run(
-        server.run_metadata_match_check(
-            {
-                "title": "Independent Song",
-                "upc": "123456789012",
-                "primary_artists": ["Independent Artist"],
-                "primary_artists_full": [{"name": "Independent Artist"}],
-            },
-            {
-                "track_number": 1,
-                "title": "Independent Song",
-                "isrc": "USXX00000001",
-                "primary_artists": [{"name": "Independent Artist"}],
-                "featured_artists_full": [],
-            },
-        )
-    )
-
-    assert result["passed"] is None
-    assert result["available"] is False
-    assert "not configured" in result["reason"].lower()
 
 
 def test_build_release_moderation_insight_prefers_metadata_match(monkeypatch):
