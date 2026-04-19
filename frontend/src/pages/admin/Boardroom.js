@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Building2, CheckCircle2, Loader2, RefreshCw, Shield, TrendingUp } from 'lucide-react';
+import { Building2, CheckCircle2, Disc3, Loader2, RefreshCw, Shield, TrendingUp } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -11,6 +11,8 @@ export default function AdminBoardroom() {
   const [error, setError] = useState('');
   const [chromaprintLoading, setChromaprintLoading] = useState(false);
   const [chromaprintResult, setChromaprintResult] = useState(null);
+  const [chromaprintCatalog, setChromaprintCatalog] = useState([]);
+  const [chromaprintCatalogLoading, setChromaprintCatalogLoading] = useState(true);
 
   useEffect(() => {
     loadBoardroom();
@@ -20,12 +22,17 @@ export default function AdminBoardroom() {
     setLoading(true);
     setError('');
     try {
-      const { data: boardroom } = await adminAPI.getBoardroom();
+      const [{ data: boardroom }, { data: catalog }] = await Promise.all([
+        adminAPI.getBoardroom(),
+        adminAPI.getChromaprintCatalog(5000),
+      ]);
       setData(boardroom);
+      setChromaprintCatalog(Array.isArray(catalog?.items) ? catalog.items : []);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load boardroom data.');
     } finally {
       setLoading(false);
+      setChromaprintCatalogLoading(false);
     }
   };
 
@@ -137,6 +144,54 @@ export default function AdminBoardroom() {
                   </motion.div>
                 );
               })}
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-surface p-5 mb-8">
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between mb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Catalog</p>
+                  <h2 className="font-unbounded text-xl text-white">All songs in the system</h2>
+                  <p className="text-sm text-gray-400">
+                    These are the approved release tracks currently stored in Chromaprint.
+                  </p>
+                </div>
+                <p className="text-sm text-gray-300">
+                  {chromaprintCatalog.length} track{chromaprintCatalog.length === 1 ? '' : 's'}
+                </p>
+              </div>
+
+              {chromaprintCatalogLoading ? (
+                <div className="flex items-center justify-center py-10">
+                  <Loader2 className="w-6 h-6 text-[#0070f3] animate-spin" />
+                </div>
+              ) : chromaprintCatalog.length === 0 ? (
+                <p className="text-sm text-gray-400">No Chromaprint songs have been indexed yet.</p>
+              ) : (
+                <div className="grid gap-3">
+                  {chromaprintCatalog.map((item) => (
+                    <div
+                      key={item.id || `${item.release_id}-${item.track_number}-${item.track_title}`}
+                      className="rounded-lg border border-white/10 bg-black/20 px-4 py-3"
+                    >
+                      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                        <div>
+                          <p className="text-white font-medium flex items-center gap-2">
+                            <Disc3 className="w-4 h-4 text-[#66a8ff]" />
+                            {item.track_title || `Track ${item.track_number || 1}`}
+                          </p>
+                          <p className="text-sm text-gray-400">
+                            {item.artist_text || 'Unknown artist'} • {item.release_title || 'Unknown release'}
+                          </p>
+                        </div>
+                        <div className="text-xs text-gray-500 lg:text-right">
+                          <p>Track {item.track_number || '—'}</p>
+                          <p>{item.approved_at ? new Date(item.approved_at).toLocaleString() : 'Approved track'}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid gap-6 lg:grid-cols-3">

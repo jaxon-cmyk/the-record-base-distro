@@ -613,6 +613,37 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
     assert stored_release_ids == ["release-2"]
 
 
+def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
+    class FakeCatalog:
+        def __init__(self, docs):
+            self.docs = docs
+
+        def find(self, query, projection=None):
+            return FakeCursor(self.docs)
+
+    fake_db = SimpleNamespace(
+        users=SimpleNamespace(aggregate=lambda *_args, **_kwargs: FakeCursor([]), count_documents=lambda *_args, **_kwargs: asyncio.sleep(0, result=0)),
+        releases=SimpleNamespace(count_documents=lambda *_args, **_kwargs: asyncio.sleep(0, result=0)),
+        withdrawals=SimpleNamespace(count_documents=lambda *_args, **_kwargs: asyncio.sleep(0, result=0)),
+        audit_logs=SimpleNamespace(find=lambda *_args, **_kwargs: FakeCursor([])),
+        chromaprint_catalog=FakeCatalog([
+            {"id": "fp-2", "track_title": "Second Song", "artist_text": "Artist B", "release_title": "Release B", "track_number": 2, "created_at": "2026-04-18T10:00:00+00:00"},
+            {"id": "fp-1", "track_title": "First Song", "artist_text": "Artist A", "release_title": "Release A", "track_number": 1, "created_at": "2026-04-19T10:00:00+00:00"},
+        ]),
+    )
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "owner-1", "role": "owner", "power_level": 10, "seat_status": "active"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    result = run(server.get_boardroom_chromaprint_catalog(make_request(), limit=50))
+
+    assert result["count"] == 2
+    assert [item["id"] for item in result["items"]] == ["fp-1", "fp-2"]
+
+
 def test_request_takedown_updates_release_status(monkeypatch):
     release = {
         "_id": "mongo-release-3",

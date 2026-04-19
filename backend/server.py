@@ -4905,6 +4905,12 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
     }
 
 
+async def _list_chromaprint_catalog_entries(limit: int = 500) -> list[dict]:
+    catalog = _get_chromaprint_catalog_collection()
+    entries = await catalog.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    return entries
+
+
 async def _reconcile_approved_catalogs() -> dict:
     internal_catalog_backfill = await _backfill_internal_approved_catalog_entries()
     chromaprint_backfill = await _backfill_chromaprint_catalog_entries()
@@ -14039,6 +14045,18 @@ async def fetch_boardroom_chromaprint_catalog(request: Request):
     return {
         "message": "Chromaprint catalog fetch complete",
         **summary,
+    }
+
+
+@api_router.get("/admin/boardroom/chromaprint")
+async def get_boardroom_chromaprint_catalog(request: Request, limit: int = Query(500, ge=1, le=5000)):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    entries = await _list_chromaprint_catalog_entries(limit=limit)
+    return {
+        "items": entries,
+        "count": len(entries),
     }
 
 
