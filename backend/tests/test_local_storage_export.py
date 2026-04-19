@@ -20,11 +20,23 @@ server = importlib.import_module("backend.server")
 class FakeCursor:
     def __init__(self, items):
         self.items = items
+        self._index = 0
 
     def sort(self, field, direction):
         reverse = direction == -1
         self.items = sorted(self.items, key=lambda item: item.get(field) or "", reverse=reverse)
         return self
+
+    def __aiter__(self):
+        self._index = 0
+        return self
+
+    async def __anext__(self):
+        if self._index >= len(self.items):
+            raise StopAsyncIteration
+        item = self.items[self._index]
+        self._index += 1
+        return item
 
     async def to_list(self, _limit):
         return list(self.items)
@@ -467,6 +479,138 @@ def test_delete_release_requests_takedown(monkeypatch, tmp_path):
     assert artwork_path.exists()
     assert fake_db.releases.docs["release-2"]["status"] == "takedown_requested"
     assert fake_db.releases.docs["release-2"]["takedown_date"] is not None
+
+
+def test_delete_release_preserves_catalog_entries_for_approved_release(monkeypatch, tmp_path):
+    audio_path = tmp_path / "audio" / "release-2a_audio.wav"
+    artwork_path = tmp_path / "artwork" / "release-2a_artwork.png"
+    audio_path.parent.mkdir()
+    artwork_path.parent.mkdir()
+    audio_path.write_bytes(b"audio")
+    artwork_path.write_bytes(b"artwork")
+
+    release = {
+        "id": "release-2a",
+        "user_id": "user-2",
+        "status": "approved",
+        "audio_path": str(audio_path),
+        "artwork_path": str(artwork_path),
+    }
+    fake_db = FakeDB([release])
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-2", "role": "owner"}
+
+    catalog_deletes = {"internal": 0, "chromaprint": 0}
+
+    async def fake_delete_internal_catalog(_release_id):
+        catalog_deletes["internal"] += 1
+        return {"deleted": 1}
+
+    async def fake_delete_chromaprint_catalog(_release_id):
+        catalog_deletes["chromaprint"] += 1
+        return {"deleted": 1}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "_delete_internal_approved_catalog_entries", fake_delete_internal_catalog)
+    monkeypatch.setattr(server, "_delete_chromaprint_catalog_entries", fake_delete_chromaprint_catalog)
+
+    response = run(server.delete_release("release-2a", make_request()))
+
+    assert response["message"] == "Draft release deleted"
+    assert "release-2a" not in fake_db.releases.docs
+    assert catalog_deletes["internal"] == 0
+    assert catalog_deletes["chromaprint"] == 0
+    assert audio_path.exists()
+    assert artwork_path.exists()
+
+
+def test_admin_purge_release_deletes_catalog_entries(monkeypatch, tmp_path):
+    audio_path = tmp_path / "audio" / "release-2b_audio.wav"
+    artwork_path = tmp_path / "artwork" / "release-2b_artwork.png"
+    audio_path.parent.mkdir()
+    artwork_path.parent.mkdir()
+    audio_path.write_bytes(b"audio")
+    artwork_path.write_bytes(b"artwork")
+
+    release = {
+        "id": "release-2b",
+        "user_id": "user-2",
+        "status": "distributed",
+        "audio_path": str(audio_path),
+        "artwork_path": str(artwork_path),
+    }
+    fake_db = FakeDB([release])
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-2", "role": "owner"}
+
+    catalog_deletes = {"internal": 0, "chromaprint": 0}
+    cleaned_up = {"called": False}
+
+    async def fake_delete_internal_catalog(_release_id):
+        catalog_deletes["internal"] += 1
+        return {"deleted": 1}
+
+    async def fake_delete_chromaprint_catalog(_release_id):
+        catalog_deletes["chromaprint"] += 1
+        return {"deleted": 1}
+
+    def fake_cleanup_release_files(_release):
+        cleaned_up["called"] = True
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "_delete_internal_approved_catalog_entries", fake_delete_internal_catalog)
+    monkeypatch.setattr(server, "_delete_chromaprint_catalog_entries", fake_delete_chromaprint_catalog)
+    monkeypatch.setattr(server, "cleanup_release_files", fake_cleanup_release_files)
+
+    response = run(server.purge_release("release-2b", make_request()))
+
+    assert response["message"] == "Release purged"
+    assert "release-2b" not in fake_db.releases.docs
+    assert catalog_deletes["internal"] == 1
+    assert catalog_deletes["chromaprint"] == 1
+    assert cleaned_up["called"] is True
+
+
+def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
+    releases = [
+        {"id": "release-1", "status": "approved"},
+        {"id": "release-2", "status": "approved"},
+        {"id": "release-3", "status": "draft"},
+    ]
+
+    class FakeReleasesCollection:
+        def find(self, query, projection=None):
+            return FakeCursor([release for release in releases if release.get("status") == query.get("status")])
+
+    class FakeCatalog:
+        async def find_one(self, query, projection=None):
+            if query.get("release_id") == "release-1":
+                return {"release_id": "release-1"}
+            return None
+
+    fake_db = SimpleNamespace(releases=FakeReleasesCollection(), chromaprint_catalog=FakeCatalog())
+    monkeypatch.setattr(server, "db", fake_db)
+
+    stored_release_ids = []
+
+    async def fake_store(release):
+        stored_release_ids.append(release["id"])
+        return {"stored": 1, "available": True}
+
+    monkeypatch.setattr(server, "_store_chromaprint_catalog_entries", fake_store)
+
+    result = run(server._backfill_chromaprint_catalog_entries(skip_existing=True))
+
+    assert result["processed"] == 2
+    assert result["stored"] == 1
+    assert result["skipped"] == 1
+    assert stored_release_ids == ["release-2"]
 
 
 def test_request_takedown_updates_release_status(monkeypatch):

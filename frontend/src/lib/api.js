@@ -281,6 +281,7 @@ export const toolsAPI = {
 // Admin
 export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
+  fetchChromaprintCatalog: () => api.post('/admin/boardroom/chromaprint/fetch'),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>

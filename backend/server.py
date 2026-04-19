@@ -4874,14 +4874,20 @@ async def _backfill_internal_approved_catalog_entries() -> dict:
     }
 
 
-async def _backfill_chromaprint_catalog_entries() -> dict:
+async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> dict:
     processed = 0
     stored = 0
     skipped = 0
     failures = []
+    catalog = _get_chromaprint_catalog_collection()
     async for release in db.releases.find({"status": "approved"}):
         processed += 1
         try:
+            if skip_existing:
+                existing = await catalog.find_one({"release_id": release.get("id")}, {"_id": 0})
+                if existing:
+                    skipped += 1
+                    continue
             result = await _store_chromaprint_catalog_entries(release)
             if result.get("available") is False:
                 skipped += 1
@@ -14021,6 +14027,18 @@ async def get_boardroom_summary(request: Request):
             "note": "Core API reachable",
         },
         "audit_log": recent_logs,
+    }
+
+
+@api_router.post("/admin/boardroom/chromaprint/fetch")
+async def fetch_boardroom_chromaprint_catalog(request: Request):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    summary = await _backfill_chromaprint_catalog_entries(skip_existing=True)
+    return {
+        "message": "Chromaprint catalog fetch complete",
+        **summary,
     }
 
 

@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Building2, CheckCircle2, Loader2, Shield, TrendingUp } from 'lucide-react';
+import { Building2, CheckCircle2, Loader2, RefreshCw, Shield, TrendingUp } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { Button } from '../../components/ui/button';
 
 export default function AdminBoardroom() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [chromaprintLoading, setChromaprintLoading] = useState(false);
+  const [chromaprintResult, setChromaprintResult] = useState(null);
 
   useEffect(() => {
     loadBoardroom();
@@ -23,6 +26,21 @@ export default function AdminBoardroom() {
       setError(err.response?.data?.detail || 'Failed to load boardroom data.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFetchChromaprint = async () => {
+    setChromaprintLoading(true);
+    setError('');
+    setChromaprintResult(null);
+    try {
+      const { data: result } = await adminAPI.fetchChromaprintCatalog();
+      setChromaprintResult(result);
+      await loadBoardroom();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to fetch Chromaprint catalog.');
+    } finally {
+      setChromaprintLoading(false);
     }
   };
 
@@ -54,6 +72,51 @@ export default function AdminBoardroom() {
           </div>
         ) : (
           <>
+            <div className="rounded-xl border border-white/10 bg-gradient-to-r from-surface via-surface/95 to-[#0f172a] p-5 mb-8">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Sync</p>
+                  <h2 className="font-unbounded text-xl text-white">Fetch approved release fingerprints</h2>
+                  <p className="text-sm text-gray-400 mt-1">
+                    Backfill Chromaprint for approved releases only. Existing catalog rows are skipped.
+                  </p>
+                </div>
+                <Button
+                  onClick={handleFetchChromaprint}
+                  disabled={chromaprintLoading}
+                  className="bg-[#0070f3] text-white hover:bg-[#005fce] shadow-lg shadow-[#0070f3]/20"
+                >
+                  {chromaprintLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Fetching
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-4 h-4" />
+                      Fetch Chromaprint
+                    </>
+                  )}
+                </Button>
+              </div>
+              {chromaprintResult && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-3 text-sm">
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Processed</p>
+                    <p className="text-white font-medium">{chromaprintResult.processed ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Stored</p>
+                    <p className="text-white font-medium">{chromaprintResult.stored ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Skipped</p>
+                    <p className="text-white font-medium">{chromaprintResult.skipped ?? 0}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4 mb-8">
               {revenueCards.map((card) => {
                 const Icon = card.icon;
