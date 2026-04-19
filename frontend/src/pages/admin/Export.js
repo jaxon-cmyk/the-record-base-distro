@@ -233,6 +233,8 @@ export default function AdminExport() {
             ? 'Moderation Insight'
             : acoustIdInsight.source === 'chromaprint'
               ? 'Chromaprint Insight'
+            : acoustIdInsight.source === 'metadata_match'
+              ? 'Metadata Match Insight'
             : acoustIdInsight.source === 'video_text_ai'
               ? 'Video Visual AI Insight'
             : acoustIdInsight.source === 'video_qc'
@@ -248,6 +250,11 @@ export default function AdminExport() {
             {acoustIdInsight.release_title && (
               <p className="text-xs text-gray-400 mt-1">Release: {acoustIdInsight.release_title}</p>
             )}
+            {acoustIdInsight.provider && (
+              <p className="text-xs text-gray-400 mt-1">
+                Provider: {acoustIdInsight.provider === 'apple music' ? 'Apple Music' : acoustIdInsight.provider === 'spotify' ? 'Spotify' : acoustIdInsight.provider}
+              </p>
+            )}
             {formatAcoustIdScore(acoustIdInsight.score) && (
               <p className="text-xs text-gray-400 mt-1">Confidence score: {formatAcoustIdScore(acoustIdInsight.score)}</p>
             )}
@@ -259,7 +266,7 @@ export default function AdminExport() {
                 rel="noreferrer"
                 className="inline-flex text-xs text-[#66a8ff] hover:text-white mt-2"
               >
-                Open MusicBrainz recording
+                {acoustIdInsight.source === 'metadata_match' ? 'Open catalog result' : 'Open MusicBrainz recording'}
               </a>
             )}
           </>
@@ -268,6 +275,8 @@ export default function AdminExport() {
             <p className="text-sm text-white">
               {acoustIdInsight.source === 'pipeline'
                 ? 'The moderation pipeline failed before it could finish.'
+                : acoustIdInsight.source === 'metadata_match'
+                  ? 'Platform metadata found a possible catalog match.'
                 : acoustIdInsight.source === 'video_text_ai'
                   ? getVideoScanHeadline(acoustIdInsight)
                 : acoustIdInsight.source === 'video_qc'
@@ -277,11 +286,23 @@ export default function AdminExport() {
             <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
               acoustIdInsight.source === 'video_text_ai' && acoustIdInsight.status === 'unavailable'
                 ? 'text-gray-400'
+                : acoustIdInsight.source === 'metadata_match' && acoustIdInsight.status === 'unavailable'
+                  ? 'text-gray-400'
                 : 'text-red-300'
             }`}>{acoustIdInsight.error || acoustIdInsight.reason}</p>
+            {acoustIdInsight.source === 'metadata_match' && acoustIdInsight.status !== 'unavailable' && acoustIdInsight.provider && (
+              <p className="text-xs text-gray-400 mt-2">
+                Provider: {acoustIdInsight.provider === 'apple music' ? 'Apple Music' : acoustIdInsight.provider === 'spotify' ? 'Spotify' : acoustIdInsight.provider}
+              </p>
+            )}
             {acoustIdInsight.source === 'video_text_ai' && getVideoScanSupportNote(acoustIdInsight) && (
               <p className="text-xs text-gray-400 mt-2 whitespace-pre-wrap break-words">
                 Admin note: {getVideoScanSupportNote(acoustIdInsight)}
+              </p>
+            )}
+            {acoustIdInsight.source === 'metadata_match' && acoustIdInsight.status === 'unavailable' && acoustIdInsight.support_action && (
+              <p className="text-xs text-gray-400 mt-2 whitespace-pre-wrap break-words">
+                Admin note: {acoustIdInsight.support_action}
               </p>
             )}
           </>

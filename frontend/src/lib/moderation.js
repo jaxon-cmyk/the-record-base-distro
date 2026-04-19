@@ -1,6 +1,6 @@
 export function getAcoustIdInsight(release) {
   const insight = release?.moderation_insight;
-  if (!insight || !['acoustid', 'chromaprint', 'pipeline', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
+  if (!insight || !['acoustid', 'chromaprint', 'metadata_match', 'pipeline', 'free_ai', 'audio_qc', 'similarity', 'video_qc', 'video_text_ai'].includes(insight.source)) {
     return null;
   }
   return insight;
@@ -55,6 +55,7 @@ export function getModerationChecks(release) {
       free_ai: details.free_ai,
       audio_qc: details.audio_qc,
       acoustid: details.chromaprint || details.acoustid,
+      metadata_match: details.metadata_match,
     }];
 
   if (isVideoDistribution) {
@@ -108,6 +109,12 @@ export function getModerationChecks(release) {
       label: `Track ${track.track_number} Audio QC`,
       status: formatCheckStatus(track.audio_qc),
       summary: formatCheckSummary(track.audio_qc, 'Audio quality checks passed.'),
+    },
+    {
+      key: `metadata-match-${track.track_number}`,
+      label: `Track ${track.track_number} Metadata Match`,
+      status: formatCheckStatus(track.metadata_match),
+      summary: formatCheckSummary(track.metadata_match, 'Platform metadata scan passed.'),
     },
     {
       key: `acoustid-${track.track_number}`,

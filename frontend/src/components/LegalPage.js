@@ -91,13 +91,13 @@ export function LegalPage({
           )}
 
           {content.intro && (
-            <p className="mt-6 text-lg leading-8 text-gray-300">{content.intro}</p>
+            <p className="mt-6 whitespace-pre-line text-lg leading-8 text-gray-300">{content.intro}</p>
           )}
 
           {content.callout_title && content.callout_body && (
             <section className={`mt-8 rounded-2xl border p-6 ${calloutTone}`}>
               <h2 className="font-unbounded text-xl text-white">{content.callout_title}</h2>
-              <p className="mt-3 text-sm leading-7 text-current">{content.callout_body}</p>
+              <p className="mt-3 whitespace-pre-line text-sm leading-7 text-current">{content.callout_body}</p>
             </section>
           )}
 
@@ -105,7 +105,7 @@ export function LegalPage({
             {Array.isArray(content.sections) && content.sections.map((section) => (
               <section key={section.title} className="rounded-2xl border border-white/10 bg-black/20 p-6">
                 <h2 className="font-unbounded text-xl text-white">{section.title}</h2>
-                <p className="mt-3 text-sm leading-7 text-gray-300">{section.body}</p>
+                <p className="mt-3 whitespace-pre-line text-sm leading-7 text-gray-300">{section.body}</p>
               </section>
             ))}
           </div>

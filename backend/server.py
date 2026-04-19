@@ -143,6 +143,8 @@ SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
 SPOTIFY_REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", f"{PUBLIC_API_BASE_URL}/api/public/spotify/callback").strip()
 SPOTIFY_PRESAVE_SCOPES = "user-library-modify user-library-read user-read-private"
+APPLE_MUSIC_DEVELOPER_TOKEN = os.environ.get("APPLE_MUSIC_DEVELOPER_TOKEN", "").strip()
+APPLE_MUSIC_STOREFRONT = os.environ.get("APPLE_MUSIC_STOREFRONT", "us").strip().lower()
 MAINTENANCE_MODE = os.environ.get("MAINTENANCE_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
 MAINTENANCE_MESSAGE = os.environ.get(
     "MAINTENANCE_MESSAGE",
@@ -1234,18 +1236,30 @@ LEGAL_PAGE_DEFAULTS = {
         "slug": "dmca",
         "key": "legal_page_dmca",
         "eyebrow": "DMCA Policy",
-        "title": "Copyright claims and designated agent",
+        "title": "Digital Millennium Copyright Act (DMCA) Policy",
         "subtitle": None,
         "last_updated": None,
-        "intro": "JW Systems LLC is a registered Service Provider. Our Designated Agent for copyright claims is: Copyright Manager, JW Systems LLC, legal@therecordbase.com.",
-        "badge_text": "Safe Harbor Notice",
+        "intro": "The Record Base (\"Company\") respects the intellectual property rights of others and expects its users to do the same. In accordance with the Digital Millennium Copyright Act of 1998, the text of which may be found on the U.S. Copyright Office website, we will respond expeditiously to claims of copyright infringement.",
+        "badge_text": None,
         "callout_title": None,
         "callout_body": None,
-        "callout_tone": "success",
+        "callout_tone": "info",
         "sections": [
             {
-                "title": "How to contact us",
-                "body": "Send any copyright notices or takedown correspondence to the designated agent above so the request can be reviewed promptly.",
+                "title": "1. Designated Agent Information",
+                "body": "Notifications of claimed infringement should be sent to our Designated Agent:\n\nName: Jaxon West\nCompany: JW Systems LLC\nRegistration Number: DMCA-1071467\nAddress: On file with our designated agent and not displayed yet.\nEmail: legal@therecordbase.com",
+            },
+            {
+                "title": "2. Filing a Takedown Notice",
+                "body": "To be effective, a notification of claimed infringement must be a written communication provided to the Designated Agent that includes substantially the following:\n\n1. A physical or electronic signature of a person authorized to act on behalf of the owner of an exclusive right that is allegedly infringed.\n2. Identification of the copyrighted work claimed to have been infringed.\n3. Identification of the material that is claimed to be infringing and information reasonably sufficient to permit the service provider to locate the material (for example, the specific URL).\n4. Information reasonably sufficient to permit us to contact you, such as an address, telephone number, and email address.\n5. A statement that you have a good faith belief that use of the material in the manner complained of is not authorized by the copyright owner, its agent, or the law.\n6. A statement that the information in the notification is accurate, and under penalty of perjury, that you are authorized to act on behalf of the owner.",
+            },
+            {
+                "title": "3. Counter-Notification Procedures",
+                "body": "If you believe that material you posted was removed by mistake or misidentification, you may file a counter-notification with our Designated Agent. It must include:\n\n1. Your physical or electronic signature.\n2. Identification of the material that has been removed and the location at which the material appeared before it was removed.\n3. A statement under penalty of perjury that you have a good faith belief that the material was removed or disabled as a result of mistake or misidentification.\n4. Your name, address, and telephone number, and a statement that you consent to the jurisdiction of the Federal District Court for the judicial district in which the address is located (or if you are outside the U.S., for any judicial district in which the service provider may be found).",
+            },
+            {
+                "title": "4. Repeat Infringer Policy",
+                "body": "In accordance with the DMCA and other applicable law, The Record Base has adopted a policy of terminating, in appropriate circumstances and at our sole discretion, users who are deemed to be repeat infringers. We may also, at our sole discretion, limit access to the Service and/or terminate the accounts of any users who infringe any intellectual property rights of others, whether or not there is any repeat infringement.",
             }
         ],
     },
@@ -1460,6 +1474,29 @@ async def spotify_get_app_access_token() -> Optional[str]:
     return token_payload.get("access_token")
 
 
+def apple_music_is_configured() -> bool:
+    return bool(APPLE_MUSIC_DEVELOPER_TOKEN)
+
+
+async def apple_music_get_json(url: str) -> dict:
+    headers = {"Authorization": f"Bearer {APPLE_MUSIC_DEVELOPER_TOKEN}"}
+
+    def _send():
+        request = UrlRequest(url, headers=headers, method="GET")
+        with urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        return await asyncio.to_thread(_send)
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        logger.error(f"Apple Music GET failed ({url}): {exc.code} {body}")
+        raise HTTPException(status_code=502, detail="Apple Music request failed")
+    except URLError as exc:
+        logger.error(f"Apple Music GET failed ({url}): {exc}")
+        raise HTTPException(status_code=502, detail="Apple Music request failed")
+
+
 async def spotify_find_album_by_upc(upc: Optional[str]) -> Optional[dict]:
     normalized_upc = sanitize_export_code(upc)
     if not normalized_upc or not spotify_is_configured():
@@ -1477,11 +1514,184 @@ async def spotify_find_album_by_upc(upc: Optional[str]) -> Optional[dict]:
     if not items:
         return None
     album = items[0]
+    artist_names = [artist.get("name", "").strip() for artist in (album.get("artists") or []) if artist.get("name", "").strip()]
     urls = album.get("external_urls") or {}
     return {
         "id": album.get("id"),
         "url": urls.get("spotify"),
         "name": album.get("name"),
+        "artist_text": ", ".join(artist_names),
+    }
+
+
+async def spotify_find_track_by_isrc(isrc: Optional[str]) -> Optional[dict]:
+    normalized_isrc = sanitize_export_code(isrc)
+    if not normalized_isrc or not spotify_is_configured():
+        return None
+    access_token = await spotify_get_app_access_token()
+    if not access_token:
+        return None
+
+    query = quote_plus(f"isrc:{normalized_isrc}")
+    result = await spotify_get_json(
+        f"https://api.spotify.com/v1/search?q={query}&type=track&limit=5",
+        access_token,
+    )
+    items = ((result or {}).get("tracks") or {}).get("items") or []
+    if not items:
+        return None
+
+    track = items[0]
+    artist_names = [artist.get("name", "").strip() for artist in (track.get("artists") or []) if artist.get("name", "").strip()]
+    urls = track.get("external_urls") or {}
+    return {
+        "id": track.get("id"),
+        "url": urls.get("spotify"),
+        "name": track.get("name"),
+        "artist_text": ", ".join(artist_names),
+        "album_name": (track.get("album") or {}).get("name"),
+        "isrc": (track.get("external_ids") or {}).get("isrc"),
+    }
+
+
+async def spotify_search_track_by_title_artist(title: Optional[str], artist_text: Optional[str]) -> Optional[dict]:
+    normalized_title = (title or "").strip()
+    normalized_artist = (artist_text or "").strip()
+    if not normalized_title or not spotify_is_configured():
+        return None
+
+    access_token = await spotify_get_app_access_token()
+    if not access_token:
+        return None
+
+    search_terms = [f'track:"{normalized_title}"']
+    if normalized_artist:
+        search_terms.append(f'artist:"{normalized_artist}"')
+    query = quote_plus(" ".join(search_terms))
+    result = await spotify_get_json(
+        f"https://api.spotify.com/v1/search?q={query}&type=track&limit=5",
+        access_token,
+    )
+    items = ((result or {}).get("tracks") or {}).get("items") or []
+    if not items:
+        return None
+
+    track = items[0]
+    artist_names = [artist.get("name", "").strip() for artist in (track.get("artists") or []) if artist.get("name", "").strip()]
+    urls = track.get("external_urls") or {}
+    return {
+        "id": track.get("id"),
+        "url": urls.get("spotify"),
+        "name": track.get("name"),
+        "artist_text": ", ".join(artist_names),
+        "album_name": (track.get("album") or {}).get("name"),
+        "isrc": (track.get("external_ids") or {}).get("isrc"),
+    }
+
+
+async def apple_music_find_song_by_isrc(isrc: Optional[str]) -> Optional[dict]:
+    normalized_isrc = sanitize_export_code(isrc)
+    if not normalized_isrc or not apple_music_is_configured():
+        return None
+
+    query = quote_plus(normalized_isrc)
+    result = await apple_music_get_json(
+        f"https://api.music.apple.com/v1/catalog/{APPLE_MUSIC_STOREFRONT}/songs?filter[isrc]={query}&limit=25",
+    )
+    items = ((result or {}).get("data") or [])
+    if not items:
+        return None
+
+    song = items[0]
+    attributes = song.get("attributes") or {}
+    return {
+        "id": song.get("id"),
+        "url": attributes.get("url"),
+        "name": attributes.get("name"),
+        "artist_text": attributes.get("artistName"),
+        "album_name": attributes.get("albumName"),
+        "isrc": attributes.get("isrc"),
+    }
+
+
+async def apple_music_find_album_by_upc(upc: Optional[str]) -> Optional[dict]:
+    normalized_upc = sanitize_export_code(upc)
+    if not normalized_upc or not apple_music_is_configured():
+        return None
+
+    query = quote_plus(normalized_upc)
+    result = await apple_music_get_json(
+        f"https://api.music.apple.com/v1/catalog/{APPLE_MUSIC_STOREFRONT}/albums?filter[upc]={query}&limit=25",
+    )
+    items = ((result or {}).get("data") or [])
+    if not items:
+        return None
+
+    album = items[0]
+    attributes = album.get("attributes") or {}
+    return {
+        "id": album.get("id"),
+        "url": attributes.get("url"),
+        "name": attributes.get("name"),
+        "artist_text": attributes.get("artistName"),
+        "upc": attributes.get("upc"),
+    }
+
+
+async def apple_music_search_song_by_title_artist(title: Optional[str], artist_text: Optional[str]) -> Optional[dict]:
+    normalized_title = (title or "").strip()
+    normalized_artist = (artist_text or "").strip()
+    if not normalized_title or not apple_music_is_configured():
+        return None
+
+    term = normalized_title
+    if normalized_artist:
+        term = f"{normalized_title} {normalized_artist}"
+    query = quote_plus(term)
+    result = await apple_music_get_json(
+        f"https://api.music.apple.com/v1/catalog/{APPLE_MUSIC_STOREFRONT}/search?term={query}&types=songs&limit=5",
+    )
+    items = (((result or {}).get("results") or {}).get("songs") or {}).get("data") or []
+    if not items:
+        return None
+
+    song = items[0]
+    attributes = song.get("attributes") or {}
+    return {
+        "id": song.get("id"),
+        "url": attributes.get("url"),
+        "name": attributes.get("name"),
+        "artist_text": attributes.get("artistName"),
+        "album_name": attributes.get("albumName"),
+        "isrc": attributes.get("isrc"),
+    }
+
+
+async def apple_music_search_album_by_title_artist(title: Optional[str], artist_text: Optional[str]) -> Optional[dict]:
+    normalized_title = (title or "").strip()
+    normalized_artist = (artist_text or "").strip()
+    if not normalized_title or not apple_music_is_configured():
+        return None
+
+    term = normalized_title
+    if normalized_artist:
+        term = f"{normalized_title} {normalized_artist}"
+    query = quote_plus(term)
+    result = await apple_music_get_json(
+        f"https://api.music.apple.com/v1/catalog/{APPLE_MUSIC_STOREFRONT}/search?term={query}&types=albums&limit=5",
+    )
+    items = (((result or {}).get("results") or {}).get("albums") or {}).get("data") or []
+    if not items:
+        return None
+
+    album = items[0]
+    attributes = album.get("attributes") or {}
+    return {
+        "id": album.get("id"),
+        "url": attributes.get("url"),
+        "name": attributes.get("name"),
+        "artist_text": attributes.get("artistName"),
+        "upc": attributes.get("upc"),
     }
 
 
@@ -3131,6 +3341,211 @@ async def resolve_stripe_promotion_code_id(code: Optional[str]) -> Optional[str]
         return None
 
 
+def normalize_catalog_text(value: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (value or "").strip().lower()).strip()
+
+
+def split_catalog_artists(value: Optional[str]) -> List[str]:
+    if not value:
+        return []
+    parts = re.split(r",|/|&|\bx\b|feat\.?|featuring", value, flags=re.IGNORECASE)
+    return [part.strip() for part in parts if part and part.strip()]
+
+
+def catalog_artist_overlap(candidate_text: Optional[str], reference_artists: List[str]) -> bool:
+    candidate_names = {normalize_catalog_text(name) for name in split_catalog_artists(candidate_text) if normalize_catalog_text(name)}
+    reference_names = {normalize_catalog_text(name) for name in reference_artists if normalize_catalog_text(name)}
+    return bool(candidate_names & reference_names)
+
+
+async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
+    release_title = (release.get("title") or "").strip()
+    release_artists = extract_artist_names(release)
+    release_artist_text = ", ".join(release_artists)
+    track_title = (track_target.get("title") or "").strip() or f'Track {track_target.get("track_number") or 1}'
+    primary_artist_names = []
+    for artist in track_target.get("primary_artists") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist).strip()
+        if name:
+            primary_artist_names.append(name)
+    featured_artist_names = []
+    for artist in track_target.get("featured_artists_full") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist).strip()
+        if name:
+            featured_artist_names.append(f"feat. {name}")
+    track_artist_text = ", ".join(
+        [
+            *primary_artist_names,
+            *featured_artist_names,
+        ]
+    ).strip() or release_artist_text
+    track_isrc = sanitize_export_code(track_target.get("isrc"))
+    release_upc = sanitize_export_code(release.get("upc"))
+
+    if not (spotify_is_configured() or apple_music_is_configured()):
+        return {
+            "passed": None,
+            "available": False,
+            "reason": "Spotify and Apple Music metadata lookups are not configured.",
+            "support_action": "Set SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, and APPLE_MUSIC_DEVELOPER_TOKEN to enable metadata matching.",
+        }
+
+    provider_errors = []
+
+    async def _attempt(provider_name: str, coro):
+        try:
+            return await coro
+        except HTTPException as exc:
+            provider_errors.append(f"{provider_name}: {exc.detail}")
+            return None
+        except Exception as exc:
+            provider_errors.append(f"{provider_name}: {exc}")
+            return None
+
+    if track_isrc:
+        spotify_song = await _attempt("spotify", spotify_find_track_by_isrc(track_isrc))
+        if spotify_song:
+            candidate_title = spotify_song.get("name") or track_title
+            candidate_artist_text = spotify_song.get("artist_text") or ""
+            return _build_metadata_match_result(
+                provider="spotify",
+                match_type="isrc",
+                title=candidate_title,
+                artist_text=candidate_artist_text,
+                link=spotify_song.get("url"),
+                release_title=spotify_song.get("album_name"),
+                raw_query={"isrc": track_isrc},
+                raw_match=spotify_song,
+            )
+
+        apple_song = await _attempt("apple music", apple_music_find_song_by_isrc(track_isrc))
+        if apple_song:
+            candidate_title = apple_song.get("name") or track_title
+            candidate_artist_text = apple_song.get("artist_text") or ""
+            return _build_metadata_match_result(
+                provider="apple music",
+                match_type="isrc",
+                title=candidate_title,
+                artist_text=candidate_artist_text,
+                link=apple_song.get("url"),
+                release_title=apple_song.get("album_name"),
+                raw_query={"isrc": track_isrc},
+                raw_match=apple_song,
+            )
+
+    if release_upc and (track_target.get("track_number") in {1, None}):
+        spotify_album = await _attempt("spotify", spotify_find_album_by_upc(release_upc))
+        if spotify_album:
+            candidate_title = spotify_album.get("name") or release_title or track_title
+            candidate_artist_text = spotify_album.get("artist_text") or release_artist_text
+            return _build_metadata_match_result(
+                provider="spotify",
+                match_type="upc",
+                title=candidate_title,
+                artist_text=candidate_artist_text,
+                link=spotify_album.get("url"),
+                release_title=spotify_album.get("name"),
+                raw_query={"upc": release_upc},
+                raw_match=spotify_album,
+            )
+
+        apple_album = await _attempt("apple music", apple_music_find_album_by_upc(release_upc))
+        if apple_album:
+            candidate_title = apple_album.get("name") or release_title or track_title
+            candidate_artist_text = apple_album.get("artist_text") or release_artist_text
+            return _build_metadata_match_result(
+                provider="apple music",
+                match_type="upc",
+                title=candidate_title,
+                artist_text=candidate_artist_text,
+                link=apple_album.get("url"),
+                release_title=apple_album.get("name"),
+                raw_query={"upc": release_upc},
+                raw_match=apple_album,
+            )
+
+    if track_title:
+        spotify_song = await _attempt("spotify", spotify_search_track_by_title_artist(track_title, track_artist_text))
+        if spotify_song:
+            candidate_title = spotify_song.get("name") or track_title
+            candidate_artist_text = spotify_song.get("artist_text") or ""
+            if normalize_catalog_text(candidate_title) == normalize_catalog_text(track_title) and (
+                catalog_artist_overlap(candidate_artist_text, release_artists) or not release_artists
+            ):
+                return _build_metadata_match_result(
+                    provider="spotify",
+                    match_type="search",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=spotify_song.get("url"),
+                    release_title=spotify_song.get("album_name"),
+                    raw_query={"title": track_title, "artist_text": track_artist_text},
+                    raw_match=spotify_song,
+                )
+
+        apple_song = await _attempt("apple music", apple_music_search_song_by_title_artist(track_title, track_artist_text))
+        if apple_song:
+            candidate_title = apple_song.get("name") or track_title
+            candidate_artist_text = apple_song.get("artist_text") or ""
+            if normalize_catalog_text(candidate_title) == normalize_catalog_text(track_title) and (
+                catalog_artist_overlap(candidate_artist_text, release_artists) or not release_artists
+            ):
+                return _build_metadata_match_result(
+                    provider="apple music",
+                    match_type="search",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=apple_song.get("url"),
+                    release_title=apple_song.get("album_name"),
+                    raw_query={"title": track_title, "artist_text": track_artist_text},
+                    raw_match=apple_song,
+                )
+
+    return {
+        "passed": True,
+        "reason": "No platform metadata match detected.",
+        "providers_checked": [name for name in ("spotify", "apple music") if (name == "spotify" and spotify_is_configured()) or (name == "apple music" and apple_music_is_configured())],
+        "warnings": provider_errors,
+        "raw": {
+            "query": {
+                "title": track_title,
+                "artist_text": track_artist_text,
+                "isrc": track_isrc,
+                "upc": release_upc,
+            },
+        },
+    }
+
+
+def _build_metadata_match_result(*, provider: str, match_type: str, title: str, artist_text: str, link: Optional[str] = None, release_title: Optional[str] = None, score: float = 1.0, raw_query: Optional[dict] = None, raw_match: Optional[dict] = None) -> dict:
+    return {
+        "passed": False,
+        "reason": f'{provider.title()} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
+        "score": score,
+        "provider": provider,
+        "match_type": match_type,
+        "raw": {
+            "provider": provider,
+            "query": raw_query or {},
+            "match": {
+                "title": title,
+                "artist_text": artist_text,
+                "release_title": release_title,
+                "link": link,
+                "score": score,
+                "match_type": match_type,
+                **(raw_match or {}),
+            },
+        },
+    }
+
+
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
     release_title = release.get("title") or "This release"
     release_artists = ", ".join(extract_artist_names(release))
@@ -3139,7 +3554,7 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
     if release_artists:
         release_context = f'{release_context} by {release_artists}'
 
-    match_details = extract_acoustid_match_details(result)
+    match_details = extract_moderation_match_details(result)
     if match_details:
         matched_title = match_details["title"]
         matched_artists = match_details["artist_text"]
@@ -3151,6 +3566,21 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
 
 
 def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[dict]:
+    match_details = extract_moderation_match_details(result)
+    if not match_details:
+        return None
+    return {
+        "title": match_details["title"],
+        "artists": match_details["artists"],
+        "artist_text": match_details["artist_text"],
+        "recording_id": match_details["recording_id"],
+        "link": match_details["link"],
+        "release_title": match_details["release_title"],
+        "score": match_details["score"],
+    }
+
+
+def extract_moderation_match_details(result: Optional[dict] = None) -> Optional[dict]:
     if not result:
         return None
 
@@ -3159,19 +3589,21 @@ def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[di
     if not match:
         return None
 
-    matched_title = match.get("track_title") or match.get("title") or "Unknown track"
-    matched_artists = (match.get("artist_text") or "").split(", ") if match.get("artist_text") else []
-    artist_text = match.get("artist_text") or ""
+    matched_title = match.get("track_title") or match.get("title") or match.get("name") or "Unknown track"
+    artist_text = match.get("artist_text") or match.get("artistName") or ""
     recording_id = match.get("release_id") or match.get("track_id") or match.get("id")
+    provider = (raw.get("provider") or result.get("provider") or "").strip().lower() or None
 
     return {
         "title": matched_title,
-        "artists": matched_artists,
+        "artists": split_catalog_artists(artist_text),
         "artist_text": artist_text,
         "recording_id": recording_id,
-        "link": None,
-        "release_title": match.get("release_title"),
+        "link": match.get("link") or match.get("url"),
+        "release_title": match.get("release_title") or match.get("album_name"),
         "score": float(match.get("score", 1) or 1),
+        "provider": provider,
+        "match_type": match.get("match_type"),
     }
 
 
@@ -3179,11 +3611,12 @@ def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]
     if not result:
         return None
 
-    match_details = extract_acoustid_match_details(result)
+    match_details = extract_moderation_match_details(result)
     if match_details:
+        provider = f"{match_details['provider'].title()} " if match_details.get("provider") else ""
         if match_details["artist_text"]:
-            return f'"{match_details["title"]}" by {match_details["artist_text"]}'
-        return f'"{match_details["title"]}"'
+            return f'{provider}"{match_details["title"]}" by {match_details["artist_text"]}'
+        return f'{provider}"{match_details["title"]}"'
 
     raw = result.get("raw") or {}
     raw_status = raw.get("rawStatus") or {}
@@ -3195,6 +3628,25 @@ def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]
         return None
 
     return None
+
+
+def _get_primary_moderation_track(details: dict) -> Optional[dict]:
+    track_results = details.get("tracks") or []
+    if not track_results:
+        return None
+    return next(
+        (
+            track for track in track_results
+            if (track.get("metadata_match") and track["metadata_match"].get("passed") is False)
+            or extract_moderation_match_details(track.get("metadata_match"))
+            or (track.get("acoustid") and track["acoustid"].get("passed") is False)
+            or extract_moderation_match_details(track.get("acoustid"))
+            or not (track.get("audio_qc") or {}).get("passed", True)
+            or not (track.get("free_ai") or {}).get("passed", True)
+            or track.get("similarity_warning")
+        ),
+        None,
+    )
 
 
 def build_release_moderation_insight(release: dict) -> Optional[dict]:
@@ -3295,49 +3747,77 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
 
         return None
 
-    track_results = details.get("tracks") or []
-    highlighted_track = next(
-        (
-            track for track in track_results
-            if extract_acoustid_match_details((track.get("acoustid") or {}))
-            or not (track.get("audio_qc") or {}).get("passed", True)
-            or not (track.get("free_ai") or {}).get("passed", True)
-            or track.get("similarity_warning")
-        ),
-        None,
+    highlighted_track = _get_primary_moderation_track(details)
+    metadata_result = (
+        (highlighted_track or {}).get("metadata_match")
+        or details.get("metadata_match")
+        or {}
     )
-    acoustid_result = (
-        (highlighted_track or {}).get("acoustid")
+    chromaprint_result = (
+        (highlighted_track or {}).get("chromaprint")
+        or (highlighted_track or {}).get("acoustid")
+        or details.get("chromaprint")
         or details.get("acoustid")
         or {}
     )
-    match_details = extract_acoustid_match_details(acoustid_result)
+    metadata_match_details = extract_moderation_match_details(metadata_result)
+    chromaprint_match_details = extract_moderation_match_details(chromaprint_result)
 
-    if acoustid_result.get("auth_error") or acoustid_result.get("available") is False:
+    if metadata_match_details:
+        return {
+            "source": "metadata_match",
+            "status": "matched",
+            "title": metadata_match_details["title"],
+            "artists": metadata_match_details["artists"],
+            "artist_text": metadata_match_details["artist_text"],
+            "score": metadata_match_details["score"],
+            "release_title": metadata_match_details.get("release_title"),
+            "recording_id": metadata_match_details.get("recording_id"),
+            "link": metadata_match_details.get("link"),
+            "provider": metadata_match_details.get("provider"),
+            "match_type": metadata_match_details.get("match_type"),
+            "claimant": None,
+            "claimant_note": "Spotify and Apple Music metadata are catalog signals, not a legal rights claimant.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+        }
+
+    if chromaprint_result.get("auth_error") or chromaprint_result.get("available") is False:
         return {
             "source": "chromaprint",
             "status": "unavailable",
-            "reason": acoustid_result.get("reason") or "Chromaprint catalog access is unavailable.",
+            "reason": chromaprint_result.get("reason") or "Chromaprint catalog access is unavailable.",
             "track_number": (highlighted_track or {}).get("track_number"),
             "track_title": (highlighted_track or {}).get("title"),
             "support_action": "Install fpcalc and make sure the approved Chromaprint catalog is reachable.",
         }
 
-    if match_details:
+    if chromaprint_match_details:
         return {
             "source": "chromaprint",
             "status": "matched",
-            "title": match_details["title"],
-            "artists": match_details["artists"],
-            "artist_text": match_details["artist_text"],
-            "score": match_details["score"],
-            "release_title": match_details.get("release_title"),
-            "recording_id": match_details.get("recording_id"),
-            "link": match_details.get("link"),
+            "title": chromaprint_match_details["title"],
+            "artists": chromaprint_match_details["artists"],
+            "artist_text": chromaprint_match_details["artist_text"],
+            "score": chromaprint_match_details["score"],
+            "release_title": chromaprint_match_details.get("release_title"),
+            "recording_id": chromaprint_match_details.get("recording_id"),
+            "link": chromaprint_match_details.get("link"),
             "claimant": None,
             "claimant_note": "Chromaprint stores approved-release metadata, not a legal rights claimant.",
             "track_number": (highlighted_track or {}).get("track_number"),
             "track_title": (highlighted_track or {}).get("title"),
+        }
+
+    if metadata_result.get("available") is False:
+        return {
+            "source": "metadata_match",
+            "status": "unavailable",
+            "reason": metadata_result.get("reason") or "Platform metadata lookups are unavailable.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+            "support_action": metadata_result.get("support_action") or "Set Spotify and Apple Music metadata credentials to enable catalog matching.",
+            "warnings": metadata_result.get("warnings") or [],
         }
 
     audio_qc_result = (highlighted_track or {}).get("audio_qc") or details.get("audio_qc") or {}
@@ -3373,7 +3853,7 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "findings": cross_track_findings,
         }
 
-    raw_error = acoustid_result.get("raw_error")
+    raw_error = chromaprint_result.get("raw_error")
     if raw_error:
         return {
             "source": "chromaprint",
@@ -3420,6 +3900,10 @@ def get_release_audio_targets(release: dict) -> List[dict]:
             "track_number": index,
             "title": track.get("title") or f"Track {index}",
             "audio_path": audio_path,
+            "isrc": track.get("isrc"),
+            "primary_artists": track.get("primary_artists") or [],
+            "featured_artists_full": track.get("featured_artists_full") or [],
+            "featured_artists": track.get("featured_artists") or [],
         })
 
     if targets:
@@ -3430,6 +3914,10 @@ def get_release_audio_targets(release: dict) -> List[dict]:
             "track_number": 1,
             "title": release.get("title") or "Track 1",
             "audio_path": release.get("audio_path"),
+            "isrc": release.get("isrc"),
+            "primary_artists": release.get("primary_artists") or [],
+            "featured_artists_full": release.get("featured_artists_full") or [],
+            "featured_artists": release.get("featured_artists") or [],
         }]
 
     return []
@@ -4532,7 +5020,11 @@ async def send_release_flagged_email(release: dict, reason: Optional[str], detai
 
     matched_summary = None
     if details:
-        matched_summary = get_moderation_match_summary(details.get("acoustid"))
+        matched_summary = get_moderation_match_summary(
+            details.get("metadata_match")
+            or details.get("chromaprint")
+            or details.get("acoustid")
+        )
 
     release_title = release.get("title", "Your release")
     artist_names = ", ".join(extract_artist_names(release))
@@ -4661,14 +5153,13 @@ async def run_release_moderation_pipeline(release_id: str):
 
         track_results = []
         first_acoustid_result = None
+        first_metadata_match_result = None
         first_free_ai_result = None
         first_audio_qc_result = None
 
         for target in audio_targets:
             free_ai_result = run_free_ai_metadata_check(release, target)
-            audio_qc_result = await run_audio_qc_check(release, target)
             first_free_ai_result = first_free_ai_result or free_ai_result
-            first_audio_qc_result = first_audio_qc_result or audio_qc_result
             audio_hash = compute_audio_file_sha1(target["audio_path"])
 
             if not free_ai_result["passed"]:
@@ -4677,8 +5168,10 @@ async def run_release_moderation_pipeline(release_id: str):
                     "title": target["title"],
                     "audio_hash": audio_hash,
                     "free_ai": free_ai_result,
-                    "audio_qc": audio_qc_result,
+                    "audio_qc": None,
+                    "metadata_match": None,
                     "acoustid": None,
+                    "chromaprint": None,
                 })
                 await set_release_moderation_state(
                     release_id,
@@ -4694,6 +5187,45 @@ async def run_release_moderation_pipeline(release_id: str):
                 )
                 return
 
+            audio_qc_task = asyncio.create_task(run_audio_qc_check(release, target))
+            metadata_match_task = asyncio.create_task(run_metadata_match_check(release, target))
+            chromaprint_task = asyncio.create_task(run_chromaprint_check(target["audio_path"]))
+            audio_qc_result, metadata_match_result, chromaprint_result = await asyncio.gather(
+                audio_qc_task,
+                metadata_match_task,
+                chromaprint_task,
+            )
+
+            first_audio_qc_result = first_audio_qc_result or audio_qc_result
+            first_metadata_match_result = first_metadata_match_result or metadata_match_result
+            first_acoustid_result = first_acoustid_result or chromaprint_result
+
+            if metadata_match_result.get("passed") is False:
+                track_results.append({
+                    "track_number": target["track_number"],
+                    "title": target["title"],
+                    "audio_hash": audio_hash,
+                    "free_ai": free_ai_result,
+                    "audio_qc": audio_qc_result,
+                    "metadata_match": metadata_match_result,
+                    "acoustid": chromaprint_result,
+                    "chromaprint": chromaprint_result,
+                })
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, metadata_match_result["reason"], metadata_match_result)}',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
+                        "metadata_match": first_metadata_match_result,
+                        "acoustid": first_acoustid_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
+
             if not audio_qc_result["passed"]:
                 track_results.append({
                     "track_number": target["track_number"],
@@ -4701,7 +5233,9 @@ async def run_release_moderation_pipeline(release_id: str):
                     "audio_hash": audio_hash,
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
-                    "acoustid": None,
+                    "metadata_match": metadata_match_result,
+                    "acoustid": chromaprint_result,
+                    "chromaprint": chromaprint_result,
                 })
                 await set_release_moderation_state(
                     release_id,
@@ -4711,31 +5245,33 @@ async def run_release_moderation_pipeline(release_id: str):
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
                         "audio_qc": first_audio_qc_result,
+                        "metadata_match": first_metadata_match_result,
                         "acoustid": first_acoustid_result,
                         "tracks": track_results,
                     },
                 )
                 return
 
-            acoustid_result = await run_chromaprint_check(target["audio_path"])
-            first_acoustid_result = first_acoustid_result or acoustid_result
-            if acoustid_result.get("passed") is False:
+            if chromaprint_result.get("passed") is False:
                 track_results.append({
                     "track_number": target["track_number"],
                     "title": target["title"],
                     "audio_hash": audio_hash,
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
-                    "acoustid": acoustid_result,
+                    "metadata_match": metadata_match_result,
+                    "acoustid": chromaprint_result,
+                    "chromaprint": chromaprint_result,
                 })
                 await set_release_moderation_state(
                     release_id,
                     "FLAGGED",
-                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, acoustid_result["reason"], acoustid_result)}',
+                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, chromaprint_result["reason"], chromaprint_result)}',
                     {
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
                         "audio_qc": first_audio_qc_result,
+                        "metadata_match": first_metadata_match_result,
                         "acoustid": first_acoustid_result,
                         "tracks": track_results,
                     },
@@ -4748,7 +5284,9 @@ async def run_release_moderation_pipeline(release_id: str):
                 "audio_hash": audio_hash,
                 "free_ai": free_ai_result,
                 "audio_qc": audio_qc_result,
-                "acoustid": acoustid_result,
+                "metadata_match": metadata_match_result,
+                "acoustid": chromaprint_result,
+                "chromaprint": chromaprint_result,
             })
 
         cross_track_findings = evaluate_cross_track_audio_risks(track_results)
@@ -4761,6 +5299,7 @@ async def run_release_moderation_pipeline(release_id: str):
                     "levenshtein": levenshtein_result,
                     "free_ai": first_free_ai_result,
                     "audio_qc": first_audio_qc_result,
+                    "metadata_match": first_metadata_match_result,
                     "acoustid": first_acoustid_result,
                     "cross_track_findings": cross_track_findings,
                     "tracks": track_results,
@@ -4776,6 +5315,7 @@ async def run_release_moderation_pipeline(release_id: str):
                 "levenshtein": levenshtein_result,
                 "free_ai": first_free_ai_result,
                 "audio_qc": first_audio_qc_result,
+                "metadata_match": first_metadata_match_result,
                 "acoustid": first_acoustid_result,
                 "cross_track_findings": [],
                 "tracks": track_results,
@@ -8192,13 +8732,17 @@ async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Requ
     user = await get_current_user_optional(request)
     created = await create_plan_inquiry(user, inquiry)
     if user:
-        await log_activity_event(
-            action="plan_inquiry_created",
-            message=f"Submitted a {created.get('plan_type')} application.",
-            actor=user,
-            team_id=get_effective_team_id(user),
-            metadata={"plan_type": created.get("plan_type")},
-        )
+        try:
+            await log_activity_event(
+                action="plan_inquiry_created",
+                message=f"Submitted a {created.get('plan_type')} application.",
+                actor=user,
+                team_id=get_effective_team_id(user),
+                metadata={"plan_type": created.get("plan_type")},
+            )
+        except Exception as exc:
+            # Inquiry creation should succeed even if activity logging is unavailable.
+            logger.exception("Failed to log plan inquiry activity for %s: %s", created.get("id"), exc)
     return {"message": "Inquiry submitted", "inquiry": created}
 
 

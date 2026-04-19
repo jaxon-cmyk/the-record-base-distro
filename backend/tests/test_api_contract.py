@@ -186,6 +186,227 @@ def test_run_chromaprint_check_marks_missing_fpcalc_unavailable(monkeypatch):
     assert "install" in result["support_action"].lower()
 
 
+def test_run_chromaprint_check_passes_when_no_match(monkeypatch):
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+    class FakePath:
+        def __init__(self, _value):
+            pass
+
+        def exists(self):
+            return True
+
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
+        "fingerprint": "abc123",
+        "duration": 12.0,
+        "raw": {"fingerprint": "abc123", "duration": 12.0},
+    })
+    monkeypatch.setattr(server, "Path", FakePath)
+    monkeypatch.setattr(server.db, "chromaprint_catalog", FakeCatalog(), raising=False)
+
+    result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
+
+    assert result["passed"] is True
+    assert result["reason"] == "No Chromaprint catalog match detected."
+
+
+def test_run_chromaprint_check_flags_catalog_match(monkeypatch):
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return {
+                "release_id": "release-1",
+                "track_id": "track-1",
+                "track_title": "Blank Space",
+                "artist_text": "Taylor Swift",
+                "release_title": "1989",
+                "status": "approved",
+            }
+
+    class FakePath:
+        def __init__(self, _value):
+            pass
+
+        def exists(self):
+            return True
+
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
+        "fingerprint": "abc123",
+        "duration": 12.0,
+        "raw": {"fingerprint": "abc123", "duration": 12.0},
+    })
+    monkeypatch.setattr(server, "Path", FakePath)
+    monkeypatch.setattr(server.db, "chromaprint_catalog", FakeCatalog(), raising=False)
+
+    result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
+
+    assert result["passed"] is False
+    assert "Chromaprint match found" in result["reason"]
+
+
+def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
+
+    async def fake_spotify_find_track_by_isrc(isrc):
+        assert isrc == "USUG12345678"
+        return {
+            "id": "spotify-track-1",
+            "url": "https://open.spotify.com/track/spotify-track-1",
+            "name": "Blank Space",
+            "artist_text": "Taylor Swift",
+            "album_name": "1989",
+            "isrc": isrc,
+        }
+
+    monkeypatch.setattr(server, "spotify_find_track_by_isrc", fake_spotify_find_track_by_isrc)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Blank Space",
+                "upc": "123456789012",
+                "primary_artists": ["Taylor Swift"],
+                "primary_artists_full": [{"name": "Taylor Swift"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Blank Space",
+                "isrc": "USUG12345678",
+                "primary_artists": [{"name": "Taylor Swift"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    assert result["passed"] is False
+    assert result["provider"] == "spotify"
+    assert result["match_type"] == "isrc"
+    assert "Spotify metadata match found" in result["reason"]
+
+
+def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: True)
+
+    async def fake_spotify_find_track_by_isrc(isrc):
+        return None
+
+    async def fake_spotify_find_album_by_upc(upc):
+        return None
+
+    async def fake_spotify_search_track_by_title_artist(title, artist_text):
+        return None
+
+    async def fake_apple_find_song_by_isrc(isrc):
+        return None
+
+    async def fake_apple_find_album_by_upc(upc):
+        return None
+
+    async def fake_apple_search_song_by_title_artist(title, artist_text):
+        return None
+
+    monkeypatch.setattr(server, "spotify_find_track_by_isrc", fake_spotify_find_track_by_isrc)
+    monkeypatch.setattr(server, "spotify_find_album_by_upc", fake_spotify_find_album_by_upc)
+    monkeypatch.setattr(server, "spotify_search_track_by_title_artist", fake_spotify_search_track_by_title_artist)
+    monkeypatch.setattr(server, "apple_music_find_song_by_isrc", fake_apple_find_song_by_isrc)
+    monkeypatch.setattr(server, "apple_music_find_album_by_upc", fake_apple_find_album_by_upc)
+    monkeypatch.setattr(server, "apple_music_search_song_by_title_artist", fake_apple_search_song_by_title_artist)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Independent Song",
+                "upc": "123456789012",
+                "primary_artists": ["Independent Artist"],
+                "primary_artists_full": [{"name": "Independent Artist"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Independent Song",
+                "isrc": "USXX00000001",
+                "primary_artists": [{"name": "Independent Artist"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    assert result["passed"] is True
+    assert result["reason"] == "No platform metadata match detected."
+    assert result["warnings"] == []
+
+
+def test_run_metadata_match_check_marks_unavailable_without_credentials(monkeypatch):
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: False)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Independent Song",
+                "upc": "123456789012",
+                "primary_artists": ["Independent Artist"],
+                "primary_artists_full": [{"name": "Independent Artist"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Independent Song",
+                "isrc": "USXX00000001",
+                "primary_artists": [{"name": "Independent Artist"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    assert result["passed"] is None
+    assert result["available"] is False
+    assert "not configured" in result["reason"].lower()
+
+
+def test_build_release_moderation_insight_prefers_metadata_match(monkeypatch):
+    release = {
+        "distribution_mode": "music",
+        "moderation_details": {
+            "tracks": [
+                {
+                    "track_number": 1,
+                    "title": "Blank Space",
+                    "metadata_match": {
+                        "passed": False,
+                        "provider": "spotify",
+                        "match_type": "isrc",
+                        "reason": "Spotify metadata match found: \"Blank Space\" by Taylor Swift.",
+                        "raw": {
+                            "provider": "spotify",
+                            "match": {
+                                "title": "Blank Space",
+                                "artist_text": "Taylor Swift",
+                                "release_title": "1989",
+                                "link": "https://open.spotify.com/track/spotify-track-1",
+                                "score": 1.0,
+                                "match_type": "isrc",
+                            },
+                        },
+                    },
+                    "audio_qc": {"passed": True},
+                    "acoustid": {"passed": True},
+                }
+            ]
+        },
+    }
+
+    insight = server.build_release_moderation_insight(release)
+
+    assert insight["source"] == "metadata_match"
+    assert insight["status"] == "matched"
+    assert insight["provider"] == "spotify"
+    assert insight["title"] == "Blank Space"
+
+
 def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
     captured = []
 
