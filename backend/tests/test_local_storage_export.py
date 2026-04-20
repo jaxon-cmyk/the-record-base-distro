@@ -580,9 +580,10 @@ def test_admin_purge_release_deletes_catalog_entries(monkeypatch, tmp_path):
 def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
     releases = [
         {"id": "release-1", "status": "approved"},
-        {"id": "release-2", "status": "submitted"},
+        {"id": "release-2", "status": "distributed"},
         {"id": "release-3", "status": "rejected"},
         {"id": "release-4", "status": "store_rejected"},
+        {"id": "release-5", "status": "submitted"},
     ]
 
     class FakeReleasesCollection:
@@ -616,10 +617,10 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
 
     result = run(server._backfill_chromaprint_catalog_entries(skip_existing=True))
 
-    assert result["processed"] == 4
-    assert result["stored"] == 0
+    assert result["processed"] == 5
+    assert result["stored"] == 1
     assert result["skipped"] == 3
-    assert stored_release_ids == []
+    assert stored_release_ids == ["release-2"]
     assert deleted_release_ids == ["release-3", "release-4"]
 
 
@@ -630,7 +631,11 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
 
         def find(self, query, projection=None):
             status = query.get("status")
-            items = [doc for doc in self.docs if status is None or doc.get("status") == status]
+            if isinstance(status, dict) and "$in" in status:
+                allowed = set(status["$in"])
+                items = [doc for doc in self.docs if doc.get("status") in allowed]
+            else:
+                items = [doc for doc in self.docs if status is None or doc.get("status") == status]
             return FakeCursor(items)
 
     fake_db = SimpleNamespace(
@@ -639,7 +644,7 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
         withdrawals=SimpleNamespace(count_documents=lambda *_args, **_kwargs: asyncio.sleep(0, result=0)),
         audit_logs=SimpleNamespace(find=lambda *_args, **_kwargs: FakeCursor([])),
         chromaprint_catalog=FakeCatalog([
-            {"id": "fp-2", "track_title": "Second Song", "artist_text": "Artist B", "release_title": "Release B", "track_number": 2, "status": "rejected", "created_at": "2026-04-18T10:00:00+00:00"},
+            {"id": "fp-2", "track_title": "Second Song", "artist_text": "Artist B", "release_title": "Release B", "track_number": 2, "status": "distributed", "created_at": "2026-04-18T10:00:00+00:00"},
             {"id": "fp-1", "track_title": "First Song", "artist_text": "Artist A", "release_title": "Release A", "track_number": 1, "status": "approved", "created_at": "2026-04-19T10:00:00+00:00"},
         ]),
     )
@@ -652,17 +657,19 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
 
     result = run(server.get_boardroom_chromaprint_catalog(make_request(), limit=50))
 
-    assert result["count"] == 1
-    assert [item["id"] for item in result["items"]] == ["fp-1"]
+    assert result["count"] == 2
+    assert [item["id"] for item in result["items"]] == ["fp-1", "fp-2"]
 
 
-def test_find_chromaprint_catalog_match_requires_approved_entries(monkeypatch):
+def test_find_chromaprint_catalog_match_requires_approved_or_distributed_entries(monkeypatch):
     captured_query = {}
 
     class FakeCatalog:
         async def find_one(self, query, projection=None):
             captured_query.update(query)
-            if query.get("fingerprint") == "abc123" and query.get("status") == "approved":
+            status = query.get("status", {})
+            status_values = status.get("$in", []) if isinstance(status, dict) else []
+            if query.get("fingerprint") == "abc123" and "approved" in status_values:
                 return {
                     "track_title": "Draft Song",
                     "artist_text": "Artist A",
@@ -680,7 +687,7 @@ def test_find_chromaprint_catalog_match_requires_approved_entries(monkeypatch):
 
     result = run(server._find_chromaprint_catalog_match("/tmp/audio.wav"))
 
-    assert captured_query == {"fingerprint": "abc123", "status": "approved"}
+    assert captured_query == {"fingerprint": "abc123", "status": {"$in": ["approved", "distributed"]}}
     assert result["passed"] is False
     assert "Draft Song" in result["reason"]
 

@@ -83,9 +83,9 @@ export default function AdminBoardroom() {
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Sync</p>
-                  <h2 className="font-unbounded text-xl text-white">Fetch approved release fingerprints</h2>
+                  <h2 className="font-unbounded text-xl text-white">Fetch approved and distributed fingerprints</h2>
                   <p className="text-sm text-gray-400 mt-1">
-                    Backfill Chromaprint for approved releases with audio. Rejected releases are removed from the catalog.
+                    Backfill Chromaprint for approved or distributed releases with audio. Rejected releases are removed from the catalog.
                   </p>
                 </div>
                 <Button
@@ -150,9 +150,9 @@ export default function AdminBoardroom() {
               <div className="flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between mb-4">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Catalog</p>
-                  <h2 className="font-unbounded text-xl text-white">Approved songs in the system</h2>
+                  <h2 className="font-unbounded text-xl text-white">Approved and distributed songs</h2>
                   <p className="text-sm text-gray-400">
-                    These are the approved release tracks currently stored in Chromaprint.
+                    These are the approved and distributed release tracks currently stored in Chromaprint.
                   </p>
                 </div>
                 <p className="text-sm text-gray-300">

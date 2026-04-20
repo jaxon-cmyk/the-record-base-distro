@@ -4888,7 +4888,7 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
                 await catalog.delete_many({"release_id": release.get("id")})
                 skipped += 1
                 continue
-            if release_status != "approved":
+            if release_status not in {"approved", "distributed"}:
                 continue
             if skip_existing:
                 existing = await catalog.find_one({"release_id": release.get("id")}, {"_id": 0})
@@ -4914,7 +4914,7 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
 
 async def _list_chromaprint_catalog_entries(limit: int = 500) -> list[dict]:
     catalog = _get_chromaprint_catalog_collection()
-    entries = await catalog.find({"status": "approved"}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    entries = await catalog.find({"status": {"$in": ["approved", "distributed"]}}, {"_id": 0}).sort("created_at", -1).to_list(limit)
     return entries
 
 
@@ -5087,7 +5087,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         return {"passed": None, "available": False, "reason": str(exc)}
 
     catalog = _get_chromaprint_catalog_collection()
-    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": "approved"}, {"_id": 0})
+    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": {"$in": ["approved", "distributed"]}}, {"_id": 0})
     if match:
         artist_text = match.get("artist_text") or ""
         title = match.get("track_title") or "Unknown track"
