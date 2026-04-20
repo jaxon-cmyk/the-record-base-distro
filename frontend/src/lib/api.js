@@ -282,7 +282,7 @@ export const toolsAPI = {
 export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
   fetchChromaprintCatalog: () => api.post('/admin/boardroom/chromaprint/fetch'),
-  getChromaprintCatalog: (limit = 500) => api.get('/admin/boardroom/chromaprint', { params: { limit } }),
+  getChromaprintCatalog: (limit = 50000) => api.get('/admin/boardroom/chromaprint', { params: { limit } }),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>

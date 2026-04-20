@@ -83,9 +83,9 @@ export default function AdminBoardroom() {
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Sync</p>
-                  <h2 className="font-unbounded text-xl text-white">Fetch approved release fingerprints</h2>
+                  <h2 className="font-unbounded text-xl text-white">Fetch release fingerprints</h2>
                   <p className="text-sm text-gray-400 mt-1">
-                    Backfill Chromaprint for approved releases only. Existing catalog rows are skipped.
+                    Backfill Chromaprint for every release with audio. Existing catalog rows are skipped.
                   </p>
                 </div>
                 <Button
@@ -185,6 +185,7 @@ export default function AdminBoardroom() {
                         </div>
                         <div className="text-xs text-gray-500 lg:text-right">
                           <p>Track {item.track_number || '—'}</p>
+                          <p className="capitalize">{item.status || 'unknown'}</p>
                           <p>{item.approved_at ? new Date(item.approved_at).toLocaleString() : 'Approved track'}</p>
                         </div>
                       </div>

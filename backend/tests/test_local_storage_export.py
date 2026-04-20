@@ -580,13 +580,16 @@ def test_admin_purge_release_deletes_catalog_entries(monkeypatch, tmp_path):
 def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
     releases = [
         {"id": "release-1", "status": "approved"},
-        {"id": "release-2", "status": "approved"},
+        {"id": "release-2", "status": "submitted"},
         {"id": "release-3", "status": "draft"},
     ]
 
     class FakeReleasesCollection:
         def find(self, query, projection=None):
-            return FakeCursor([release for release in releases if release.get("status") == query.get("status")])
+            status = query.get("status")
+            if status is None:
+                return FakeCursor(releases)
+            return FakeCursor([release for release in releases if release.get("status") == status])
 
     class FakeCatalog:
         async def find_one(self, query, projection=None):
@@ -607,10 +610,10 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
 
     result = run(server._backfill_chromaprint_catalog_entries(skip_existing=True))
 
-    assert result["processed"] == 2
-    assert result["stored"] == 1
+    assert result["processed"] == 3
+    assert result["stored"] == 2
     assert result["skipped"] == 1
-    assert stored_release_ids == ["release-2"]
+    assert stored_release_ids == ["release-2", "release-3"]
 
 
 def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
@@ -642,6 +645,35 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
 
     assert result["count"] == 2
     assert [item["id"] for item in result["items"]] == ["fp-1", "fp-2"]
+
+
+def test_find_chromaprint_catalog_match_accepts_non_approved_entries(monkeypatch):
+    captured_query = {}
+
+    class FakeCatalog:
+        async def find_one(self, query, projection=None):
+            captured_query.update(query)
+            if query.get("fingerprint") == "abc123":
+                return {
+                    "track_title": "Draft Song",
+                    "artist_text": "Artist A",
+                    "release_title": "Draft Release",
+                }
+            return None
+
+    monkeypatch.setattr(server.db, "chromaprint_catalog", FakeCatalog(), raising=False)
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
+        "fingerprint": "abc123",
+        "duration": 12.0,
+        "raw": {"fingerprint": "abc123", "duration": 12.0},
+    })
+
+    result = run(server._find_chromaprint_catalog_match("/tmp/audio.wav"))
+
+    assert captured_query == {"fingerprint": "abc123"}
+    assert result["passed"] is False
+    assert "Draft Song" in result["reason"]
 
 
 def test_request_takedown_updates_release_status(monkeypatch):

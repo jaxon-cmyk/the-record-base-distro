@@ -4880,7 +4880,7 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
     skipped = 0
     failures = []
     catalog = _get_chromaprint_catalog_collection()
-    async for release in db.releases.find({"status": "approved"}):
+    async for release in db.releases.find({}):
         processed += 1
         try:
             if skip_existing:
@@ -5039,7 +5039,7 @@ async def _store_chromaprint_catalog_entries(release: dict) -> dict:
             "fingerprint": fpcalc_result["fingerprint"],
             "duration": fpcalc_result["duration"],
             "audio_path": target["audio_path"],
-            "status": "approved",
+            "status": release.get("status") or "unknown",
             "approved_at": release.get("approved_at"),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -5080,7 +5080,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         return {"passed": None, "available": False, "reason": str(exc)}
 
     catalog = _get_chromaprint_catalog_collection()
-    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": "approved"}, {"_id": 0})
+    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"]}, {"_id": 0})
     if match:
         artist_text = match.get("artist_text") or ""
         title = match.get("track_title") or "Unknown track"
@@ -14049,7 +14049,7 @@ async def fetch_boardroom_chromaprint_catalog(request: Request):
 
 
 @api_router.get("/admin/boardroom/chromaprint")
-async def get_boardroom_chromaprint_catalog(request: Request, limit: int = Query(500, ge=1, le=5000)):
+async def get_boardroom_chromaprint_catalog(request: Request, limit: int = Query(50000, ge=1, le=50000)):
     user = await get_current_user(request)
     require_board_access(user)
 
