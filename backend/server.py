@@ -4807,40 +4807,106 @@ def _format_seconds_timestamp(seconds: Optional[float]) -> Optional[str]:
     return f"{minutes}:{remaining_seconds:02d}"
 
 
+def _chromaprint_hash_distance(left: int, right: int) -> int:
+    value = (int(left) ^ int(right)) & 0xFFFFFFFF
+    bit_count = getattr(value, "bit_count", None)
+    if callable(bit_count):
+        return bit_count()
+    return bin(value).count("1")
+
+
+def _longest_consecutive_run(sorted_indexes: list[int]) -> tuple[int, Optional[int], Optional[int]]:
+    if not sorted_indexes:
+        return 0, None, None
+
+    best_length = 1
+    best_start = sorted_indexes[0]
+    best_end = sorted_indexes[0] + 1
+    current_start = sorted_indexes[0]
+    current_previous = sorted_indexes[0]
+
+    for index in sorted_indexes[1:]:
+        if index == current_previous + 1:
+            current_previous = index
+            continue
+
+        current_length = current_previous - current_start + 1
+        if current_length > best_length:
+            best_length = current_length
+            best_start = current_start
+            best_end = current_previous + 1
+        current_start = index
+        current_previous = index
+
+    current_length = current_previous - current_start + 1
+    if current_length > best_length:
+        best_length = current_length
+        best_start = current_start
+        best_end = current_previous + 1
+
+    return best_length, best_start, best_end
+
+
 def _find_best_chromaprint_alignment(query_hashes: list[int], candidate_hashes: list[int]) -> Optional[dict]:
     if not query_hashes or not candidate_hashes:
         return None
 
-    minimum_match_hashes = max(4, (len(query_hashes) + 4) // 5)
+    minimum_match_hashes = 2 if len(query_hashes) <= 4 else max(3, (len(query_hashes) + 3) // 4)
+    maximum_distance = 2 if len(query_hashes) <= 4 else 4
     best_alignment = None
 
-    for query_index, query_hash in enumerate(query_hashes):
-        for candidate_index, candidate_hash in enumerate(candidate_hashes):
-            if query_hash != candidate_hash:
+    for offset in range(-(len(candidate_hashes) - 1), len(query_hashes)):
+        supported_query_indexes = []
+        total_distance = 0
+
+        for query_index, query_hash in enumerate(query_hashes):
+            candidate_index = query_index - offset
+            if candidate_index < 0 or candidate_index >= len(candidate_hashes):
                 continue
 
-            match_hashes = 0
-            while (
-                query_index + match_hashes < len(query_hashes)
-                and candidate_index + match_hashes < len(candidate_hashes)
-                and query_hashes[query_index + match_hashes] == candidate_hashes[candidate_index + match_hashes]
-            ):
-                match_hashes += 1
-
-            if match_hashes < minimum_match_hashes:
+            distance = _chromaprint_hash_distance(query_hash, candidate_hashes[candidate_index])
+            if distance > maximum_distance:
                 continue
 
-            alignment = {
-                "match_hashes": match_hashes,
-                "query_start_index": query_index,
-                "candidate_start_index": candidate_index,
-                "query_end_index": query_index + match_hashes,
-                "candidate_end_index": candidate_index + match_hashes,
-                "score": match_hashes / max(1, len(query_hashes)),
-                "match_type": "partial",
-            }
-            if best_alignment is None or alignment["match_hashes"] > best_alignment["match_hashes"]:
-                best_alignment = alignment
+            supported_query_indexes.append(query_index)
+            total_distance += distance
+
+        support_count = len(supported_query_indexes)
+        if support_count < minimum_match_hashes:
+            continue
+
+        run_length, run_start_query_index, run_end_query_index = _longest_consecutive_run(sorted(set(supported_query_indexes)))
+        if run_length < minimum_match_hashes:
+            run_length = support_count
+            run_start_query_index = min(supported_query_indexes)
+            run_end_query_index = max(supported_query_indexes) + 1
+
+        if run_start_query_index is None or run_end_query_index is None:
+            continue
+
+        candidate_start_index = run_start_query_index - offset
+        candidate_end_index = run_end_query_index - offset
+        average_distance = total_distance / max(1, support_count)
+
+        alignment = {
+            "match_hashes": run_length,
+            "support_hashes": support_count,
+            "query_start_index": run_start_query_index,
+            "candidate_start_index": candidate_start_index,
+            "query_end_index": run_end_query_index,
+            "candidate_end_index": candidate_end_index,
+            "score": min(1.0, (support_count / max(1, len(query_hashes))) * max(0.5, 1.0 - (average_distance * 0.1))),
+            "average_distance": average_distance,
+            "match_type": "partial",
+        }
+        if best_alignment is None or (
+            alignment["match_hashes"] > best_alignment["match_hashes"]
+            or (
+                alignment["match_hashes"] == best_alignment["match_hashes"]
+                and alignment["support_hashes"] > best_alignment["support_hashes"]
+            )
+        ):
+            best_alignment = alignment
 
     return best_alignment
 
@@ -4854,7 +4920,7 @@ def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_t
     match_timeline = None
     score = float(match.get("score", 1) or 1)
 
-    if alignment and match.get("duration") and match.get("raw_fingerprint"):
+    if alignment and match.get("duration") and (match.get("raw_fingerprint") or match.get("audio_path")):
         candidate_hashes = _normalize_chromaprint_hashes(match.get("raw_fingerprint"))
         candidate_duration = float(match.get("duration") or 0)
         if candidate_hashes and candidate_duration > 0:
@@ -5507,6 +5573,15 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
     best_match = None
     for candidate in candidates:
         candidate_hashes = _normalize_chromaprint_hashes(candidate.get("raw_fingerprint"))
+        if not candidate_hashes and candidate.get("audio_path") and Path(candidate["audio_path"]).exists():
+            try:
+                candidate_fpcalc = await asyncio.to_thread(_run_fpcalc_json, candidate["audio_path"], fpcalc_path)
+                candidate_hashes = _normalize_chromaprint_hashes(candidate_fpcalc.get("raw_fingerprint"))
+                if candidate_hashes:
+                    candidate = {**candidate, "raw_fingerprint": candidate_hashes, "duration": candidate_fpcalc.get("duration") or candidate.get("duration")}
+            except Exception as exc:
+                logger.debug("Chromaprint catalog fingerprint rebuild failed for %s: %s", candidate.get("audio_path"), exc)
+                candidate_hashes = []
         if not candidate_hashes:
             continue
         alignment = _find_best_chromaprint_alignment(query_hashes, candidate_hashes)

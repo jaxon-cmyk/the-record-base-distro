@@ -294,6 +294,60 @@ def test_run_chromaprint_check_flags_partial_catalog_match_with_timeline(monkeyp
     assert "partial match" in result["reason"].lower()
 
 
+def test_run_chromaprint_check_rebuilds_missing_raw_fingerprint_for_short_instrumental_snippet(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = items
+
+        async def to_list(self, limit):
+            return self.items[:limit]
+
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+        def find(self, *args, **kwargs):
+            return FakeCursor([
+                {
+                    "release_id": "release-1",
+                    "track_id": "track-1",
+                    "track_title": "Instrumental Beat",
+                    "artist_text": "Artist A",
+                    "release_title": "Beat Pack",
+                    "status": "approved",
+                    "audio_path": "/catalog/track.wav",
+                    "duration": 60.0,
+                }
+            ])
+
+    def fake_fpcalc(audio_path, *_args, **_kwargs):
+        if audio_path == "/tmp/audio.wav":
+            return {
+                "fingerprint": "query-fp",
+                "duration": 3.0,
+                "raw_fingerprint": [101, 202, 303],
+                "raw": {"fingerprint": "query-fp", "duration": 3.0},
+            }
+        return {
+            "fingerprint": "catalog-fp",
+            "duration": 60.0,
+            "raw_fingerprint": [50, 101, 202, 303, 60],
+            "raw": {"fingerprint": "catalog-fp", "duration": 60.0},
+        }
+
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "_run_fpcalc_json", fake_fpcalc)
+    monkeypatch.setattr(server, "build_public_upload_url", lambda value: f"https://cdn.example.test{value}")
+    monkeypatch.setattr(server.db, "chromaprint_catalog", FakeCatalog(), raising=False)
+
+    result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
+
+    assert result["passed"] is False
+    assert result["raw"]["match"]["match_type"] == "partial"
+    assert result["raw"]["match"]["match_timeline"] == "0:12 - 0:48"
+    assert result["raw"]["match"]["audio_url"] == "https://cdn.example.test/catalog/track.wav"
+
+
 def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
