@@ -3597,7 +3597,8 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
         matched_artists = match_details["artist_text"]
         link = f' {match_details["link"]}' if match_details.get("link") else ""
         artist_text = f" by {matched_artists}" if matched_artists else ""
-        return f'{release_context} failed moderation: matched "{matched_title}"{artist_text}.{link}'.strip()
+        timeline = f" at {match_details['match_timeline']}" if match_details.get("match_timeline") else ""
+        return f'{release_context} failed moderation: matched "{matched_title}"{artist_text}{timeline}.{link}'.strip()
 
     return f"{release_context} failed moderation: {base_reason}"
 
@@ -3614,6 +3615,11 @@ def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[di
         "link": match_details["link"],
         "release_title": match_details["release_title"],
         "score": match_details["score"],
+        "match_type": match_details.get("match_type"),
+        "match_start_seconds": match_details.get("match_start_seconds"),
+        "match_end_seconds": match_details.get("match_end_seconds"),
+        "match_timeline": match_details.get("match_timeline"),
+        "matched_audio_url": match_details.get("matched_audio_url"),
     }
 
 
@@ -3626,6 +3632,8 @@ def extract_moderation_match_details(result: Optional[dict] = None) -> Optional[
     if not match:
         return None
 
+    matched_audio_url = match.get("audio_url") or build_public_upload_url(match.get("audio_path"))
+
     matched_title = match.get("track_title") or match.get("title") or match.get("name") or "Unknown track"
     artist_text = match.get("artist_text") or match.get("artistName") or ""
     recording_id = match.get("release_id") or match.get("track_id") or match.get("id")
@@ -3636,11 +3644,16 @@ def extract_moderation_match_details(result: Optional[dict] = None) -> Optional[
         "artists": split_catalog_artists(artist_text),
         "artist_text": artist_text,
         "recording_id": recording_id,
-        "link": match.get("link") or match.get("url"),
+        "link": matched_audio_url or match.get("link") or match.get("url"),
         "release_title": match.get("release_title") or match.get("album_name"),
         "score": float(match.get("score", 1) or 1),
         "provider": provider,
         "match_type": match.get("match_type"),
+        "match_hashes": match.get("match_hashes"),
+        "match_start_seconds": match.get("match_start_seconds"),
+        "match_end_seconds": match.get("match_end_seconds"),
+        "match_timeline": match.get("match_timeline"),
+        "matched_audio_url": matched_audio_url,
     }
 
 
@@ -3651,9 +3664,10 @@ def get_moderation_match_summary(result: Optional[dict] = None) -> Optional[str]
     match_details = extract_moderation_match_details(result)
     if match_details:
         provider = f"{match_details['provider'].title()} " if match_details.get("provider") else ""
+        timeline = f" at {match_details['match_timeline']}" if match_details.get("match_timeline") else ""
         if match_details["artist_text"]:
-            return f'{provider}"{match_details["title"]}" by {match_details["artist_text"]}'
-        return f'{provider}"{match_details["title"]}"'
+            return f'{provider}"{match_details["title"]}" by {match_details["artist_text"]}{timeline}'
+        return f'{provider}"{match_details["title"]}"{timeline}'
 
     raw = result.get("raw") or {}
     raw_status = raw.get("rawStatus") or {}
@@ -3844,6 +3858,11 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "claimant_note": "Chromaprint stores approved-release metadata, not a legal rights claimant.",
             "track_number": (highlighted_track or {}).get("track_number"),
             "track_title": (highlighted_track or {}).get("title"),
+            "match_type": chromaprint_match_details.get("match_type"),
+            "match_start_seconds": chromaprint_match_details.get("match_start_seconds"),
+            "match_end_seconds": chromaprint_match_details.get("match_end_seconds"),
+            "match_timeline": chromaprint_match_details.get("match_timeline"),
+            "matched_audio_url": chromaprint_match_details.get("matched_audio_url"),
         }
 
     if metadata_result.get("available") is False:
@@ -4748,6 +4767,134 @@ def extract_best_acoustid_candidate(result: Optional[dict]) -> Optional[dict]:
     }
 
 
+def _normalize_chromaprint_hashes(value: Optional[object]) -> list[int]:
+    if isinstance(value, (list, tuple)):
+        hashes = []
+        for item in value:
+            try:
+                hashes.append(int(item))
+            except (TypeError, ValueError):
+                continue
+        return hashes
+
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        parts = [part.strip() for part in text.split(",") if part.strip()]
+        if len(parts) <= 1 and not text.isdigit():
+            return []
+        hashes = []
+        for part in parts:
+            try:
+                hashes.append(int(part))
+            except (TypeError, ValueError):
+                continue
+        return hashes
+
+    return []
+
+
+def _format_seconds_timestamp(seconds: Optional[float]) -> Optional[str]:
+    if seconds is None:
+        return None
+
+    total_seconds = max(0, int(round(seconds)))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, remaining_seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{remaining_seconds:02d}"
+    return f"{minutes}:{remaining_seconds:02d}"
+
+
+def _find_best_chromaprint_alignment(query_hashes: list[int], candidate_hashes: list[int]) -> Optional[dict]:
+    if not query_hashes or not candidate_hashes:
+        return None
+
+    minimum_match_hashes = max(4, (len(query_hashes) + 4) // 5)
+    best_alignment = None
+
+    for query_index, query_hash in enumerate(query_hashes):
+        for candidate_index, candidate_hash in enumerate(candidate_hashes):
+            if query_hash != candidate_hash:
+                continue
+
+            match_hashes = 0
+            while (
+                query_index + match_hashes < len(query_hashes)
+                and candidate_index + match_hashes < len(candidate_hashes)
+                and query_hashes[query_index + match_hashes] == candidate_hashes[candidate_index + match_hashes]
+            ):
+                match_hashes += 1
+
+            if match_hashes < minimum_match_hashes:
+                continue
+
+            alignment = {
+                "match_hashes": match_hashes,
+                "query_start_index": query_index,
+                "candidate_start_index": candidate_index,
+                "query_end_index": query_index + match_hashes,
+                "candidate_end_index": candidate_index + match_hashes,
+                "score": match_hashes / max(1, len(query_hashes)),
+                "match_type": "partial",
+            }
+            if best_alignment is None or alignment["match_hashes"] > best_alignment["match_hashes"]:
+                best_alignment = alignment
+
+    return best_alignment
+
+
+def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_type: str, alignment: Optional[dict] = None) -> dict:
+    artist_text = match.get("artist_text") or ""
+    title = match.get("track_title") or "Unknown track"
+    audio_url = match.get("audio_url") or build_public_upload_url(match.get("audio_path"))
+    match_start_seconds = None
+    match_end_seconds = None
+    match_timeline = None
+    score = float(match.get("score", 1) or 1)
+
+    if alignment and match.get("duration") and match.get("raw_fingerprint"):
+        candidate_hashes = _normalize_chromaprint_hashes(match.get("raw_fingerprint"))
+        candidate_duration = float(match.get("duration") or 0)
+        if candidate_hashes and candidate_duration > 0:
+            total_hashes = len(candidate_hashes)
+            match_start_seconds = round(candidate_duration * alignment["candidate_start_index"] / total_hashes, 2)
+            match_end_seconds = round(candidate_duration * alignment["candidate_end_index"] / total_hashes, 2)
+            match_timeline = f"{_format_seconds_timestamp(match_start_seconds)} - {_format_seconds_timestamp(match_end_seconds)}"
+            score = round(min(1.0, alignment["score"]), 2)
+    elif match_type == "exact" and match.get("duration"):
+        candidate_duration = float(match.get("duration") or 0)
+        if candidate_duration > 0:
+            match_start_seconds = 0.0
+            match_end_seconds = round(candidate_duration, 2)
+            match_timeline = f"0:00 - {_format_seconds_timestamp(candidate_duration)}"
+
+    reason = f'Chromaprint match found: "{title}"{f" by {artist_text}" if artist_text else ""}'
+    if match_type == "partial" and match_timeline:
+        reason = f'Chromaprint partial match found: "{title}"{f" by {artist_text}" if artist_text else ""} around {match_timeline}.'
+
+    raw_match = {
+        **match,
+        "audio_url": audio_url,
+        "match_type": match_type,
+        "match_hashes": alignment["match_hashes"] if alignment else match.get("match_hashes"),
+        "match_start_seconds": match_start_seconds,
+        "match_end_seconds": match_end_seconds,
+        "match_timeline": match_timeline,
+    }
+
+    return {
+        "passed": False,
+        "reason": reason,
+        "score": score,
+        "raw": {
+            "query": fpcalc_result["raw"],
+            "match": raw_match,
+        },
+    }
+
+
 def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
     process = subprocess.run(
         [fpcalc_path, "-json", audio_path],
@@ -4768,9 +4915,26 @@ def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
     if not fingerprint or duration in {None, ""}:
         raise RuntimeError("fpcalc returned incomplete fingerprint data.")
 
+    raw_process = subprocess.run(
+        [fpcalc_path, "-json", "-raw", audio_path],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    raw_fingerprint = []
+    if raw_process.returncode == 0:
+        try:
+            raw_payload = json.loads(raw_process.stdout.decode().strip() or "{}")
+        except json.JSONDecodeError:
+            raw_payload = {}
+        raw_fingerprint = _normalize_chromaprint_hashes(raw_payload.get("fingerprint"))
+    if not raw_fingerprint:
+        raw_fingerprint = _normalize_chromaprint_hashes(fingerprint)
+
     return {
         "fingerprint": fingerprint,
         "duration": float(duration),
+        "raw_fingerprint": raw_fingerprint,
         "raw": payload,
     }
 
@@ -5039,6 +5203,7 @@ async def _process_chromaprint_import_package(csv_file: UploadFile, archive_file
                         "created_at": now,
                         "updated_at": now,
                         "fingerprint": fingerprint,
+                        "raw_fingerprint": fpcalc_result.get("raw_fingerprint") or [],
                         "duration": fpcalc_result["duration"],
                         "audio_path": str(target_path),
                         "source_type": "import",
@@ -5133,7 +5298,7 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
 
 async def _list_chromaprint_catalog_entries(limit: int = 500) -> list[dict]:
     catalog = _get_chromaprint_catalog_collection()
-    entries = await catalog.find({"status": {"$in": ["approved", "distributed"]}}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    entries = await catalog.find({"status": {"$in": ["approved", "distributed"]}}, {"_id": 0, "raw_fingerprint": 0}).sort("created_at", -1).to_list(limit)
     return entries
 
 
@@ -5263,6 +5428,7 @@ async def _store_chromaprint_catalog_entries(release: dict) -> dict:
             "artist_text": ", ".join(extract_artist_names(release)),
             "release_title": release.get("title") or "Unknown release",
             "fingerprint": fpcalc_result["fingerprint"],
+            "raw_fingerprint": fpcalc_result.get("raw_fingerprint") or [],
             "duration": fpcalc_result["duration"],
             "audio_path": target["audio_path"],
             "status": "approved",
@@ -5308,18 +5474,50 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
     catalog = _get_chromaprint_catalog_collection()
     match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": {"$in": ["approved", "distributed"]}}, {"_id": 0})
     if match:
-        artist_text = match.get("artist_text") or ""
-        title = match.get("track_title") or "Unknown track"
-        reason = f'Chromaprint match found: "{title}"{f" by {artist_text}" if artist_text else ""}'
+        return _build_chromaprint_match_result(fpcalc_result, match, match_type="exact")
+
+    query_hashes = _normalize_chromaprint_hashes(fpcalc_result.get("raw_fingerprint"))
+    if not query_hashes:
         return {
-            "passed": False,
-            "reason": reason,
-            "score": 1.0,
-            "raw": {
-                "query": fpcalc_result["raw"],
-                "match": match,
-            },
+            "passed": True,
+            "reason": "No Chromaprint catalog match detected.",
+            "raw": {"query": fpcalc_result["raw"]},
         }
+
+    find_method = getattr(catalog, "find", None)
+    if not callable(find_method):
+        return {
+            "passed": True,
+            "reason": "No Chromaprint catalog match detected.",
+            "raw": {"query": fpcalc_result["raw"]},
+        }
+
+    candidate_cursor = find_method(
+        {"status": {"$in": ["approved", "distributed"]}},
+        {"_id": 0, "raw_fingerprint": 1, "duration": 1, "audio_path": 1, "track_title": 1, "artist_text": 1, "release_title": 1, "fingerprint": 1},
+    )
+    if hasattr(candidate_cursor, "to_list"):
+        candidates = await candidate_cursor.to_list(5000)
+    else:
+        candidates = []
+        async for candidate in candidate_cursor:
+            candidates.append(candidate)
+
+    best_alignment = None
+    best_match = None
+    for candidate in candidates:
+        candidate_hashes = _normalize_chromaprint_hashes(candidate.get("raw_fingerprint"))
+        if not candidate_hashes:
+            continue
+        alignment = _find_best_chromaprint_alignment(query_hashes, candidate_hashes)
+        if not alignment:
+            continue
+        if best_alignment is None or alignment["match_hashes"] > best_alignment["match_hashes"]:
+            best_alignment = alignment
+            best_match = candidate
+
+    if best_match and best_alignment:
+        return _build_chromaprint_match_result(fpcalc_result, best_match, match_type="partial", alignment=best_alignment)
 
     return {
         "passed": True,

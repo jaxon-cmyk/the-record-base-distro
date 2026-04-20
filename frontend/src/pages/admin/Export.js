@@ -250,6 +250,9 @@ export default function AdminExport() {
             {acoustIdInsight.release_title && (
               <p className="text-xs text-gray-400 mt-1">Release: {acoustIdInsight.release_title}</p>
             )}
+            {acoustIdInsight.match_timeline && (
+              <p className="text-xs text-gray-400 mt-1">Timeline: {acoustIdInsight.match_timeline}</p>
+            )}
             {acoustIdInsight.provider && (
               <p className="text-xs text-gray-400 mt-1">
                 Provider: {acoustIdInsight.provider === 'apple music'
@@ -265,6 +268,14 @@ export default function AdminExport() {
               <p className="text-xs text-gray-400 mt-1">Confidence score: {formatAcoustIdScore(acoustIdInsight.score)}</p>
             )}
             <p className="text-xs text-amber-200 mt-2">{acoustIdInsight.claimant_note}</p>
+            {acoustIdInsight.matched_audio_url && (
+              <audio
+                controls
+                preload="none"
+                src={acoustIdInsight.matched_audio_url}
+                className="mt-3 w-full"
+              />
+            )}
             {acoustIdInsight.link && (
               <a
                 href={acoustIdInsight.link}
@@ -272,7 +283,11 @@ export default function AdminExport() {
                 rel="noreferrer"
                 className="inline-flex text-xs text-[#66a8ff] hover:text-white mt-2"
               >
-                {acoustIdInsight.source === 'metadata_match' ? 'Open catalog result' : 'Open MusicBrainz recording'}
+                {acoustIdInsight.source === 'metadata_match'
+                  ? 'Open catalog result'
+                  : acoustIdInsight.matched_audio_url
+                    ? 'Open matched audio track'
+                    : 'Open MusicBrainz recording'}
               </a>
             )}
           </>

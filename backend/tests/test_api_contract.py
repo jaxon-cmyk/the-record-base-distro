@@ -247,6 +247,53 @@ def test_run_chromaprint_check_flags_catalog_match(monkeypatch):
     assert "Chromaprint match found" in result["reason"]
 
 
+def test_run_chromaprint_check_flags_partial_catalog_match_with_timeline(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = items
+
+        async def to_list(self, limit):
+            return self.items[:limit]
+
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+        def find(self, *args, **kwargs):
+            return FakeCursor([
+                {
+                    "release_id": "release-1",
+                    "track_id": "track-1",
+                    "track_title": "Blank Space",
+                    "artist_text": "Taylor Swift",
+                    "release_title": "1989",
+                    "status": "approved",
+                    "audio_path": "/secure/audio/release-1-track-1.mp3",
+                    "raw_fingerprint": [0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+                    "duration": 100.0,
+                }
+            ])
+
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
+        "fingerprint": "abc123",
+        "duration": 6.0,
+        "raw_fingerprint": [1, 2, 3, 4, 5, 6],
+        "raw": {"fingerprint": "abc123", "duration": 6.0},
+    })
+    monkeypatch.setattr(server, "build_public_upload_url", lambda value: f"https://cdn.example.test{value}")
+    monkeypatch.setattr(server.db, "chromaprint_catalog", FakeCatalog(), raising=False)
+
+    result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
+
+    assert result["passed"] is False
+    assert result["raw"]["match"]["match_type"] == "partial"
+    assert result["raw"]["match"]["match_start_seconds"] == 20.0
+    assert result["raw"]["match"]["match_timeline"] == "0:20 - 1:20"
+    assert result["raw"]["match"]["audio_url"] == "https://cdn.example.test/secure/audio/release-1-track-1.mp3"
+    assert "partial match" in result["reason"].lower()
+
+
 def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):
     monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
     monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
@@ -447,6 +494,51 @@ def test_build_release_moderation_insight_prefers_metadata_match(monkeypatch):
     assert insight["status"] == "matched"
     assert insight["provider"] == "spotify"
     assert insight["title"] == "Blank Space"
+
+
+def test_build_release_moderation_insight_exposes_chromaprint_timeline_and_audio(monkeypatch):
+    monkeypatch.setattr(server, "build_public_upload_url", lambda value: f"https://cdn.example.test{value}")
+
+    release = {
+        "distribution_mode": "music",
+        "moderation_details": {
+            "tracks": [
+                {
+                    "track_number": 1,
+                    "title": "Snippet",
+                    "acoustid": {
+                        "passed": False,
+                        "reason": "Chromaprint partial match found: \"Blank Space\" by Taylor Swift around 0:20 - 1:20.",
+                        "score": 0.6,
+                        "raw": {
+                            "query": {"fingerprint": "abc123", "duration": 6.0},
+                            "match": {
+                                "track_title": "Blank Space",
+                                "artist_text": "Taylor Swift",
+                                "release_title": "1989",
+                                "audio_path": "/secure/audio/release-1-track-1.mp3",
+                                "match_type": "partial",
+                                "match_hashes": 6,
+                                "match_start_seconds": 20.0,
+                                "match_end_seconds": 80.0,
+                                "match_timeline": "0:20 - 1:20",
+                                "score": 0.6,
+                            },
+                        },
+                    },
+                    "audio_qc": {"passed": True},
+                }
+            ]
+        },
+    }
+
+    insight = server.build_release_moderation_insight(release)
+
+    assert insight["source"] == "chromaprint"
+    assert insight["status"] == "matched"
+    assert insight["match_type"] == "partial"
+    assert insight["match_timeline"] == "0:20 - 1:20"
+    assert insight["matched_audio_url"] == "https://cdn.example.test/secure/audio/release-1-track-1.mp3"
 
 
 def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):

@@ -771,6 +771,7 @@ def test_preview_and_import_chromaprint_library(monkeypatch, tmp_path):
     assert stored["status"] == "approved"
     assert stored["source_type"] == "import"
     assert stored["fingerprint"] == "fp-song-one"
+    assert stored["raw_fingerprint"] == []
 
 
 def test_request_takedown_updates_release_status(monkeypatch):
