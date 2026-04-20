@@ -3,6 +3,7 @@ import csv
 import importlib
 import io
 import os
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -119,6 +120,15 @@ class FakeUsersCollection:
 def make_upload(filename: str, content: bytes, content_type: str | None = None) -> UploadFile:
     headers = Headers({"content-type": content_type}) if content_type else None
     return UploadFile(filename=filename, file=io.BytesIO(content), headers=headers)
+
+
+def make_zip_upload(filename: str, files: dict[str, bytes]) -> UploadFile:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member_name, content in files.items():
+            archive.writestr(member_name, content)
+    buffer.seek(0)
+    return UploadFile(filename=filename, file=buffer, headers=Headers({"content-type": "application/zip"}))
 
 
 def make_request():
@@ -690,6 +700,77 @@ def test_find_chromaprint_catalog_match_requires_approved_or_distributed_entries
     assert captured_query == {"fingerprint": "abc123", "status": {"$in": ["approved", "distributed"]}}
     assert result["passed"] is False
     assert "Draft Song" in result["reason"]
+
+
+def test_preview_and_import_chromaprint_library(monkeypatch, tmp_path):
+    csv_upload = make_upload(
+        "import.csv",
+        (
+            "title,artist,audio_filename,release_title\n"
+            "Popular Song,Artist One,song-one.mp3,Popular Pack\n"
+            "Missing Song,Artist Two,missing.mp3,Popular Pack\n"
+        ).encode("utf-8"),
+        "text/csv",
+    )
+    zip_upload = make_zip_upload(
+        "audio.zip",
+        {"song-one.mp3": b"song-one-audio"},
+    )
+
+    class FakeCatalog:
+        def __init__(self):
+            self.docs = []
+
+        async def find_one(self, query, projection=None):
+            return None
+
+        async def insert_many(self, docs):
+            self.docs.extend(docs)
+            return SimpleNamespace(inserted_ids=[doc["id"] for doc in docs])
+
+    fake_db = SimpleNamespace(chromaprint_catalog=FakeCatalog())
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "CHROMAPRINT_IMPORT_DIR", tmp_path / "chromaprint-imports")
+    monkeypatch.setattr(server, "_run_fpcalc_json", lambda audio_path, *_args, **_kwargs: {
+        "fingerprint": f"fp-{Path(audio_path).stem}",
+        "duration": 12.0,
+        "raw": {"fingerprint": f"fp-{Path(audio_path).stem}", "duration": 12.0},
+    })
+
+    preview = run(server._process_chromaprint_import_package(csv_upload, zip_upload, persist_files=False))
+    assert preview["rows"] == 2
+    assert preview["stored"] == 1
+    assert preview["skipped"] == 1
+    assert preview["skipped_missing_audio"] == 1
+    assert preview["items"][0]["status"] in {"ready", "imported"}
+
+    csv_upload_commit = make_upload(
+        "import.csv",
+        (
+            "title,artist,audio_filename,release_title\n"
+            "Popular Song,Artist One,song-one.mp3,Popular Pack\n"
+            "Missing Song,Artist Two,missing.mp3,Popular Pack\n"
+        ).encode("utf-8"),
+        "text/csv",
+    )
+    zip_upload_commit = make_zip_upload(
+        "audio.zip",
+        {"song-one.mp3": b"song-one-audio"},
+    )
+
+    result = run(server._process_chromaprint_import_package(csv_upload_commit, zip_upload_commit, persist_files=True))
+
+    assert result["rows"] == 2
+    assert result["stored"] == 1
+    assert result["skipped"] == 1
+    assert len(fake_db.chromaprint_catalog.docs) == 1
+    stored = fake_db.chromaprint_catalog.docs[0]
+    assert stored["track_title"] == "Popular Song"
+    assert stored["artist_text"] == "Artist One"
+    assert stored["status"] == "approved"
+    assert stored["source_type"] == "import"
+    assert stored["fingerprint"] == "fp-song-one"
 
 
 def test_request_takedown_updates_release_status(monkeypatch):

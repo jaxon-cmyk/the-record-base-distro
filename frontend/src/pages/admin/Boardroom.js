@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Building2, CheckCircle2, Disc3, Loader2, RefreshCw, Shield, TrendingUp } from 'lucide-react';
+import { Building2, CheckCircle2, Disc3, FileUp, Loader2, RefreshCw, Shield, TrendingUp, Upload } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
 
 export default function AdminBoardroom() {
   const [loading, setLoading] = useState(true);
@@ -13,6 +14,12 @@ export default function AdminBoardroom() {
   const [chromaprintResult, setChromaprintResult] = useState(null);
   const [chromaprintCatalog, setChromaprintCatalog] = useState([]);
   const [chromaprintCatalogLoading, setChromaprintCatalogLoading] = useState(true);
+  const [importCsvFile, setImportCsvFile] = useState(null);
+  const [importArchiveFile, setImportArchiveFile] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importPreviewLoading, setImportPreviewLoading] = useState(false);
+  const [importError, setImportError] = useState('');
 
   useEffect(() => {
     loadBoardroom();
@@ -48,6 +55,41 @@ export default function AdminBoardroom() {
       setError(err.response?.data?.detail || 'Failed to fetch Chromaprint catalog.');
     } finally {
       setChromaprintLoading(false);
+    }
+  };
+
+  const handlePreviewImport = async () => {
+    if (!importCsvFile || !importArchiveFile) {
+      setImportError('Choose both a CSV file and a ZIP archive.');
+      return;
+    }
+    setImportPreviewLoading(true);
+    setImportError('');
+    try {
+      const { data } = await adminAPI.previewChromaprintImport(importCsvFile, importArchiveFile);
+      setImportPreview(data);
+    } catch (err) {
+      setImportError(err.response?.data?.detail || 'Failed to preview the Chromaprint import.');
+    } finally {
+      setImportPreviewLoading(false);
+    }
+  };
+
+  const handleRunImport = async () => {
+    if (!importCsvFile || !importArchiveFile) {
+      setImportError('Choose both a CSV file and a ZIP archive.');
+      return;
+    }
+    setImportLoading(true);
+    setImportError('');
+    try {
+      const { data } = await adminAPI.importChromaprintLibrary(importCsvFile, importArchiveFile);
+      setImportPreview(data);
+      await loadBoardroom();
+    } catch (err) {
+      setImportError(err.response?.data?.detail || 'Failed to import the Chromaprint library.');
+    } finally {
+      setImportLoading(false);
     }
   };
 
@@ -144,6 +186,106 @@ export default function AdminBoardroom() {
                   </motion.div>
                 );
               })}
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-surface p-5 mb-8">
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between mb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Import</p>
+                  <h2 className="font-unbounded text-xl text-white">Import songs from CSV + ZIP</h2>
+                  <p className="text-sm text-gray-400">
+                    Upload a CSV with title, artist, and audio filename columns, plus a ZIP of the audio files to fingerprint.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    onClick={handlePreviewImport}
+                    disabled={importPreviewLoading || importLoading}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    {importPreviewLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
+                    Preview Import
+                  </Button>
+                  <Button
+                    onClick={handleRunImport}
+                    disabled={importLoading || importPreviewLoading}
+                    className="bg-[#0070f3] text-white hover:bg-[#005fce] shadow-lg shadow-[#0070f3]/20"
+                  >
+                    {importLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    Run Import
+                  </Button>
+                </div>
+              </div>
+
+              {importError && (
+                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {importError}
+                </div>
+              )}
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
+                  <span className="text-xs uppercase tracking-[0.2em] text-gray-500">CSV File</span>
+                  <Input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => setImportCsvFile(event.target.files?.[0] || null)}
+                    className="bg-transparent border-white/10 text-white"
+                  />
+                  <span className="text-xs text-gray-500">Required columns: `title`, `artist`, `audio_filename`.</span>
+                </label>
+                <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
+                  <span className="text-xs uppercase tracking-[0.2em] text-gray-500">Audio ZIP</span>
+                  <Input
+                    type="file"
+                    accept=".zip,application/zip"
+                    onChange={(event) => setImportArchiveFile(event.target.files?.[0] || null)}
+                    className="bg-transparent border-white/10 text-white"
+                  />
+                  <span className="text-xs text-gray-500">Each row should reference a file name inside the ZIP.</span>
+                </label>
+              </div>
+
+              {importPreview && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-4 text-sm">
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
+                    <p className="text-white font-medium">{importPreview.rows ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Stored</p>
+                    <p className="text-white font-medium">{importPreview.stored ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Skipped</p>
+                    <p className="text-white font-medium">{importPreview.skipped ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Existing</p>
+                    <p className="text-white font-medium">{importPreview.skipped_existing ?? 0}</p>
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(importPreview?.items) && importPreview.items.length > 0 && (
+                <div className="mt-4 space-y-2 max-h-72 overflow-auto pr-1">
+                  {importPreview.items.map((item) => (
+                    <div key={`${item.row}-${item.title}`} className="rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-white font-medium">{item.title}</p>
+                          <p className="text-gray-400">{item.artist_text}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="capitalize text-gray-300">{item.status}</p>
+                          <p className="text-gray-500">{item.reason}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-white/10 bg-surface p-5 mb-8">

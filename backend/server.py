@@ -119,6 +119,7 @@ VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
+CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 COMPLIANCE_FILE_ENCRYPTION_MAGIC = b"TRBENC1"
@@ -160,6 +161,7 @@ def ensure_upload_dirs() -> None:
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    CHROMAPRINT_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -4777,6 +4779,36 @@ def _get_chromaprint_catalog_collection():
     return db.chromaprint_catalog
 
 
+def _normalize_chromaprint_import_filename(value: Optional[str]) -> str:
+    normalized = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip())
+    normalized = re.sub(r"_+", "_", normalized).strip("._-")
+    return normalized or "audio"
+
+
+def _normalize_chromaprint_import_row(row: dict) -> dict:
+    title = (get_csv_value(row, "title", "track_title", "song_title", "name") or "").strip()
+    artist_text = (get_csv_value(row, "artist", "artist_text", "artists") or "").strip()
+    release_title = (get_csv_value(row, "release_title", "album_title", "release", "album") or "").strip()
+    audio_filename = (get_csv_value(row, "audio_filename", "filename", "file", "audio_file") or "").strip()
+    track_number_raw = (get_csv_value(row, "track_number", "track") or "").strip()
+    try:
+        track_number = int(track_number_raw) if track_number_raw else None
+    except (TypeError, ValueError):
+        track_number = None
+
+    return {
+        "title": title,
+        "artist_text": artist_text,
+        "release_title": release_title,
+        "audio_filename": audio_filename,
+        "track_number": track_number,
+        "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+        "upc": sanitize_export_code(get_csv_value(row, "upc", "release_upc")),
+        "source_id": (get_csv_value(row, "source_id", "external_id", "id") or "").strip() or None,
+        "notes": (get_csv_value(row, "notes", "description", "memo") or "").strip() or None,
+    }
+
+
 def _get_internal_approved_catalog_collection():
     return db.approved_release_catalog
 
@@ -4847,6 +4879,193 @@ async def _delete_internal_approved_catalog_entries(release_id: str) -> dict:
     catalog = _get_internal_approved_catalog_collection()
     result = await catalog.delete_many({"release_id": release_id})
     return {"deleted": result.deleted_count if hasattr(result, "deleted_count") else 0}
+
+
+async def _process_chromaprint_import_package(csv_file: UploadFile, archive_file: UploadFile, *, persist_files: bool) -> dict:
+    csv_bytes = await csv_file.read()
+    archive_bytes = await archive_file.read()
+
+    try:
+        decoded = csv_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = csv_bytes.decode("latin-1")
+
+    reader = csv.DictReader(io.StringIO(decoded))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file is missing headers")
+
+    row_count = 0
+    stored = 0
+    skipped = 0
+    skipped_existing = 0
+    skipped_missing_audio = 0
+    skipped_invalid = 0
+    skipped_duplicates = 0
+    preview_items: list[dict] = []
+    batch_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    catalog = _get_chromaprint_catalog_collection()
+    fpcalc_path = resolve_media_binary("fpcalc", FPCALC_BINARY_PATH)
+    if not fpcalc_path:
+        raise HTTPException(status_code=500, detail="Install Chromaprint/fpcalc before importing songs")
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(archive_bytes))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=400, detail="Audio archive must be a valid ZIP file") from exc
+
+    with archive:
+        archive_members = {}
+        for member_name in archive.namelist():
+            if member_name.endswith("/"):
+                continue
+            archive_members[Path(member_name).name.lower()] = member_name
+
+        temp_dir_obj = None
+        if not persist_files:
+            temp_dir_obj = tempfile.TemporaryDirectory(prefix="trb-chromaprint-import-")
+            working_dir = Path(temp_dir_obj.name)
+        else:
+            working_dir = CHROMAPRINT_IMPORT_DIR / batch_id
+            working_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            seen_fingerprints = set()
+            records = []
+            for row_index, row in enumerate(reader, start=1):
+                row_count += 1
+                normalized = _normalize_chromaprint_import_row(row)
+                title = normalized["title"]
+                audio_filename = normalized["audio_filename"]
+                artist_text = normalized["artist_text"]
+                release_title = normalized["release_title"] or title
+
+                if not title or not audio_filename:
+                    skipped += 1
+                    skipped_invalid += 1
+                    preview_items.append({
+                        "row": row_index,
+                        "title": title or "Untitled",
+                        "artist_text": artist_text or "Unknown artist",
+                        "status": "skipped",
+                        "reason": "Missing title or audio filename.",
+                    })
+                    continue
+
+                archive_member = archive_members.get(audio_filename.lower())
+                if not archive_member:
+                    skipped += 1
+                    skipped_missing_audio += 1
+                    preview_items.append({
+                        "row": row_index,
+                        "title": title,
+                        "artist_text": artist_text or "Unknown artist",
+                        "status": "skipped",
+                        "reason": f"Audio file not found in ZIP: {audio_filename}",
+                    })
+                    continue
+
+                safe_filename = _normalize_chromaprint_import_filename(audio_filename)
+                target_path = working_dir / safe_filename
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with target_path.open("wb") as handle:
+                    handle.write(archive.read(archive_member))
+
+                try:
+                    fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, str(target_path), fpcalc_path)
+                except Exception as exc:
+                    skipped += 1
+                    preview_items.append({
+                        "row": row_index,
+                        "title": title,
+                        "artist_text": artist_text or "Unknown artist",
+                        "status": "skipped",
+                        "reason": f"Fingerprinting failed: {exc}",
+                    })
+                    continue
+
+                fingerprint = fpcalc_result["fingerprint"]
+                if fingerprint in seen_fingerprints:
+                    skipped += 1
+                    skipped_duplicates += 1
+                    preview_items.append({
+                        "row": row_index,
+                        "title": title,
+                        "artist_text": artist_text or "Unknown artist",
+                        "status": "skipped",
+                        "reason": "Duplicate fingerprint in this import.",
+                    })
+                    continue
+
+                existing = await catalog.find_one({"fingerprint": fingerprint, "status": {"$in": ["approved", "distributed"]}}, {"_id": 0})
+                if existing:
+                    skipped += 1
+                    skipped_existing += 1
+                    preview_items.append({
+                        "row": row_index,
+                        "title": title,
+                        "artist_text": artist_text or "Unknown artist",
+                        "status": "skipped",
+                        "reason": "Fingerprint already exists in the catalog.",
+                    })
+                    continue
+
+                seen_fingerprints.add(fingerprint)
+                stored += 1
+                preview_items.append({
+                    "row": row_index,
+                    "title": title,
+                    "artist_text": artist_text or "Unknown artist",
+                    "status": "ready" if not persist_files else "imported",
+                    "reason": "Ready to import." if not persist_files else "Imported successfully.",
+                })
+
+                if persist_files:
+                    records.append({
+                        "id": str(uuid.uuid4()),
+                        "release_id": f"chromaprint-import-{batch_id}",
+                        "track_id": normalized["source_id"] or str(row_index),
+                        "track_number": normalized["track_number"] or row_index,
+                        "track_title": title,
+                        "artist_text": artist_text or "Unknown artist",
+                        "release_title": release_title,
+                        "track_isrc": normalized["isrc"],
+                        "release_upc": normalized["upc"],
+                        "normalized_track_title": normalize_catalog_text(title),
+                        "normalized_artist_text": normalize_catalog_text(artist_text or "Unknown artist"),
+                        "normalized_release_title": normalize_catalog_text(release_title),
+                        "status": "approved",
+                        "approved_at": now,
+                        "created_at": now,
+                        "updated_at": now,
+                        "fingerprint": fingerprint,
+                        "duration": fpcalc_result["duration"],
+                        "audio_path": str(target_path),
+                        "source_type": "import",
+                        "import_batch_id": batch_id,
+                        "import_source_filename": audio_filename,
+                        "import_row": row_index,
+                        "notes": normalized["notes"],
+                    })
+            if persist_files and records:
+                await catalog.insert_many(records)
+        finally:
+            if temp_dir_obj is not None:
+                temp_dir_obj.cleanup()
+
+    return {
+        "message": "Chromaprint import completed" if persist_files else "Chromaprint import preview completed",
+        "batch_id": batch_id,
+        "processed": row_count,
+        "rows": row_count,
+        "stored": stored,
+        "skipped": skipped,
+        "skipped_existing": skipped_existing,
+        "skipped_missing_audio": skipped_missing_audio,
+        "skipped_invalid": skipped_invalid,
+        "skipped_duplicates": skipped_duplicates,
+        "items": preview_items[:50],
+    }
 
 
 async def _backfill_internal_approved_catalog_entries() -> dict:
@@ -14065,6 +14284,30 @@ async def get_boardroom_chromaprint_catalog(request: Request, limit: int = Query
         "items": entries,
         "count": len(entries),
     }
+
+
+@api_router.post("/admin/boardroom/chromaprint/import/preview")
+async def preview_boardroom_chromaprint_import(
+    request: Request,
+    csv_file: UploadFile = File(...),
+    audio_archive: UploadFile = File(...),
+):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    return await _process_chromaprint_import_package(csv_file, audio_archive, persist_files=False)
+
+
+@api_router.post("/admin/boardroom/chromaprint/import")
+async def import_boardroom_chromaprint_library(
+    request: Request,
+    csv_file: UploadFile = File(...),
+    audio_archive: UploadFile = File(...),
+):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    return await _process_chromaprint_import_package(csv_file, audio_archive, persist_files=True)
 
 
 @api_router.get("/admin/marketing/audience-summary")
