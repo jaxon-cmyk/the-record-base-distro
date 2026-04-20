@@ -4883,6 +4883,13 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
     async for release in db.releases.find({}):
         processed += 1
         try:
+            release_status = (release.get("status") or "").strip().lower()
+            if release_status in {"rejected", "store_rejected"}:
+                await catalog.delete_many({"release_id": release.get("id")})
+                skipped += 1
+                continue
+            if release_status != "approved":
+                continue
             if skip_existing:
                 existing = await catalog.find_one({"release_id": release.get("id")}, {"_id": 0})
                 if existing:
@@ -4907,7 +4914,7 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
 
 async def _list_chromaprint_catalog_entries(limit: int = 500) -> list[dict]:
     catalog = _get_chromaprint_catalog_collection()
-    entries = await catalog.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    entries = await catalog.find({"status": "approved"}, {"_id": 0}).sort("created_at", -1).to_list(limit)
     return entries
 
 
@@ -5039,7 +5046,7 @@ async def _store_chromaprint_catalog_entries(release: dict) -> dict:
             "fingerprint": fpcalc_result["fingerprint"],
             "duration": fpcalc_result["duration"],
             "audio_path": target["audio_path"],
-            "status": release.get("status") or "unknown",
+            "status": "approved",
             "approved_at": release.get("approved_at"),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -5080,7 +5087,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         return {"passed": None, "available": False, "reason": str(exc)}
 
     catalog = _get_chromaprint_catalog_collection()
-    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"]}, {"_id": 0})
+    match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": "approved"}, {"_id": 0})
     if match:
         artist_text = match.get("artist_text") or ""
         title = match.get("track_title") or "Unknown track"

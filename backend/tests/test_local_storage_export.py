@@ -581,7 +581,8 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
     releases = [
         {"id": "release-1", "status": "approved"},
         {"id": "release-2", "status": "submitted"},
-        {"id": "release-3", "status": "draft"},
+        {"id": "release-3", "status": "rejected"},
+        {"id": "release-4", "status": "store_rejected"},
     ]
 
     class FakeReleasesCollection:
@@ -597,10 +598,15 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
                 return {"release_id": "release-1"}
             return None
 
+        async def delete_many(self, query):
+            deleted_release_ids.append(query.get("release_id"))
+            return SimpleNamespace(deleted_count=1 if query.get("release_id") in {"release-3", "release-4"} else 0)
+
     fake_db = SimpleNamespace(releases=FakeReleasesCollection(), chromaprint_catalog=FakeCatalog())
     monkeypatch.setattr(server, "db", fake_db)
 
     stored_release_ids = []
+    deleted_release_ids = []
 
     async def fake_store(release):
         stored_release_ids.append(release["id"])
@@ -610,10 +616,11 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
 
     result = run(server._backfill_chromaprint_catalog_entries(skip_existing=True))
 
-    assert result["processed"] == 3
-    assert result["stored"] == 2
-    assert result["skipped"] == 1
-    assert stored_release_ids == ["release-2", "release-3"]
+    assert result["processed"] == 4
+    assert result["stored"] == 0
+    assert result["skipped"] == 3
+    assert stored_release_ids == []
+    assert deleted_release_ids == ["release-3", "release-4"]
 
 
 def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
@@ -622,7 +629,9 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
             self.docs = docs
 
         def find(self, query, projection=None):
-            return FakeCursor(self.docs)
+            status = query.get("status")
+            items = [doc for doc in self.docs if status is None or doc.get("status") == status]
+            return FakeCursor(items)
 
     fake_db = SimpleNamespace(
         users=SimpleNamespace(aggregate=lambda *_args, **_kwargs: FakeCursor([]), count_documents=lambda *_args, **_kwargs: asyncio.sleep(0, result=0)),
@@ -630,8 +639,8 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
         withdrawals=SimpleNamespace(count_documents=lambda *_args, **_kwargs: asyncio.sleep(0, result=0)),
         audit_logs=SimpleNamespace(find=lambda *_args, **_kwargs: FakeCursor([])),
         chromaprint_catalog=FakeCatalog([
-            {"id": "fp-2", "track_title": "Second Song", "artist_text": "Artist B", "release_title": "Release B", "track_number": 2, "created_at": "2026-04-18T10:00:00+00:00"},
-            {"id": "fp-1", "track_title": "First Song", "artist_text": "Artist A", "release_title": "Release A", "track_number": 1, "created_at": "2026-04-19T10:00:00+00:00"},
+            {"id": "fp-2", "track_title": "Second Song", "artist_text": "Artist B", "release_title": "Release B", "track_number": 2, "status": "rejected", "created_at": "2026-04-18T10:00:00+00:00"},
+            {"id": "fp-1", "track_title": "First Song", "artist_text": "Artist A", "release_title": "Release A", "track_number": 1, "status": "approved", "created_at": "2026-04-19T10:00:00+00:00"},
         ]),
     )
     monkeypatch.setattr(server, "db", fake_db)
@@ -643,17 +652,17 @@ def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
 
     result = run(server.get_boardroom_chromaprint_catalog(make_request(), limit=50))
 
-    assert result["count"] == 2
-    assert [item["id"] for item in result["items"]] == ["fp-1", "fp-2"]
+    assert result["count"] == 1
+    assert [item["id"] for item in result["items"]] == ["fp-1"]
 
 
-def test_find_chromaprint_catalog_match_accepts_non_approved_entries(monkeypatch):
+def test_find_chromaprint_catalog_match_requires_approved_entries(monkeypatch):
     captured_query = {}
 
     class FakeCatalog:
         async def find_one(self, query, projection=None):
             captured_query.update(query)
-            if query.get("fingerprint") == "abc123":
+            if query.get("fingerprint") == "abc123" and query.get("status") == "approved":
                 return {
                     "track_title": "Draft Song",
                     "artist_text": "Artist A",
@@ -671,7 +680,7 @@ def test_find_chromaprint_catalog_match_accepts_non_approved_entries(monkeypatch
 
     result = run(server._find_chromaprint_catalog_match("/tmp/audio.wav"))
 
-    assert captured_query == {"fingerprint": "abc123"}
+    assert captured_query == {"fingerprint": "abc123", "status": "approved"}
     assert result["passed"] is False
     assert "Draft Song" in result["reason"]
 
