@@ -1,10 +1,59 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Building2, CheckCircle2, Disc3, FileUp, Loader2, RefreshCw, Shield, TrendingUp, Upload } from 'lucide-react';
+import { Building2, CheckCircle2, Disc3, Download, FileUp, Loader2, RefreshCw, Shield, TrendingUp, Upload } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+
+const chromaprintImportTemplateHeaders = [
+  'title',
+  'artist',
+  'audio_filename',
+  'release_title',
+  'track_number',
+  'isrc',
+  'upc',
+  'source_id',
+  'notes',
+];
+
+const chromaprintImportTemplateRow = [
+  'Popular Song',
+  'Artist Name',
+  'popular-song.mp3',
+  'Popular Pack',
+  '1',
+  'USABC2400001',
+  '123456789012',
+  'track-001',
+  'Replace with real release notes if needed',
+];
+
+function csvEscape(value) {
+  const text = `${value ?? ''}`;
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+function downloadChromaprintTemplate() {
+  const rows = [
+    chromaprintImportTemplateHeaders,
+    chromaprintImportTemplateRow,
+  ];
+  const csv = rows.map((row) => row.map(csvEscape).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', 'chromaprint-import-template.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 export default function AdminBoardroom() {
   const [loading, setLoading] = useState(true);
@@ -199,6 +248,14 @@ export default function AdminBoardroom() {
                 </div>
                 <div className="flex flex-wrap gap-3">
                   <Button
+                    onClick={downloadChromaprintTemplate}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Template
+                  </Button>
+                  <Button
                     onClick={handlePreviewImport}
                     disabled={importPreviewLoading || importLoading}
                     variant="outline"
@@ -233,7 +290,7 @@ export default function AdminBoardroom() {
                     onChange={(event) => setImportCsvFile(event.target.files?.[0] || null)}
                     className="bg-transparent border-white/10 text-white"
                   />
-                  <span className="text-xs text-gray-500">Required columns: `title`, `artist`, `audio_filename`.</span>
+                  <span className="text-xs text-gray-500">Required columns: `title`, `artist`, `audio_filename`. Use the template for the full example.</span>
                 </label>
                 <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
                   <span className="text-xs uppercase tracking-[0.2em] text-gray-500">Audio ZIP</span>
