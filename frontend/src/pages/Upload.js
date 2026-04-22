@@ -369,7 +369,6 @@ export default function Upload() {
   ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
   const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
-  const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid;
   const videoSubmitButtonLabel = 'Submit Video';
 
   // Step 1: Metadata
@@ -436,6 +435,21 @@ export default function Upload() {
   const [vevoChannelAction, setVevoChannelAction] = useState('existing');
   const [vevoChannelReference, setVevoChannelReference] = useState('');
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
+  const currentVevoChannelAction = (
+    (existingRelease?.vevo_channel_action || vevoChannelAction || '').trim().toLowerCase()
+  );
+  const currentVevoChannelReference = (existingRelease?.vevo_channel_reference || vevoChannelReference || '').trim();
+  const vevoChannelReady = !isVideoDistribution
+    ? true
+    : currentVevoChannelAction === 'existing'
+      ? Boolean(currentVevoChannelReference)
+      : currentVevoChannelAction === 'create'
+        ? (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase() === 'paid'
+        : false;
+  const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
+  const videoUploadLockedMessage = !vevoChannelReady
+    ? 'Set up a Vevo channel in the dashboard first, then pay the $40 video fee before uploading.'
+    : 'Each video upload unlocks after the $40 checkout is complete. Finish the draft, then return from the VEVO dashboard to attach the master file.';
   const [videoFile, setVideoFile] = useState(null);
   const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });
 
@@ -1133,6 +1147,10 @@ export default function Upload() {
         break;
       case 5:
         if (isVideoDistribution) {
+          if (!vevoChannelReady) {
+            setError('Set up a Vevo channel in the dashboard before you upload the video.');
+            return false;
+          }
           if (videoUploadUnlocked) {
             if (!videoFile && !existingRelease?.video_path) {
               setError('A video file is required for video distribution.');
@@ -1342,6 +1360,9 @@ export default function Upload() {
       }
 
       if (isVideoDistribution && videoFile) {
+        if (!vevoChannelReady) {
+          throw new Error('Set up a Vevo channel in the dashboard before uploading the video.');
+        }
         if (!videoDistributionPaid) {
           throw new Error('Video payment must be complete before the file can be uploaded.');
         }
@@ -2326,7 +2347,7 @@ export default function Upload() {
                     <div className="flex items-start gap-3">
                       <Info className="mt-0.5 h-4 w-4 shrink-0" />
                       <p>
-                        Each video upload unlocks after the $40 checkout is complete. Finish the draft, then return from the VEVO dashboard to attach the master file.
+                        {videoUploadLockedMessage}
                       </p>
                     </div>
                     <p className="text-amber-50/90">
@@ -2340,7 +2361,7 @@ export default function Upload() {
                       </a>
                     ) : (
                       <p className="text-amber-50/80">
-                        Save the release first, then open the VEVO dashboard from Music to pay and continue.
+                        Save the release first, then open the VEVO dashboard from Music to set up the channel and pay before continuing.
                       </p>
                     )}
                   </div>

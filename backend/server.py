@@ -950,6 +950,15 @@ async def has_paid_vevo_channel_transaction(release_id: str) -> bool:
     return bool(txn)
 
 
+def is_vevo_channel_ready(release: dict) -> bool:
+    action = (release.get("vevo_channel_action") or "").strip().lower()
+    if action == "existing":
+        return bool((release.get("vevo_channel_reference") or "").strip())
+    if action == "create":
+        return (release.get("vevo_channel_payment_status") or "").strip().lower() == "paid"
+    return False
+
+
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
     return AUDIO_UPLOAD_DIR / f"{release_id}_audio.{extension}"
 
@@ -9116,6 +9125,8 @@ async def create_video_checkout(request: Request):
         raise HTTPException(status_code=403, detail="Viewer accounts cannot start video checkout")
     if (release.get("distribution_mode") or "music").strip().lower() != "video":
         raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
+    if not is_vevo_channel_ready(release):
+        raise HTTPException(status_code=400, detail="Set up a Vevo channel in the dashboard before starting video payment")
 
     release_marked_paid = is_release_marked_video_paid(release)
     paid_transaction_exists = await has_paid_video_distribution_transaction(release_id)
@@ -9991,6 +10002,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
+        if not vevo_channel_action:
+            raise HTTPException(status_code=400, detail="Choose an existing Vevo channel or request a new one in the dashboard")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
     parent_label_name = get_release_brand_name(user)
@@ -11401,6 +11414,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
             raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
+        if not vevo_channel_action:
+            raise HTTPException(status_code=400, detail="Choose an existing Vevo channel or request a new one in the dashboard")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
         if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
@@ -11598,6 +11613,8 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot submit video releases")
+        if not is_vevo_channel_ready(release):
+            raise HTTPException(status_code=400, detail="A Vevo channel must be set up before submitting this video release")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
     elif tracks and any(not track.get("audio_path") for track in tracks):
@@ -11798,6 +11815,8 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
             raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot upload video")
+        if not is_vevo_channel_ready(release):
+            raise HTTPException(status_code=402, detail="A Vevo channel must be set up in the dashboard before uploading the video")
         if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
             raise HTTPException(status_code=402, detail="Video payment is required before uploading the file")
 

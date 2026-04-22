@@ -64,6 +64,16 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const bulkActionVisible = !isVideoCatalog;
   const isVevoDashboard = isVideoCatalog && searchParams.get('tab') === 'vevo';
+  const getVevoChannelReady = (release) => {
+    const action = (release?.vevo_channel_action || '').toString().trim().toLowerCase();
+    if (action === 'existing') {
+      return Boolean((release?.vevo_channel_reference || '').toString().trim());
+    }
+    if (action === 'create') {
+      return (release?.vevo_channel_payment_status || '').toString().trim().toLowerCase() === 'paid';
+    }
+    return false;
+  };
   const updateCatalogType = (nextType) => {
     navigate(nextType === 'video' ? '/videos' : '/music');
   };
@@ -76,7 +86,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     [releases],
   );
   const pendingVideoPayments = useMemo(
-    () => videoCatalogReleases.filter((release) => (release.video_distribution_payment_status || '').toLowerCase() !== 'paid'),
+    () => videoCatalogReleases.filter((release) => getVevoChannelReady(release) && (release.video_distribution_payment_status || '').toLowerCase() !== 'paid'),
     [videoCatalogReleases],
   );
   const pendingVevoChannels = useMemo(
@@ -84,7 +94,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     [videoCatalogReleases],
   );
   const readyToUpload = useMemo(
-    () => videoCatalogReleases.filter((release) => (release.video_distribution_payment_status || '').toLowerCase() === 'paid' && !(release.video_path || release.video_original_filename)),
+    () => videoCatalogReleases.filter((release) => getVevoChannelReady(release) && (release.video_distribution_payment_status || '').toLowerCase() === 'paid' && !(release.video_path || release.video_original_filename)),
     [videoCatalogReleases],
   );
 
