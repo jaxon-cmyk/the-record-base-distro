@@ -486,11 +486,11 @@ export default function AdminQueue() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-queue-title">
-                {isVideoQueue ? 'Video Queue' : 'Release Queue'}
+                {isVideoQueue ? 'VEVO Queue' : 'Release Queue'}
               </h1>
               <p className="text-gray-400 text-sm">
                 {isVideoQueue
-                  ? 'Review pending music video releases, preview the master, and clear the queue.'
+                  ? 'Review pending VEVO releases, preview the master, and clear the queue.'
                   : 'Review and approve pending releases'}
               </p>
             </div>
@@ -512,7 +512,7 @@ export default function AdminQueue() {
             onClick={() => setQueueType('video')}
             className={isVideoQueue ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
           >
-            Videos
+            VEVO
           </Button>
         </div>
 

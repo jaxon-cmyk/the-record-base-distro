@@ -128,7 +128,7 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/videos', label: 'Videos', icon: Video },
+      { path: '/videos', label: 'VEVO Dashboard', icon: Video },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/tools', label: 'Tools', icon: Wrench },

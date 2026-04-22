@@ -41,7 +41,7 @@ import OnboardingProfile from "./pages/onboarding/Profile";
 import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Music from "./pages/Music";
-import Videos from "./pages/Videos";
+import VevoDashboard from "./pages/Videos";
 import Bank from "./pages/Bank";
 import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
@@ -185,7 +185,12 @@ function App() {
           } />
           <Route path="/videos" element={
             <ProtectedRoute requiredAccess="video_distribution">
-              <Videos />
+              <VevoDashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/vevo" element={
+            <ProtectedRoute requiredAccess="video_distribution">
+              <VevoDashboard />
             </ProtectedRoute>
           } />
           <Route path="/bank" element={

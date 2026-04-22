@@ -93,8 +93,14 @@ PAID_PLAN_CONFIG = {
 }
 
 VIDEO_DISTRIBUTION_CONFIG = {
-    "price_id": os.environ.get("STRIPE_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_VIDEO"),
+    "price_id": os.environ.get("STRIPE_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_VIDEO") or "price_1TOoVTFsKFZProJ19zIqDvmH",
     "display_name": "Video Distribution",
+}
+
+VEVO_CHANNEL_CREATION_CONFIG = {
+    "price_id": os.environ.get("STRIPE_VEVO_CHANNEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_VEVO_CHANNEL") or "price_1TOoYxFsKFZProJ1FhH4ktH8",
+    "product_id": os.environ.get("STRIPE_VEVO_CHANNEL_PRODUCT_ID") or "prod_UNZimbCnQQ61hu",
+    "display_name": "Vevo Channel Creation",
 }
 
 
@@ -111,6 +117,12 @@ def get_video_distribution_config() -> dict:
     if not VIDEO_DISTRIBUTION_CONFIG.get("price_id"):
         raise HTTPException(status_code=500, detail="Stripe price is not configured for video distribution")
     return VIDEO_DISTRIBUTION_CONFIG
+
+
+def get_vevo_channel_creation_config() -> dict:
+    if not VEVO_CHANNEL_CREATION_CONFIG.get("price_id"):
+        raise HTTPException(status_code=500, detail="Stripe price is not configured for Vevo channel creation")
+    return VEVO_CHANNEL_CREATION_CONFIG
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -794,7 +806,7 @@ def require_non_viewer(user: dict, detail: str = "Viewer accounts are read-only"
 
 
 def has_video_distribution_access(user: dict) -> bool:
-    return user.get("role") in INTERNAL_ROLES or get_user_plan(user) == "enterprise"
+    return bool(user.get("role")) and user.get("role") != "viewer"
 
 
 def get_active_ban_message(user: dict) -> Optional[str]:
@@ -916,6 +928,21 @@ async def has_paid_video_distribution_transaction(release_id: str) -> bool:
         {
             "release_id": release_id,
             "purpose": "video_distribution",
+            "payment_status": "paid",
+        },
+        {"_id": 0},
+    )
+    return bool(txn)
+
+
+async def has_paid_vevo_channel_transaction(release_id: str) -> bool:
+    release_id = (release_id or "").strip()
+    if not release_id:
+        return False
+    txn = await db.payment_transactions.find_one(
+        {
+            "release_id": release_id,
+            "purpose": "vevo_channel_creation",
             "payment_status": "paid",
         },
         {"_id": 0},
@@ -6698,7 +6725,7 @@ def get_user_plan(user: dict) -> str:
 
 def has_video_distribution_access(user: Optional[dict]) -> bool:
     normalized_user = user or {}
-    return normalized_user.get("role") in INTERNAL_ROLES or get_user_plan(normalized_user) == "enterprise"
+    return bool(normalized_user.get("role")) and normalized_user.get("role") != "viewer"
 
 
 def get_admin_plan(user: Optional[dict], release: Optional[dict] = None) -> str:
@@ -9086,11 +9113,9 @@ async def create_video_checkout(request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
     if not has_video_distribution_access(user):
-        raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
+        raise HTTPException(status_code=403, detail="Viewer accounts cannot start video checkout")
     if (release.get("distribution_mode") or "music").strip().lower() != "video":
         raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
-    if user.get("role") not in INTERNAL_ROLES:
-        raise HTTPException(status_code=400, detail="Enterprise video distribution does not require a separate checkout")
 
     release_marked_paid = is_release_marked_video_paid(release)
     paid_transaction_exists = await has_paid_video_distribution_transaction(release_id)
@@ -9188,6 +9213,129 @@ async def create_video_checkout(request: Request):
 
     return {"url": session.url, "session_id": session.id, "release_id": release_id}
 
+
+@api_router.post("/payments/create-vevo-channel-checkout")
+async def create_vevo_channel_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    release_id = (body.get("release_id") or "").strip()
+    promo_code_input = (body.get("promo_code") or "").strip()
+
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release ID required")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if (release.get("distribution_mode") or "music").strip().lower() != "video":
+        raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
+    if (release.get("vevo_channel_action") or "").strip().lower() != "create":
+        raise HTTPException(status_code=400, detail="This release is not requesting a new Vevo channel")
+
+    release_marked_paid = (release.get("vevo_channel_payment_status") or "").strip().lower() == "paid" or bool(release.get("vevo_channel_paid_at"))
+    paid_transaction_exists = await has_paid_vevo_channel_transaction(release_id)
+    if release_marked_paid and paid_transaction_exists:
+        raise HTTPException(status_code=400, detail="This Vevo channel request is already paid for")
+    if release_marked_paid and not paid_transaction_exists:
+        logger.warning(
+            "Clearing stale Vevo payment state for release %s before creating checkout",
+            release_id,
+        )
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "vevo_channel_payment_status": "unpaid",
+                "vevo_channel_paid_at": None,
+                "vevo_channel_checkout_session_id": None,
+                "vevo_channel_price_id": None,
+                "vevo_channel_product_id": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
+        )
+
+    vevo_config = get_vevo_channel_creation_config()
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=vevo_channel"
+    cancel_url = f"{origin_url}/music?type=video&tab=vevo&releaseId={release_id}"
+
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "vevo_channel_creation",
+        "release_id": release_id,
+        "price_id": vevo_config["price_id"],
+        "product_id": vevo_config["product_id"],
+    }
+
+    discounts = None
+    if promo_code_input:
+        promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
+        if promo_code_id:
+            discounts = [{"promotion_code": promo_code_id}]
+            metadata["promo_code"] = promo_code_input
+        else:
+            metadata["promo_code"] = promo_code_input
+            metadata["promo_code_lookup"] = "not_found"
+
+    session_kwargs = {
+        "mode": "payment",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [
+            {
+                "price": vevo_config["price_id"],
+                "quantity": 1,
+            }
+        ],
+        "metadata": metadata,
+    }
+    if discounts:
+        session_kwargs["discounts"] = discounts
+    else:
+        session_kwargs["allow_promotion_codes"] = True
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for Vevo channel release %s", release_id)
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": None,
+        "amount_total": None,
+        "currency": "usd",
+        "purpose": "vevo_channel_creation",
+        "release_id": release_id,
+        "price_id": vevo_config["price_id"],
+        "product_id": vevo_config["product_id"],
+        "payment_status": "pending",
+        "status": "open",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "vevo_channel_payment_status": "pending",
+            "vevo_channel_checkout_session_id": session.id,
+            "vevo_channel_price_id": vevo_config["price_id"],
+            "vevo_channel_product_id": vevo_config["product_id"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }}
+    )
+
+    return {"url": session.url, "session_id": session.id, "release_id": release_id}
+
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
     user = await get_current_user(request)
@@ -9230,6 +9378,18 @@ async def check_payment_status(session_id: str, request: Request):
                             "video_distribution_checkout_session_id": session_id,
                             "video_distribution_amount_total": amount_total,
                             "video_distribution_currency": currency,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }}
+                    )
+            elif purpose == "vevo_channel_creation":
+                release_id = (txn.get("release_id") or "").strip()
+                if release_id:
+                    await db.releases.update_one(
+                        {"id": release_id},
+                        {"$set": {
+                            "vevo_channel_payment_status": "paid",
+                            "vevo_channel_paid_at": datetime.now(timezone.utc).isoformat(),
+                            "vevo_channel_checkout_session_id": session_id,
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }}
                     )
@@ -9388,6 +9548,18 @@ async def stripe_webhook(request: Request):
                             "video_distribution_payment_status": "paid",
                             "video_distribution_paid_at": datetime.now(timezone.utc).isoformat(),
                             "video_distribution_checkout_session_id": webhook_response.session_id,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }}
+                    )
+            elif purpose == "vevo_channel_creation":
+                release_id = (metadata.get("release_id") or "").strip()
+                if release_id:
+                    await db.releases.update_one(
+                        {"id": release_id},
+                        {"$set": {
+                            "vevo_channel_payment_status": "paid",
+                            "vevo_channel_paid_at": datetime.now(timezone.utc).isoformat(),
+                            "vevo_channel_checkout_session_id": webhook_response.session_id,
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }}
                     )
@@ -9814,7 +9986,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
+            raise HTTPException(status_code=403, detail="Viewer accounts cannot create video releases")
         if not release_data.video_beta_acknowledged:
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
@@ -9915,6 +10087,11 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "internal_notes": (release_data.internal_notes or "").strip() or None,
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
+        "vevo_channel_payment_status": "unpaid" if distribution_mode == "video" and vevo_channel_action == "create" else None,
+        "vevo_channel_paid_at": None,
+        "vevo_channel_checkout_session_id": None,
+        "vevo_channel_price_id": None,
+        "vevo_channel_product_id": None,
         "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
         "video_distribution_payment_status": "unpaid" if distribution_mode == "video" else None,
         "video_distribution_paid_at": None,
@@ -11219,7 +11396,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
+            raise HTTPException(status_code=403, detail="Viewer accounts cannot edit video releases")
         if not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
@@ -11324,6 +11501,14 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["vevo_channel_action"] = (update_dict.get("vevo_channel_action") or "").strip().lower() or None
     if "vevo_channel_reference" in update_dict:
         update_dict["vevo_channel_reference"] = (update_dict.get("vevo_channel_reference") or "").strip() or None
+    if "vevo_channel_action" in update_dict and (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action")) == "create":
+        update_dict["vevo_channel_payment_status"] = update_dict.get("vevo_channel_payment_status") or release.get("vevo_channel_payment_status") or "unpaid"
+    if "vevo_channel_payment_status" in update_dict:
+        update_dict["vevo_channel_payment_status"] = (update_dict.get("vevo_channel_payment_status") or "").strip().lower() or None
+    if "vevo_channel_price_id" in update_dict:
+        update_dict["vevo_channel_price_id"] = (update_dict.get("vevo_channel_price_id") or "").strip() or None
+    if "vevo_channel_product_id" in update_dict:
+        update_dict["vevo_channel_product_id"] = (update_dict.get("vevo_channel_product_id") or "").strip() or None
     if "video_beta_acknowledged" in update_dict:
         update_dict["video_beta_acknowledged"] = bool(update_dict["video_beta_acknowledged"]) if distribution_mode == "video" else None
     if "marketing_settings" in update_dict:
@@ -11412,7 +11597,7 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     tracks = release.get("tracks") or []
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
+            raise HTTPException(status_code=403, detail="Viewer accounts cannot submit video releases")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
     elif tracks and any(not track.get("audio_path") for track in tracks):
@@ -11612,7 +11797,9 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
         if (release.get("distribution_mode") or "music").strip().lower() != "video":
             raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
         if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Video distribution uploads are only available on the Enterprise plan")
+            raise HTTPException(status_code=403, detail="Viewer accounts cannot upload video")
+        if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
+            raise HTTPException(status_code=402, detail="Video payment is required before uploading the file")
 
         ext = validate_upload_file(
             file,
@@ -11644,6 +11831,12 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
                 "video_original_filename": file.filename,
                 "video_size_bytes": bytes_written,
                 "video_uploaded_at": datetime.now(timezone.utc).isoformat(),
+                "video_distribution_payment_status": "unpaid",
+                "video_distribution_paid_at": None,
+                "video_distribution_checkout_session_id": None,
+                "video_distribution_price_id": None,
+                "video_distribution_amount_total": None,
+                "video_distribution_currency": None,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }}
         )

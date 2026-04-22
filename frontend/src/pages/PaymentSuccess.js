@@ -31,10 +31,19 @@ export default function PaymentSuccess() {
           setStatus('success');
           if ((searchParams.get('flow') || '') === 'video' && data.release_id) {
             setTimeout(() => {
-              navigate(`/upload?mode=video&releaseId=${encodeURIComponent(data.release_id)}`, {
+                navigate(`/upload?mode=video&releaseId=${encodeURIComponent(data.release_id)}`, {
+                  replace: true,
+                  state: {
+                    successMessage: 'Video payment complete. Your upload is unlocked and ready for the final file attachment.',
+                  },
+                });
+            }, 1200);
+          } else if ((searchParams.get('flow') || '') === 'vevo_channel' && data.release_id) {
+            setTimeout(() => {
+              navigate(`/music?type=video&tab=vevo&releaseId=${encodeURIComponent(data.release_id)}`, {
                 replace: true,
                 state: {
-                  successMessage: 'Video payment complete. Your release is unlocked and ready for the final upload.',
+                  successMessage: 'Vevo channel creation payment is complete. Your music dashboard is ready for the next step.',
                 },
               });
             }, 1200);
@@ -89,16 +98,33 @@ export default function PaymentSuccess() {
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Video Payment Complete</h1>
                 <p className="text-gray-400 mb-8">
-                  Your $30 video checkout for this release is confirmed. We’re sending you back to the upload flow so you can attach the video file and finish the release.
+                  Your $40 video checkout for this upload is confirmed. We’re sending you back to the upload flow so you can attach the video file and finish the release.
                 </p>
                 <Link
                   to={releaseId ? `/upload?mode=video&releaseId=${encodeURIComponent(releaseId)}` : '/upload?mode=video'}
                   state={{
-                    successMessage: 'Video payment complete. Your release is unlocked and ready for the final upload.',
+                    successMessage: 'Video payment complete. Your upload is unlocked and ready for the final file attachment.',
                   }}
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-upload">
                     Continue to Video Upload
+                  </Button>
+                </Link>
+              </>
+            ) : flow === 'vevo_channel' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Vevo Channel Payment Complete</h1>
+                <p className="text-gray-400 mb-8">
+                  Your $100 Vevo channel creation checkout is confirmed. We’re sending you back to the music dashboard so you can keep the release moving.
+                </p>
+                <Link
+                  to={releaseId ? `/music?type=video&tab=vevo&releaseId=${encodeURIComponent(releaseId)}` : '/music?type=video&tab=vevo'}
+                  state={{
+                    successMessage: 'Vevo channel creation payment complete.',
+                  }}
+                >
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-vevo-dashboard">
+                    Open VEVO Dashboard
                   </Button>
                 </Link>
               </>

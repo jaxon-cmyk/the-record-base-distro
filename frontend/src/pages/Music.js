@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
-import { releasesAPI } from '../lib/api';
+import { paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasVideoDistributionAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
@@ -38,6 +38,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submittingReleaseId, setSubmittingReleaseId] = useState('');
+  const [checkoutLoadingKey, setCheckoutLoadingKey] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [viewMode, setViewMode] = useState('list');
@@ -49,22 +50,61 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     ? queryCatalogType
     : defaultCatalogType;
   const isVideoCatalog = catalogType === 'video';
-  const catalogTitle = isVideoCatalog ? 'Video Catalog' : 'Music Catalog';
+  const catalogTitle = isVideoCatalog ? 'VEVO Dashboard' : 'Music Catalog';
   const catalogSubtitle = isVideoCatalog
-    ? 'Manage your music video releases, payment status, and delivery queue.'
+    ? 'Manage VEVO channel requests, video payments, and upload handoff.'
     : 'Manage your releases and track their status.';
-  const catalogEmptyTitle = isVideoCatalog ? 'No videos yet' : 'No releases yet';
+  const catalogEmptyTitle = isVideoCatalog ? 'No VEVO releases yet' : 'No releases yet';
   const catalogEmptyDescription = isVideoCatalog
     ? 'Start your first video release and it will appear here as soon as the draft is created.'
     : 'Start distributing your music to 150+ platforms';
-  const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First Video' : 'Create Your First Release';
+  const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First VEVO Release' : 'Create Your First Release';
   const catalogEmptyActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
-  const primaryActionLabel = isVideoCatalog ? 'New Video' : 'New Release';
+  const primaryActionLabel = isVideoCatalog ? 'New VEVO Release' : 'New Release';
   const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const bulkActionVisible = !isVideoCatalog;
+  const isVevoDashboard = isVideoCatalog && searchParams.get('tab') === 'vevo';
   const updateCatalogType = (nextType) => {
     navigate(nextType === 'video' ? '/videos' : '/music');
   };
+  const updateVideoTab = (nextTab) => {
+    navigate(nextTab === 'vevo' ? '/videos?tab=vevo' : '/videos');
+  };
+
+  const videoCatalogReleases = useMemo(
+    () => releases.filter((release) => (release.distribution_mode || 'music').toLowerCase() === 'video'),
+    [releases],
+  );
+  const pendingVideoPayments = useMemo(
+    () => videoCatalogReleases.filter((release) => (release.video_distribution_payment_status || '').toLowerCase() !== 'paid'),
+    [videoCatalogReleases],
+  );
+  const pendingVevoChannels = useMemo(
+    () => videoCatalogReleases.filter((release) => (release.vevo_channel_action || '').toLowerCase() === 'create' && (release.vevo_channel_payment_status || '').toLowerCase() !== 'paid'),
+    [videoCatalogReleases],
+  );
+  const readyToUpload = useMemo(
+    () => videoCatalogReleases.filter((release) => (release.video_distribution_payment_status || '').toLowerCase() === 'paid' && !(release.video_path || release.video_original_filename)),
+    [videoCatalogReleases],
+  );
+
+  const startCheckout = useCallback(async (release, kind) => {
+    if (!release?.id) return;
+    setCheckoutLoadingKey(`${kind}:${release.id}`);
+    try {
+      const originUrl = window.location.origin;
+      const checkoutFn = kind === 'vevo' ? paymentsAPI.createVevoChannelCheckout : paymentsAPI.createVideoCheckout;
+      const { data } = await checkoutFn(originUrl, release.id);
+      if (data?.url) {
+        window.location.href = data.url;
+      }
+    } catch (err) {
+      console.error('Failed to start checkout:', err);
+      setErrorMessage(err.response?.data?.detail || 'Unable to start checkout right now.');
+    } finally {
+      setCheckoutLoadingKey('');
+    }
+  }, []);
 
   const loadReleases = useCallback(async () => {
     setLoading(true);
@@ -219,10 +259,174 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               className={isVideoCatalog ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
             >
               <Video className="w-4 h-4 mr-2" />
-              Videos
+              VEVO
             </Button>
           )}
         </div>
+
+        {isVideoCatalog && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25 }}
+            className="mb-8 rounded-2xl border border-amber-500/20 bg-[radial-gradient(circle_at_top_left,rgba(245,158,11,0.14),rgba(12,12,12,0.96)_58%)] p-6"
+          >
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-2xl">
+                <p className="text-xs uppercase tracking-[0.22em] text-amber-300">VEVO Operations</p>
+                <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white mt-2">
+                  Payments, channel requests, and upload handoff in one place.
+                </h2>
+                <p className="mt-3 text-sm sm:text-base text-gray-300 leading-7">
+                  Use this board to clear the $40 video fee for each upload, pay the $100 new-channel fee when needed, and jump back into the upload flow once the release is unlocked.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => updateVideoTab('catalog')}
+                  className={!isVevoDashboard ? 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/20' : 'border-white/10 text-gray-300 hover:bg-white/5'}
+                >
+                  Catalog
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => updateVideoTab('vevo')}
+                  className={isVevoDashboard ? 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/20' : 'border-white/10 text-gray-300 hover:bg-white/5'}
+                >
+                  VEVO Dashboard
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3 mt-6">
+              <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Pending video fees</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{pendingVideoPayments.length}</p>
+                <p className="mt-1 text-sm text-gray-400">Releases waiting on the $40 checkout.</p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">New channel requests</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{pendingVevoChannels.length}</p>
+                <p className="mt-1 text-sm text-gray-400">Releases still waiting on the $100 VEVO setup fee.</p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready to upload</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{readyToUpload.length}</p>
+                <p className="mt-1 text-sm text-gray-400">Paid releases that need the final master file attached.</p>
+              </div>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2 mt-6">
+              <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-amber-300">Channel setup queue</p>
+                    <h3 className="text-lg font-semibold text-white">Create new VEVO channel</h3>
+                  </div>
+                  <span className="text-xs text-gray-500">{pendingVevoChannels.length} item{pendingVevoChannels.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="space-y-3 max-h-[340px] overflow-auto pr-1">
+                  {pendingVevoChannels.length === 0 ? (
+                    <p className="text-sm text-gray-400">No channel creation payments are pending.</p>
+                  ) : pendingVevoChannels.slice(0, 5).map((release) => (
+                    <div key={release.id} className="rounded-lg border border-white/10 bg-surface p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="font-medium text-white">{release.title}</p>
+                          <p className="text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+                          <p className="text-xs text-amber-200 mt-1">New Vevo channel requested</p>
+                        </div>
+                        <Button
+                          size="sm"
+                          onClick={() => startCheckout(release, 'vevo')}
+                          disabled={checkoutLoadingKey === `vevo:${release.id}`}
+                          className="bg-amber-500 hover:bg-amber-400 text-black"
+                        >
+                          {checkoutLoadingKey === `vevo:${release.id}` ? 'Starting...' : 'Pay $100'}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Video fee queue</p>
+                    <h3 className="text-lg font-semibold text-white">Pay to unlock upload</h3>
+                  </div>
+                  <span className="text-xs text-gray-500">{pendingVideoPayments.length} item{pendingVideoPayments.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="space-y-3 max-h-[340px] overflow-auto pr-1">
+                  {pendingVideoPayments.length === 0 ? (
+                    <p className="text-sm text-gray-400">All visible video releases are already paid.</p>
+                  ) : pendingVideoPayments.slice(0, 5).map((release) => {
+                    const needsChannelCheckout = (release.vevo_channel_action || '').toLowerCase() === 'create' && (release.vevo_channel_payment_status || '').toLowerCase() !== 'paid';
+                    return (
+                      <div key={release.id} className="rounded-lg border border-white/10 bg-surface p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="font-medium text-white">{release.title}</p>
+                            <p className="text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+                            <p className="text-xs text-gray-500 mt-1">
+                              {needsChannelCheckout ? 'VEVO channel setup and video fee pending' : 'Waiting on the video fee checkout'}
+                            </p>
+                          </div>
+                          <div className="flex flex-col gap-2 items-end">
+                            {needsChannelCheckout && (
+                              <Button
+                                size="sm"
+                                onClick={() => startCheckout(release, 'vevo')}
+                                disabled={checkoutLoadingKey === `vevo:${release.id}`}
+                                variant="outline"
+                                className="border-amber-400/30 text-amber-100 hover:bg-amber-500/10"
+                              >
+                                {checkoutLoadingKey === `vevo:${release.id}` ? 'Starting...' : 'Pay VEVO'}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              onClick={() => startCheckout(release, 'video')}
+                              disabled={checkoutLoadingKey === `video:${release.id}`}
+                              className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                            >
+                              {checkoutLoadingKey === `video:${release.id}` ? 'Starting...' : 'Pay $40'}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {readyToUpload.length > 0 && (
+              <div className="mt-6 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-emerald-300">Ready to upload</p>
+                    <h3 className="text-lg font-semibold text-white">Paid releases waiting for the file</h3>
+                  </div>
+                  <span className="text-xs text-emerald-100/80">{readyToUpload.length} item{readyToUpload.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {readyToUpload.slice(0, 6).map((release) => (
+                    <Link key={release.id} to={`/upload?mode=video&releaseId=${encodeURIComponent(release.id)}`}>
+                      <Button variant="outline" className="border-emerald-400/30 text-emerald-100 hover:bg-emerald-500/10">
+                        Resume {release.title}
+                      </Button>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
 
         {/* Filters */}
         {successMessage && (

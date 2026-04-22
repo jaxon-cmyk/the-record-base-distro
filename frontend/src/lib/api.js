@@ -149,6 +149,11 @@ export const paymentsAPI = {
     release_id: releaseId,
     promo_code: promoCode || undefined,
   }),
+  createVevoChannelCheckout: (originUrl, releaseId, promoCode = '') => api.post('/payments/create-vevo-channel-checkout', {
+    origin_url: originUrl,
+    release_id: releaseId,
+    promo_code: promoCode || undefined,
+  }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };
 

@@ -52,11 +52,11 @@ const creditRoles = [
 ];
 
 const videoDeliverySpecs = [
-  'Format: .mov (ProRes 422 HQ preferred) or .mp4 (H.264).',
-  'Resolution: Minimum 1920x1080. 4K (3840x2160) is highly recommended.',
+  'Format: .MOV or .MP4 (Apple ProRes 422 or H.264).',
+  'Resolution: 1920x1080 HD or 3840x2160 4K.',
   'Frame rate: Native frame rate, progressive only.',
-  'Bit rate: Minimum 24 Mbps for H.264 or 50+ Mbps for ProRes.',
-  'No vertical videos: Use standard widescreen 16:9 only.',
+  'Bit rate: Minimum 20 Mbps.',
+  'Use standard widescreen 16:9 only.',
 ];
 
 const videoAudioSpecs = [
@@ -64,6 +64,13 @@ const videoAudioSpecs = [
   'Channels: Stereo (Left/Right).',
   'Sample rate: 44.1 kHz or 48 kHz.',
   'Bit rate: 320 kbps CBR.',
+];
+
+const videoNoGoList = [
+  'No social media handles on screen.',
+  'No QR codes.',
+  'No letterboxing or black bars at the top/bottom.',
+  'No watermarks.',
 ];
 
 const videoAssetChecklist = [
@@ -362,7 +369,7 @@ export default function Upload() {
   ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
   const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
-  const videoUploadUnlocked = canAccessVideoDistribution;
+  const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid;
   const videoSubmitButtonLabel = 'Submit Video';
 
   // Step 1: Metadata
@@ -438,7 +445,7 @@ export default function Upload() {
     nextParams.set('mode', 'music');
     setSearchParams(nextParams, { replace: true });
     setCurrentStep(1);
-    setError('Video distribution uploads are only available on the Enterprise plan.');
+    setError('Video distribution is available to all non-viewer accounts.');
   }, [canAccessVideoDistribution, isVideoDistribution, searchParams, setSearchParams]);
 
   const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
@@ -1317,7 +1324,7 @@ export default function Upload() {
       }
 
       if (isVideoDistribution && !canAccessVideoDistribution) {
-        throw new Error('Video distribution uploads are only available on the Enterprise plan.');
+        throw new Error('Video distribution is available to all non-viewer accounts.');
       }
 
       if (artworkFile) {
@@ -1335,6 +1342,9 @@ export default function Upload() {
       }
 
       if (isVideoDistribution && videoFile) {
+        if (!videoDistributionPaid) {
+          throw new Error('Video payment must be complete before the file can be uploaded.');
+        }
         setUploadPhase('Uploading video...');
         setUploadProgress(35);
         setVideoUploadStatus({ state: 'uploading', message: 'Uploading video...' });
@@ -2264,52 +2274,77 @@ export default function Upload() {
                     </p>
                   </div>
                 </div>
-                <label
-                  className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
-                    videoFile || existingRelease?.video_path
-                      ? 'border-[#0070f3]/50 bg-black/20'
-                      : 'border-white/20 hover:border-white/40 bg-black/10'
-                  }`}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    handleVideoChange(event.dataTransfer.files?.[0]);
-                  }}
-                >
-                  <input
-                    type="file"
-                    accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
-                    onChange={(e) => handleVideoChange(e.target.files?.[0])}
-                    className="hidden"
-                  />
-                  {videoFile ? (
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
-                        <Video className="w-7 h-7 text-[#0070f3]" />
+                {videoUploadUnlocked ? (
+                  <label
+                    className={`mt-5 block rounded-xl border-2 border-dashed p-6 transition-colors ${
+                      videoFile || existingRelease?.video_path
+                        ? 'border-[#0070f3]/50 bg-black/20'
+                        : 'border-white/20 hover:border-white/40 bg-black/10'
+                    }`}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      handleVideoChange(event.dataTransfer.files?.[0]);
+                    }}
+                  >
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,.mp4,.mov,.m4v"
+                      onChange={(e) => handleVideoChange(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    {videoFile ? (
+                      <div className="flex items-center gap-4">
+                        <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                          <Video className="w-7 h-7 text-[#0070f3]" />
+                        </div>
+                        <div>
+                          <p className="text-white font-medium">{videoFile.name}</p>
+                          <p className="text-sm text-gray-400">Click to change</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-white font-medium">{videoFile.name}</p>
-                        <p className="text-sm text-gray-400">Click to change</p>
+                    ) : existingRelease?.video_path ? (
+                      <div className="flex items-center gap-4">
+                        <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
+                          <Video className="w-7 h-7 text-emerald-300" />
+                        </div>
+                        <div>
+                          <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
+                          <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
+                        </div>
                       </div>
+                    ) : (
+                      <div className="text-center">
+                        <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                        <p className="text-gray-300">Click or drop your video file</p>
+                        <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 5GB</p>
+                      </div>
+                    )}
+                  </label>
+                ) : (
+                  <div className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-6 text-sm text-amber-100 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                      <p>
+                        Each video upload unlocks after the $40 checkout is complete. Finish the draft, then return from the VEVO dashboard to attach the master file.
+                      </p>
                     </div>
-                  ) : existingRelease?.video_path ? (
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-emerald-500/15 rounded flex items-center justify-center">
-                        <Video className="w-7 h-7 text-emerald-300" />
-                      </div>
-                      <div>
-                        <p className="text-white font-medium">{existingRelease.video_original_filename || 'Existing video attached'}</p>
-                        <p className="text-sm text-gray-400">A video file is already saved for this release.</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-center">
-                      <UploadCloud className="w-10 h-10 text-gray-400 mx-auto mb-3" />
-                      <p className="text-gray-300">Click or drop your video file</p>
-                      <p className="text-xs text-gray-500 mt-1">MP4, MOV, or M4V up to 5GB</p>
-                    </div>
-                  )}
-                </label>
+                    <p className="text-amber-50/90">
+                      We consume that checkout when the file is attached, so any replacement video needs a fresh payment.
+                    </p>
+                    {editingReleaseId ? (
+                      <a href={`/music?type=video&tab=vevo&releaseId=${encodeURIComponent(editingReleaseId)}`}>
+                        <Button type="button" className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                          Open VEVO Dashboard
+                        </Button>
+                      </a>
+                    ) : (
+                      <p className="text-amber-50/80">
+                        Save the release first, then open the VEVO dashboard from Music to pay and continue.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {videoUploadStatus.message && (
                   <div className="mt-2 flex items-center gap-2 text-xs">
                     {videoUploadStatus.state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
@@ -2357,7 +2392,7 @@ export default function Upload() {
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>Video delivery is processed after the $30 checkout for this release is complete.</span>
+                        <span>Video delivery is processed after the $40 checkout for this release is complete.</span>
                       </li>
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -2837,6 +2872,18 @@ export default function Upload() {
                   </div>
                 </div>
 
+                <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-100">
+                  <p className="text-xs uppercase tracking-[0.2em] text-red-200 mb-2">No-go list</p>
+                  <ul className="space-y-2">
+                    {videoNoGoList.map((item) => (
+                      <li key={item} className="flex gap-2">
+                        <span className="mt-1 h-1.5 w-1.5 rounded-full bg-red-300" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
                 <div className="rounded-lg border border-white/10 bg-surface p-4">
                   <div className="flex items-start gap-3">
                     <Checkbox
@@ -2861,7 +2908,7 @@ export default function Upload() {
                     <p className="mt-1 text-gray-400 font-mono break-all">{vevoChannelReference.trim()}</p>
                   )}
                   <p className="mt-2 text-gray-400">
-                    New channels need 21 days before release. Existing channels need 10 business days.
+                    New channels need 21 days before release. Existing channels need 10 business days. New channel creation now routes through the VEVO dashboard checkout.
                   </p>
                 </div>
               </div>
@@ -3171,14 +3218,14 @@ export default function Upload() {
                           data-testid="upload-mode-video"
                         >
                           <Video className="w-4 h-4 mr-2" />
-                          Upload Video
+                          Upload VEVO
                         </Button>
                       </span>
                     </TooltipTrigger>
                     <TooltipContent className="max-w-xs border border-white/10 bg-surface-elevated text-gray-200">
                       {canAccessVideoDistribution
-                        ? 'Video distribution uploads are available on the Enterprise plan.'
-                        : 'Upgrade to Enterprise to unlock video distribution uploads.'}
+                        ? 'Video distribution is available to all non-viewer accounts.'
+                        : 'Viewer accounts cannot use video distribution uploads.'}
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>

@@ -91,5 +91,5 @@ export function hasArtistRosterAccess(user) {
 
 export function hasVideoDistributionAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  return getEffectivePlan(user) === 'enterprise';
+  return Boolean(user?.role) && user.role !== 'viewer';
 }
