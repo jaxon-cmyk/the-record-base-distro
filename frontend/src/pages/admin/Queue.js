@@ -34,7 +34,7 @@ const moderationConfig = {
 export default function AdminQueue() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
-  const [vevoChannels, setVevoChannels] = useState([]);
+  const [vevoSignups, setVevoSignups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [vevoLoading, setVevoLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -53,24 +53,24 @@ export default function AdminQueue() {
 
   useEffect(() => {
     if (!isVideoQueue) {
-      setVevoChannels([]);
+      setVevoSignups([]);
       setVevoLoading(false);
       return;
     }
 
-    const loadVevoChannels = async () => {
+    const loadVevoSignups = async () => {
       setVevoLoading(true);
       try {
-        const { data } = await adminAPI.getVevoChannels();
-        setVevoChannels(data || []);
+        const { data } = await adminAPI.getVevoSignups();
+        setVevoSignups(data || []);
       } catch (err) {
-        console.error('Failed to load VEVO channels:', err);
+        console.error('Failed to load VEVO signups:', err);
       } finally {
         setVevoLoading(false);
       }
     };
 
-    loadVevoChannels();
+    loadVevoSignups();
   }, [isVideoQueue]);
 
   const loadQueue = async () => {
@@ -150,12 +150,12 @@ export default function AdminQueue() {
   const handleUpdateVevoChannel = async (releaseId, status) => {
     setVevoActionLoading(releaseId);
     try {
-      await adminAPI.updateVevoChannel(releaseId, { status });
-      const { data } = await adminAPI.getVevoChannels();
-      setVevoChannels(data || []);
+      await adminAPI.updateVevoSignup(releaseId, { status });
+      const { data } = await adminAPI.getVevoSignups();
+      setVevoSignups(data || []);
       loadQueue();
     } catch (err) {
-      console.error('Failed to update VEVO channel review:', err);
+      console.error('Failed to update VEVO signup review:', err);
     } finally {
       setVevoActionLoading('');
     }
@@ -515,7 +515,7 @@ export default function AdminQueue() {
   };
 
   const renderVevoChannelReview = (release) => {
-    const reviewStatus = (release.vevo_channel_review_status || 'pending').toUpperCase();
+    const reviewStatus = (release.review_status || 'pending').toUpperCase();
     const isApproved = reviewStatus === 'APPROVED';
     const isRejected = reviewStatus === 'REJECTED';
     return (
@@ -534,18 +534,18 @@ export default function AdminQueue() {
                 {reviewStatus}
               </span>
             </div>
-            <p className="text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+            <p className="text-sm text-gray-400">{release.artist_name || release.contact_name || release.user_email || 'Unknown artist'}</p>
             <p className="text-xs text-gray-500 mt-1">
-              {release.vevo_channel_review_notes || 'No review notes yet.'}
+              {release.review_notes || 'No review notes yet.'}
             </p>
-            {release.vevo_channel_reference && (
+            {release.vevo_channel_name && (
               <p className="text-xs text-gray-400 mt-2 break-all">
-                Channel ref: {release.vevo_channel_reference}
+                Channel name: {release.vevo_channel_name}
               </p>
             )}
             <p className="text-xs text-gray-500 mt-2">
-              {release.vevo_channel_reviewed_at
-                ? `Reviewed: ${new Date(release.vevo_channel_reviewed_at).toLocaleString()}`
+              {release.reviewed_at
+                ? `Reviewed: ${new Date(release.reviewed_at).toLocaleString()}`
                 : 'Waiting on admin review'}
             </p>
           </div>
@@ -629,17 +629,17 @@ export default function AdminQueue() {
                 <p className="text-xs uppercase tracking-[0.2em] text-amber-300">VEVO Review</p>
                 <h3 className="text-xl font-semibold text-white">Approve, reject, or return to pending</h3>
               </div>
-              <span className="text-sm text-gray-400">{vevoChannels.length} request{vevoChannels.length === 1 ? '' : 's'}</span>
+              <span className="text-sm text-gray-400">{vevoSignups.length} request{vevoSignups.length === 1 ? '' : 's'}</span>
             </div>
             {vevoLoading ? (
               <div className="flex items-center justify-center py-10">
                 <Loader2 className="w-7 h-7 animate-spin text-amber-300" />
               </div>
-            ) : vevoChannels.length === 0 ? (
-              <p className="text-sm text-gray-400">No VEVO channel requests found.</p>
+            ) : vevoSignups.length === 0 ? (
+              <p className="text-sm text-gray-400">No VEVO signup requests found.</p>
             ) : (
               <div className="space-y-3">
-                {vevoChannels.map((release) => renderVevoChannelReview(release))}
+                {vevoSignups.map((release) => renderVevoChannelReview(release))}
               </div>
             )}
           </div>

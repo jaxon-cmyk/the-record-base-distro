@@ -1,45 +1,91 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
-import { paymentsAPI, releasesAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
-import { Loader2, Video } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Input } from '../components/ui/input';
+import { paymentsAPI, vevoAPI } from '../lib/api';
+import { CheckCircle2, CreditCard, Loader2, Music4, ShieldCheck, Sparkles } from 'lucide-react';
 
-const reviewBadgeClass = {
+const statusStyles = {
+  draft: 'bg-slate-500/10 text-slate-200 border border-slate-500/30',
   pending: 'bg-amber-500/10 text-amber-200 border border-amber-500/30',
   approved: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30',
   rejected: 'bg-red-500/10 text-red-300 border border-red-500/30',
 };
 
 export default function VevoChannelDashboard() {
-  const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [checkoutLoadingId, setCheckoutLoadingId] = useState('');
+  const [currentSignup, setCurrentSignup] = useState(null);
+  const [hasApprovedChannel, setHasApprovedChannel] = useState(false);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [submitLoading, setSubmitLoading] = useState(false);
+  const [paymentVerified, setPaymentVerified] = useState(false);
   const [message, setMessage] = useState(location.state?.successMessage || '');
   const [error, setError] = useState('');
+  const [form, setForm] = useState({
+    artist_name: '',
+    vevo_channel_name: '',
+    pr_photo_url: '',
+    youtube_oac_link: '',
+    label_name: '',
+    contact_name: '',
+    contact_email: '',
+    notes: '',
+  });
 
-  const releaseId = searchParams.get('releaseId');
+  const sessionId = searchParams.get('session_id');
 
-  const loadReleases = useCallback(async () => {
+  const loadCurrentSignup = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await releasesAPI.getAll(undefined, true);
-      setReleases((data || []).filter((release) => (release.distribution_mode || '').toLowerCase() === 'video' && (release.vevo_channel_action || '').toLowerCase() === 'create'));
+      const { data } = await vevoAPI.getCurrentSignup();
+      const signup = data?.signup || null;
+      setCurrentSignup(signup);
+      setHasApprovedChannel(Boolean(data?.has_approved_channel));
+      if (signup) {
+        setPaymentVerified((signup.payment_status || '').toLowerCase() === 'paid');
+        setForm((current) => ({
+          ...current,
+          artist_name: signup.artist_name || current.artist_name,
+          vevo_channel_name: signup.vevo_channel_name || current.vevo_channel_name,
+          pr_photo_url: signup.pr_photo_url || current.pr_photo_url,
+          youtube_oac_link: signup.youtube_oac_link || current.youtube_oac_link,
+          label_name: signup.label_name || current.label_name,
+          contact_name: signup.contact_name || current.contact_name,
+          contact_email: signup.contact_email || current.contact_email,
+          notes: signup.notes || current.notes,
+        }));
+      }
     } catch (err) {
-      console.error('Failed to load VEVO channel dashboard:', err);
-      setError('Unable to load VEVO channel requests right now.');
+      console.error('Failed to load VEVO signup:', err);
+      setError('Unable to load the VEVO signup dashboard right now.');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadReleases();
-  }, [loadReleases]);
+    loadCurrentSignup();
+  }, [loadCurrentSignup]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const verifyPayment = async () => {
+      try {
+        const { data } = await paymentsAPI.checkStatus(sessionId);
+        if (data?.payment_status === 'paid' && (data?.purpose || '').toLowerCase() === 'vevo_channel_signup') {
+          setPaymentVerified(true);
+          setMessage('Payment confirmed. Finish the VEVO signup below.');
+          await loadCurrentSignup();
+        }
+      } catch (err) {
+        console.error('Failed to verify VEVO signup payment:', err);
+      }
+    };
+    verifyPayment();
+  }, [loadCurrentSignup, sessionId]);
 
   useEffect(() => {
     if (!message) return;
@@ -53,28 +99,67 @@ export default function VevoChannelDashboard() {
     return () => window.clearTimeout(timer);
   }, [error]);
 
-  const items = useMemo(() => {
-    return [...releases].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
-  }, [releases]);
+  const reviewStatus = (currentSignup?.review_status || 'draft').toLowerCase();
+  const paymentStatus = (currentSignup?.payment_status || (paymentVerified ? 'paid' : 'unpaid')).toLowerCase();
+  const channelReady = hasApprovedChannel || reviewStatus === 'approved';
 
-  const startCheckout = async (release) => {
-    if (!release?.id) return;
-    setCheckoutLoadingId(release.id);
+  const handleCheckout = async () => {
+    setCheckoutLoading(true);
     setError('');
     try {
-      const { data } = await paymentsAPI.createVevoChannelCheckout(window.location.origin, release.id);
+      const { data } = await paymentsAPI.createVevoChannelSignupCheckout(window.location.origin);
       if (data?.url) {
         window.location.href = data.url;
       }
     } catch (err) {
-      console.error('Failed to start VEVO channel checkout:', err);
-      setError(err.response?.data?.detail || 'Unable to start VEVO channel checkout right now.');
+      console.error('Failed to start VEVO signup checkout:', err);
+      setError(err.response?.data?.detail || 'Unable to start the VEVO setup payment right now.');
     } finally {
-      setCheckoutLoadingId('');
+      setCheckoutLoading(false);
     }
   };
 
-  const focusRelease = items.find((release) => release.id === releaseId);
+  const handleChange = (field) => (event) => {
+    const value = event.target.value;
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    if ((paymentStatus || '').toLowerCase() !== 'paid') {
+      setError('Please complete the $100 payment before submitting the signup.');
+      return;
+    }
+    if (!form.artist_name.trim() || !form.vevo_channel_name.trim()) {
+      setError('Artist name and VEVO channel name are required.');
+      return;
+    }
+    if (form.vevo_channel_name.trim().length > 20) {
+      setError('The VEVO channel name must be 20 characters or fewer.');
+      return;
+    }
+
+    setSubmitLoading(true);
+    try {
+      const { data } = await vevoAPI.submitSignup(form);
+      setMessage(data?.message || 'VEVO signup submitted for review.');
+      await loadCurrentSignup();
+    } catch (err) {
+      console.error('Failed to submit VEVO signup:', err);
+      setError(err.response?.data?.detail || 'Unable to submit the VEVO signup right now.');
+    } finally {
+      setSubmitLoading(false);
+    }
+  };
+
+  const statusLabel = useMemo(() => {
+    if (channelReady) return 'Approved';
+    if (paymentStatus === 'paid' && reviewStatus === 'pending' && currentSignup?.submitted_at) return 'Pending Review';
+    if (paymentStatus === 'paid') return 'Ready for Signup';
+    return 'Payment Required';
+  }, [channelReady, currentSignup?.submitted_at, paymentStatus, reviewStatus]);
 
   return (
     <Layout>
@@ -93,138 +178,185 @@ export default function VevoChannelDashboard() {
         <div className="rounded-3xl border border-amber-500/20 bg-[radial-gradient(circle_at_top_left,rgba(245,158,11,0.18),rgba(10,10,10,0.97)_56%)] p-6 sm:p-8">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
             <div className="max-w-3xl">
-              <p className="text-xs uppercase tracking-[0.24em] text-amber-300">VEVO Channel Creation</p>
+              <p className="text-xs uppercase tracking-[0.24em] text-amber-300">VEVO Channel Signup</p>
               <h1 className="mt-2 font-unbounded text-3xl sm:text-4xl font-bold text-white">
-                Create a VEVO channel, then pay the setup fee.
+                Pay first, then finish the VEVO signup.
               </h1>
               <p className="mt-4 text-sm sm:text-base text-gray-300 leading-7">
-                This is the dedicated VEVO channel dashboard. Use it to review channel requests, confirm the release that needs a new channel, and start the $100 checkout from here.
+                Start the $100 VEVO channel setup payment here. Once checkout is complete, fill out the signup details and send the channel request to admin for review.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => navigate('/videos?tab=vevo')}
-                className="border-white/10 text-gray-200 hover:bg-white/5"
-              >
-                Back to VEVO Dashboard
-              </Button>
+              <Link to="/videos?tab=vevo">
+                <Button variant="outline" className="border-white/10 text-gray-200 hover:bg-white/5">
+                  Back to VEVO Dashboard
+                </Button>
+              </Link>
             </div>
           </div>
         </div>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Requests</p>
-            <p className="mt-2 text-3xl font-semibold text-white">{items.length}</p>
-            <p className="mt-1 text-sm text-gray-400">Video releases requesting a new VEVO channel.</p>
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Step 1</p>
+            <p className="mt-2 text-xl font-semibold text-white">Pay the setup fee</p>
+            <p className="mt-1 text-sm text-gray-400">$100 starts the VEVO channel signup flow.</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Ready to pay</p>
-            <p className="mt-2 text-3xl font-semibold text-white">
-              {items.filter((release) => (release.vevo_channel_review_status || '').toLowerCase() === 'approved' && (release.vevo_channel_payment_status || '').toLowerCase() !== 'paid').length}
-            </p>
-            <p className="mt-1 text-sm text-gray-400">Approved requests waiting on the $100 checkout.</p>
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Step 2</p>
+            <p className="mt-2 text-xl font-semibold text-white">Complete signup</p>
+            <p className="mt-1 text-sm text-gray-400">Artist name, PR photo, and OAC link.</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Pending review</p>
-            <p className="mt-2 text-3xl font-semibold text-white">
-              {items.filter((release) => (release.vevo_channel_review_status || 'pending').toLowerCase() === 'pending').length}
-            </p>
-            <p className="mt-1 text-sm text-gray-400">Waiting for the admin VEVO review queue.</p>
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Status</p>
+            <p className="mt-2 text-xl font-semibold text-white">{statusLabel}</p>
+            <p className="mt-1 text-sm text-gray-400">Admin approval is required before the channel is ready.</p>
           </div>
         </div>
 
-        <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <p className="text-xs uppercase tracking-[0.18em] text-amber-300">Creation Queue</p>
-              <h2 className="text-2xl font-semibold text-white">Choose a request to create</h2>
+        <div className="mt-6 grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">
+          <div className="rounded-2xl border border-white/10 bg-black/20 p-5">
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <p className="text-xs uppercase tracking-[0.18em] text-amber-300">Signup Flow</p>
+                <h2 className="text-2xl font-semibold text-white">Create the VEVO channel</h2>
+              </div>
+              <span className={`px-3 py-1 rounded-full text-xs font-medium ${statusStyles[reviewStatus] || statusStyles.draft}`}>
+                {reviewStatus}
+              </span>
             </div>
-            <span className="text-xs text-gray-500">{items.length} item{items.length === 1 ? '' : 's'}</span>
+
+            {loading ? (
+              <div className="flex items-center justify-center py-16">
+                <Loader2 className="w-8 h-8 animate-spin text-amber-300" />
+              </div>
+            ) : paymentStatus !== 'paid' ? (
+              <div className="rounded-xl border border-dashed border-white/10 bg-surface p-8 text-center">
+                <CreditCard className="w-10 h-10 mx-auto text-gray-500" />
+                <p className="mt-3 text-white font-medium">Start with the $100 checkout</p>
+                <p className="mt-1 text-sm text-gray-400">
+                  After payment, we’ll unlock the signup form here so you can finish the VEVO channel request.
+                </p>
+                <Button
+                  type="button"
+                  onClick={handleCheckout}
+                  disabled={checkoutLoading}
+                  className="mt-5 bg-amber-500 hover:bg-amber-400 text-black"
+                >
+                  {checkoutLoading ? 'Starting...' : 'Pay $100 to Continue'}
+                </Button>
+              </div>
+            ) : channelReady ? (
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-6 text-sm text-emerald-100">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="font-medium">Your VEVO channel is approved.</p>
+                    <p className="mt-1 text-emerald-50/80">
+                      You can move back to the VEVO dashboard or continue uploading video releases.
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Link to="/videos?tab=vevo">
+                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                      Open VEVO Dashboard
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="rounded-xl border border-white/10 bg-surface p-4">
+                  <p className="text-sm text-gray-200">
+                    Payment confirmed. Finish the signup below so our team can review the channel request.
+                  </p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">Artist name</label>
+                    <Input value={form.artist_name} onChange={handleChange('artist_name')} placeholder="Artist name" className="bg-surface border-white/10 text-white" />
+                    <p className="mt-1 text-xs text-gray-500">Keep the VEVO name to 20 characters or fewer.</p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">VEVO channel name</label>
+                    <Input value={form.vevo_channel_name} onChange={handleChange('vevo_channel_name')} placeholder="Artist VEVO" className="bg-surface border-white/10 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">PR photo URL</label>
+                    <Input value={form.pr_photo_url} onChange={handleChange('pr_photo_url')} placeholder="https://..." className="bg-surface border-white/10 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">YouTube OAC link</label>
+                    <Input value={form.youtube_oac_link} onChange={handleChange('youtube_oac_link')} placeholder="YouTube Official Artist Channel" className="bg-surface border-white/10 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">Label name</label>
+                    <Input value={form.label_name} onChange={handleChange('label_name')} placeholder="The Record Base" className="bg-surface border-white/10 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">Contact name</label>
+                    <Input value={form.contact_name} onChange={handleChange('contact_name')} placeholder="Primary contact" className="bg-surface border-white/10 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">Contact email</label>
+                    <Input value={form.contact_email} onChange={handleChange('contact_email')} placeholder="name@example.com" className="bg-surface border-white/10 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-200 mb-1">Notes</label>
+                    <Input value={form.notes} onChange={handleChange('notes')} placeholder="Anything we should know?" className="bg-surface border-white/10 text-white" />
+                  </div>
+                </div>
+                <Button
+                  type="submit"
+                  disabled={submitLoading}
+                  className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                >
+                  {submitLoading ? 'Submitting...' : 'Submit VEVO Signup'}
+                </Button>
+              </form>
+            )}
           </div>
 
-          {loading ? (
-            <div className="flex items-center justify-center py-16">
-              <Loader2 className="w-8 h-8 animate-spin text-amber-300" />
+          <div className="rounded-2xl border border-white/10 bg-black/20 p-5">
+            <p className="text-xs uppercase tracking-[0.18em] text-amber-300">Checklist</p>
+            <h3 className="mt-2 text-2xl font-semibold text-white">What happens next</h3>
+            <div className="mt-5 space-y-4">
+              <div className="rounded-xl border border-white/10 bg-surface p-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-full bg-amber-500/15 flex items-center justify-center">
+                    <Sparkles className="h-4 w-4 text-amber-300" />
+                  </div>
+                  <div>
+                    <p className="text-white font-medium">Payment first</p>
+                    <p className="text-sm text-gray-400">The $100 checkout starts the signup process.</p>
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-surface p-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-full bg-[#0070f3]/15 flex items-center justify-center">
+                    <Music4 className="h-4 w-4 text-[#66a8ff]" />
+                  </div>
+                  <div>
+                    <p className="text-white font-medium">Signup details</p>
+                    <p className="text-sm text-gray-400">Fill in the VEVO name, photo, and OAC link after checkout.</p>
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-surface p-4">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-full bg-emerald-500/15 flex items-center justify-center">
+                    <ShieldCheck className="h-4 w-4 text-emerald-300" />
+                  </div>
+                  <div>
+                    <p className="text-white font-medium">Admin review</p>
+                    <p className="text-sm text-gray-400">Your VEVO request goes into the admin queue for approval, rejection, or pending status.</p>
+                  </div>
+                </div>
+              </div>
             </div>
-          ) : items.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 bg-surface p-8 text-center">
-              <Video className="w-10 h-10 mx-auto text-gray-500" />
-              <p className="mt-3 text-white font-medium">No VEVO channel requests yet</p>
-              <p className="mt-1 text-sm text-gray-400">
-                Create a video release first, then come back here to set up the channel and pay the fee.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {items.map((release) => {
-                const reviewStatus = (release.vevo_channel_review_status || 'pending').toLowerCase();
-                const needsPayment = reviewStatus === 'approved' && (release.vevo_channel_payment_status || '').toLowerCase() !== 'paid';
-                return (
-                  <motion.div
-                    key={release.id}
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className={`rounded-2xl border bg-surface p-5 ${focusRelease?.id === release.id ? 'border-amber-400/40' : 'border-white/10'}`}
-                  >
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-lg font-semibold text-white">{release.title}</h3>
-                          <span className={`px-3 py-1 rounded-full text-xs font-medium ${reviewBadgeClass[reviewStatus] || reviewBadgeClass.pending}`}>
-                            {reviewStatus}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
-                        <p className="mt-2 text-sm text-gray-300">
-                          {reviewStatus === 'approved'
-                            ? needsPayment
-                              ? 'Admin approved this request. Pay the $100 setup fee to create the VEVO channel.'
-                              : 'This VEVO channel has already been paid for.'
-                            : reviewStatus === 'rejected'
-                              ? 'This request was rejected by admin. Update the request and try again.'
-                              : 'This request is waiting on admin review before payment can begin.'}
-                        </p>
-                        {release.vevo_channel_reference && (
-                          <p className="mt-2 text-xs text-gray-500 break-all">
-                            Channel ref: {release.vevo_channel_reference}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex flex-col items-start lg:items-end gap-2">
-                        {reviewStatus === 'approved' && needsPayment ? (
-                          <Button
-                            onClick={() => startCheckout(release)}
-                            disabled={checkoutLoadingId === release.id}
-                            className="bg-amber-500 hover:bg-amber-400 text-black"
-                          >
-                            {checkoutLoadingId === release.id ? 'Starting...' : 'Pay $100 & Create'}
-                          </Button>
-                        ) : reviewStatus === 'approved' ? (
-                          <Button
-                            onClick={() => navigate(`/music?type=video&tab=vevo&releaseId=${encodeURIComponent(release.id)}`)}
-                            className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                          >
-                            Open VEVO Dashboard
-                          </Button>
-                        ) : (
-                          <Button
-                            onClick={() => navigate('/videos?tab=vevo')}
-                            variant="outline"
-                            className="border-white/10 text-gray-200 hover:bg-white/5"
-                          >
-                            Back to VEVO Dashboard
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </Layout>

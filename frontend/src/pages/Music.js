@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
-import { paymentsAPI, releasesAPI } from '../lib/api';
+import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasVideoDistributionAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
@@ -36,6 +36,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
+  const [vevoSignup, setVevoSignup] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submittingReleaseId, setSubmittingReleaseId] = useState('');
   const [checkoutLoadingKey, setCheckoutLoadingKey] = useState('');
@@ -86,17 +87,18 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     () => releases.filter((release) => (release.distribution_mode || 'music').toLowerCase() === 'video'),
     [releases],
   );
+  const vevoSignupItems = useMemo(() => (vevoSignup ? [vevoSignup] : []), [vevoSignup]);
   const pendingVideoPayments = useMemo(
     () => videoCatalogReleases.filter((release) => getVevoChannelReady(release) && (release.video_distribution_payment_status || '').toLowerCase() !== 'paid'),
     [videoCatalogReleases],
   );
   const pendingVevoChannelReviews = useMemo(
-    () => videoCatalogReleases.filter((release) => (release.vevo_channel_action || '').toLowerCase() === 'create' && (release.vevo_channel_review_status || 'pending').toLowerCase() === 'pending'),
-    [videoCatalogReleases],
+    () => vevoSignupItems.filter((signup) => (signup.review_status || 'pending').toLowerCase() === 'pending'),
+    [vevoSignupItems],
   );
   const approvedVevoChannelPayments = useMemo(
-    () => videoCatalogReleases.filter((release) => (release.vevo_channel_action || '').toLowerCase() === 'create' && (release.vevo_channel_review_status || '').toLowerCase() === 'approved' && (release.vevo_channel_payment_status || '').toLowerCase() !== 'paid'),
-    [videoCatalogReleases],
+    () => vevoSignupItems.filter((signup) => (signup.payment_status || '').toLowerCase() === 'paid' && (signup.review_status || '').toLowerCase() !== 'approved'),
+    [vevoSignupItems],
   );
   const readyToUpload = useMemo(
     () => videoCatalogReleases.filter((release) => getVevoChannelReady(release) && (release.video_distribution_payment_status || '').toLowerCase() === 'paid' && !(release.video_path || release.video_original_filename)),
@@ -134,9 +136,27 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     }
   }, [statusFilter]);
 
+  const loadVevoSignup = useCallback(async () => {
+    if (!isVideoCatalog) {
+      setVevoSignup(null);
+      return;
+    }
+    try {
+      const { data } = await vevoAPI.getCurrentSignup();
+      setVevoSignup(data?.signup || null);
+    } catch (err) {
+      console.error('Failed to load VEVO signup:', err);
+      setVevoSignup(null);
+    }
+  }, [isVideoCatalog]);
+
   useEffect(() => {
     loadReleases();
   }, [loadReleases]);
+
+  useEffect(() => {
+    loadVevoSignup();
+  }, [loadVevoSignup]);
 
   useEffect(() => {
     if (!successMessage) return;
@@ -326,14 +346,14 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
 
             <div className="grid gap-4 sm:grid-cols-3 mt-6">
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Channel reviews</p>
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Signup reviews</p>
                 <p className="mt-2 text-2xl font-semibold text-white">{pendingVevoChannelReviews.length}</p>
-                <p className="mt-1 text-sm text-gray-400">New VEVO requests waiting for admin approval.</p>
+                <p className="mt-1 text-sm text-gray-400">New VEVO signup requests waiting for admin approval.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Approved channels</p>
+                <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Paid signups</p>
                 <p className="mt-2 text-2xl font-semibold text-white">{approvedVevoChannelPayments.length}</p>
-                <p className="mt-1 text-sm text-gray-400">Approved requests ready for the $100 setup payment.</p>
+                <p className="mt-1 text-sm text-gray-400">Paid VEVO signups ready for admin review.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Video fees</p>
@@ -353,13 +373,13 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                 </div>
                 <div className="space-y-3 max-h-[340px] overflow-auto pr-1">
                   {pendingVevoChannelReviews.length === 0 ? (
-                    <p className="text-sm text-gray-400">No VEVO channel requests are waiting for admin review.</p>
-                  ) : pendingVevoChannelReviews.slice(0, 5).map((release) => (
-                    <div key={release.id} className="rounded-lg border border-white/10 bg-surface p-4">
+                    <p className="text-sm text-gray-400">No VEVO signup requests are waiting for admin review.</p>
+                  ) : pendingVevoChannelReviews.slice(0, 5).map((signup) => (
+                    <div key={signup.id} className="rounded-lg border border-white/10 bg-surface p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="font-medium text-white">{release.title}</p>
-                          <p className="text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+                          <p className="font-medium text-white">{signup.vevo_channel_name || signup.artist_name || 'Untitled signup'}</p>
+                          <p className="text-sm text-gray-400">{signup.contact_name || signup.contact_email || 'Unknown artist'}</p>
                           <p className="text-xs text-amber-200 mt-1">Waiting for admin review</p>
                         </div>
                       </div>
@@ -371,31 +391,30 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <div className="flex items-center justify-between gap-3 mb-4">
                   <div>
-                    <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Approved channel payments</p>
+                    <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Paid signups</p>
                     <h3 className="text-lg font-semibold text-white">Pay to unlock upload</h3>
                   </div>
                   <span className="text-xs text-gray-500">{approvedVevoChannelPayments.length} item{approvedVevoChannelPayments.length === 1 ? '' : 's'}</span>
                 </div>
                 <div className="space-y-3 max-h-[340px] overflow-auto pr-1">
                   {approvedVevoChannelPayments.length === 0 ? (
-                    <p className="text-sm text-gray-400">No approved VEVO channels are waiting on payment.</p>
-                  ) : approvedVevoChannelPayments.slice(0, 5).map((release) => {
+                    <p className="text-sm text-gray-400">No VEVO signups are waiting on payment.</p>
+                  ) : approvedVevoChannelPayments.slice(0, 5).map((signup) => {
                     return (
-                      <div key={release.id} className="rounded-lg border border-white/10 bg-surface p-4">
+                      <div key={signup.id} className="rounded-lg border border-white/10 bg-surface p-4">
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <p className="font-medium text-white">{release.title}</p>
-                            <p className="text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
-                            <p className="text-xs text-gray-500 mt-1">Approved channel ready for setup payment.</p>
+                            <p className="font-medium text-white">{signup.vevo_channel_name || signup.artist_name || 'Untitled signup'}</p>
+                            <p className="text-sm text-gray-400">{signup.contact_name || signup.contact_email || 'Unknown artist'}</p>
+                            <p className="text-xs text-gray-500 mt-1">Paid signup waiting for admin review.</p>
                           </div>
                           <div className="flex flex-col gap-2 items-end">
                             <Button
                               size="sm"
-                              onClick={() => startCheckout(release, 'vevo')}
-                              disabled={checkoutLoadingKey === `vevo:${release.id}`}
+                              onClick={() => navigate('/vevo/create')}
                               className="bg-amber-500 hover:bg-amber-400 text-black"
                             >
-                              {checkoutLoadingKey === `vevo:${release.id}` ? 'Starting...' : 'Pay $100'}
+                              Open Signup
                             </Button>
                           </div>
                         </div>

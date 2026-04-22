@@ -440,13 +440,15 @@ export default function Upload() {
   );
   const currentVevoChannelReference = (existingRelease?.vevo_channel_reference || vevoChannelReference || '').trim();
   const currentVevoChannelReviewStatus = (existingRelease?.vevo_channel_review_status || '').trim().toLowerCase();
+  const currentUserVevoChannelStatus = (user?.vevo_channel_status || user?.vevo_channel_review_status || '').trim().toLowerCase();
+  const currentUserVevoChannelReady = currentUserVevoChannelStatus === 'approved';
   const vevoChannelReady = !isVideoDistribution
     ? true
     : currentVevoChannelAction === 'existing'
-      ? Boolean(currentVevoChannelReference)
+      ? Boolean(currentVevoChannelReference) || currentUserVevoChannelReady
       : currentVevoChannelAction === 'create'
-        ? currentVevoChannelReviewStatus === 'approved' && (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase() === 'paid'
-        : false;
+        ? ((currentVevoChannelReviewStatus === 'approved' && (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase() === 'paid') || currentUserVevoChannelReady)
+        : currentUserVevoChannelReady;
   const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
   const videoUploadLockedMessage = !vevoChannelReady
     ? currentVevoChannelAction === 'create'
@@ -2361,7 +2363,7 @@ export default function Upload() {
                       We consume that checkout when the file is attached, so any replacement video needs a fresh payment.
                     </p>
                     {editingReleaseId ? (
-                      <a href={`/vevo/create?releaseId=${encodeURIComponent(editingReleaseId)}`}>
+                      <a href="/vevo/create">
                         <Button type="button" className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                           Open VEVO Channel Dashboard
                         </Button>

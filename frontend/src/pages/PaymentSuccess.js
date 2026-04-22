@@ -38,12 +38,12 @@ export default function PaymentSuccess() {
                   },
                 });
             }, 1200);
-          } else if ((searchParams.get('flow') || '') === 'vevo_channel' && data.release_id) {
+          } else if ((searchParams.get('flow') || '') === 'vevo_channel_signup' || (searchParams.get('flow') || '') === 'vevo_channel') {
             setTimeout(() => {
-              navigate(`/music?type=video&tab=vevo&releaseId=${encodeURIComponent(data.release_id)}`, {
+              navigate(`/vevo/create?session_id=${encodeURIComponent(sessionId || '')}`, {
                 replace: true,
                 state: {
-                  successMessage: 'Vevo channel creation payment is complete. Your music dashboard is ready for the next step.',
+                  successMessage: 'Vevo channel setup payment is complete. Finish the signup form below.',
                 },
               });
             }, 1200);
@@ -111,16 +111,16 @@ export default function PaymentSuccess() {
                   </Button>
                 </Link>
               </>
-            ) : flow === 'vevo_channel' ? (
+            ) : flow === 'vevo_channel_signup' || flow === 'vevo_channel' ? (
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Vevo Channel Payment Complete</h1>
                 <p className="text-gray-400 mb-8">
-                  Your $100 Vevo channel creation checkout is confirmed. We’re sending you back to the VEVO channel dashboard so you can keep the release moving.
+                  Your $100 Vevo channel setup checkout is confirmed. We’re sending you back to the VEVO signup dashboard so you can finish the request.
                 </p>
                 <Link
-                  to={releaseId ? `/vevo/create?releaseId=${encodeURIComponent(releaseId)}` : '/vevo/create'}
+                  to={sessionId ? `/vevo/create?session_id=${encodeURIComponent(sessionId)}` : '/vevo/create'}
                   state={{
-                    successMessage: 'Vevo channel creation payment complete.',
+                    successMessage: 'Vevo channel setup payment complete.',
                   }}
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-vevo-dashboard">
