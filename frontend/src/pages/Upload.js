@@ -432,23 +432,30 @@ export default function Upload() {
   const [internalNotes, setInternalNotes] = useState('');
   const [pLine, setPLine] = useState('');
   const [cLine, setCLine] = useState('');
-  const [vevoChannelAction, setVevoChannelAction] = useState('existing');
+  const [vevoChannelAction, setVevoChannelAction] = useState(() => (searchParams.get('vevoAction') === 'create' ? 'create' : 'existing'));
   const [vevoChannelReference, setVevoChannelReference] = useState('');
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
   const currentVevoChannelAction = (
     (existingRelease?.vevo_channel_action || vevoChannelAction || '').trim().toLowerCase()
   );
   const currentVevoChannelReference = (existingRelease?.vevo_channel_reference || vevoChannelReference || '').trim();
+  const currentVevoChannelReviewStatus = (existingRelease?.vevo_channel_review_status || '').trim().toLowerCase();
   const vevoChannelReady = !isVideoDistribution
     ? true
     : currentVevoChannelAction === 'existing'
       ? Boolean(currentVevoChannelReference)
       : currentVevoChannelAction === 'create'
-        ? (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase() === 'paid'
+        ? currentVevoChannelReviewStatus === 'approved' && (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase() === 'paid'
         : false;
   const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
   const videoUploadLockedMessage = !vevoChannelReady
-    ? 'Set up a Vevo channel in the dashboard first, then pay the $40 video fee before uploading.'
+    ? currentVevoChannelAction === 'create'
+      ? currentVevoChannelReviewStatus === 'rejected'
+        ? 'This VEVO channel request was rejected. Open the VEVO dashboard to revise the request or create a new one.'
+        : currentVevoChannelReviewStatus === 'pending'
+          ? 'Your VEVO channel request is waiting on admin approval. Once it is approved, pay the $40 video fee before uploading.'
+          : 'Create the VEVO channel in the dashboard first, then pay the $40 video fee before uploading.'
+      : 'Set up a Vevo channel in the dashboard first, then pay the $40 video fee before uploading.'
     : 'Each video upload unlocks after the $40 checkout is complete. Finish the draft, then return from the VEVO dashboard to attach the master file.';
   const [videoFile, setVideoFile] = useState(null);
   const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });

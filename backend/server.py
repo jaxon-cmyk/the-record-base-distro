@@ -955,8 +955,15 @@ def is_vevo_channel_ready(release: dict) -> bool:
     if action == "existing":
         return bool((release.get("vevo_channel_reference") or "").strip())
     if action == "create":
-        return (release.get("vevo_channel_payment_status") or "").strip().lower() == "paid"
+        return (release.get("vevo_channel_review_status") or "").strip().lower() == "approved" and (release.get("vevo_channel_payment_status") or "").strip().lower() == "paid"
     return False
+
+
+def normalize_vevo_channel_review_status(value: Optional[str]) -> Optional[str]:
+    normalized = (value or "").strip().lower() or None
+    if normalized in {None, "pending", "approved", "rejected"}:
+        return normalized
+    raise HTTPException(status_code=400, detail="Invalid VEVO channel review status")
 
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
@@ -7359,6 +7366,7 @@ class ReleaseCreate(BaseModel):
     internal_notes: Optional[str] = None
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
+    vevo_channel_review_status: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
     marketing_settings: Optional[MarketingSettings] = None
 
@@ -7394,6 +7402,7 @@ class ReleaseUpdate(BaseModel):
     internal_notes: Optional[str] = None
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
+    vevo_channel_review_status: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
     marketing_settings: Optional[MarketingSettings] = None
 
@@ -9995,6 +10004,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
     vevo_channel_reference = (release_data.vevo_channel_reference or "").strip() or None
+    vevo_channel_review_status = normalize_vevo_channel_review_status(release_data.vevo_channel_review_status)
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot create video releases")
@@ -10006,6 +10016,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
             raise HTTPException(status_code=400, detail="Choose an existing Vevo channel or request a new one in the dashboard")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
+        if vevo_channel_action == "create" and vevo_channel_review_status not in {None, "pending"}:
+            raise HTTPException(status_code=400, detail="New Vevo channel requests start as pending")
     parent_label_name = get_release_brand_name(user)
     sublabel_name = (release_data.sublabel_name or "").strip() or None
     brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
@@ -10100,6 +10112,10 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "internal_notes": (release_data.internal_notes or "").strip() or None,
         "vevo_channel_action": vevo_channel_action,
         "vevo_channel_reference": vevo_channel_reference,
+        "vevo_channel_review_status": "pending" if distribution_mode == "video" and vevo_channel_action == "create" else None,
+        "vevo_channel_reviewed_at": None,
+        "vevo_channel_reviewed_by": None,
+        "vevo_channel_review_notes": None,
         "vevo_channel_payment_status": "unpaid" if distribution_mode == "video" and vevo_channel_action == "create" else None,
         "vevo_channel_paid_at": None,
         "vevo_channel_checkout_session_id": None,
@@ -11407,6 +11423,7 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
     vevo_channel_action = (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action") or "").strip().lower() or None
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
+    vevo_channel_review_status = normalize_vevo_channel_review_status(update_dict.get("vevo_channel_review_status") or release.get("vevo_channel_review_status"))
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot edit video releases")
@@ -11418,6 +11435,8 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
             raise HTTPException(status_code=400, detail="Choose an existing Vevo channel or request a new one in the dashboard")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
             raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
+        if vevo_channel_action == "create" and vevo_channel_review_status is None:
+            vevo_channel_review_status = "pending"
         if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
             update_dict["video_distribution_payment_status"] = "unpaid"
 
@@ -11516,7 +11535,13 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         update_dict["vevo_channel_action"] = (update_dict.get("vevo_channel_action") or "").strip().lower() or None
     if "vevo_channel_reference" in update_dict:
         update_dict["vevo_channel_reference"] = (update_dict.get("vevo_channel_reference") or "").strip() or None
+    if "vevo_channel_review_status" in update_dict:
+        update_dict["vevo_channel_review_status"] = normalize_vevo_channel_review_status(update_dict.get("vevo_channel_review_status"))
     if "vevo_channel_action" in update_dict and (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action")) == "create":
+        update_dict["vevo_channel_review_status"] = update_dict.get("vevo_channel_review_status") or release.get("vevo_channel_review_status") or "pending"
+        update_dict["vevo_channel_reviewed_at"] = update_dict.get("vevo_channel_reviewed_at") if "vevo_channel_reviewed_at" in update_dict else release.get("vevo_channel_reviewed_at")
+        update_dict["vevo_channel_reviewed_by"] = update_dict.get("vevo_channel_reviewed_by") if "vevo_channel_reviewed_by" in update_dict else release.get("vevo_channel_reviewed_by")
+        update_dict["vevo_channel_review_notes"] = update_dict.get("vevo_channel_review_notes") if "vevo_channel_review_notes" in update_dict else release.get("vevo_channel_review_notes")
         update_dict["vevo_channel_payment_status"] = update_dict.get("vevo_channel_payment_status") or release.get("vevo_channel_payment_status") or "unpaid"
     if "vevo_channel_payment_status" in update_dict:
         update_dict["vevo_channel_payment_status"] = (update_dict.get("vevo_channel_payment_status") or "").strip().lower() or None
@@ -13735,6 +13760,87 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
         serialized["owner"] = owner_map.get(release.get("user_id"))
         serialized_releases.append(serialized)
     return serialized_releases
+
+
+@api_router.get("/admin/vevo-channels")
+async def get_admin_vevo_channels(request: Request, status: Optional[str] = Query(None)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    query = {
+        "distribution_mode": "video",
+        "vevo_channel_action": "create",
+    }
+    normalized_status = (status or "").strip().lower()
+    if normalized_status in {"pending", "approved", "rejected"}:
+        query["vevo_channel_review_status"] = normalized_status
+
+    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(250)
+    user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
+    owners = []
+    for user_id in user_ids:
+        try:
+            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+        except Exception:
+            continue
+
+    owner_map = {}
+    for owner in owners:
+        if not owner:
+            continue
+        owner_map[str(owner["_id"])] = {
+            "id": str(owner["_id"]),
+            "email": owner.get("email"),
+            "name": owner.get("name"),
+            "artist_name": owner.get("artist_name"),
+            "label_name": owner.get("label_name"),
+            "plan": get_admin_plan(owner),
+            "role": owner.get("role"),
+            "team_id": owner.get("team_id"),
+            "plan_rank": get_admin_plan_rank(owner),
+        }
+
+    payload = []
+    for release in releases:
+        serialized = serialize_release(release)
+        serialized["owner"] = owner_map.get(release.get("user_id"))
+        payload.append(serialized)
+    return payload
+
+
+class AdminVevoChannelUpdateRequest(BaseModel):
+    status: str
+    notes: Optional[str] = None
+
+
+@api_router.patch("/admin/vevo-channels/{release_id}")
+async def update_admin_vevo_channel(release_id: str, payload: AdminVevoChannelUpdateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if (release.get("distribution_mode") or "").strip().lower() != "video" or (release.get("vevo_channel_action") or "").strip().lower() != "create":
+        raise HTTPException(status_code=400, detail="This release does not have a Vevo channel request")
+
+    status_value = normalize_vevo_channel_review_status(payload.status)
+    if status_value not in {"pending", "approved", "rejected"}:
+        raise HTTPException(status_code=400, detail="Invalid VEVO channel review status")
+
+    now = datetime.now(timezone.utc).isoformat()
+    update_doc = {
+        "vevo_channel_review_status": status_value,
+        "vevo_channel_reviewed_at": now,
+        "vevo_channel_reviewed_by": user.get("_id"),
+        "vevo_channel_review_notes": (payload.notes or "").strip() or None,
+        "updated_at": now,
+    }
+    if status_value == "pending":
+        update_doc["vevo_channel_reviewed_by"] = None
+        update_doc["vevo_channel_reviewed_at"] = None
+    await db.releases.update_one({"id": release_id}, {"$set": update_doc})
+    return {"message": "Vevo channel review updated", "status": status_value}
 
 
 class AdminReleaseAiSummaryRequest(BaseModel):

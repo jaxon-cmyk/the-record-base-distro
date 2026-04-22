@@ -34,11 +34,14 @@ const moderationConfig = {
 export default function AdminQueue() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
+  const [vevoChannels, setVevoChannels] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [vevoLoading, setVevoLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const [vevoActionLoading, setVevoActionLoading] = useState('');
   const [queueDrafts, setQueueDrafts] = useState({});
   const [aiSummaryLoading, setAiSummaryLoading] = useState({});
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
@@ -47,6 +50,28 @@ export default function AdminQueue() {
   useEffect(() => {
     loadQueue();
   }, [queueType]);
+
+  useEffect(() => {
+    if (!isVideoQueue) {
+      setVevoChannels([]);
+      setVevoLoading(false);
+      return;
+    }
+
+    const loadVevoChannels = async () => {
+      setVevoLoading(true);
+      try {
+        const { data } = await adminAPI.getVevoChannels();
+        setVevoChannels(data || []);
+      } catch (err) {
+        console.error('Failed to load VEVO channels:', err);
+      } finally {
+        setVevoLoading(false);
+      }
+    };
+
+    loadVevoChannels();
+  }, [isVideoQueue]);
 
   const loadQueue = async () => {
     setLoading(true);
@@ -119,6 +144,20 @@ export default function AdminQueue() {
       console.error('Failed to accept verification:', err);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleUpdateVevoChannel = async (releaseId, status) => {
+    setVevoActionLoading(releaseId);
+    try {
+      await adminAPI.updateVevoChannel(releaseId, { status });
+      const { data } = await adminAPI.getVevoChannels();
+      setVevoChannels(data || []);
+      loadQueue();
+    } catch (err) {
+      console.error('Failed to update VEVO channel review:', err);
+    } finally {
+      setVevoActionLoading('');
     }
   };
 
@@ -475,6 +514,73 @@ export default function AdminQueue() {
     );
   };
 
+  const renderVevoChannelReview = (release) => {
+    const reviewStatus = (release.vevo_channel_review_status || 'pending').toUpperCase();
+    const isApproved = reviewStatus === 'APPROVED';
+    const isRejected = reviewStatus === 'REJECTED';
+    return (
+      <div key={release.id} className="rounded-lg border border-white/10 bg-surface p-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <h4 className="text-white font-semibold">{release.title}</h4>
+              <span className={`px-3 py-1 rounded-full text-xs font-medium ${
+                isApproved
+                  ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
+                  : isRejected
+                    ? 'bg-red-500/10 text-red-300 border border-red-500/30'
+                    : 'bg-amber-500/10 text-amber-200 border border-amber-500/30'
+              }`}>
+                {reviewStatus}
+              </span>
+            </div>
+            <p className="text-sm text-gray-400">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
+            <p className="text-xs text-gray-500 mt-1">
+              {release.vevo_channel_review_notes || 'No review notes yet.'}
+            </p>
+            {release.vevo_channel_reference && (
+              <p className="text-xs text-gray-400 mt-2 break-all">
+                Channel ref: {release.vevo_channel_reference}
+              </p>
+            )}
+            <p className="text-xs text-gray-500 mt-2">
+              {release.vevo_channel_reviewed_at
+                ? `Reviewed: ${new Date(release.vevo_channel_reviewed_at).toLocaleString()}`
+                : 'Waiting on admin review'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleUpdateVevoChannel(release.id, 'pending')}
+              disabled={vevoActionLoading === release.id}
+              className="border-white/10 text-gray-200 hover:bg-white/5"
+            >
+              Pending
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => handleUpdateVevoChannel(release.id, 'approved')}
+              disabled={vevoActionLoading === release.id}
+              className="bg-emerald-500 hover:bg-emerald-400 text-black"
+            >
+              Approve
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => handleUpdateVevoChannel(release.id, 'rejected')}
+              disabled={vevoActionLoading === release.id}
+              className="bg-red-500 hover:bg-red-400 text-white"
+            >
+              Reject
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -515,6 +621,29 @@ export default function AdminQueue() {
             VEVO
           </Button>
         </div>
+
+        {isVideoQueue && (
+          <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5">
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-amber-300">VEVO Review</p>
+                <h3 className="text-xl font-semibold text-white">Approve, reject, or return to pending</h3>
+              </div>
+              <span className="text-sm text-gray-400">{vevoChannels.length} request{vevoChannels.length === 1 ? '' : 's'}</span>
+            </div>
+            {vevoLoading ? (
+              <div className="flex items-center justify-center py-10">
+                <Loader2 className="w-7 h-7 animate-spin text-amber-300" />
+              </div>
+            ) : vevoChannels.length === 0 ? (
+              <p className="text-sm text-gray-400">No VEVO channel requests found.</p>
+            ) : (
+              <div className="space-y-3">
+                {vevoChannels.map((release) => renderVevoChannelReview(release))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Search */}
         <div className="relative mb-6">

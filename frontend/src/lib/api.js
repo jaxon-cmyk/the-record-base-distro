@@ -306,6 +306,7 @@ export const adminAPI = {
   },
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
+  getVevoChannels: (status) => api.get('/admin/vevo-channels', { params: status ? { status } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
   generateCareerListing: (data) => api.post('/admin/careers/listings/generate', data),
@@ -322,6 +323,7 @@ export const adminAPI = {
   updateQueueSettings: (id, data) => api.patch(`/admin/releases/${id}/queue`, data),
   markStoreRejected: (id, data) => api.post(`/admin/releases/${id}/mark-store-rejected`, data),
   markStoreAccepted: (id) => api.post(`/admin/releases/${id}/mark-store-accepted`),
+  updateVevoChannel: (id, data) => api.patch(`/admin/vevo-channels/${id}`, data),
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
