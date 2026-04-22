@@ -42,6 +42,7 @@ import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Music from "./pages/Music";
 import VevoDashboard from "./pages/Videos";
+import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 import Bank from "./pages/Bank";
 import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
@@ -191,6 +192,11 @@ function App() {
           <Route path="/vevo" element={
             <ProtectedRoute requiredAccess="video_distribution">
               <VevoDashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/vevo/create" element={
+            <ProtectedRoute requiredAccess="video_distribution">
+              <VevoChannelDashboard />
             </ProtectedRoute>
           } />
           <Route path="/bank" element={

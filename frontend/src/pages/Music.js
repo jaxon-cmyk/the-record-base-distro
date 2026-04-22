@@ -64,7 +64,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const bulkActionVisible = !isVideoCatalog;
   const isVevoDashboard = isVideoCatalog && searchParams.get('tab') === 'vevo';
-  const createVevoChannelLink = '/upload?mode=video&vevoAction=create';
+  const createVevoChannelLink = '/vevo/create';
   const getVevoChannelReady = (release) => {
     const action = (release?.vevo_channel_action || '').toString().trim().toLowerCase();
     if (action === 'existing') {

@@ -2361,14 +2361,14 @@ export default function Upload() {
                       We consume that checkout when the file is attached, so any replacement video needs a fresh payment.
                     </p>
                     {editingReleaseId ? (
-                      <a href={`/music?type=video&tab=vevo&releaseId=${encodeURIComponent(editingReleaseId)}`}>
+                      <a href={`/vevo/create?releaseId=${encodeURIComponent(editingReleaseId)}`}>
                         <Button type="button" className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                          Open VEVO Dashboard
+                          Open VEVO Channel Dashboard
                         </Button>
                       </a>
                     ) : (
                       <p className="text-amber-50/80">
-                        Save the release first, then open the VEVO dashboard from Music to set up the channel and pay before continuing.
+                        Save the release first, then open the VEVO channel dashboard to set up the channel and pay before continuing.
                       </p>
                     )}
                   </div>

@@ -9256,6 +9256,8 @@ async def create_vevo_channel_checkout(request: Request):
         raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
     if (release.get("vevo_channel_action") or "").strip().lower() != "create":
         raise HTTPException(status_code=400, detail="This release is not requesting a new Vevo channel")
+    if (release.get("vevo_channel_review_status") or "").strip().lower() != "approved":
+        raise HTTPException(status_code=400, detail="This Vevo channel request must be approved before payment can start")
 
     release_marked_paid = (release.get("vevo_channel_payment_status") or "").strip().lower() == "paid" or bool(release.get("vevo_channel_paid_at"))
     paid_transaction_exists = await has_paid_vevo_channel_transaction(release_id)

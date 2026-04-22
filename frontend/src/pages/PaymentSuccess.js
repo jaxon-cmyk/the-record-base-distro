@@ -115,10 +115,10 @@ export default function PaymentSuccess() {
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Vevo Channel Payment Complete</h1>
                 <p className="text-gray-400 mb-8">
-                  Your $100 Vevo channel creation checkout is confirmed. We’re sending you back to the music dashboard so you can keep the release moving.
+                  Your $100 Vevo channel creation checkout is confirmed. We’re sending you back to the VEVO channel dashboard so you can keep the release moving.
                 </p>
                 <Link
-                  to={releaseId ? `/music?type=video&tab=vevo&releaseId=${encodeURIComponent(releaseId)}` : '/music?type=video&tab=vevo'}
+                  to={releaseId ? `/vevo/create?releaseId=${encodeURIComponent(releaseId)}` : '/vevo/create'}
                   state={{
                     successMessage: 'Vevo channel creation payment complete.',
                   }}
