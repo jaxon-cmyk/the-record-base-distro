@@ -6319,6 +6319,173 @@ async def send_notification_email(to_email: str, subject: str, html: str):
         return None
 
 
+def get_payment_receipt_item_label(transaction: dict) -> str:
+    purpose = (transaction.get("purpose") or "plan_subscription").strip().lower()
+    plan = (transaction.get("plan") or "").strip().lower()
+    if purpose == "video_distribution":
+        return "Video Distribution"
+    if purpose == "vevo_channel_creation":
+        return "Vevo Channel Creation"
+    if purpose == "vevo_channel_signup":
+        return "Vevo Setup Fee"
+    if plan in {"label", "manager"}:
+        return f"{plan.title()} Plan Subscription"
+    return "Subscription Payment"
+
+
+def render_payment_receipt_html(*, recipient_name: str, item_label: str, amount_total: Optional[int], currency: str, paid_at: str, transaction_id: str, status_label: str) -> str:
+    amount_label = "Paid" if amount_total is None else f"${(amount_total / 100):,.2f}"
+    currency_label = (currency or "usd").upper()
+    paid_on = paid_at
+    safe_name = escape(recipient_name or "there")
+    safe_item = escape(item_label)
+    safe_transaction_id = escape(transaction_id or "N/A")
+    safe_paid_on = escape(paid_on or "recently")
+    safe_status = escape(status_label)
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #0070f3; width: 44px; height: 44px; border-radius: 10px; line-height: 44px; color: white; font-weight: bold; font-size: 20px;">R</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 22px;">Your receipt from The Record Base</h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            Thanks, {safe_name}. We’ve received your payment and recorded it in your account.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Item</td>
+                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{safe_item}</td>
+                </tr>
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Amount</td>
+                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{escape(amount_label)} {escape(currency_label)}</td>
+                </tr>
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Paid On</td>
+                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{safe_paid_on}</td>
+                </tr>
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Status</td>
+                    <td style="color: #10b981; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{safe_status}</td>
+                </tr>
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Transaction ID</td>
+                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-family: monospace;">{safe_transaction_id}</td>
+                </tr>
+            </table>
+        </div>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            You can review your billing activity anytime inside Billing Center.
+        </p>
+    </div>
+    """
+
+
+async def send_payment_receipt_email_for_transaction(transaction: dict) -> Optional[dict]:
+    txn_id = (transaction.get("id") or "").strip()
+    if not txn_id:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    locked_transaction = await db.payment_transactions.find_one_and_update(
+        {
+            "id": txn_id,
+            "$or": [
+                {"receipt_email_status": {"$exists": False}},
+                {"receipt_email_status": None},
+                {"receipt_email_status": {"$in": ["failed"]}},
+            ],
+        },
+        {"$set": {
+            "receipt_email_status": "processing",
+            "receipt_email_attempted_at": now,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not locked_transaction:
+        return None
+
+    recipient_email = (locked_transaction.get("user_email") or transaction.get("user_email") or "").strip()
+    recipient_name = None
+    user_id = (locked_transaction.get("user_id") or transaction.get("user_id") or "").strip()
+    if user_id:
+        try:
+            user_record = await db.users.find_one({"_id": resolve_user_record_id(user_id)}, {"_id": 0, "name": 1, "email": 1})
+            if user_record:
+                recipient_name = (user_record.get("name") or "").strip() or None
+                recipient_email = recipient_email or (user_record.get("email") or "").strip()
+        except Exception:
+            pass
+
+    if not recipient_email:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "receipt_email_status": "failed",
+                "receipt_email_error": "Missing recipient email",
+                "updated_at": now,
+            }},
+        )
+        return None
+
+    paid_at = (locked_transaction.get("updated_at") or locked_transaction.get("created_at") or now)
+    item_label = get_payment_receipt_item_label(locked_transaction)
+    amount_total = locked_transaction.get("amount_total")
+    currency = (locked_transaction.get("currency") or "usd").strip().lower()
+    status_label = "Paid"
+    if (locked_transaction.get("payment_status") or "").strip().lower() == "paid":
+        status_label = "Paid"
+
+    subject = f"Your receipt for {item_label} - The Record Base"
+    html = render_payment_receipt_html(
+        recipient_name=recipient_name or recipient_email.split("@", 1)[0],
+        item_label=item_label,
+        amount_total=amount_total if isinstance(amount_total, int) else None,
+        currency=currency,
+        paid_at=paid_at,
+        transaction_id=txn_id,
+        status_label=status_label,
+    )
+
+    try:
+        email_result = await send_notification_email(recipient_email, subject, html)
+    except Exception as exc:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "receipt_email_status": "failed",
+                "receipt_email_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        logger.exception("Failed to send payment receipt email for %s", txn_id)
+        return None
+
+    if not email_result:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "receipt_email_status": "failed",
+                "receipt_email_error": "Email delivery not configured or failed",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return None
+
+    await db.payment_transactions.update_one(
+        {"id": txn_id},
+        {"$set": {
+            "receipt_email_status": "sent",
+            "receipt_email_sent_at": datetime.now(timezone.utc).isoformat(),
+            "receipt_email_error": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    return email_result
+
+
 def render_marketing_broadcast_html(subject: str, body: str) -> str:
     subject_html = escape(subject)
     paragraphs = []
@@ -6959,6 +7126,105 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
     return None
 
 
+def parse_stripe_timestamp(value) -> Optional[datetime]:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        return datetime.fromtimestamp(int(value), tz=timezone.utc)
+    except Exception:
+        return parse_iso_datetime(str(value))
+
+
+async def sync_user_subscription_from_stripe_event(event: dict) -> None:
+    event_type = (event.get("type") or "").strip().lower()
+    data_object = ((event.get("data") or {}).get("object") or {})
+    subscription_id = (data_object.get("id") or "").strip()
+    if not subscription_id:
+        return
+
+    txn = await db.payment_transactions.find_one(
+        {"subscription_id": subscription_id},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    if not txn:
+        return
+
+    user_id = (txn.get("user_id") or "").strip()
+    if not user_id:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    current_period_end = parse_stripe_timestamp(data_object.get("current_period_end"))
+    cancel_at_period_end = bool(data_object.get("cancel_at_period_end"))
+    status = (data_object.get("status") or "").strip().lower()
+    plan = (txn.get("plan") or "").strip().lower()
+
+    user_update = {"updated_at": now}
+    txn_update = {"updated_at": now}
+    clear_fields = {
+        "subscription_canceled_at": None,
+        "subscription_canceled_reason": None,
+        "subscription_canceled_by": None,
+        "subscription_cancel_at_period_end": False,
+        "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+    }
+
+    if event_type == "customer.subscription.deleted" or status == "canceled":
+        user_update.update({
+            "plan": "artist",
+            "subscription_status": "canceled",
+            "subscription_canceled_at": now,
+            "subscription_canceled_reason": "Canceled in Stripe",
+            "subscription_canceled_by": None,
+            "subscription_cancel_at_period_end": False,
+            "subscription_current_period_end": None,
+            "team_access_enabled": False if plan in SELF_SERVE_PAID_PLANS else txn.get("team_access_enabled", False),
+        })
+        txn_update.update({
+            "subscription_status": "canceled",
+            "subscription_canceled_at": now,
+            "subscription_canceled_reason": "Canceled in Stripe",
+            "subscription_canceled_by": None,
+            "subscription_cancel_at_period_end": False,
+            "subscription_current_period_end": None,
+        })
+    elif event_type == "customer.subscription.updated":
+        if cancel_at_period_end:
+            user_update.update({
+                "subscription_status": "canceling",
+                "subscription_canceled_at": None,
+                "subscription_canceled_reason": "Canceled in Stripe",
+                "subscription_canceled_by": None,
+                "subscription_cancel_at_period_end": True,
+                "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+            })
+            txn_update.update({
+                "subscription_status": "canceling",
+                "subscription_canceled_at": None,
+                "subscription_canceled_reason": "Canceled in Stripe",
+                "subscription_canceled_by": None,
+                "subscription_cancel_at_period_end": True,
+                "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+            })
+        else:
+            user_update.update({
+                **clear_fields,
+                "subscription_status": "active" if status in {"active", "trialing"} else txn.get("subscription_status"),
+            })
+            txn_update.update({
+                **clear_fields,
+                "subscription_status": "active" if status in {"active", "trialing"} else txn.get("subscription_status"),
+            })
+    else:
+        return
+
+    await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
+    await db.payment_transactions.update_one({"subscription_id": subscription_id}, {"$set": txn_update})
+
+
 def get_paid_plan_upgrade_rank(plan: Optional[str]) -> int:
     normalized = (plan or "").strip().lower()
     return PAID_PLAN_UPGRADE_ORDER.get(normalized, -1)
@@ -7181,6 +7447,8 @@ async def cancel_paid_subscription_for_user(user: dict, admin: dict, reason: Opt
             "subscription_canceled_at": canceled_at,
             "subscription_canceled_reason": cancel_reason,
             "subscription_canceled_by": admin.get("_id"),
+            "subscription_cancel_at_period_end": False,
+            "subscription_current_period_end": None,
             "team_access_enabled": False if user.get("plan") in SELF_SERVE_PAID_PLANS else user.get("team_access_enabled", False),
             "updated_at": canceled_at,
         }},
@@ -7195,6 +7463,8 @@ async def cancel_paid_subscription_for_user(user: dict, admin: dict, reason: Opt
                 "subscription_canceled_at": canceled_at,
                 "subscription_canceled_reason": cancel_reason,
                 "subscription_canceled_by": admin.get("_id"),
+                "subscription_cancel_at_period_end": False,
+                "subscription_current_period_end": None,
                 "updated_at": canceled_at,
             }},
         )
@@ -9942,6 +10212,18 @@ async def check_payment_status(session_id: str, request: Request):
                             "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
                         },
                     )
+    if txn and payment_status == "paid":
+        await send_payment_receipt_email_for_transaction(
+            {
+                **txn,
+                "amount_total": amount_total,
+                "currency": currency,
+                "payment_status": payment_status,
+                "status": status,
+                "payment_intent": payment_intent_id,
+                "subscription_id": subscription_id,
+            }
+        )
     
     return {
         "status": status,
@@ -10077,7 +10359,8 @@ async def get_billing_summary(request: Request):
     selected_plan = (user.get("plan") or "").strip().lower() or None
     active_paid_plan = (user.get("active_paid_plan") or "").strip().lower() or None
     display_plan = active_paid_plan or selected_plan or "artist"
-    billing_status = "active" if user.get("has_paid_subscription") else "selected" if selected_plan in {"manager", "label"} else "free"
+    subscription_status = (user.get("subscription_status") or "").strip().lower() or ("active" if user.get("has_paid_subscription") else None)
+    billing_status = "canceling" if subscription_status == "canceling" and user.get("has_paid_subscription") else "active" if user.get("has_paid_subscription") else "selected" if selected_plan in {"manager", "label"} else "free"
     account_plan = active_paid_plan or "artist"
     recommended_upgrades = []
     if account_plan not in {"manager", "label"}:
@@ -10126,6 +10409,9 @@ async def get_billing_summary(request: Request):
         "active_paid_plan": active_paid_plan,
         "role": user.get("role"),
         "has_paid_subscription": bool(user.get("has_paid_subscription")),
+        "subscription_status": subscription_status,
+        "subscription_cancel_at_period_end": bool(user.get("subscription_cancel_at_period_end")),
+        "subscription_current_period_end": user.get("subscription_current_period_end"),
         "billing_status": billing_status,
         "renewal_date": renewal_date,
         "invoice_count": paid_transaction_count,
@@ -10254,6 +10540,16 @@ async def stripe_webhook(request: Request):
                         {**txn, "payment_intent": payment_intent_id, "subscription_id": subscription_id},
                         plan,
                     )
+            paid_transaction = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
+            if paid_transaction:
+                await send_payment_receipt_email_for_transaction(paid_transaction)
+
+        try:
+            stripe_event = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
+        except Exception:
+            stripe_event = {}
+        if isinstance(stripe_event, dict) and (stripe_event.get("type") or "").startswith("customer.subscription"):
+            await sync_user_subscription_from_stripe_event(stripe_event)
 
         return {"status": "ok"}
     except Exception as e:
@@ -15184,6 +15480,10 @@ async def get_all_users(request: Request):
     users_cursor = await db.users.find({}, {"password_hash": 0}).sort("created_at", -1).to_list(500)
     users_list = []
     for u in users_cursor:
+        subscription = await get_active_paid_subscription(u)
+        u["active_paid_plan"] = subscription.get("plan") if subscription else None
+        u["has_paid_subscription"] = bool(subscription)
+        u["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list

@@ -636,6 +636,56 @@ def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
     assert "blocked@example.com" not in {email for email, _, _ in captured}
 
 
+def test_payment_receipt_sends_once_per_transaction(monkeypatch):
+    captured = []
+
+    class FakePaymentTransactionsCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one_and_update(self, query, update, return_document=None):
+            receipt_status = self.doc.get("receipt_email_status")
+            if receipt_status not in {None, "failed"}:
+                return None
+            self.doc.update(update.get("$set", {}))
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update(update.get("$set", {}))
+
+    class FakeUsersCollection:
+        async def find_one(self, query, projection=None):
+            return {"name": "Receipt Test User", "email": "recipient@example.com"}
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured.append((to_email, subject, html))
+        return {"sent": True}
+
+    fake_transaction = {
+        "id": "txn_123",
+        "user_id": "user_123",
+        "user_email": "recipient@example.com",
+        "amount_total": 1000,
+        "currency": "usd",
+        "purpose": "plan_subscription",
+        "plan": "label",
+        "payment_status": "paid",
+        "created_at": "2026-04-22T00:00:00+00:00",
+    }
+
+    monkeypatch.setattr(server.db, "payment_transactions", FakePaymentTransactionsCollection(fake_transaction), raising=False)
+    monkeypatch.setattr(server.db, "users", FakeUsersCollection(), raising=False)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+
+    asyncio.run(server.send_payment_receipt_email_for_transaction(fake_transaction))
+    asyncio.run(server.send_payment_receipt_email_for_transaction(fake_transaction))
+
+    assert len(captured) == 1
+    assert captured[0][0] == "recipient@example.com"
+    assert "Your receipt for Label Plan Subscription" in captured[0][1]
+    assert "Receipt Test User" in captured[0][2]
+
+
 def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("mail down")

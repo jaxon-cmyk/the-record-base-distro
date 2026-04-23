@@ -13,7 +13,7 @@ export default function Billing() {
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const displayPlan = summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist';
   const planStatus = (summary?.billing_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
-  const planStatusLabel = planStatus === 'active' ? 'Active' : planStatus === 'selected' ? 'Selected' : 'Free';
+  const planStatusLabel = planStatus === 'active' ? 'Active' : planStatus === 'canceling' ? 'Canceling' : planStatus === 'selected' ? 'Selected' : 'Free';
 
   useEffect(() => {
     const load = async () => {
@@ -78,6 +78,10 @@ export default function Billing() {
                     ? 'You already have the full branded label workflow.'
                     : planStatus === 'active' && displayPlan === 'manager'
                     ? 'You have team-friendly oversight and roster workflow support.'
+                    : planStatus === 'canceling' && displayPlan === 'label'
+                    ? 'Your Stripe cancellation is scheduled. You keep label access until the billing period ends.'
+                    : planStatus === 'canceling' && displayPlan === 'manager'
+                    ? 'Your Stripe cancellation is scheduled. You keep manager access until the billing period ends.'
                     : planStatus === 'selected' && displayPlan === 'label'
                     ? 'Label is selected for this account. Complete payment to activate team management and branding tools.'
                     : planStatus === 'selected' && displayPlan === 'manager'
@@ -91,7 +95,9 @@ export default function Billing() {
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Billing Status</p>
                   <p className="text-white font-semibold capitalize">{summary?.billing_status || 'free'}</p>
                   <p className="text-xs text-gray-400 mt-2">
-                    {summary?.has_paid_subscription
+                    {summary?.billing_status === 'canceling'
+                      ? `The Stripe subscription is set to end on ${summary?.subscription_current_period_end ? new Date(summary.subscription_current_period_end).toLocaleDateString() : 'the billing period end'}.`
+                      : summary?.has_paid_subscription
                       ? 'Paid subscription data is being tracked on this account.'
                       : summary?.billing_status === 'selected'
                       ? `The ${displayPlan} plan is selected, but payment has not been activated yet.`
