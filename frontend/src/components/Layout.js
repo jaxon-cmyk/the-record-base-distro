@@ -219,7 +219,7 @@ export function Layout({ children }) {
             </Link>
 
             {/* Desktop Nav */}
-            <nav className="hidden md:flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
+            <nav className="hidden md:flex items-center gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
@@ -247,56 +247,56 @@ export function Layout({ children }) {
                   </Link>
                 );
               })}
-              
-              {isAdmin && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" className="flex-shrink-0 whitespace-nowrap text-gray-400 hover:text-white px-2.5" data-testid="admin-menu-trigger">
-                      <Shield className="w-4 h-4 mr-2 shrink-0" />
-                      <span className="hidden xl:inline">Admin Tools</span>
-                      <span className="xl:hidden">Admin</span>
-                      <ChevronDown className="w-4 h-4 ml-1 shrink-0" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="bg-surface border-white/10">
-                    {visibleAdminGroups.map((group, groupIndex) => {
-                      const groupItems = visibleAdminNavItems.filter((item) => item.group === group);
-                      if (groupItems.length === 0) return null;
-                      return (
-                        <div key={group}>
-                          {groupIndex > 0 && <DropdownMenuSeparator className="bg-white/10" />}
-                          <DropdownMenuLabel className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-[0.22em] text-gray-500">
-                            {group}
-                          </DropdownMenuLabel>
-                          {groupItems.map((item) => (
-                            <DropdownMenuItem
-                              key={item.path}
-                              onClick={() => navigate(item.path)}
-                              className="text-gray-300 hover:text-white cursor-pointer"
-                              data-testid={`admin-nav-${item.label.toLowerCase()}`}
-                            >
-                              <span className="flex items-center gap-2">
-                                {item.label}
-                                {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
-                                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                                    !
-                                  </span>
-                                )}
-                                {item.path === '/admin/tickets' && ticketBadgeCount > 0 && (
-                                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                                    !
-                                  </span>
-                                )}
-                              </span>
-                            </DropdownMenuItem>
-                          ))}
-                        </div>
-                      );
-                    })}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
             </nav>
+
+            {isAdmin && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" className="flex-shrink-0 whitespace-nowrap text-gray-400 hover:text-white px-2.5" data-testid="admin-menu-trigger">
+                    <Shield className="w-4 h-4 mr-2 shrink-0" />
+                    <span className="hidden xl:inline">Admin Tools</span>
+                    <span className="xl:hidden">Admin</span>
+                    <ChevronDown className="w-4 h-4 ml-1 shrink-0" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="bg-surface border-white/10">
+                  {visibleAdminGroups.map((group, groupIndex) => {
+                    const groupItems = visibleAdminNavItems.filter((item) => item.group === group);
+                    if (groupItems.length === 0) return null;
+                    return (
+                      <div key={group}>
+                        {groupIndex > 0 && <DropdownMenuSeparator className="bg-white/10" />}
+                        <DropdownMenuLabel className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-[0.22em] text-gray-500">
+                          {group}
+                        </DropdownMenuLabel>
+                        {groupItems.map((item) => (
+                          <DropdownMenuItem
+                            key={item.path}
+                            onClick={() => navigate(item.path)}
+                            className="text-gray-300 hover:text-white cursor-pointer"
+                            data-testid={`admin-nav-${item.label.toLowerCase()}`}
+                          >
+                            <span className="flex items-center gap-2">
+                              {item.label}
+                              {item.path === '/admin/takedowns' && takedownBadgeCount > 0 && (
+                                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                                  !
+                                </span>
+                              )}
+                              {item.path === '/admin/tickets' && ticketBadgeCount > 0 && (
+                                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                                  !
+                                </span>
+                              )}
+                            </span>
+                          </DropdownMenuItem>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
             {/* User Menu */}
             <div className="ml-auto flex items-center gap-3 shrink-0 pl-2">
