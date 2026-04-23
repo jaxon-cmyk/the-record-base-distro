@@ -65,3 +65,20 @@ def test_label_onboarding_does_not_grant_paid_access(session):
 
     roster_response = session.get(f"{BASE_URL}/api/enterprise/artists")
     assert roster_response.status_code == 403, roster_response.text
+
+
+def test_label_onboarding_enables_team_invites(session):
+    email = register_user(session)
+    login_user(session, email)
+
+    onboarding_response = session.post(f"{BASE_URL}/api/onboarding/plan", json={"plan": "label"})
+    assert onboarding_response.status_code == 200, onboarding_response.text
+
+    invite_response = session.post(f"{BASE_URL}/api/team/invite", json={
+        "email": f"{uuid.uuid4().hex[:8]}@test.com",
+        "name": "Team Invite Test",
+        "role": "artist",
+    })
+    assert invite_response.status_code == 200, invite_response.text
+    data = invite_response.json()
+    assert data["message"] == "Invite sent"

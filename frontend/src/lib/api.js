@@ -374,6 +374,7 @@ export const adminAPI = {
   deleteCareerApplication: (id) => api.delete(`/admin/careers/applications/${id}`),
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
   getUsers: () => api.get('/admin/users'),
+  cancelUserSubscription: (id, data = {}) => api.post(`/admin/users/${id}/cancel-subscription`, data),
   getComplianceQueue: () => api.get('/admin/compliance'),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   getOwnerVaultDocument: (userId) => api.get(`/admin/owner-vault/${userId}/document`, { responseType: 'blob' }),

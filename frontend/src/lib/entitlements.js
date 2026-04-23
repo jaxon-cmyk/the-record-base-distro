@@ -72,6 +72,7 @@ export function hasTeamAccess(user) {
   if (user?.team_id) return true;
   if (['label_owner', 'label_manager'].includes(user?.role)) return true;
   if (!TEAM_ENABLED_PLANS.has(plan)) return false;
+  if (plan === 'label') return true;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {
     return hasPaidSubscription(user) && user?.active_paid_plan === plan;
   }

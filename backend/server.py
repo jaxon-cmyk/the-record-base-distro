@@ -41,6 +41,7 @@ import resend
 import stripe
 from functools import lru_cache
 from email.message import EmailMessage
+from pymongo import ReturnDocument
 import google.auth
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
@@ -778,13 +779,24 @@ def has_team_access(user: dict) -> bool:
         return True
     if plan not in TEAM_ENABLED_PLANS:
         return False
+    if plan == "label":
+        return True
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
     return bool(user.get("team_access_enabled") or plan == "enterprise")
 
 
 def can_manage_team_members(user: dict) -> bool:
-    return user.get("role") in {"label_owner", "label_manager", "owner", "admin"}
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if user.get("role") in {"label_owner", "label_manager"}:
+        return True
+    plan = get_user_plan(user)
+    if plan == "label" or plan == "enterprise":
+        return True
+    if plan == "manager":
+        return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
+    return False
 
 
 def can_manage_artist_earnings(user: dict) -> bool:
@@ -6683,6 +6695,10 @@ TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
 SELF_SERVE_PAID_PLANS = {"label", "manager"}
 PAID_SUBSCRIPTION_DAYS = 365
+PAID_PLAN_UPGRADE_ORDER = {
+    "manager": 0,
+    "label": 1,
+}
 BOARD_ACCESS_MIN_LEVEL = 8
 DEPT_HEAD_MIN_LEVEL = 7
 SEAT_STATUS_ACTIVE = "active"
@@ -6908,6 +6924,11 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
     if not user_id:
         return None
 
+    canceled_at = parse_iso_datetime(user.get("subscription_canceled_at"))
+    subscription_status = (user.get("subscription_status") or "").strip().lower()
+    if subscription_status == "canceled" and canceled_at:
+        return None
+
     paid_transactions = await db.payment_transactions.find(
         {"user_id": user_id, "payment_status": "paid"},
         {"_id": 0}
@@ -6922,6 +6943,8 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
         created_at = parse_iso_datetime(txn.get("created_at"))
         if not created_at:
             continue
+        if canceled_at and created_at <= canceled_at:
+            continue
 
         expires_at = created_at + timedelta(days=PAID_SUBSCRIPTION_DAYS)
         if expires_at <= now:
@@ -6934,6 +6957,254 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
         }
 
     return None
+
+
+def get_paid_plan_upgrade_rank(plan: Optional[str]) -> int:
+    normalized = (plan or "").strip().lower()
+    return PAID_PLAN_UPGRADE_ORDER.get(normalized, -1)
+
+
+def extract_stripe_object_id(value) -> Optional[str]:
+    if isinstance(value, str):
+        return value.strip() or None
+    if isinstance(value, dict):
+        return (value.get("id") or "").strip() or None
+    return (getattr(value, "id", None) or "").strip() or None
+
+
+async def get_checkout_session_payment_intent_id(session_id: str) -> Optional[str]:
+    session_id = (session_id or "").strip()
+    if not session_id or not STRIPE_API_KEY:
+        return None
+    try:
+        session = await asyncio.to_thread(
+            stripe.checkout.Session.retrieve,
+            session_id,
+            expand=["payment_intent", "subscription.latest_invoice.payment_intent"],
+        )
+    except Exception as exc:
+        logger.warning("Unable to retrieve checkout session %s for refund lookup: %s", session_id, exc)
+        return None
+
+    payment_intent_id = extract_stripe_object_id(getattr(session, "payment_intent", None))
+    if payment_intent_id:
+        return payment_intent_id
+
+    subscription = getattr(session, "subscription", None)
+    latest_invoice = getattr(subscription, "latest_invoice", None) if subscription else None
+    if latest_invoice:
+        return extract_stripe_object_id(getattr(latest_invoice, "payment_intent", None))
+    return None
+
+
+async def get_checkout_session_subscription_id(session_id: str) -> Optional[str]:
+    session_id = (session_id or "").strip()
+    if not session_id or not STRIPE_API_KEY:
+        return None
+    try:
+        session = await asyncio.to_thread(
+            stripe.checkout.Session.retrieve,
+            session_id,
+            expand=["subscription"],
+        )
+    except Exception as exc:
+        logger.warning("Unable to retrieve checkout session %s for subscription lookup: %s", session_id, exc)
+        return None
+    return extract_stripe_object_id(getattr(session, "subscription", None))
+
+
+def calculate_prorated_plan_refund_amount(transaction: dict, *, as_of: Optional[datetime] = None) -> int:
+    amount_total = int(transaction.get("amount_total") or 0)
+    if amount_total <= 0:
+        return 0
+
+    created_at = parse_iso_datetime(transaction.get("created_at"))
+    if not created_at:
+        return 0
+
+    expires_at = created_at + timedelta(days=PAID_SUBSCRIPTION_DAYS)
+    current_time = as_of or datetime.now(timezone.utc)
+    if current_time >= expires_at:
+        return 0
+
+    total_seconds = max(1, int((expires_at - created_at).total_seconds()))
+    remaining_seconds = max(0, int((expires_at - current_time).total_seconds()))
+    refund_amount = int(round(amount_total * (remaining_seconds / total_seconds)))
+    return max(0, min(amount_total, refund_amount))
+
+
+async def maybe_refund_previous_plan_for_upgrade(current_transaction: dict, upgraded_plan: str) -> Optional[dict]:
+    previous_transaction_id = (current_transaction.get("upgrade_from_transaction_id") or "").strip()
+    if not previous_transaction_id:
+        return None
+
+    previous_txn = await db.payment_transactions.find_one({"id": previous_transaction_id}, {"_id": 0})
+    if not previous_txn:
+        logger.warning("Upgrade refund skipped because previous transaction %s was not found", previous_transaction_id)
+        return None
+
+    if (previous_txn.get("refund_status") or "").strip().lower() == "refunded" or previous_txn.get("refund_processed_at"):
+        return previous_txn
+
+    previous_plan = (previous_txn.get("plan") or "").strip().lower()
+    if get_paid_plan_upgrade_rank(upgraded_plan) <= get_paid_plan_upgrade_rank(previous_plan):
+        logger.info(
+            "Skipping plan refund because %s -> %s is not an upgrade",
+            previous_plan,
+            upgraded_plan,
+        )
+        return previous_txn
+
+    refund_amount = calculate_prorated_plan_refund_amount(previous_txn)
+    if refund_amount <= 0:
+        logger.info("Skipping plan refund for %s because no refundable balance remains", previous_transaction_id)
+        return previous_txn
+
+    payment_intent_id = (previous_txn.get("payment_intent") or "").strip() or await get_checkout_session_payment_intent_id(previous_txn.get("session_id"))
+    if not payment_intent_id:
+        await db.payment_transactions.update_one(
+            {"id": previous_transaction_id},
+            {"$set": {
+                "refund_status": "manual_review",
+                "refund_error": "Missing payment intent for refund",
+                "refund_requested_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
+        )
+        logger.warning("Unable to refund previous plan transaction %s because payment intent is missing", previous_transaction_id)
+        return previous_txn
+
+    now = datetime.now(timezone.utc).isoformat()
+    lock_result = await db.payment_transactions.find_one_and_update(
+        {
+            "id": previous_transaction_id,
+            "$or": [
+                {"refund_status": {"$exists": False}},
+                {"refund_status": None},
+                {"refund_status": {"$nin": ["processing", "refunded"]}},
+            ],
+        },
+        {"$set": {
+            "refund_status": "processing",
+            "refund_requested_at": now,
+            "refund_amount": refund_amount,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not lock_result:
+        return previous_txn
+
+    try:
+        refund = await asyncio.to_thread(
+            stripe.Refund.create,
+            payment_intent=payment_intent_id,
+            amount=refund_amount,
+            reason="requested_by_customer",
+            metadata={
+                "upgrade_from_transaction_id": previous_transaction_id,
+                "upgrade_to_plan": upgraded_plan,
+                "upgrade_to_transaction_id": current_transaction.get("id") or "",
+            },
+        )
+    except Exception as exc:
+        logger.exception("Failed to refund previous plan transaction %s", previous_transaction_id)
+        await db.payment_transactions.update_one(
+            {"id": previous_transaction_id},
+            {"$set": {
+                "refund_status": "failed",
+                "refund_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
+        )
+        return previous_txn
+
+    await db.payment_transactions.update_one(
+        {"id": previous_transaction_id},
+        {"$set": {
+            "payment_status": "refunded",
+            "status": "refunded",
+            "refund_status": "refunded",
+            "refund_processed_at": datetime.now(timezone.utc).isoformat(),
+            "refund_amount": getattr(refund, "amount", refund_amount),
+            "refund_currency": getattr(refund, "currency", previous_txn.get("currency") or "usd"),
+            "refund_id": getattr(refund, "id", None),
+            "refund_payment_intent": payment_intent_id,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }}
+    )
+    current_transaction_id = (current_transaction.get("id") or "").strip()
+    if current_transaction_id:
+        await db.payment_transactions.update_one(
+            {"id": current_transaction_id},
+            {"$set": {
+                "upgrade_refund_status": "refunded",
+                "upgrade_refund_amount": getattr(refund, "amount", refund_amount),
+                "upgrade_refunded_transaction_id": previous_transaction_id,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }}
+        )
+    return {
+        **previous_txn,
+        "refund_status": "refunded",
+        "refund_amount": getattr(refund, "amount", refund_amount),
+        "refund_id": getattr(refund, "id", None),
+        "refund_payment_intent": payment_intent_id,
+    }
+
+
+async def cancel_paid_subscription_for_user(user: dict, admin: dict, reason: Optional[str] = None) -> dict:
+    current_subscription = await get_active_paid_subscription(user)
+    if not current_subscription:
+        raise HTTPException(status_code=400, detail="This user does not have an active paid subscription")
+
+    subscription_id = (current_subscription.get("subscription_id") or "").strip() or await get_checkout_session_subscription_id(current_subscription.get("session_id"))
+    if not subscription_id:
+        raise HTTPException(status_code=400, detail="Unable to locate the Stripe subscription to cancel")
+
+    canceled_at = datetime.now(timezone.utc).isoformat()
+    cancel_reason = (reason or "").strip() or "Canceled by admin"
+
+    if STRIPE_API_KEY:
+        try:
+            await asyncio.to_thread(stripe.Subscription.delete, subscription_id)
+        except Exception as exc:
+            logger.exception("Failed to cancel Stripe subscription %s for user %s", subscription_id, user.get("email"))
+            raise HTTPException(status_code=502, detail=f"Stripe cancellation failed: {exc}") from exc
+
+    user_record_id = resolve_user_record_id(user.get("_id"))
+    await db.users.update_one(
+        {"_id": user_record_id},
+        {"$set": {
+            "plan": "artist",
+            "subscription_status": "canceled",
+            "subscription_canceled_at": canceled_at,
+            "subscription_canceled_reason": cancel_reason,
+            "subscription_canceled_by": admin.get("_id"),
+            "team_access_enabled": False if user.get("plan") in SELF_SERVE_PAID_PLANS else user.get("team_access_enabled", False),
+            "updated_at": canceled_at,
+        }},
+    )
+
+    txn_id = (current_subscription.get("id") or "").strip()
+    if txn_id:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "subscription_status": "canceled",
+                "subscription_canceled_at": canceled_at,
+                "subscription_canceled_reason": cancel_reason,
+                "subscription_canceled_by": admin.get("_id"),
+                "updated_at": canceled_at,
+            }},
+        )
+
+    return {
+        "subscription_id": subscription_id,
+        "canceled_at": canceled_at,
+        "reason": cancel_reason,
+        "previous_plan": current_subscription.get("plan"),
+    }
 
 
 def has_branding_access(user: dict) -> bool:
@@ -7507,6 +7778,10 @@ class AdminReviewUpdate(BaseModel):
 
 class AdminBanUserRequest(BaseModel):
     duration_days: Optional[int] = None
+    reason: Optional[str] = None
+
+
+class AdminCancelSubscriptionRequest(BaseModel):
     reason: Optional[str] = None
 
 
@@ -9097,6 +9372,23 @@ async def create_checkout(request: Request):
         "price_id": plan_config["price_id"],
     }
 
+    current_subscription = await get_active_paid_subscription(user)
+    if current_subscription:
+        current_plan = (current_subscription.get("plan") or "").strip().lower()
+        current_rank = get_paid_plan_upgrade_rank(current_plan)
+        target_rank = get_paid_plan_upgrade_rank(plan)
+        if current_plan and current_plan == plan:
+            pass
+        elif current_rank > target_rank >= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Plan downgrades are not available from checkout. Please contact support if you need help changing plans.",
+            )
+        elif current_rank >= 0 and target_rank > current_rank:
+            metadata["upgrade_from_plan"] = current_plan
+            metadata["upgrade_from_transaction_id"] = current_subscription.get("id")
+            metadata["upgrade_from_session_id"] = current_subscription.get("session_id")
+
     if referral_slug:
         referral_page = await db.affiliate_pages.find_one({"slug": normalize_affiliate_slug(referral_slug)}, {"_id": 0})
         if referral_page and referral_page.get("active", True):
@@ -9165,6 +9457,9 @@ async def create_checkout(request: Request):
         "affiliate_page_id": referral_page.get("id") if referral_page else None,
         "affiliate_name": referral_page.get("name") if referral_page else None,
         "affiliate_promo_code": resolve_affiliate_promo_code(referral_page) if referral_page else None,
+        "upgrade_from_plan": metadata.get("upgrade_from_plan"),
+        "upgrade_from_transaction_id": metadata.get("upgrade_from_transaction_id"),
+        "upgrade_from_session_id": metadata.get("upgrade_from_session_id"),
         "created_at": datetime.now(timezone.utc).isoformat()
     })
     
@@ -9547,11 +9842,17 @@ async def check_payment_status(session_id: str, request: Request):
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe not configured")
 
-    session = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id)
+    session = await asyncio.to_thread(
+        stripe.checkout.Session.retrieve,
+        session_id,
+        expand=["payment_intent", "subscription.latest_invoice.payment_intent"],
+    )
     payment_status = session.payment_status
     status = session.status
     amount_total = session.amount_total
     currency = session.currency
+    payment_intent_id = extract_stripe_object_id(getattr(session, "payment_intent", None))
+    subscription_id = extract_stripe_object_id(getattr(session, "subscription", None))
     
     # Update payment transaction
     txn = await db.payment_transactions.find_one({"session_id": session_id})
@@ -9565,6 +9866,8 @@ async def check_payment_status(session_id: str, request: Request):
                 "status": status,
                 "amount_total": amount_total,
                 "currency": currency,
+                "payment_intent": payment_intent_id,
+                "subscription_id": subscription_id,
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }}
         )
@@ -9616,8 +9919,20 @@ async def check_payment_status(session_id: str, request: Request):
                     plan = "label"
                 await db.users.update_one(
                     {"_id": ObjectId(txn["user_id"])},
-                    {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                    {"$set": {
+                        "plan": plan,
+                        "plan_upgraded_at": datetime.now(timezone.utc).isoformat(),
+                        "subscription_status": "active",
+                        "subscription_canceled_at": None,
+                        "subscription_canceled_reason": None,
+                        "subscription_canceled_by": None,
+                    }}
                 )
+                if (txn.get("upgrade_from_transaction_id") or "").strip():
+                    await maybe_refund_previous_plan_for_upgrade(
+                        {**txn, "payment_intent": payment_intent_id, "subscription_id": subscription_id},
+                        plan,
+                    )
                 referral_slug = (txn.get("referral_slug") or "").strip().lower()
                 if referral_slug:
                     await db.affiliate_pages.update_one(
@@ -9794,6 +10109,13 @@ async def stripe_webhook(request: Request):
             user_id = metadata.get("user_id")
             plan = (metadata.get("plan") or "label").strip().lower()
             purpose = (metadata.get("purpose") or "plan_subscription").strip().lower()
+            checkout_session = await asyncio.to_thread(
+                stripe.checkout.Session.retrieve,
+                webhook_response.session_id,
+                expand=["payment_intent", "subscription.latest_invoice.payment_intent"],
+            )
+            payment_intent_id = extract_stripe_object_id(getattr(checkout_session, "payment_intent", None))
+            subscription_id = extract_stripe_object_id(getattr(checkout_session, "subscription", None))
             
             # Update transaction
             await db.payment_transactions.update_one(
@@ -9803,6 +10125,8 @@ async def stripe_webhook(request: Request):
                     "event_type": webhook_response.event_type,
                     "amount_total": getattr(webhook_response, "amount_total", None),
                     "currency": getattr(webhook_response, "currency", None),
+                    "payment_intent": payment_intent_id,
+                    "subscription_id": subscription_id,
                     "updated_at": datetime.now(timezone.utc).isoformat()
                 }}
             )
@@ -9851,7 +10175,20 @@ async def stripe_webhook(request: Request):
                 if user_id:
                     await db.users.update_one(
                         {"_id": ObjectId(user_id)},
-                        {"$set": {"plan": plan, "plan_upgraded_at": datetime.now(timezone.utc).isoformat()}}
+                        {"$set": {
+                            "plan": plan,
+                            "plan_upgraded_at": datetime.now(timezone.utc).isoformat(),
+                            "subscription_status": "active",
+                            "subscription_canceled_at": None,
+                            "subscription_canceled_reason": None,
+                            "subscription_canceled_by": None,
+                        }}
+                    )
+                txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
+                if txn and (txn.get("upgrade_from_transaction_id") or "").strip():
+                    await maybe_refund_previous_plan_for_upgrade(
+                        {**txn, "payment_intent": payment_intent_id, "subscription_id": subscription_id},
+                        plan,
                     )
 
         return {"status": "ok"}
@@ -15416,6 +15753,23 @@ async def ban_user(user_id: str, payload: AdminBanUserRequest, request: Request)
         }},
     )
     return {"message": "User banned", "banned_until": banned_until}
+
+
+@api_router.post("/admin/users/{user_id}/cancel-subscription")
+async def cancel_user_subscription(user_id: str, payload: AdminCancelSubscriptionRequest, request: Request):
+    admin = await get_current_user(request)
+    if admin["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    result = await cancel_paid_subscription_for_user(target, admin, payload.reason)
+    return {
+        "message": "Subscription canceled and account moved to Artist",
+        **result,
+    }
 
 
 @api_router.post("/admin/users/{user_id}/unban")

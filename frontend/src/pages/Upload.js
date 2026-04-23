@@ -440,8 +440,10 @@ export default function Upload() {
   );
   const currentVevoChannelReference = (existingRelease?.vevo_channel_reference || vevoChannelReference || '').trim();
   const currentVevoChannelReviewStatus = (existingRelease?.vevo_channel_review_status || '').trim().toLowerCase();
+  const currentVevoChannelPaymentStatus = (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase();
   const currentUserVevoChannelStatus = (user?.vevo_channel_status || user?.vevo_channel_review_status || '').trim().toLowerCase();
   const currentUserVevoChannelReady = currentUserVevoChannelStatus === 'approved';
+  const vevoChannelPaid = (currentVevoChannelPaymentStatus === 'paid') || currentUserVevoChannelReady;
   const vevoChannelReady = !isVideoDistribution
     ? true
     : currentVevoChannelAction === 'existing'
@@ -1570,6 +1572,13 @@ export default function Upload() {
                       Set your Vevo channel details here, then continue to payment.
                     </p>
                   </div>
+                  {vevoChannelPaid && (
+                    <div className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200">
+                      {currentVevoChannelReviewStatus === 'approved' || currentUserVevoChannelReady
+                        ? 'VEVO channel paid and approved'
+                        : 'VEVO setup fee paid'}
+                    </div>
+                  )}
                 </div>
 
                 <RadioGroup
@@ -1604,6 +1613,11 @@ export default function Upload() {
                       className="mt-1 bg-surface border-white/10 text-white"
                       data-testid="vevo-channel-reference"
                     />
+                    {vevoChannelPaid && (
+                      <p className="mt-2 text-xs text-emerald-300">
+                        This release already has a paid VEVO setup on file.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
@@ -1611,6 +1625,11 @@ export default function Upload() {
                     <p className="mt-1">
                       New Vevo channels must be submitted at least 21 days before your release date. Existing channels need at least 10 business days.
                     </p>
+                    {vevoChannelPaid && (
+                      <p className="mt-3 text-xs text-emerald-300">
+                        Your VEVO channel setup fee is already paid, so this release is linked to an approved setup request.
+                      </p>
+                    )}
                   </div>
                 )}
 

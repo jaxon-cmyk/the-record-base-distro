@@ -69,11 +69,10 @@ export function Layout({ children }) {
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
   const visibleAdminGroups = ['Overview', 'Operations', 'Publishing', 'People', 'Security'];
   const isViewer = user?.role === 'viewer';
-  const isRestrictedTeamRole = ['artist', 'viewer'].includes(user?.role);
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
-  const canAccessTeamManagement = (isLabelPlan && !isRestrictedTeamRole) || isAdmin;
+  const canAccessTeamManagement = isLabelPlan;
   const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
 
   useEffect(() => {
@@ -186,12 +185,6 @@ export function Layout({ children }) {
       setUpgradeModalOpen(true);
       return false;
     }
-    if (item.requiresLabel && isLabelPlan && !canAccessTeamManagement) {
-      e.preventDefault();
-      setAccessDeniedMessage('Your current team role does not include team management access. Ask your owner or admin if you need this panel.');
-      setAccessDeniedModalOpen(true);
-      return false;
-    }
     if (item.requiresRoster && !canAccessArtistRoster) {
       e.preventDefault();
       if (canAccessArtistRoster || isAdmin || !!user?.team_id) {
@@ -214,7 +207,7 @@ export function Layout({ children }) {
       {/* Header */}
       <header className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
-          <div className="flex items-center justify-between h-16">
+          <div className="flex items-center justify-between h-16 gap-4">
             {/* Logo */}
             <Link to="/" className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3" data-testid="logo-link">
               <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
@@ -226,7 +219,7 @@ export function Layout({ children }) {
             </Link>
 
             {/* Desktop Nav */}
-            <nav className="hidden md:flex items-center gap-0.5 min-w-0 flex-1">
+            <nav className="hidden md:flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
@@ -306,10 +299,14 @@ export function Layout({ children }) {
             </nav>
 
             {/* User Menu */}
-            <div className="flex items-center gap-2 shrink-0 ml-3">
+            <div className="ml-auto flex items-center gap-3 shrink-0 pl-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="relative text-gray-300 hover:text-white px-2" data-testid="notifications-trigger">
+                  <Button
+                    variant="ghost"
+                    className="relative flex h-10 w-10 items-center justify-center rounded-full p-0 text-gray-300 hover:bg-white/5 hover:text-white"
+                    data-testid="notifications-trigger"
+                  >
                     <Bell className="w-5 h-5" />
                     {notificationsUnreadCount > 0 && (
                       <span className="absolute -top-1 -right-1 inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-[#0070f3] px-1 text-[10px] font-bold text-white">
@@ -370,14 +367,18 @@ export function Layout({ children }) {
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="text-white px-2" data-testid="user-menu-trigger">
-                    <div className="w-8 h-8 rounded-full bg-[#0070f3]/20 flex items-center justify-center mr-2">
+                  <Button
+                    variant="ghost"
+                    className="flex h-10 items-center gap-2 rounded-full px-3 text-white hover:bg-white/5"
+                    data-testid="user-menu-trigger"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-[#0070f3]/20 flex items-center justify-center shrink-0">
                       <span className="text-[#0070f3] font-semibold text-sm">
                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                       </span>
                     </div>
-                    <span className="hidden sm:block text-sm">{user?.name}</span>
-                    <ChevronDown className="w-4 h-4 ml-1" />
+                    <span className="hidden sm:block max-w-[9rem] truncate text-sm">{user?.name}</span>
+                    <ChevronDown className="w-4 h-4 shrink-0" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="bg-surface border-white/10">

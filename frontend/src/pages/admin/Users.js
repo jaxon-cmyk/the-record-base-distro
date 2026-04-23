@@ -121,6 +121,7 @@ export default function AdminUsers() {
   const [banDuration, setBanDuration] = useState('30');
   const [banReason, setBanReason] = useState('');
   const [banSaving, setBanSaving] = useState(false);
+  const [cancelSaving, setCancelSaving] = useState(false);
 
   useEffect(() => {
     loadUsers();
@@ -207,6 +208,28 @@ export default function AdminUsers() {
       setBanSaving(false);
     }
   };
+
+  const handleCancelSubscription = async () => {
+    if (!editUser) return;
+    if (!window.confirm(`Cancel ${editUser.name || editUser.email}'s subscription and move them to Artist immediately?`)) return;
+    setCancelSaving(true);
+    try {
+      await adminAPI.cancelUserSubscription(editUser.id, {
+        reason: 'Canceled by admin from user management',
+      });
+      await loadUsers();
+      setEditUser(null);
+    } catch (err) {
+      console.error('Failed to cancel subscription:', err);
+    } finally {
+      setCancelSaving(false);
+    }
+  };
+
+  const canCancelSubscription = Boolean(
+    editUser?.has_paid_subscription &&
+    ['manager', 'label'].includes((editUser?.active_paid_plan || editUser?.plan || '').toLowerCase())
+  );
 
   const getBanLabel = (user) => {
     if (!user?.banned_at) return null;
@@ -527,6 +550,15 @@ export default function AdminUsers() {
                   />
                 </div>
 
+                {canCancelSubscription && (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-4 py-3">
+                    <p className="text-sm text-white font-medium">Active subscription detected</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Canceling will terminate the Stripe subscription right away and move this account back to Artist immediately.
+                    </p>
+                  </div>
+                )}
+
                 <Button
                   onClick={handleSave}
                   disabled={saving}
@@ -534,6 +566,15 @@ export default function AdminUsers() {
                   data-testid="save-user-btn"
                 >
                   {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Check className="w-4 h-4 mr-2" /> Save Changes</>}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleCancelSubscription}
+                  disabled={cancelSaving || !canCancelSubscription}
+                  variant="outline"
+                  className="w-full border-red-500/30 text-red-300 hover:bg-red-500/10"
+                >
+                  {cancelSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Canceling...</> : 'Cancel Subscription and Move to Artist'}
                 </Button>
               </div>
             )}

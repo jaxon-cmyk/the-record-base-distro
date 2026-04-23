@@ -42,11 +42,10 @@ export default function Team() {
   const [updatingMemberId, setUpdatingMemberId] = useState('');
   const [updatingInviteId, setUpdatingInviteId] = useState('');
 
-  const isOwner = user?.role === 'label_owner' || user?.role === 'owner';
   const isAdmin = user && ['owner', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
-  const canAccessTeamManagement = (isLabelPlan && !['artist', 'viewer'].includes(user?.role)) || isAdmin;
-  const canEditRoles = user && ['label_owner', 'label_manager', 'owner', 'admin'].includes(user.role);
+  const canAccessTeamManagement = isLabelPlan;
+  const canEditRoles = isLabelPlan;
 
   useEffect(() => {
     if (canAccessTeamManagement) {

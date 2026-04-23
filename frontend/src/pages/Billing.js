@@ -124,6 +124,11 @@ export default function Billing() {
                             <p className="text-white font-semibold">{upgrade.label}</p>
                           </div>
                           <p className="text-sm text-gray-400 mb-2">{upgrade.description}</p>
+                          {summary?.active_paid_plan === 'manager' && upgrade.plan === 'label' && (
+                            <p className="text-xs text-emerald-300 mb-2">
+                              Upgrading from Manager to Label automatically refunds the unused portion of your Manager plan.
+                            </p>
+                          )}
                           <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>
                         </div>
                         <Button onClick={() => startCheckout(upgrade.plan)} disabled={checkoutPlan === upgrade.plan} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
