@@ -9967,6 +9967,58 @@ async def get_my_vevo_channel_signup(request: Request):
     }
 
 
+async def get_vevo_eligible_artist_options(user: dict) -> List[dict]:
+    options: list[dict] = []
+    seen_names: set[str] = set()
+
+    def add_option(name: Optional[str], *, source: str = "account", release_id: Optional[str] = None) -> None:
+        normalized = (name or "").strip()
+        if not normalized:
+            return
+        key = normalized.lower()
+        if key in seen_names:
+            return
+        seen_names.add(key)
+        options.append({
+            "name": normalized,
+            "source": source,
+            "release_id": release_id,
+        })
+
+    paid_release_query = {
+        "user_id": user["_id"],
+        "$or": [
+            {"vevo_channel_payment_status": "paid"},
+            {"vevo_channel_review_status": "approved"},
+            {"vevo_channel_paid_at": {"$ne": None}},
+        ],
+    }
+    releases = await db.releases.find(
+        paid_release_query,
+        {"_id": 0, "id": 1, "primary_artists": 1, "assigned_artist_name": 1},
+    ).to_list(200)
+    for release in releases:
+        add_option(release.get("assigned_artist_name"), source="release", release_id=release.get("id"))
+        for artist_name in release.get("primary_artists") or []:
+            add_option(artist_name, source="release", release_id=release.get("id"))
+
+    signup_records = await db.vevo_channel_signups.find(
+        {"user_id": user["_id"], "payment_status": "paid"},
+        {"_id": 0, "id": 1, "artist_name": 1, "vevo_channel_name": 1},
+    ).to_list(50)
+    for signup in signup_records:
+        add_option(signup.get("artist_name"), source="signup", release_id=signup.get("id"))
+        add_option(signup.get("vevo_channel_name"), source="signup", release_id=signup.get("id"))
+
+    return options
+
+
+@api_router.get("/vevo/artist-options")
+async def get_vevo_artist_options(request: Request):
+    user = await get_current_user(request)
+    return {"items": await get_vevo_eligible_artist_options(user)}
+
+
 @api_router.post("/vevo/channel-signups")
 async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: Request):
     user = await get_current_user(request)
@@ -9976,6 +10028,13 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
         raise HTTPException(status_code=400, detail="VEVO channel name is required")
     if len(payload.vevo_channel_name.strip()) > 20:
         raise HTTPException(status_code=400, detail="VEVO channel name must be 20 characters or fewer")
+
+    eligible_artists = await get_vevo_eligible_artist_options(user)
+    eligible_names = {item["name"].strip().lower() for item in eligible_artists if item.get("name")}
+    if not eligible_names:
+        raise HTTPException(status_code=400, detail="No VEVO-eligible artists are available yet")
+    if payload.artist_name.strip().lower() not in eligible_names:
+        raise HTTPException(status_code=400, detail="Choose a VEVO-eligible artist from the dropdown")
 
     signup = await db.vevo_channel_signups.find_one(
         {
@@ -10015,7 +10074,11 @@ async def get_billing_summary(request: Request):
         {"_id": 0}
     ).sort("created_at", -1).to_list(20)
 
-    account_plan = user.get("active_paid_plan") or "artist"
+    selected_plan = (user.get("plan") or "").strip().lower() or None
+    active_paid_plan = (user.get("active_paid_plan") or "").strip().lower() or None
+    display_plan = active_paid_plan or selected_plan or "artist"
+    billing_status = "active" if user.get("has_paid_subscription") else "selected" if selected_plan in {"manager", "label"} else "free"
+    account_plan = active_paid_plan or "artist"
     recommended_upgrades = []
     if account_plan not in {"manager", "label"}:
         recommended_upgrades.extend([
@@ -10058,11 +10121,12 @@ async def get_billing_summary(request: Request):
     paid_transaction_count = len(paid_transactions)
 
     return {
-        "current_plan": account_plan,
-        "active_paid_plan": user.get("active_paid_plan"),
+        "current_plan": display_plan,
+        "selected_plan": selected_plan,
+        "active_paid_plan": active_paid_plan,
         "role": user.get("role"),
         "has_paid_subscription": bool(user.get("has_paid_subscription")),
-        "billing_status": "active" if user.get("has_paid_subscription") else "free",
+        "billing_status": billing_status,
         "renewal_date": renewal_date,
         "invoice_count": paid_transaction_count,
         "latest_paid_transaction": {

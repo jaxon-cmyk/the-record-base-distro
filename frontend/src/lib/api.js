@@ -163,6 +163,7 @@ export const paymentsAPI = {
 
 export const vevoAPI = {
   getCurrentSignup: () => api.get('/vevo/channel-signups/me'),
+  getArtistOptions: () => api.get('/vevo/artist-options'),
   submitSignup: (data) => api.post('/vevo/channel-signups', data),
 };
 

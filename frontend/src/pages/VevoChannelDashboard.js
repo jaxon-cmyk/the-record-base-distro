@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { paymentsAPI, vevoAPI } from '../lib/api';
 import { CheckCircle2, CreditCard, Loader2, Music4, ShieldCheck, Sparkles } from 'lucide-react';
 
@@ -18,6 +19,7 @@ export default function VevoChannelDashboard() {
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [currentSignup, setCurrentSignup] = useState(null);
+  const [artistOptions, setArtistOptions] = useState([]);
   const [hasApprovedChannel, setHasApprovedChannel] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
@@ -40,10 +42,14 @@ export default function VevoChannelDashboard() {
   const loadCurrentSignup = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await vevoAPI.getCurrentSignup();
-      const signup = data?.signup || null;
+      const [{ data: signupData }, { data: artistData }] = await Promise.all([
+        vevoAPI.getCurrentSignup(),
+        vevoAPI.getArtistOptions(),
+      ]);
+      const signup = signupData?.signup || null;
+      setArtistOptions(artistData?.items || []);
       setCurrentSignup(signup);
-      setHasApprovedChannel(Boolean(data?.has_approved_channel));
+      setHasApprovedChannel(Boolean(signupData?.has_approved_channel));
       if (signup) {
         setPaymentVerified((signup.payment_status || '').toLowerCase() === 'paid');
         setForm((current) => ({
@@ -102,6 +108,8 @@ export default function VevoChannelDashboard() {
   const reviewStatus = (currentSignup?.review_status || 'draft').toLowerCase();
   const paymentStatus = (currentSignup?.payment_status || (paymentVerified ? 'paid' : 'unpaid')).toLowerCase();
   const channelReady = hasApprovedChannel || reviewStatus === 'approved';
+  const selectedArtistName = form.artist_name.trim();
+  const canSubmitSignup = paymentStatus === 'paid' && artistOptions.some((artist) => artist.name === selectedArtistName);
 
   const handleCheckout = async () => {
     setCheckoutLoading(true);
@@ -134,6 +142,10 @@ export default function VevoChannelDashboard() {
     }
     if (!form.artist_name.trim() || !form.vevo_channel_name.trim()) {
       setError('Artist name and VEVO channel name are required.');
+      return;
+    }
+    if (!canSubmitSignup) {
+      setError('Choose a VEVO-eligible artist from the dropdown before submitting.');
       return;
     }
     if (form.vevo_channel_name.trim().length > 20) {
@@ -275,8 +287,23 @@ export default function VevoChannelDashboard() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Artist name</label>
-                    <Input value={form.artist_name} onChange={handleChange('artist_name')} placeholder="Artist name" className="bg-surface border-white/10 text-white" />
-                    <p className="mt-1 text-xs text-gray-500">Keep the VEVO name to 20 characters or fewer.</p>
+                    <Select value={form.artist_name} onValueChange={(value) => setForm((current) => ({ ...current, artist_name: value }))} disabled={!artistOptions.length}>
+                      <SelectTrigger className="bg-surface border-white/10 text-white">
+                        <SelectValue placeholder={artistOptions.length ? 'Choose a VEVO-eligible artist' : 'No VEVO-eligible artists available'} />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        {artistOptions.map((artist) => (
+                          <SelectItem key={`${artist.source}:${artist.name}`} value={artist.name} className="text-white">
+                            {artist.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="mt-1 text-xs text-gray-500">
+                      {artistOptions.length
+                        ? 'Only artists tied to your VEVO-paid access appear here.'
+                        : 'No VEVO-eligible artists are available yet.'}
+                    </p>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">VEVO channel name</label>

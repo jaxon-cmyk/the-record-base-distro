@@ -11,6 +11,9 @@ export default function Billing() {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
+  const displayPlan = summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist';
+  const planStatus = (summary?.billing_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
+  const planStatusLabel = planStatus === 'active' ? 'Active' : planStatus === 'selected' ? 'Selected' : 'Free';
 
   useEffect(() => {
     const load = async () => {
@@ -68,13 +71,17 @@ export default function Billing() {
               </div>
 
               <div className="rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/10 p-5 mb-6">
-                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Active</p>
-                <h3 className="font-unbounded text-3xl text-white capitalize">{summary?.active_paid_plan || user?.active_paid_plan || 'artist'}</h3>
+                <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">{planStatusLabel}</p>
+                <h3 className="font-unbounded text-3xl text-white capitalize">{displayPlan}</h3>
                 <p className="text-sm text-blue-100 mt-3">
-                  {summary?.active_paid_plan === 'label'
+                  {planStatus === 'active' && displayPlan === 'label'
                     ? 'You already have the full branded label workflow.'
-                    : summary?.active_paid_plan === 'manager'
+                    : planStatus === 'active' && displayPlan === 'manager'
                     ? 'You have team-friendly oversight and roster workflow support.'
+                    : planStatus === 'selected' && displayPlan === 'label'
+                    ? 'Label is selected for this account. Complete payment to activate team management and branding tools.'
+                    : planStatus === 'selected' && displayPlan === 'manager'
+                    ? 'Manager is selected for this account. Complete payment to activate roster workflow and team access.'
                     : 'You can upgrade here when you are ready for stronger collaboration and branding tools.'}
                 </p>
               </div>
@@ -84,7 +91,11 @@ export default function Billing() {
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Billing Status</p>
                   <p className="text-white font-semibold capitalize">{summary?.billing_status || 'free'}</p>
                   <p className="text-xs text-gray-400 mt-2">
-                    {summary?.has_paid_subscription ? 'Paid subscription data is being tracked on this account.' : 'This account is currently operating without an active paid subscription.'}
+                    {summary?.has_paid_subscription
+                      ? 'Paid subscription data is being tracked on this account.'
+                      : summary?.billing_status === 'selected'
+                      ? `The ${displayPlan} plan is selected, but payment has not been activated yet.`
+                      : 'This account is currently operating without an active paid subscription.'}
                   </p>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
