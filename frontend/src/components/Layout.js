@@ -31,6 +31,7 @@ const adminNavItems = [
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
   { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager, group: 'Operations' },
   { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank, group: 'Operations' },
+  { path: '/admin/billing', label: 'Billing', roles: adminPanelRoles.billing, icon: CreditCard, group: 'Finance' },
   { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns, group: 'Operations' },
   { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export, group: 'Operations' },
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess, group: 'Operations' },
@@ -67,7 +68,7 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
-  const visibleAdminGroups = ['Overview', 'Operations', 'Publishing', 'People', 'Security'];
+  const visibleAdminGroups = ['Overview', 'Operations', 'Finance', 'Publishing', 'People', 'Security'];
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');

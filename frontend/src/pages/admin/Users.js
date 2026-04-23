@@ -439,6 +439,34 @@ export default function AdminUsers() {
                   <p className="text-gray-500 text-sm">{editUser.email}</p>
                 </div>
 
+                {canCancelSubscription ? (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium text-white">Active subscription detected</p>
+                        <p className="text-xs text-gray-300 mt-1">
+                          Cancel this paid plan and move the account back to Artist immediately.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={handleCancelSubscription}
+                      disabled={cancelSaving || !canCancelSubscription}
+                      className="mt-3 w-full bg-red-600 hover:bg-red-500 text-white border-0"
+                    >
+                      {cancelSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Canceling...</> : 'Cancel Subscription and Move to Artist'}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <p className="text-sm text-white font-medium">No active paid subscription</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      This account is already on Artist or does not have a cancelable live paid plan.
+                    </p>
+                  </div>
+                )}
+
                 <div>
                   <label className="text-gray-400 text-sm block mb-1">Plan</label>
                   <Select value={editPlan} onValueChange={setEditPlan}>
@@ -550,15 +578,6 @@ export default function AdminUsers() {
                   />
                 </div>
 
-                {canCancelSubscription && (
-                  <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-4 py-3">
-                    <p className="text-sm text-white font-medium">Active subscription detected</p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      Canceling will terminate the Stripe subscription right away and move this account back to Artist immediately.
-                    </p>
-                  </div>
-                )}
-
                 <Button
                   onClick={handleSave}
                   disabled={saving}
@@ -566,15 +585,6 @@ export default function AdminUsers() {
                   data-testid="save-user-btn"
                 >
                   {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Check className="w-4 h-4 mr-2" /> Save Changes</>}
-                </Button>
-                <Button
-                  type="button"
-                  onClick={handleCancelSubscription}
-                  disabled={cancelSaving || !canCancelSubscription}
-                  variant="outline"
-                  className="w-full border-red-500/30 text-red-300 hover:bg-red-500/10"
-                >
-                  {cancelSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Canceling...</> : 'Cancel Subscription and Move to Artist'}
                 </Button>
               </div>
             )}

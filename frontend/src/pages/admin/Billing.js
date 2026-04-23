@@ -1,0 +1,483 @@
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Layout } from '../../components/Layout';
+import { adminAPI } from '../../lib/api';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
+import { Loader2, Search, Crown, CreditCard, Users2, Check, RefreshCw, Ban, ShieldAlert, BadgeDollarSign } from 'lucide-react';
+
+const planOptions = [
+  { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
+  { value: 'partner', label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20' },
+  { value: 'manager', label: 'Manager', color: 'text-cyan-400', bg: 'bg-cyan-500/20' },
+  { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
+  { value: 'enterprise', label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20' },
+];
+
+function planBadge(plan) {
+  const item = planOptions.find((option) => option.value === plan) || planOptions[0];
+  return (
+    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${item.bg} ${item.color}`}>
+      {item.label}
+    </span>
+  );
+}
+
+function statusBadge(user) {
+  const status = (user?.subscription_status || '').toLowerCase();
+  if (status === 'canceling') {
+    return <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-300">Canceling</span>;
+  }
+  if (user?.has_paid_subscription) {
+    return <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">Active</span>;
+  }
+  if ((user?.plan || '').toLowerCase() === 'enterprise') {
+    return <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-300">Enterprise</span>;
+  }
+  if ((user?.plan || '').toLowerCase() === 'label') {
+    return <span className="inline-flex items-center rounded-full bg-[#0070f3]/20 px-2.5 py-1 text-xs font-medium text-[#66a8ff]">Selected</span>;
+  }
+  return <span className="inline-flex items-center rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-gray-300">Free</span>;
+}
+
+function formatDate(value) {
+  if (!value) return '—';
+  try {
+    return new Date(value).toLocaleDateString();
+  } catch {
+    return '—';
+  }
+}
+
+export default function AdminBilling() {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [savingUserId, setSavingUserId] = useState(null);
+  const [cancelingUserId, setCancelingUserId] = useState(null);
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [search, setSearch] = useState('');
+  const [planFilter, setPlanFilter] = useState('all');
+  const [selectedPlan, setSelectedPlan] = useState('enterprise');
+  const [teamAccessEnabled, setTeamAccessEnabled] = useState(true);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const loadUsers = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await adminAPI.getUsers();
+      setUsers(data || []);
+      if (!selectedUserId && data?.length) {
+        setSelectedUserId(data[0].id);
+        setSelectedPlan((data[0].plan || 'enterprise').toLowerCase());
+        setTeamAccessEnabled(Boolean(data[0].team_access_enabled));
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to load billing accounts.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const selectedUser = users.find((user) => user.id === selectedUserId) || null;
+
+  useEffect(() => {
+    if (!selectedUser) return;
+    setSelectedPlan((selectedUser.plan || 'artist').toLowerCase());
+    setTeamAccessEnabled(Boolean(selectedUser.team_access_enabled));
+  }, [selectedUser?.id]);
+
+  const filteredUsers = useMemo(() => {
+    return users.filter((user) => {
+      const plan = (user.plan || '').toLowerCase();
+      const haystack = [user.name, user.email, user.artist_name, user.label_name, user.role, user.subscription_status]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      const matchesSearch = !search.trim() || haystack.includes(search.trim().toLowerCase());
+      const matchesPlan = planFilter === 'all' || plan === planFilter;
+      return matchesSearch && matchesPlan;
+    });
+  }, [users, search, planFilter]);
+
+  const metrics = useMemo(() => {
+    const counts = {
+      total: users.length,
+      active: users.filter((user) => user.has_paid_subscription).length,
+      canceling: users.filter((user) => (user.subscription_status || '').toLowerCase() === 'canceling').length,
+      enterprise: users.filter((user) => (user.plan || '').toLowerCase() === 'enterprise').length,
+      selected: users.filter((user) => ['manager', 'label'].includes((user.plan || '').toLowerCase()) && !user.has_paid_subscription).length,
+    };
+    return counts;
+  }, [users]);
+
+  const persistUser = async (user, nextPlan = selectedPlan, options = {}) => {
+    if (!user) return;
+    setSavingUserId(user.id);
+    setMessage('');
+    setError('');
+    try {
+      const nextTeamAccess = options.teamAccessEnabled ?? (nextPlan === 'enterprise' ? true : Boolean(user.team_access_enabled));
+      await adminAPI.updateUser(user.id, {
+        plan: nextPlan,
+        team_access_enabled: nextTeamAccess,
+      });
+      setMessage(`${user.name || user.email} updated to ${nextPlan}.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to update billing plan.');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const cancelSubscription = async (user) => {
+    if (!user) return;
+    if (!window.confirm(`Cancel ${user.name || user.email}'s subscription and move them back to Artist?`)) return;
+    setCancelingUserId(user.id);
+    setMessage('');
+    setError('');
+    try {
+      await adminAPI.cancelUserSubscription(user.id, {
+        reason: 'Canceled from admin billing center',
+      });
+      setMessage(`Canceled ${user.name || user.email}'s subscription.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to cancel subscription.');
+    } finally {
+      setCancelingUserId(null);
+    }
+  };
+
+  return (
+    <Layout>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff] mb-2">Admin Billing</p>
+            <h1 className="font-unbounded text-3xl font-bold text-white">Billing Control Center</h1>
+            <p className="text-gray-400 mt-2">Manage paid plans, enterprise access, and cancellation state from one place.</p>
+          </div>
+          <Button
+            onClick={loadUsers}
+            variant="outline"
+            className="border-white/10 bg-surface text-white hover:bg-white/5"
+          >
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Refresh
+          </Button>
+        </div>
+
+        {error && (
+          <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            {error}
+          </div>
+        )}
+        {message && (
+          <div className="mb-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            {message}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
+          </div>
+        ) : (
+          <div className="space-y-8">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+              {[
+                { label: 'All Accounts', value: metrics.total, icon: Users2, tone: 'text-white' },
+                { label: 'Active Paid', value: metrics.active, icon: CreditCard, tone: 'text-emerald-300' },
+                { label: 'Canceling', value: metrics.canceling, icon: ShieldAlert, tone: 'text-amber-300' },
+                { label: 'Enterprise', value: metrics.enterprise, icon: Crown, tone: 'text-amber-300' },
+                { label: 'Selected Paid', value: metrics.selected, icon: BadgeDollarSign, tone: 'text-[#66a8ff]' },
+              ].map((card) => {
+                const Icon = card.icon;
+                return (
+                  <div key={card.label} className="rounded-xl border border-white/10 bg-surface p-5">
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="w-11 h-11 rounded-lg bg-white/5 flex items-center justify-center">
+                        <Icon className={`w-5 h-5 ${card.tone}`} />
+                      </div>
+                      <span className={`text-3xl font-unbounded ${card.tone}`}>{card.value}</span>
+                    </div>
+                    <p className="text-sm text-gray-400">{card.label}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid xl:grid-cols-[0.95fr_1.05fr] gap-6">
+              <section className="rounded-xl border border-white/10 bg-surface p-6">
+                <div className="flex items-center gap-3 mb-5">
+                  <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                    <Crown className="w-5 h-5 text-[#66a8ff]" />
+                  </div>
+                  <div>
+                    <h2 className="font-unbounded text-lg text-white">Enterprise & Plan Tools</h2>
+                    <p className="text-sm text-gray-400">Pick a user and change their billing tier instantly.</p>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2 block">Account</label>
+                    <Select value={selectedUserId} onValueChange={setSelectedUserId}>
+                      <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                        <SelectValue placeholder="Choose a user" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10 max-h-[340px]">
+                        {users.map((user) => (
+                          <SelectItem key={user.id} value={user.id} className="text-white hover:bg-white/10">
+                            {(user.name || user.email || user.id).toString()}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2 block">New Plan</label>
+                      <Select value={selectedPlan} onValueChange={setSelectedPlan}>
+                        <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface border-white/10">
+                          {planOptions.map((plan) => (
+                            <SelectItem key={plan.value} value={plan.value} className="text-white hover:bg-white/10">
+                              {plan.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <Button
+                      onClick={() => persistUser(selectedUser, selectedPlan, { teamAccessEnabled })}
+                        disabled={!selectedUser || savingUserId === selectedUser?.id}
+                        className="flex-1 bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                      >
+                        {savingUserId === selectedUser?.id ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Saving...
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-4 h-4 mr-2" />
+                            Apply Plan
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg border border-white/10 bg-surface-elevated px-4 py-3">
+                    <div className="pr-4">
+                      <p className="text-sm text-white font-medium">Force Team Access</p>
+                      <p className="text-xs text-gray-400">Useful for non-enterprise edge cases or temporary access.</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-white/10 bg-transparent text-white hover:bg-white/5"
+                      onClick={() => setTeamAccessEnabled((current) => !current)}
+                    >
+                      {teamAccessEnabled ? 'Enabled' : 'Disabled'}
+                    </Button>
+                  </div>
+
+                  {selectedUser && (
+                    <div className="rounded-lg border border-white/10 bg-[#0070f3]/10 p-4 space-y-2">
+                      <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Selected Account</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-white font-medium">{selectedUser.name || selectedUser.email}</p>
+                        {planBadge((selectedUser.plan || 'artist').toLowerCase())}
+                        {statusBadge(selectedUser)}
+                      </div>
+                      <p className="text-sm text-blue-100">
+                        {selectedUser.subscription_status === 'canceling'
+                          ? 'This Stripe subscription is already scheduled to end.'
+                          : selectedUser.has_paid_subscription
+                          ? 'This account currently has a live paid subscription.'
+                          : 'This account is not on a live paid subscription right now.'}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-5">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="w-10 h-10 rounded-lg bg-red-500/15 flex items-center justify-center">
+                        <Ban className="w-5 h-5 text-red-300" />
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-white">Cancel Subscription</h3>
+                        <p className="text-sm text-gray-400">Use this for paid users who need to be moved back to Artist immediately.</p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={() => cancelSubscription(selectedUser)}
+                      disabled={!selectedUser || cancelingUserId === selectedUser?.id || !selectedUser?.has_paid_subscription}
+                      className="w-full bg-red-600 hover:bg-red-500 text-white border-0 shadow-lg shadow-red-500/10"
+                    >
+                      {cancelingUserId === selectedUser?.id ? (
+                        <>
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          Canceling...
+                        </>
+                      ) : (
+                        <>
+                          <Ban className="w-4 h-4 mr-2" />
+                          Cancel Subscription and Move to Artist
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-white/10 bg-surface p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-white/10 flex items-center justify-center">
+                      <Users2 className="w-5 h-5 text-white" />
+                    </div>
+                    <div>
+                      <h2 className="font-unbounded text-lg text-white">Billing Accounts</h2>
+                      <p className="text-sm text-gray-400">Search and filter by live plan state.</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search accounts..."
+                        className="pl-10 bg-surface-elevated border-white/10 text-white w-full sm:w-64"
+                      />
+                    </div>
+                    <Select value={planFilter} onValueChange={setPlanFilter}>
+                      <SelectTrigger className="w-full sm:w-44 bg-surface-elevated border-white/10 text-white">
+                        <SelectValue placeholder="Filter plan" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        <SelectItem value="all" className="text-white hover:bg-white/10">All plans</SelectItem>
+                        {planOptions.map((plan) => (
+                          <SelectItem key={plan.value} value={plan.value} className="text-white hover:bg-white/10">
+                            {plan.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="overflow-hidden rounded-lg border border-white/10">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="bg-surface-elevated border-b border-white/10">
+                        <th className="px-4 py-3 text-left text-xs uppercase tracking-[0.18em] text-gray-400">Account</th>
+                        <th className="px-4 py-3 text-left text-xs uppercase tracking-[0.18em] text-gray-400 hidden sm:table-cell">Plan</th>
+                        <th className="px-4 py-3 text-left text-xs uppercase tracking-[0.18em] text-gray-400 hidden md:table-cell">Status</th>
+                        <th className="px-4 py-3 text-left text-xs uppercase tracking-[0.18em] text-gray-400 hidden lg:table-cell">Expires</th>
+                        <th className="px-4 py-3 text-right text-xs uppercase tracking-[0.18em] text-gray-400">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.map((user, index) => (
+                        <motion.tr
+                          key={user.id}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ delay: index * 0.02 }}
+                          className={`border-b border-white/5 hover:bg-white/[0.02] ${selectedUserId === user.id ? 'bg-[#0070f3]/5' : ''}`}
+                        >
+                          <td className="px-4 py-4">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedUserId(user.id)}
+                              className="text-left"
+                            >
+                              <p className="text-white font-medium">{user.name || user.email || 'Unnamed'}</p>
+                              <p className="text-xs text-gray-500">{user.email}</p>
+                            </button>
+                          </td>
+                          <td className="px-4 py-4 hidden sm:table-cell">{planBadge((user.plan || 'artist').toLowerCase())}</td>
+                          <td className="px-4 py-4 hidden md:table-cell">{statusBadge(user)}</td>
+                          <td className="px-4 py-4 hidden lg:table-cell text-sm text-gray-400">
+                            {user.subscription_expires_at ? formatDate(user.subscription_expires_at) : '—'}
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => persistUser(user, 'enterprise')}
+                                className="text-amber-300 hover:bg-amber-500/10"
+                              >
+                                Enterprise
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => persistUser(user, 'label')}
+                                className="text-[#66a8ff] hover:bg-[#0070f3]/10"
+                              >
+                                Label
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => persistUser(user, 'manager')}
+                                className="text-cyan-300 hover:bg-cyan-500/10"
+                              >
+                                Manager
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => cancelSubscription(user)}
+                                disabled={!user.has_paid_subscription || cancelingUserId === user.id}
+                                className="text-red-300 hover:bg-red-500/10"
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </td>
+                        </motion.tr>
+                      ))}
+                      {filteredUsers.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-12 text-center text-gray-500">
+                            No billing accounts found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+      </div>
+    </Layout>
+  );
+}

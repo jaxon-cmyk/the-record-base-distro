@@ -62,6 +62,7 @@ import ReleaseCommandCenter from "./pages/ReleaseCommandCenter";
 import AdminQueue from "./pages/admin/Queue";
 import AdminReleases from "./pages/admin/Releases";
 import AdminBank from "./pages/admin/Bank";
+import AdminBilling from "./pages/admin/Billing";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
@@ -284,6 +285,11 @@ function App() {
           <Route path="/admin/bank" element={
             <AdminRoute requiredRoles={adminPanelRoles.bank}>
               <AdminBank />
+            </AdminRoute>
+          } />
+          <Route path="/admin/billing" element={
+            <AdminRoute requiredRoles={adminPanelRoles.billing}>
+              <AdminBilling />
             </AdminRoute>
           } />
           <Route path="/admin/takedowns" element={

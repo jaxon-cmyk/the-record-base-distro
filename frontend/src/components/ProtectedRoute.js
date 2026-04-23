@@ -53,6 +53,7 @@ export const adminPanelRoles = {
   queue: ['owner', 'admin', 'qc_officer'],
   releaseManager: ['owner', 'admin', 'qc_officer'],
   bank: ['owner', 'admin'],
+  billing: ['owner', 'admin'],
   takedowns: ['owner', 'admin', 'qc_officer'],
   partners: ['owner', 'admin'],
   tickets: ['owner', 'admin', 'support_agent'],
