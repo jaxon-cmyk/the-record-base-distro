@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -47,9 +47,21 @@ export default function AdminQueue() {
   const queueType = searchParams.get('type') === 'video' ? 'video' : 'music';
   const isVideoQueue = queueType === 'video';
 
+  const loadQueue = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await adminAPI.getQueue(queueType);
+      setReleases(data);
+    } catch (err) {
+      console.error('Failed to load queue:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [queueType]);
+
   useEffect(() => {
     loadQueue();
-  }, [queueType]);
+  }, [loadQueue]);
 
   useEffect(() => {
     if (!isVideoQueue) {
@@ -72,18 +84,6 @@ export default function AdminQueue() {
 
     loadVevoSignups();
   }, [isVideoQueue]);
-
-  const loadQueue = async () => {
-    setLoading(true);
-    try {
-      const { data } = await adminAPI.getQueue(queueType);
-      setReleases(data);
-    } catch (err) {
-      console.error('Failed to load queue:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const setQueueType = (nextType) => {
     const nextParams = new URLSearchParams(searchParams);

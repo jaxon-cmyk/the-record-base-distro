@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -32,8 +32,21 @@ function planBadge(plan) {
 
 function statusBadge(user) {
   const status = (user?.subscription_status || '').toLowerCase();
+  const issueStatuses = new Map([
+    ['past_due', 'Past Due'],
+    ['unpaid', 'Unpaid'],
+    ['incomplete', 'Incomplete'],
+    ['incomplete_expired', 'Expired'],
+    ['paused', 'Paused'],
+  ]);
   if (status === 'canceling') {
     return <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-300">Canceling</span>;
+  }
+  if (status === 'trialing') {
+    return <span className="inline-flex items-center rounded-full bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300">Trialing</span>;
+  }
+  if (issueStatuses.has(status)) {
+    return <span className="inline-flex items-center rounded-full bg-red-500/20 px-2.5 py-1 text-xs font-medium text-red-300">{issueStatuses.get(status)}</span>;
   }
   if (user?.has_paid_subscription) {
     return <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">Active</span>;
@@ -69,35 +82,38 @@ export default function AdminBilling() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    loadUsers();
-  }, []);
-
-  const loadUsers = async () => {
+  const loadUsers = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const { data } = await adminAPI.getUsers();
       setUsers(data || []);
-      if (!selectedUserId && data?.length) {
-        setSelectedUserId(data[0].id);
-        setSelectedPlan((data[0].plan || 'enterprise').toLowerCase());
-        setTeamAccessEnabled(Boolean(data[0].team_access_enabled));
-      }
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load billing accounts.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const selectedUser = users.find((user) => user.id === selectedUserId) || null;
+
+  useEffect(() => {
+    loadUsers();
+  }, [loadUsers]);
+
+  useEffect(() => {
+    if (selectedUserId || users.length === 0) return;
+    const firstUser = users[0];
+    setSelectedUserId(firstUser.id);
+    setSelectedPlan((firstUser.plan || 'enterprise').toLowerCase());
+    setTeamAccessEnabled(Boolean(firstUser.team_access_enabled));
+  }, [users, selectedUserId]);
 
   useEffect(() => {
     if (!selectedUser) return;
     setSelectedPlan((selectedUser.plan || 'artist').toLowerCase());
     setTeamAccessEnabled(Boolean(selectedUser.team_access_enabled));
-  }, [selectedUser?.id]);
+  }, [selectedUser]);
 
   const filteredUsers = useMemo(() => {
     return users.filter((user) => {
@@ -113,10 +129,12 @@ export default function AdminBilling() {
   }, [users, search, planFilter]);
 
   const metrics = useMemo(() => {
+    const issueStatuses = new Set(['past_due', 'unpaid', 'incomplete', 'incomplete_expired', 'paused']);
     const counts = {
       total: users.length,
-      active: users.filter((user) => user.has_paid_subscription).length,
+      active: users.filter((user) => ['active', 'trialing'].includes((user.subscription_status || '').toLowerCase()) && user.has_paid_subscription).length,
       canceling: users.filter((user) => (user.subscription_status || '').toLowerCase() === 'canceling').length,
+      issues: users.filter((user) => issueStatuses.has((user.subscription_status || '').toLowerCase())).length,
       enterprise: users.filter((user) => (user.plan || '').toLowerCase() === 'enterprise').length,
       selected: users.filter((user) => ['manager', 'label'].includes((user.plan || '').toLowerCase()) && !user.has_paid_subscription).length,
     };
@@ -198,11 +216,12 @@ export default function AdminBilling() {
           </div>
         ) : (
           <div className="space-y-8">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
               {[
                 { label: 'All Accounts', value: metrics.total, icon: Users2, tone: 'text-white' },
                 { label: 'Active Paid', value: metrics.active, icon: CreditCard, tone: 'text-emerald-300' },
                 { label: 'Canceling', value: metrics.canceling, icon: ShieldAlert, tone: 'text-amber-300' },
+                { label: 'Stripe Issues', value: metrics.issues, icon: Ban, tone: 'text-red-300' },
                 { label: 'Enterprise', value: metrics.enterprise, icon: Crown, tone: 'text-amber-300' },
                 { label: 'Selected Paid', value: metrics.selected, icon: BadgeDollarSign, tone: 'text-[#66a8ff]' },
               ].map((card) => {
@@ -313,6 +332,10 @@ export default function AdminBilling() {
                       <p className="text-sm text-blue-100">
                         {selectedUser.subscription_status === 'canceling'
                           ? 'This Stripe subscription is already scheduled to end.'
+                          : ['past_due', 'unpaid', 'incomplete', 'incomplete_expired', 'paused'].includes((selectedUser.subscription_status || '').toLowerCase())
+                          ? 'Stripe has flagged this billing account for attention.'
+                          : selectedUser.subscription_status === 'trialing'
+                          ? 'This account is in a Stripe trial period.'
                           : selectedUser.has_paid_subscription
                           ? 'This account currently has a live paid subscription.'
                           : 'This account is not on a live paid subscription right now.'}

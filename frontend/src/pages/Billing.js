@@ -12,8 +12,20 @@ export default function Billing() {
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const displayPlan = summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist';
-  const planStatus = (summary?.billing_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
-  const planStatusLabel = planStatus === 'active' ? 'Active' : planStatus === 'canceling' ? 'Canceling' : planStatus === 'selected' ? 'Selected' : 'Free';
+  const planStatus = (summary?.billing_status || summary?.subscription_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
+  const statusLabels = {
+    active: 'Active',
+    trialing: 'Trialing',
+    canceling: 'Canceling',
+    past_due: 'Past Due',
+    unpaid: 'Unpaid',
+    incomplete: 'Incomplete',
+    incomplete_expired: 'Expired',
+    paused: 'Paused',
+    selected: 'Selected',
+    free: 'Free',
+  };
+  const planStatusLabel = statusLabels[planStatus] || planStatus.toUpperCase();
 
   useEffect(() => {
     const load = async () => {
@@ -93,13 +105,17 @@ export default function Billing() {
               <div className="grid sm:grid-cols-2 gap-4 mb-6">
                 <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2">Billing Status</p>
-                  <p className="text-white font-semibold capitalize">{summary?.billing_status || 'free'}</p>
+                  <p className="text-white font-semibold capitalize">{planStatusLabel}</p>
                   <p className="text-xs text-gray-400 mt-2">
-                    {summary?.billing_status === 'canceling'
+                    {planStatus === 'canceling'
                       ? `The Stripe subscription is set to end on ${summary?.subscription_current_period_end ? new Date(summary.subscription_current_period_end).toLocaleDateString() : 'the billing period end'}.`
+                      : ['past_due', 'unpaid', 'incomplete', 'incomplete_expired', 'paused'].includes(planStatus)
+                      ? 'Stripe needs attention on this account. Open the admin billing page to review the subscription state.'
+                      : planStatus === 'trialing'
+                      ? 'This account is in a Stripe trial period and will activate fully when billing completes.'
                       : summary?.has_paid_subscription
                       ? 'Paid subscription data is being tracked on this account.'
-                      : summary?.billing_status === 'selected'
+                      : planStatus === 'selected'
                       ? `The ${displayPlan} plan is selected, but payment has not been activated yet.`
                       : 'This account is currently operating without an active paid subscription.'}
                   </p>

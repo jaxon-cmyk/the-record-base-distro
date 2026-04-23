@@ -7093,7 +7093,8 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
 
     canceled_at = parse_iso_datetime(user.get("subscription_canceled_at"))
     subscription_status = (user.get("subscription_status") or "").strip().lower()
-    if subscription_status == "canceled" and canceled_at:
+    subscription_period_end = parse_iso_datetime(user.get("subscription_current_period_end"))
+    if subscription_status == "canceled" and canceled_at and not subscription_period_end:
         return None
 
     paid_transactions = await db.payment_transactions.find(
@@ -7113,7 +7114,7 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
         if canceled_at and created_at <= canceled_at:
             continue
 
-        expires_at = created_at + timedelta(days=PAID_SUBSCRIPTION_DAYS)
+        expires_at = subscription_period_end or (created_at + timedelta(days=PAID_SUBSCRIPTION_DAYS))
         if expires_at <= now:
             continue
 
@@ -7137,92 +7138,295 @@ def parse_stripe_timestamp(value) -> Optional[datetime]:
         return parse_iso_datetime(str(value))
 
 
-async def sync_user_subscription_from_stripe_event(event: dict) -> None:
-    event_type = (event.get("type") or "").strip().lower()
-    data_object = ((event.get("data") or {}).get("object") or {})
-    subscription_id = (data_object.get("id") or "").strip()
-    if not subscription_id:
-        return
+def extract_stripe_subscription_id(obj: dict) -> Optional[str]:
+    if not isinstance(obj, dict):
+        return None
+    subscription = obj.get("subscription")
+    if isinstance(subscription, dict):
+        return (subscription.get("id") or "").strip() or None
+    if isinstance(subscription, str):
+        return subscription.strip() or None
+    subscription_data = obj.get("subscription_data")
+    if isinstance(subscription_data, dict):
+        nested = subscription_data.get("subscription")
+        if isinstance(nested, dict):
+            return (nested.get("id") or "").strip() or None
+        if isinstance(nested, str):
+            return nested.strip() or None
+    return None
 
-    txn = await db.payment_transactions.find_one(
-        {"subscription_id": subscription_id},
-        {"_id": 0},
-        sort=[("created_at", -1)],
-    )
-    if not txn:
-        return
 
-    user_id = (txn.get("user_id") or "").strip()
-    if not user_id:
-        return
-
+async def update_billing_state_from_stripe_status(
+    *,
+    user_id: Optional[str],
+    txn: Optional[dict],
+    event_type: str,
+    stripe_status: Optional[str] = None,
+    cancel_at_period_end: Optional[bool] = None,
+    current_period_end: Optional[datetime] = None,
+    canceled_at: Optional[datetime] = None,
+    invoice_status: Optional[str] = None,
+    payment_status: Optional[str] = None,
+) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    current_period_end = parse_stripe_timestamp(data_object.get("current_period_end"))
-    cancel_at_period_end = bool(data_object.get("cancel_at_period_end"))
-    status = (data_object.get("status") or "").strip().lower()
-    plan = (txn.get("plan") or "").strip().lower()
-
-    user_update = {"updated_at": now}
-    txn_update = {"updated_at": now}
-    clear_fields = {
-        "subscription_canceled_at": None,
-        "subscription_canceled_reason": None,
-        "subscription_canceled_by": None,
-        "subscription_cancel_at_period_end": False,
-        "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+    normalized_stripe_status = (stripe_status or invoice_status or "").strip().lower()
+    normalized_event_type = (event_type or "").strip().lower()
+    current_period_end_value = current_period_end.isoformat() if current_period_end else None
+    user_update = {
+        "updated_at": now,
+        "subscription_last_stripe_event": normalized_event_type or None,
+        "subscription_last_stripe_event_at": now,
+    }
+    txn_update = {
+        "updated_at": now,
+        "stripe_event_type": normalized_event_type or None,
+        "stripe_last_event_at": now,
     }
 
-    if event_type == "customer.subscription.deleted" or status == "canceled":
+    if payment_status:
+        txn_update["payment_status"] = payment_status
+
+    if normalized_event_type in {"customer.subscription.deleted"} or normalized_stripe_status == "canceled":
         user_update.update({
             "plan": "artist",
             "subscription_status": "canceled",
-            "subscription_canceled_at": now,
-            "subscription_canceled_reason": "Canceled in Stripe",
-            "subscription_canceled_by": None,
-            "subscription_cancel_at_period_end": False,
-            "subscription_current_period_end": None,
-            "team_access_enabled": False if plan in SELF_SERVE_PAID_PLANS else txn.get("team_access_enabled", False),
-        })
-        txn_update.update({
-            "subscription_status": "canceled",
-            "subscription_canceled_at": now,
+            "subscription_canceled_at": (canceled_at or datetime.now(timezone.utc)).isoformat(),
             "subscription_canceled_reason": "Canceled in Stripe",
             "subscription_canceled_by": None,
             "subscription_cancel_at_period_end": False,
             "subscription_current_period_end": None,
         })
-    elif event_type == "customer.subscription.updated":
-        if cancel_at_period_end:
-            user_update.update({
-                "subscription_status": "canceling",
-                "subscription_canceled_at": None,
+        if txn:
+            txn_update.update({
+                "subscription_status": "canceled",
+                "subscription_canceled_at": user_update["subscription_canceled_at"],
                 "subscription_canceled_reason": "Canceled in Stripe",
                 "subscription_canceled_by": None,
-                "subscription_cancel_at_period_end": True,
-                "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+                "subscription_cancel_at_period_end": False,
+                "subscription_current_period_end": None,
             })
+    elif cancel_at_period_end:
+        user_update.update({
+            "subscription_status": "canceling",
+            "subscription_canceled_at": None,
+            "subscription_canceled_reason": "Canceled in Stripe",
+            "subscription_canceled_by": None,
+            "subscription_cancel_at_period_end": True,
+            "subscription_current_period_end": current_period_end_value,
+        })
+        if txn:
             txn_update.update({
                 "subscription_status": "canceling",
                 "subscription_canceled_at": None,
                 "subscription_canceled_reason": "Canceled in Stripe",
                 "subscription_canceled_by": None,
                 "subscription_cancel_at_period_end": True,
-                "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+                "subscription_current_period_end": current_period_end_value,
             })
-        else:
-            user_update.update({
-                **clear_fields,
-                "subscription_status": "active" if status in {"active", "trialing"} else txn.get("subscription_status"),
-            })
+    elif normalized_stripe_status in {"active", "trialing"}:
+        user_update.update({
+            "subscription_status": "active" if normalized_stripe_status == "active" else "trialing",
+            "subscription_canceled_at": None,
+            "subscription_canceled_reason": None,
+            "subscription_canceled_by": None,
+            "subscription_cancel_at_period_end": bool(cancel_at_period_end),
+            "subscription_current_period_end": current_period_end_value,
+        })
+        if txn:
             txn_update.update({
-                **clear_fields,
-                "subscription_status": "active" if status in {"active", "trialing"} else txn.get("subscription_status"),
+                "subscription_status": "active" if normalized_stripe_status == "active" else "trialing",
+                "subscription_canceled_at": None,
+                "subscription_canceled_reason": None,
+                "subscription_canceled_by": None,
+                "subscription_cancel_at_period_end": bool(cancel_at_period_end),
+                "subscription_current_period_end": current_period_end_value,
+            })
+    elif normalized_stripe_status in {"past_due", "unpaid", "incomplete", "incomplete_expired", "paused"}:
+        user_update.update({
+            "subscription_status": normalized_stripe_status,
+            "subscription_cancel_at_period_end": bool(cancel_at_period_end),
+            "subscription_current_period_end": current_period_end_value,
+        })
+        if txn:
+            txn_update.update({
+                "subscription_status": normalized_stripe_status,
+                "subscription_cancel_at_period_end": bool(cancel_at_period_end),
+                "subscription_current_period_end": current_period_end_value,
             })
     else:
+        user_update.update({
+            "subscription_status": normalized_stripe_status or (txn.get("subscription_status") if txn else None),
+            "subscription_cancel_at_period_end": bool(cancel_at_period_end),
+            "subscription_current_period_end": current_period_end_value,
+        })
+        if txn:
+            txn_update.update({
+                "subscription_status": normalized_stripe_status or txn.get("subscription_status"),
+                "subscription_cancel_at_period_end": bool(cancel_at_period_end),
+                "subscription_current_period_end": current_period_end_value,
+            })
+
+    if user_id:
+        await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
+    if txn and txn.get("subscription_id"):
+        await db.payment_transactions.update_one({"subscription_id": txn["subscription_id"]}, {"$set": txn_update})
+
+
+async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict]:
+    event_type = (event.get("type") or "").strip().lower()
+    data_object = ((event.get("data") or {}).get("object") or {})
+    metadata = data_object.get("metadata") if isinstance(data_object.get("metadata"), dict) else {}
+    subscription_id = extract_stripe_subscription_id(data_object)
+    if not subscription_id and event_type.startswith("customer.subscription"):
+        subscription_id = (data_object.get("id") or "").strip() or None
+    session_id = ""
+    if event_type.startswith("checkout.session"):
+        session_id = (data_object.get("id") or "").strip()
+    elif isinstance(metadata, dict):
+        session_id = (metadata.get("session_id") or metadata.get("checkout_session_id") or "").strip()
+
+    txn = None
+    if subscription_id:
+        txn = await db.payment_transactions.find_one(
+            {"subscription_id": subscription_id},
+            {"_id": 0},
+            sort=[("created_at", -1)],
+        )
+    if not txn and session_id:
+        txn = await db.payment_transactions.find_one(
+            {"session_id": session_id},
+            {"_id": 0},
+            sort=[("created_at", -1)],
+        )
+    if not txn:
+        payment_intent_id = extract_stripe_object_id(data_object.get("payment_intent"))
+        if not payment_intent_id and event_type.startswith("payment_intent"):
+            payment_intent_id = (data_object.get("id") or "").strip() or None
+        if payment_intent_id:
+            txn = await db.payment_transactions.find_one(
+                {"payment_intent": payment_intent_id},
+                {"_id": 0},
+                sort=[("created_at", -1)],
+            )
+    if not txn:
+        return None
+
+    user_id = (txn.get("user_id") or "").strip()
+    if not user_id:
+        return txn
+
+    now = datetime.now(timezone.utc).isoformat()
+    current_period_end = parse_stripe_timestamp(data_object.get("current_period_end"))
+    if not current_period_end and event_type.startswith("invoice"):
+        invoice_lines = data_object.get("lines") if isinstance(data_object.get("lines"), dict) else {}
+        if isinstance(invoice_lines, dict):
+            for line in invoice_lines.get("data") or []:
+                if not isinstance(line, dict):
+                    continue
+                period = line.get("period") if isinstance(line.get("period"), dict) else {}
+                current_period_end = parse_stripe_timestamp((period or {}).get("end"))
+                if current_period_end:
+                    break
+    cancel_at_period_end = bool(data_object.get("cancel_at_period_end"))
+    status = (data_object.get("status") or "").strip().lower()
+    plan = (txn.get("plan") or "").strip().lower()
+    payment_status = None
+    invoice_status = None
+
+    if event_type in {"invoice.paid"}:
+        invoice_status = "active"
+        payment_status = "paid"
+        if not current_period_end:
+            current_period_end = parse_stripe_timestamp(data_object.get("period_end"))
+    elif event_type in {"invoice.payment_failed", "invoice.payment_action_required"}:
+        invoice_status = "past_due"
+        payment_status = "failed"
+    elif event_type == "payment_intent.succeeded":
+        payment_status = "paid"
+    elif event_type == "payment_intent.payment_failed":
+        payment_status = "failed"
+        invoice_status = "past_due"
+    elif event_type == "checkout.session.completed":
+        if (data_object.get("mode") or "").strip().lower() == "subscription" or subscription_id:
+            invoice_status = "active"
+            payment_status = "paid"
+            if status in {"completed", "paid"}:
+                status = "active"
+    elif event_type == "checkout.session.async_payment_failed":
+        invoice_status = "incomplete"
+        payment_status = "failed"
+    elif event_type == "checkout.session.expired":
+        invoice_status = "incomplete_expired"
+        payment_status = "failed"
+
+    if event_type == "customer.subscription.deleted" or status == "canceled":
+        await update_billing_state_from_stripe_status(
+            user_id=user_id,
+            txn=txn,
+            event_type=event_type,
+            stripe_status="canceled",
+            current_period_end=None,
+            canceled_at=parse_stripe_timestamp(data_object.get("canceled_at")) or datetime.now(timezone.utc),
+            payment_status=payment_status,
+        )
         return
 
-    await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
-    await db.payment_transactions.update_one({"subscription_id": subscription_id}, {"$set": txn_update})
+    if event_type == "customer.subscription.updated" or event_type == "customer.subscription.created":
+        normalized_status = status or txn.get("subscription_status") or "active"
+        await update_billing_state_from_stripe_status(
+            user_id=user_id,
+            txn=txn,
+            event_type=event_type,
+            stripe_status=normalized_status,
+            cancel_at_period_end=cancel_at_period_end,
+            current_period_end=current_period_end,
+            canceled_at=parse_stripe_timestamp(data_object.get("canceled_at")),
+            payment_status=payment_status,
+        )
+        if normalized_status in {"active", "trialing"} and plan in SELF_SERVE_PAID_PLANS:
+            await db.users.update_one(
+                {"_id": resolve_user_record_id(user_id)},
+                {"$set": {
+                    "plan": plan,
+                    "active_paid_plan": plan,
+                    "updated_at": now,
+                }},
+            )
+        return txn
+
+    if event_type in {
+        "invoice.paid",
+        "invoice.payment_failed",
+        "invoice.payment_action_required",
+        "payment_intent.succeeded",
+        "payment_intent.payment_failed",
+        "checkout.session.completed",
+        "checkout.session.async_payment_failed",
+        "checkout.session.expired",
+    }:
+        await update_billing_state_from_stripe_status(
+            user_id=user_id,
+            txn=txn,
+            event_type=event_type,
+            stripe_status=invoice_status,
+            cancel_at_period_end=cancel_at_period_end,
+            current_period_end=current_period_end,
+            canceled_at=parse_stripe_timestamp(data_object.get("canceled_at")),
+            invoice_status=invoice_status,
+            payment_status=payment_status,
+        )
+        if payment_status == "paid" and event_type in {"invoice.paid", "checkout.session.completed", "payment_intent.succeeded"}:
+            await db.users.update_one(
+                {"_id": resolve_user_record_id(user_id)},
+                {"$set": {
+                    "plan": plan or (txn.get("plan") or "").strip().lower() or "artist",
+                    "active_paid_plan": plan or (txn.get("plan") or "").strip().lower() or "artist",
+                    "updated_at": now,
+                }},
+            )
+        return txn
+
+    return txn
 
 
 def get_paid_plan_upgrade_rank(plan: Optional[str]) -> int:
@@ -10360,7 +10564,18 @@ async def get_billing_summary(request: Request):
     active_paid_plan = (user.get("active_paid_plan") or "").strip().lower() or None
     display_plan = active_paid_plan or selected_plan or "artist"
     subscription_status = (user.get("subscription_status") or "").strip().lower() or ("active" if user.get("has_paid_subscription") else None)
-    billing_status = "canceling" if subscription_status == "canceling" and user.get("has_paid_subscription") else "active" if user.get("has_paid_subscription") else "selected" if selected_plan in {"manager", "label"} else "free"
+    issue_states = {"past_due", "unpaid", "incomplete", "incomplete_expired", "paused"}
+    billing_status = (
+        "canceling"
+        if subscription_status == "canceling" and user.get("has_paid_subscription")
+        else subscription_status
+        if subscription_status in {"active", "trialing"} and user.get("has_paid_subscription")
+        else subscription_status
+        if subscription_status in issue_states
+        else "selected"
+        if selected_plan in {"manager", "label"} and not user.get("has_paid_subscription")
+        else "free"
+    )
     account_plan = active_paid_plan or "artist"
     recommended_upgrades = []
     if account_plan not in {"manager", "label"}:
@@ -10395,11 +10610,15 @@ async def get_billing_summary(request: Request):
         None,
     )
     renewal_date = None
+    if user.get("subscription_current_period_end"):
+        renewal_date = user.get("subscription_current_period_end")
     if latest_paid_transaction and latest_paid_transaction.get("created_at"):
         try:
-            renewal_date = (datetime.fromisoformat(latest_paid_transaction["created_at"]) + timedelta(days=365)).date().isoformat()
+            if not renewal_date:
+                renewal_date = (datetime.fromisoformat(latest_paid_transaction["created_at"]) + timedelta(days=365)).date().isoformat()
         except Exception:
-            renewal_date = None
+            if not renewal_date:
+                renewal_date = None
 
     paid_transaction_count = len(paid_transactions)
 
@@ -10412,6 +10631,8 @@ async def get_billing_summary(request: Request):
         "subscription_status": subscription_status,
         "subscription_cancel_at_period_end": bool(user.get("subscription_cancel_at_period_end")),
         "subscription_current_period_end": user.get("subscription_current_period_end"),
+        "subscription_last_stripe_event": user.get("subscription_last_stripe_event"),
+        "subscription_last_stripe_event_at": user.get("subscription_last_stripe_event_at"),
         "billing_status": billing_status,
         "renewal_date": renewal_date,
         "invoice_count": paid_transaction_count,
@@ -10548,8 +10769,27 @@ async def stripe_webhook(request: Request):
             stripe_event = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
         except Exception:
             stripe_event = {}
-        if isinstance(stripe_event, dict) and (stripe_event.get("type") or "").startswith("customer.subscription"):
-            await sync_user_subscription_from_stripe_event(stripe_event)
+        if isinstance(stripe_event, dict):
+            raw_event_type = (stripe_event.get("type") or "").strip().lower()
+            if raw_event_type.startswith("customer.subscription") or raw_event_type in {
+                "invoice.paid",
+                "invoice.payment_failed",
+                "invoice.payment_action_required",
+                "payment_intent.succeeded",
+                "payment_intent.payment_failed",
+                "checkout.session.completed",
+                "checkout.session.async_payment_failed",
+                "checkout.session.expired",
+            }:
+                synced_txn = await sync_user_subscription_from_stripe_event(stripe_event)
+                if synced_txn and (
+                    raw_event_type in {"invoice.paid", "payment_intent.succeeded"}
+                    or (
+                        raw_event_type == "checkout.session.completed"
+                        and ((stripe_event.get("data") or {}).get("object") or {}).get("payment_status") == "paid"
+                    )
+                ):
+                    await send_payment_receipt_email_for_transaction(synced_txn)
 
         return {"status": "ok"}
     except Exception as e:
