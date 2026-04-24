@@ -83,6 +83,7 @@ import AdminLegal from "./pages/admin/Legal";
 import AdminCompliance from "./pages/admin/Compliance";
 import AdminBoardroom from "./pages/admin/Boardroom";
 import AdminOwnerVault from "./pages/admin/OwnerVault";
+import AdminEnterpriseAccess from "./pages/admin/EnterpriseAccess";
 
 function ScrollToTop() {
   const location = useLocation();
@@ -405,6 +406,11 @@ function App() {
           <Route path="/admin/compliance" element={
             <AdminRoute requiredRoles={adminPanelRoles.compliance}>
               <AdminCompliance />
+            </AdminRoute>
+          } />
+          <Route path="/admin/enterprise-access" element={
+            <AdminRoute requiredRoles={adminPanelRoles.enterpriseAccess}>
+              <AdminEnterpriseAccess />
             </AdminRoute>
           } />
           <Route path="/admin/owner-vault" element={

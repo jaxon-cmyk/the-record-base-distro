@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import { Building2, CheckCircle2, Disc3, Download, FileUp, Loader2, RefreshCw, Shield, TrendingUp, Upload } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
@@ -241,6 +242,24 @@ export default function AdminBoardroom() {
                   </motion.div>
                 );
               })}
+            </div>
+
+            <div className="mb-8 rounded-xl border border-amber-400/20 bg-gradient-to-r from-amber-500/10 via-white/5 to-transparent p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-amber-300 mb-2">Enterprise Access</p>
+                  <h2 className="font-unbounded text-xl text-white">Grant private portal access from the admin area</h2>
+                  <p className="text-sm text-gray-400 mt-1">
+                    Manage enterprise portal access explicitly, separate from the billing plan, so portal users can be approved without moving their core subscription.
+                  </p>
+                </div>
+                <Link
+                  to="/admin/enterprise-access"
+                  className="inline-flex items-center justify-center rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-black transition hover:bg-amber-300"
+                >
+                  Open Enterprise Access
+                </Link>
+              </div>
             </div>
 
             <div className="rounded-xl border border-white/10 bg-surface p-5 mb-8">

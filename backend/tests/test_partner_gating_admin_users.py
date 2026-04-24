@@ -192,6 +192,39 @@ class TestAdminUsersEndpoint:
         assert updated_user["role"] == "artist", f"Expected role 'artist', got '{updated_user.get('role')}'"
         print(f"Verified user update: plan={updated_user['plan']}, role={updated_user['role']}")
 
+    def test_update_user_enterprise_access_flags(self, admin_session):
+        """PATCH /api/admin/users/{id} should update enterprise access flags"""
+        test_session = requests.Session()
+        test_email = f"test_enterprise_access_{uuid.uuid4().hex[:8]}@test.com"
+
+        response = test_session.post(f"{BASE_URL}/api/auth/register", json={
+            "email": test_email,
+            "password": "testpass123",
+            "name": "Enterprise Access User"
+        })
+        assert response.status_code == 200
+        user_id = response.json()["id"]
+
+        response = admin_session.patch(f"{BASE_URL}/api/admin/users/{user_id}", json={
+            "enterprise_portal_enabled": True,
+            "enterprise_access_enabled": True,
+        })
+
+        assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+
+        me_response = test_session.get(f"{BASE_URL}/api/auth/me")
+        assert me_response.status_code == 200, f"Expected 200, got {me_response.status_code}: {me_response.text}"
+        me = me_response.json()
+        assert me["enterprise_portal_enabled"] is True
+        assert me["enterprise_access_enabled"] is True
+
+        response = admin_session.get(f"{BASE_URL}/api/admin/users")
+        users = response.json()
+        updated_user = next((u for u in users if u["id"] == user_id), None)
+        assert updated_user is not None
+        assert updated_user["enterprise_portal_enabled"] is True
+        assert updated_user["enterprise_access_enabled"] is True
+
 
 class TestOwnerSelfDowngradeProtection:
     """Test that owner cannot downgrade their own role"""

@@ -7878,6 +7878,9 @@ class UserResponse(BaseModel):
     onboarding_complete: bool = False
     team_id: Optional[str] = None
     team_access_enabled: bool = False
+    enterprise_portal_enabled: bool = False
+    enterprise_access_enabled: bool = False
+    enterprise_partner: bool = False
     compliance_status: str = "PENDING"
     agreement_version_accepted: Optional[int] = 3
     w9_uploaded: bool = False
@@ -9615,6 +9618,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "onboarding_complete": False,
         "team_id": None,
         "team_access_enabled": False,
+        "enterprise_portal_enabled": False,
+        "enterprise_access_enabled": False,
+        "enterprise_partner": False,
         "w9_uploaded": False,
         "w9_verified": False,
         "bank_balance": 0.0,
@@ -9649,6 +9655,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "seat_status": user_doc["seat_status"],
         "onboarding_complete": False,
         "team_access_enabled": False,
+        "enterprise_portal_enabled": False,
+        "enterprise_access_enabled": False,
+        "enterprise_partner": False,
         "compliance_status": "PENDING",
         "agreement_version_accepted": 3,
         "w9_uploaded": False,
@@ -9713,6 +9722,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
+        "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
+        "enterprise_partner": user.get("enterprise_partner", False),
         "compliance_status": get_compliance_status(user),
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
@@ -10978,6 +10990,9 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         "onboarding_complete": updated_user.get("onboarding_complete", False),
         "team_id": updated_user.get("team_id"),
         "team_access_enabled": updated_user.get("team_access_enabled", False),
+        "enterprise_portal_enabled": updated_user.get("enterprise_portal_enabled", False),
+        "enterprise_access_enabled": updated_user.get("enterprise_access_enabled", False),
+        "enterprise_partner": updated_user.get("enterprise_partner", False),
         "wallet_balance": updated_user.get("wallet_balance", 0.0),
         "created_at": updated_user.get("created_at")
     }
@@ -16411,6 +16426,12 @@ async def update_user(user_id: str, request: Request):
             update_fields["seat_status"] = SEAT_STATUS_ACTIVE
     if "team_access_enabled" in body:
         update_fields["team_access_enabled"] = bool(body["team_access_enabled"])
+    if "enterprise_portal_enabled" in body:
+        update_fields["enterprise_portal_enabled"] = bool(body["enterprise_portal_enabled"])
+    if "enterprise_access_enabled" in body:
+        update_fields["enterprise_access_enabled"] = bool(body["enterprise_access_enabled"])
+    if "enterprise_partner" in body:
+        update_fields["enterprise_partner"] = bool(body["enterprise_partner"])
     if "w9_verified" in body:
         update_fields["w9_verified"] = bool(body["w9_verified"])
     if "power_level" in body:

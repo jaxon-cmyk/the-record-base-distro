@@ -57,7 +57,7 @@ DB_NAME=<your database name>
 JWT_SECRET=<your jwt secret>
 FRONTEND_URL=https://therecordbase.com
 PUBLIC_API_BASE_URL=https://therecordbase.com
-CORS_ORIGINS=https://www.therecordbase.com
+CORS_ORIGINS=https://therecordbase.com,https://www.therecordbase.com,https://portal.therecordbase.com
 UPLOADS_DIR=/home/ubuntu/the-record-base-distro/uploads
 ADMIN_EMAIL=jaxon@therecordbase.com
 ADMIN_PASSWORD=<set a strong password>
@@ -108,7 +108,7 @@ Run these checks after you deploy:
 
 ```bash
 ls -l /etc/nginx/sites-enabled
-sudo nginx -T | rg -n "server_name therecordbase.com|error_page 403|error_page 500 502 503 504|proxy_intercept_errors|root /home/ubuntu/the-record-base-distro/frontend/build"
+sudo nginx -T | rg -n "server_name therecordbase.com|server_name .*portal\\.therecordbase\\.com|error_page 403|error_page 500 502 503 504|proxy_intercept_errors|root /home/ubuntu/the-record-base-distro/frontend/build"
 ls -l /home/ubuntu/the-record-base-distro/frontend/build/index.html
 ls -l /home/ubuntu/the-record-base-distro/frontend/build/maintenance.html
 ls -l /home/ubuntu/the-record-base-distro/frontend/build/forbidden.html
@@ -173,7 +173,7 @@ If the certificate is not already present:
 ```bash
 sudo apt-get update
 sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d therecordbase.com -d www.therecordbase.com
+sudo certbot --nginx -d therecordbase.com -d www.therecordbase.com -d portal.therecordbase.com
 ```
 
 If the certificate exists but nginx is misconfigured:
@@ -189,8 +189,9 @@ sudo systemctl reload nginx
 ```bash
 curl -I https://therecordbase.com
 curl -I https://www.therecordbase.com
+curl -I https://portal.therecordbase.com
 curl -I https://therecordbase.com/api/
-openssl s_client -connect therecordbase.com:443 -servername therecordbase.com </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates
+openssl s_client -connect portal.therecordbase.com:443 -servername portal.therecordbase.com </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates
 ```
 
 ## OCI network checks
@@ -222,7 +223,7 @@ There must be a route:
 
 ## Expected final state
 
-- `therecordbase.com` and `www.therecordbase.com` terminate TLS in nginx
+- `therecordbase.com`, `www.therecordbase.com`, and `portal.therecordbase.com` terminate TLS in nginx
 - nginx serves the SPA from `frontend/build`
 - nginx proxies `/api` and `/uploads` to `127.0.0.1:8001`
 - the backend runs persistently under systemd

@@ -75,6 +75,7 @@ export const adminPanelRoles = {
   legal: ['owner', 'admin'],
   compliance: ['owner', 'admin'],
   ownerVault: ['owner'],
+  enterpriseAccess: ['owner', 'admin'],
 };
 
 export function AdminRoute({ children, requiredRoles }) {
