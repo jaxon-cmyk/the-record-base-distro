@@ -2278,6 +2278,15 @@ def normalize_track_version_text(value: Optional[str]) -> str:
     return normalized
 
 
+def normalize_import_url(value: Optional[str]) -> str:
+    text = (value or "").strip().casefold()
+    if not text:
+        return ""
+    text = re.sub(r"^https?://", "", text)
+    text = text.split("?", 1)[0].split("#", 1)[0]
+    return text.rstrip("/")
+
+
 def get_release_primary_artist_text(release: dict) -> str:
     names: List[str] = []
     for artist in release.get("primary_artists") or []:
@@ -17042,9 +17051,24 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         matched_rows += 1
         total_amount += amount
         created_at = datetime.now(timezone.utc).isoformat()
+        release_id = release.get("id") or str(release.get("_id") or "")
+        if not release_id:
+            continue
+        try:
+            current_streams = int(float(release.get("streams") or 0) or 0)
+        except (TypeError, ValueError):
+            current_streams = 0
+        try:
+            current_revenue = float(release.get("revenue") or 0.0)
+        except (TypeError, ValueError):
+            current_revenue = 0.0
         await db.releases.update_one(
-            {"id": release["id"]},
-            {"$inc": {"streams": stream_count, "revenue": amount}, "$set": {"updated_at": created_at}},
+            {"id": release_id},
+            {"$set": {
+                "streams": current_streams + stream_count,
+                "revenue": round(current_revenue + amount, 2),
+                "updated_at": created_at,
+            }},
         )
         collaborator_splits = release.get("collaborator_splits", [])
         owner_amount = round(amount * (get_owner_split_percent(release) / 100.0), 2)
@@ -17058,7 +17082,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             updated_user_ids.add(str(release["user_id"]))
             await create_transaction_entry(
                 user_id=release["user_id"],
-                release_id=release["id"],
+                release_id=release_id,
                 amount=owner_amount,
                 source=period,
                 entry_type="Credit",
@@ -17094,7 +17118,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             updated_user_ids.add(str(collaborator_user["_id"]))
             await create_transaction_entry(
                 user_id=collaborator_user["_id"],
-                release_id=release["id"],
+                release_id=release_id,
                 amount=collaborator_amount,
                 source=period,
                 entry_type="Credit",
@@ -17680,11 +17704,13 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
     if not reader.fieldnames:
         raise HTTPException(status_code=400, detail="CSV file is missing headers")
 
+    release_scope_query = {} if user.get("role") in INTERNAL_ROLES else get_release_scope_query(user)
     releases = await db.releases.find(
-        get_release_scope_query(user),
+        release_scope_query,
         {
             "_id": 0,
             "id": 1,
+            "catalog_number": 1,
             "title": 1,
             "release_date": 1,
             "release_time": 1,
@@ -17709,13 +17735,18 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             "assigned_artist_key": 1,
             "internal_notes": 1,
             "tracks": 1,
+            "release_link": 1,
+            "smart_link_url": 1,
             "updated_at": 1,
         },
     ).to_list(5000)
 
     releases_by_upc: dict[str, list[str]] = {}
+    releases_by_catalog_number: dict[str, list[str]] = {}
+    releases_by_link: dict[str, list[str]] = {}
     releases_by_signature: dict[tuple[str, str, str], list[str]] = {}
     releases_by_loose_signature: dict[tuple[str, str], list[str]] = {}
+    releases_by_track_signature: dict[tuple[str, str, str], list[str]] = {}
     release_lookup: dict[str, dict] = {}
     for release in releases:
         release_id = release.get("id")
@@ -17727,9 +17758,28 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
         if release_upc:
             releases_by_upc.setdefault(release_upc, []).append(release_id)
 
+        catalog_number = normalize_import_text(release.get("catalog_number"))
+        if catalog_number:
+            releases_by_catalog_number.setdefault(catalog_number, []).append(release_id)
+
+        release_link = normalize_import_url(release.get("release_link") or release.get("smart_link_url"))
+        if release_link:
+            releases_by_link.setdefault(release_link, []).append(release_id)
+
         signature = build_import_release_signature(release)
         releases_by_signature.setdefault(signature, []).append(release_id)
         releases_by_loose_signature.setdefault(signature[:2], []).append(release_id)
+
+        release_artist_text = normalize_import_artist_text(get_release_primary_artist_text(release))
+        release_date = normalize_import_date(release.get("release_date"))
+        for track in release.get("tracks") or []:
+            track_title = normalize_import_text(track.get("title"))
+            if not track_title:
+                continue
+            track_version = normalize_track_version_text(track.get("version") or track.get("track_version"))
+            releases_by_track_signature.setdefault((track_title, release_artist_text, release_date), []).append(release_id)
+            if track_version:
+                releases_by_track_signature.setdefault((f"{track_title} {track_version}", release_artist_text, release_date), []).append(release_id)
 
     rows_processed = 0
     rows_matched = 0
@@ -17742,6 +17792,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
         normalized_row = {
             "row_number": row_index,
             "release_id": get_csv_value(row, "release id", "id"),
+            "catalog_number": get_csv_value(row, "catalog number", "catalog_number"),
             "release_title": get_csv_value(row, "release title", "song name", "song_title", "title"),
             "primary_artist": get_csv_value(row, "primary artist", "primary artists", "artist", "artists"),
             "release_date": get_csv_value(row, "release date", "date"),
@@ -17749,9 +17800,10 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             "track_version": get_csv_value(row, "track version"),
             "upc": sanitize_export_code(get_csv_value(row, "upc", "release upc")),
             "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+            "release_link": get_csv_value(row, "release link", "release_url", "link"),
         }
 
-        if not any([normalized_row["release_id"], normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
+        if not any([normalized_row["release_id"], normalized_row["catalog_number"], normalized_row["release_link"], normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
             rows_unmatched += 1
             skipped_rows.append({
                 "row_number": row_index,
@@ -17765,6 +17817,34 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
         if normalized_row["release_id"] and normalized_row["release_id"] in release_lookup:
             matched_release_id = normalized_row["release_id"]
             matched_reason = "release_id"
+
+        if not matched_release_id and normalized_row["catalog_number"]:
+            catalog_candidates = releases_by_catalog_number.get(normalize_import_text(normalized_row["catalog_number"]), [])
+            if len(catalog_candidates) == 1:
+                matched_release_id = catalog_candidates[0]
+                matched_reason = "catalog_number"
+            elif len(catalog_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_catalog_number",
+                    "catalog_number": normalized_row["catalog_number"],
+                })
+                continue
+
+        if not matched_release_id and normalized_row["release_link"]:
+            link_candidates = releases_by_link.get(normalize_import_url(normalized_row["release_link"]), [])
+            if len(link_candidates) == 1:
+                matched_release_id = link_candidates[0]
+                matched_reason = "release_link"
+            elif len(link_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_release_link",
+                    "release_link": normalized_row["release_link"],
+                })
+                continue
 
         if not matched_release_id and normalized_row["upc"]:
             upc_candidates = releases_by_upc.get(normalized_row["upc"], [])
@@ -17819,6 +17899,50 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
                     "primary_artist": normalized_row["primary_artist"],
                 })
                 continue
+
+        if not matched_release_id and normalized_row["track_title"]:
+            row_track_signature = (
+                normalize_import_text(normalized_row["track_title"]),
+                normalize_import_artist_text(normalized_row["primary_artist"]),
+                normalize_import_date(normalized_row["release_date"]),
+            )
+            track_candidates = releases_by_track_signature.get(row_track_signature, [])
+            if len(track_candidates) == 1:
+                matched_release_id = track_candidates[0]
+                matched_reason = "track_title"
+            elif len(track_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_track_title",
+                    "track_title": normalized_row["track_title"],
+                    "primary_artist": normalized_row["primary_artist"],
+                })
+                continue
+
+        if not matched_release_id:
+            row_title = normalize_import_text(normalized_row["release_title"] or normalized_row["track_title"])
+            row_artist = normalize_import_artist_text(normalized_row["primary_artist"])
+            row_date = normalize_import_date(normalized_row["release_date"])
+            for candidate_release_id, candidate_release in release_lookup.items():
+                candidate_title = normalize_import_text(candidate_release.get("title"))
+                candidate_artist = normalize_import_artist_text(get_release_primary_artist_text(candidate_release))
+                candidate_date = normalize_import_date(candidate_release.get("release_date"))
+                title_overlap = (
+                    row_title
+                    and candidate_title
+                    and (
+                        row_title == candidate_title
+                        or row_title in candidate_title
+                        or candidate_title in row_title
+                    )
+                )
+                artist_overlap = not row_artist or row_artist == candidate_artist
+                date_overlap = not row_date or row_date == candidate_date
+                if title_overlap and artist_overlap and date_overlap:
+                    matched_release_id = candidate_release_id
+                    matched_reason = "fuzzy_title_overlap"
+                    break
 
         if not matched_release_id:
             rows_unmatched += 1
