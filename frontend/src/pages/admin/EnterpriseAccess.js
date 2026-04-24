@@ -165,7 +165,7 @@ export default function AdminEnterpriseAccess() {
             <p className="text-xs uppercase tracking-[0.25em] text-amber-300 mb-2">Enterprise</p>
             <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Center</h1>
             <p className="mt-2 text-gray-400">
-              Grant or revoke private portal access without changing the billing plan. Set each enterprise account&apos;s seat cap here, while label access stays plan-based and enterprise plan users still inherit access automatically.
+              Grant or revoke private portal access without changing the billing plan. This area is for approved enterprise accounts only, and enterprise plan users still inherit access automatically.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">

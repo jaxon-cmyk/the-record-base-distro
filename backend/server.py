@@ -789,8 +789,6 @@ def has_team_access(user: dict) -> bool:
 def has_enterprise_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if user.get("role") in {"label_owner", "label_manager"}:
-        return True
     plan = get_user_plan(user)
     if plan == "enterprise":
         return True

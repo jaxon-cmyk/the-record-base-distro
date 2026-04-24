@@ -57,6 +57,14 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
 
 
+def test_enterprise_portal_access_stays_enterprise_only():
+    assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
+    assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
+    assert server.has_team_access({"role": "label_owner"}) is True
+    assert server.has_team_access({"role": "label_manager"}) is True
+    assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True
+
+
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
 
