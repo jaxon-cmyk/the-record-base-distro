@@ -24,7 +24,7 @@ import {
 } from './ui/dialog';
 import { AnnouncementBanner } from './AnnouncementBanner';
 import { SiteFooter } from './SiteFooter';
-import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
@@ -73,7 +73,7 @@ export function Layout({ children }) {
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
-  const canAccessTeamManagement = hasEnterprisePortalAccess(user);
+  const canAccessTeamManagement = isLabelPlan;
   const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
 
   useEffect(() => {
@@ -132,8 +132,7 @@ export function Layout({ children }) {
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/tools', label: 'Tools', icon: Wrench },
-      { path: '/enterprise/dashboard', label: 'Enterprise', icon: Building2, requiresLabel: false },
-      { path: '/enterprise/dashboard/team', label: 'Team', icon: Users, requiresLabel: true },
+      { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle },
     ];

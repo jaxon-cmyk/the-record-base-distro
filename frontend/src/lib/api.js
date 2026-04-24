@@ -248,6 +248,16 @@ export const bankAPI = {
   adjustEarnings: (data) => api.post('/bank/adjustments', data),
 };
 
+export const enterpriseAPI = {
+  importTooLostCatalog: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/enterprise/catalog/import-too-lost', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+};
+
 // Team
 export const teamAPI = {
   get: () => api.get('/team'),

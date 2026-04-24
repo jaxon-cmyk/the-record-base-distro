@@ -46,7 +46,8 @@ import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 import Bank from "./pages/Bank";
 import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
-import Team from "./pages/Team";
+import LabelTeam from "./pages/LabelTeam";
+import EnterpriseTeam from "./pages/Team";
 import EnterpriseArtists from "./pages/EnterpriseArtists";
 import Support from "./pages/Support";
 import SupportArticle from "./pages/SupportArticle";
@@ -93,6 +94,14 @@ function ScrollToTop() {
   return null;
 }
 
+function HomeRoute() {
+  const isPortalHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('portal.');
+
+  return isPortalHost ? <Navigate to="/enterprise/dashboard" replace /> : <Home />;
+}
+
 function App() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
 
@@ -128,7 +137,7 @@ function App() {
         <ScrollToTop />
         <Routes>
           {/* Public Routes */}
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<HomeRoute />} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/music-note-badge" element={<MusicNoteBadge />} />
           <Route path="/badge-eligibility" element={<MusicNoteBadge />} />
@@ -226,7 +235,11 @@ function App() {
               <Fans />
             </ProtectedRoute>
           } />
-          <Route path="/team" element={<Navigate to="/enterprise/dashboard/team" replace />} />
+          <Route path="/team" element={
+            <ProtectedRoute requiredAccess="team_management">
+              <LabelTeam />
+            </ProtectedRoute>
+          } />
           <Route path="/enterprise/dashboard" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
               <EnterpriseDashboard />
@@ -234,7 +247,7 @@ function App() {
           } />
           <Route path="/enterprise/dashboard/team" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
-              <Team />
+              <EnterpriseTeam />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard/catalog" element={

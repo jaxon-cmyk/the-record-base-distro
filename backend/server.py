@@ -786,6 +786,17 @@ def has_team_access(user: dict) -> bool:
     return bool(user.get("team_access_enabled") or plan == "enterprise")
 
 
+def has_enterprise_portal_access(user: dict) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if user.get("role") in {"label_owner", "label_manager"}:
+        return True
+    plan = get_user_plan(user)
+    if plan == "enterprise":
+        return True
+    return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
+
+
 def can_manage_team_members(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
@@ -2201,6 +2212,79 @@ def get_csv_value(row: dict, *names: str) -> str:
         if name.lower() in lowered and lowered[name.lower()] is not None:
             return str(lowered[name.lower()]).strip()
     return ""
+
+
+def normalize_import_text(value: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (value or "").strip().casefold()).strip()
+
+
+def normalize_import_date(value: Optional[str]) -> str:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return ""
+    try:
+        return datetime.fromisoformat(trimmed).date().isoformat()
+    except ValueError:
+        pass
+    for pattern in ("%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(trimmed, pattern).date().isoformat()
+        except ValueError:
+            continue
+    return normalize_import_text(trimmed)
+
+
+def normalize_track_version_text(value: Optional[str]) -> str:
+    normalized = normalize_import_text(value)
+    if normalized in {"original", "main", "album", "master"}:
+        return ""
+    return normalized
+
+
+def get_release_primary_artist_text(release: dict) -> str:
+    names: List[str] = []
+    for artist in release.get("primary_artists") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist or "").strip()
+        if name:
+            names.append(name)
+    if not names and release.get("assigned_artist_name"):
+        names.append(str(release.get("assigned_artist_name")).strip())
+    if not names and release.get("label_name"):
+        names.append(str(release.get("label_name")).strip())
+    return " / ".join(name for name in names if name)
+
+
+def build_import_release_signature(release: dict) -> tuple[str, str, str]:
+    return (
+        normalize_import_text(release.get("title")),
+        normalize_import_text(get_release_primary_artist_text(release)),
+        normalize_import_date(release.get("release_date")),
+    )
+
+
+def build_import_row_signature(row: dict) -> tuple[str, str, str]:
+    return (
+        normalize_import_text(get_csv_value(row, "release title")),
+        normalize_import_text(get_csv_value(row, "primary artist")),
+        normalize_import_date(get_csv_value(row, "release date")),
+    )
+
+
+def build_track_signature(track: dict) -> tuple[str, str]:
+    return (
+        normalize_import_text(track.get("title")),
+        normalize_track_version_text(track.get("version") or track.get("track_version")),
+    )
+
+
+def build_import_row_track_signature(row: dict) -> tuple[str, str]:
+    return (
+        normalize_import_text(get_csv_value(row, "track title")),
+        normalize_track_version_text(get_csv_value(row, "track version")),
+    )
 
 
 def normalize_split_email(value: Optional[str]) -> str:
@@ -17008,6 +17092,262 @@ async def export_csv(request: Request):
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=too_lost_export.csv"}
     )
+
+
+@api_router.post("/enterprise/catalog/import-too-lost")
+async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if not has_enterprise_portal_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise portal access is required")
+
+    content = await file.read()
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = content.decode("latin-1")
+
+    reader = csv.DictReader(io.StringIO(decoded))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file is missing headers")
+
+    releases = await db.releases.find(
+        get_release_scope_query(user),
+        {
+            "_id": 0,
+            "id": 1,
+            "title": 1,
+            "release_date": 1,
+            "upc": 1,
+            "isrc": 1,
+            "primary_artists": 1,
+            "assigned_artist_name": 1,
+            "label_name": 1,
+            "tracks": 1,
+            "updated_at": 1,
+        },
+    ).to_list(5000)
+
+    releases_by_upc: dict[str, list[str]] = {}
+    releases_by_signature: dict[tuple[str, str, str], list[str]] = {}
+    releases_by_loose_signature: dict[tuple[str, str], list[str]] = {}
+    release_lookup: dict[str, dict] = {}
+    for release in releases:
+        release_id = release.get("id")
+        if not release_id:
+            continue
+        release_lookup[release_id] = release
+
+        release_upc = sanitize_export_code(release.get("upc"))
+        if release_upc:
+            releases_by_upc.setdefault(release_upc, []).append(release_id)
+
+        signature = build_import_release_signature(release)
+        releases_by_signature.setdefault(signature, []).append(release_id)
+        releases_by_loose_signature.setdefault(signature[:2], []).append(release_id)
+
+    rows_processed = 0
+    rows_matched = 0
+    rows_unmatched = 0
+    grouped_rows: dict[str, list[dict]] = {}
+    skipped_rows: list[dict] = []
+
+    for row_index, row in enumerate(reader, start=1):
+        rows_processed += 1
+        normalized_row = {
+            "row_number": row_index,
+            "release_id": get_csv_value(row, "release id"),
+            "catalog_number": get_csv_value(row, "catalog number"),
+            "release_title": get_csv_value(row, "release title"),
+            "primary_artist": get_csv_value(row, "primary artist"),
+            "release_date": get_csv_value(row, "release date"),
+            "track_title": get_csv_value(row, "track title"),
+            "track_version": get_csv_value(row, "track version"),
+            "upc": sanitize_export_code(get_csv_value(row, "upc")),
+            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+        }
+
+        if not any([normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
+            rows_unmatched += 1
+            skipped_rows.append({
+                "row_number": row_index,
+                "reason": "empty_row",
+            })
+            continue
+
+        matched_release_id: Optional[str] = None
+        matched_reason = ""
+
+        if normalized_row["upc"]:
+            upc_candidates = releases_by_upc.get(normalized_row["upc"], [])
+            if len(upc_candidates) == 1:
+                matched_release_id = upc_candidates[0]
+                matched_reason = "upc"
+            elif len(upc_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_upc",
+                    "upc": normalized_row["upc"],
+                })
+                continue
+
+        if not matched_release_id:
+            exact_signature = (
+                normalize_import_text(normalized_row["release_title"]),
+                normalize_import_text(normalized_row["primary_artist"]),
+                normalize_import_date(normalized_row["release_date"]),
+            )
+            exact_candidates = releases_by_signature.get(exact_signature, [])
+            if len(exact_candidates) == 1:
+                matched_release_id = exact_candidates[0]
+                matched_reason = "title_artist_date"
+            elif len(exact_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_title_artist_date",
+                    "title": normalized_row["release_title"],
+                    "primary_artist": normalized_row["primary_artist"],
+                    "release_date": normalized_row["release_date"],
+                })
+                continue
+
+        if not matched_release_id:
+            loose_signature = (
+                normalize_import_text(normalized_row["release_title"]),
+                normalize_import_text(normalized_row["primary_artist"]),
+            )
+            loose_candidates = releases_by_loose_signature.get(loose_signature, [])
+            if len(loose_candidates) == 1:
+                matched_release_id = loose_candidates[0]
+                matched_reason = "title_artist"
+            elif len(loose_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_title_artist",
+                    "title": normalized_row["release_title"],
+                    "primary_artist": normalized_row["primary_artist"],
+                })
+                continue
+
+        if not matched_release_id:
+            rows_unmatched += 1
+            skipped_rows.append({
+                "row_number": row_index,
+                "reason": "no_match",
+                "title": normalized_row["release_title"],
+                "primary_artist": normalized_row["primary_artist"],
+                "upc": normalized_row["upc"] or None,
+                "isrc": normalized_row["isrc"] or None,
+            })
+            continue
+
+        rows_matched += 1
+        grouped_rows.setdefault(matched_release_id, []).append({
+            **normalized_row,
+            "matched_reason": matched_reason,
+        })
+
+    updated_releases = []
+    total_upc_updates = 0
+    total_isrc_updates = 0
+    total_track_updates = 0
+    now = datetime.now(timezone.utc).isoformat()
+
+    for release_id, rows in grouped_rows.items():
+        release = release_lookup.get(release_id)
+        if not release:
+            continue
+
+        update_fields: dict = {}
+        updated_fields: list[str] = []
+        current_upc = sanitize_export_code(release.get("upc"))
+        current_isrc = sanitize_export_code(release.get("isrc"))
+        tracks = copy.deepcopy(release.get("tracks") or [])
+
+        new_upc = next((row.get("upc") for row in rows if row.get("upc")), "")
+        if new_upc and new_upc != current_upc:
+            update_fields["upc"] = new_upc
+            updated_fields.append("upc")
+            total_upc_updates += 1
+
+        primary_track_isrc = None
+        release_title_signature = normalize_import_text(release.get("title"))
+        first_track_signature = build_track_signature(tracks[0]) if tracks else ("", "")
+
+        for row in rows:
+            row_isrc = row.get("isrc")
+            if not row_isrc:
+                continue
+
+            matched_track_index = None
+            if tracks:
+                if len(tracks) == 1:
+                    matched_track_index = 0
+                else:
+                    row_track_signature = build_import_row_track_signature(row)
+                    if row_track_signature[0]:
+                        for track_index, track in enumerate(tracks):
+                            track_signature = build_track_signature(track)
+                            if row_track_signature[0] == track_signature[0] and (
+                                not row_track_signature[1] or row_track_signature[1] == track_signature[1]
+                            ):
+                                matched_track_index = track_index
+                                break
+                    if matched_track_index is None and row_track_signature[0] and (
+                        row_track_signature[0] == release_title_signature or row_track_signature == first_track_signature
+                    ):
+                        matched_track_index = 0
+
+            if matched_track_index is not None and matched_track_index < len(tracks):
+                track_entry = tracks[matched_track_index]
+                current_track_isrc = sanitize_export_code(track_entry.get("isrc"))
+                if current_track_isrc != row_isrc:
+                    track_entry["isrc"] = row_isrc
+                    total_track_updates += 1
+                    updated_fields.append(f"tracks.{matched_track_index}.isrc")
+                if matched_track_index == 0 and not primary_track_isrc:
+                    primary_track_isrc = row_isrc
+            elif not tracks or len(tracks) <= 1:
+                if not primary_track_isrc:
+                    primary_track_isrc = row_isrc
+
+        if primary_track_isrc and primary_track_isrc != current_isrc:
+            update_fields["isrc"] = primary_track_isrc
+            updated_fields.append("isrc")
+            total_isrc_updates += 1
+
+        if tracks != (release.get("tracks") or []):
+            update_fields["tracks"] = tracks
+            updated_fields.append("tracks")
+
+        if update_fields:
+            update_fields["updated_at"] = now
+            await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+            updated_releases.append({
+                "release_id": release_id,
+                "title": release.get("title"),
+                "updated_fields": updated_fields,
+                "matched_rows": len(rows),
+                "match_source": rows[0].get("matched_reason") or "unknown",
+            })
+
+    return {
+        "message": "Too Lost catalog sync completed",
+        "rows_processed": rows_processed,
+        "rows_matched": rows_matched,
+        "rows_unmatched": rows_unmatched,
+        "releases_matched": len(grouped_rows),
+        "releases_updated": len(updated_releases),
+        "upc_updates": total_upc_updates,
+        "isrc_updates": total_isrc_updates,
+        "track_updates": total_track_updates,
+        "updated_releases": updated_releases[:25],
+        "skipped_rows": skipped_rows[:25],
+        "safety_note": "Only UPC, ISRC, track ISRC, and updated_at were touched. Release links, artwork, and workflow status were left unchanged.",
+    }
+
 
 # Admin Special Access Requests
 @api_router.get("/admin/special-access")
