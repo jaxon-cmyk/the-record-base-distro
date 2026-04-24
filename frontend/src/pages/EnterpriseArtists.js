@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Layout } from '../components/Layout';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import { enterpriseArtistsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -15,7 +16,7 @@ import {
   Loader2, Lock, Plus, Trash2, Users, Link2, Music, Search, UploadCloud, PencilLine, RotateCcw, AlertTriangle, CalendarClock, CheckCircle2, Download,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { hasArtistRosterAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess } from '../lib/entitlements';
 
 const initialForm = {
   name: '',
@@ -138,7 +139,9 @@ export default function EnterpriseArtists() {
   const fileInputRef = useRef(null);
 
   const canAccessRoster = hasArtistRosterAccess(user);
-  const shellProps = {
+  const isTrueEnterprisePortal = getEffectivePlan(user) === 'enterprise' || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
+  const Shell = isTrueEnterprisePortal ? EnterpriseShell : Layout;
+  const shellProps = isTrueEnterprisePortal ? {
     title: 'Enterprise Artist Library',
     subtitle: 'Manage roster profiles, DSP links, and release-ready artist details from inside the private portal.',
     status: 'Enterprise Portal Online',
@@ -158,7 +161,7 @@ export default function EnterpriseArtists() {
         </Button>
       </div>
     ),
-  };
+  } : {};
 
   useEffect(() => {
     if (canAccessRoster) {
@@ -302,7 +305,7 @@ export default function EnterpriseArtists() {
   };
 
   return (
-    <EnterpriseShell {...shellProps}>
+    <Shell {...shellProps}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {!canAccessRoster ? (
           <div className="max-w-lg mx-auto text-center py-20">
@@ -689,6 +692,6 @@ export default function EnterpriseArtists() {
           </>
         )}
       </div>
-    </EnterpriseShell>
+    </Shell>
   );
 }

@@ -34,13 +34,13 @@ function accessState(user) {
   const plan = getEffectivePlan(user);
   const explicit = Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
   const portalAccess = hasEnterprisePortalAccess(user);
-  const inherited = portalAccess && plan === 'enterprise';
+  const inherited = portalAccess && (plan === 'enterprise' || (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id));
   return {
     plan,
     explicit,
     portalAccess,
     inherited,
-    locked: INTERNAL_ROLES.has(user?.role) || plan === 'enterprise',
+    locked: INTERNAL_ROLES.has(user?.role) || plan === 'enterprise' || (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id),
   };
 }
 
@@ -149,11 +149,17 @@ export default function AdminEnterpriseAccess() {
   }, [users, search]);
 
   const metrics = useMemo(() => {
+    const labelScopedAccess = users.filter((user) => (
+      hasEnterprisePortalAccess(user)
+      && ['label_owner', 'label_manager'].includes(user?.role)
+      && Boolean(user?.team_id)
+    )).length;
     return {
       total: users.length,
       enterprisePlan: users.filter((user) => getEffectivePlan(user) === 'enterprise').length,
       explicit: users.filter((user) => Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner)).length,
       inherited: users.filter((user) => hasEnterprisePortalAccess(user) && getEffectivePlan(user) === 'enterprise').length,
+      labelScoped: labelScopedAccess,
     };
   }, [users]);
 
@@ -165,7 +171,7 @@ export default function AdminEnterpriseAccess() {
             <p className="text-xs uppercase tracking-[0.25em] text-amber-300 mb-2">Enterprise</p>
             <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Center</h1>
             <p className="mt-2 text-gray-400">
-              Grant or revoke private portal access without changing the billing plan. This area is for approved enterprise accounts only, and enterprise plan users still inherit access automatically.
+              Grant or revoke private portal access without changing the billing plan. Approved enterprise accounts inherit access automatically, and label managers or owners with a team can use the portal for their own label only.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -198,11 +204,11 @@ export default function AdminEnterpriseAccess() {
         )}
 
         <div className="grid gap-4 md:grid-cols-4 mb-6">
-          {[
+            {[
             { label: 'Total Users', value: metrics.total, icon: Building2, tone: 'text-white' },
             { label: 'Enterprise Plan', value: metrics.enterprisePlan, icon: Crown, tone: 'text-amber-300' },
             { label: 'Explicit Access', value: metrics.explicit, icon: ToggleRight, tone: 'text-emerald-300' },
-            { label: 'Inherited Access', value: metrics.inherited, icon: ShieldCheck, tone: 'text-cyan-300' },
+            { label: 'Label Access', value: metrics.labelScoped, icon: ShieldCheck, tone: 'text-cyan-300' },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -323,7 +329,7 @@ export default function AdminEnterpriseAccess() {
                         <div className="flex flex-wrap gap-2">
                           {state.portalAccess ? (
                             <span className="rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">
-                              {state.inherited ? 'Inherited Access' : 'Explicit Access'}
+                              {state.inherited ? (state.plan === 'enterprise' ? 'Inherited Access' : 'Label Scoped Access') : 'Explicit Access'}
                             </span>
                           ) : (
                             <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-gray-300">No Portal Access</span>

@@ -13,7 +13,7 @@ const enterpriseNavItems = [
   { href: '/enterprise/artists', label: 'Artists', icon: Users },
   { href: '/enterprise/dashboard/team', label: 'Team', icon: Users },
   { href: '/finance', label: 'Finance', icon: DollarSign },
-  { href: '/oac-request', label: 'OAC Request', icon: PlaySquare },
+  { href: '/oac-request', label: 'Tools', icon: PlaySquare },
 ];
 
 export function EnterpriseShell({

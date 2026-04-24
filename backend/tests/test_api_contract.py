@@ -56,9 +56,11 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     assert ai_summary is not None, "Admin AI summary route should exist in OpenAPI"
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
 
-def test_enterprise_portal_access_stays_enterprise_only():
+def test_enterprise_portal_access_allows_label_scoped_team_access():
     assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
+    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is True
+    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is True
     assert server.has_team_access({"role": "label_owner"}) is True
     assert server.has_team_access({"role": "label_manager"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True

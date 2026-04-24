@@ -71,8 +71,8 @@ const sectionMeta = {
   },
   'oac-request': {
     eyebrow: 'Tools',
-    title: 'OAC Request',
-    subtitle: 'Route YouTube official artist channel support straight into the admin queue.',
+    title: 'Tools',
+    subtitle: 'Route YouTube official artist channel support and related requests straight into the review queue.',
   },
   team: {
     eyebrow: 'Team',
@@ -831,11 +831,6 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   {pendingInvites} invite{pendingInvites === 1 ? '' : 's'} waiting on review.
                 </p>
               </div>
-              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-                <p className="text-xs uppercase tracking-[0.22em] text-white/45">Portal Mode</p>
-                <p className="mt-2 text-2xl font-semibold text-white">Elite</p>
-                <p className="mt-2 text-sm text-white/55">Pure black UI with silver glows and locked access.</p>
-              </div>
             </div>
           </PortalPanel>
 
@@ -1192,9 +1187,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const oacContent = (
     <div className="space-y-6">
       <SectionHeader
-        eyebrow={sectionEyebrow}
-        title={sectionTitle}
-        body={sectionSubtitle}
+        eyebrow="Tools"
+        title="Tools"
+        body="Route YouTube official artist channel support and related requests straight into the review queue."
         action={(
           <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-white text-black hover:bg-[#c0c0c0]">
             {oacSubmitting ? (
@@ -1222,7 +1217,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         <PortalPanel>
           <div className="border-b border-[#1f1f1f] px-6 py-5">
             <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Request Form</p>
-            <h3 className="mt-2 font-unbounded text-xl text-white">Notify the CAO queue</h3>
+            <h3 className="mt-2 font-unbounded text-xl text-white">Tools Request</h3>
           </div>
           <div className="space-y-4 px-6 py-5">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1265,7 +1260,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               <Textarea
                 value={oacForm.details}
                 onChange={(event) => setOacForm((current) => ({ ...current, details: event.target.value }))}
-                placeholder="Add any notes for the admin queue..."
+                placeholder="Add any notes for the review queue..."
                 className="mt-2 min-h-[120px] border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
               />
             </div>
@@ -1287,7 +1282,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 <p className="mt-2 text-sm leading-6 text-white/60">Channel ID and topic link let the CAO team verify ownership quickly.</p>
               </div>
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-                <p className="text-sm font-medium text-white">3. Submit to admin queue</p>
+                <p className="text-sm font-medium text-white">3. Submit to review queue</p>
                 <p className="mt-2 text-sm leading-6 text-white/60">The request is routed directly into the review queue and an alert is sent.</p>
               </div>
             </div>
@@ -1318,15 +1313,23 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     <div className="space-y-6">
       <SectionHeader
         eyebrow="Team"
-        title="Enterprise Team & Seats"
-        body="Enterprise is its own workspace. Use this area to manage team seats, artist seats, and roster access without falling back to the general label workflow."
+        title="Enterprise Team, Admins & Seats"
+        body="Use this area to manage admins, team seats, and roster access without falling back to the general label workflow."
         action={(
-          <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-            <Link to="/enterprise/artists">
-              <Users className="mr-2 h-4 w-4" />
-              Open Artist Seat
-            </Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
+              <Link to="/team">
+                <Users className="mr-2 h-4 w-4" />
+                Manage Admins
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/enterprise/artists">
+                <Users className="mr-2 h-4 w-4" />
+                Open Artists
+              </Link>
+            </Button>
+          </div>
         )}
       />
 
@@ -1334,7 +1337,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         <MetricCard label="Members" value={String(activeMembers)} helper="Seats currently in use." icon={Users} tone="text-[#c0c0c0]" />
         <MetricCard label="Invites" value={String(pendingInvites)} helper="Pending invitations waiting to be accepted." icon={Send} tone="text-amber-300" />
         <MetricCard label="Artist Seats" value={String(artistSeatMembers)} helper="Team members assigned to artist seat workflow." icon={Music2} tone="text-emerald-300" />
-        <MetricCard label="Portal Access" value={user?.enterprise_portal_enabled ? 'Enabled' : 'Pending'} helper="Enterprise portal access status for the signed-in user." icon={BadgeCheck} tone="text-[#c0c0c0]" />
+        <MetricCard label="Admin Seats" value={String(adminSeatMembers)} helper="Team members with label-manager admin access." icon={BadgeCheck} tone="text-[#c0c0c0]" />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
@@ -1366,36 +1369,36 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
         <PortalPanel>
           <div className="border-b border-[#1f1f1f] px-5 py-4">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Artist Seat</p>
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Admin Seats</p>
           </div>
           <div className="space-y-4 px-5 py-4">
             <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Roster Workflow</p>
+              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Admin Workflow</p>
               <p className="mt-2 text-sm leading-6 text-white/60">
-                Enterprise users can open the roster, assign an artist seat, and attach releases to saved artists from the same portal.
+                Assign admins, update roles, and invite new people from the team management area. Use the roster for artist seats and the team page for admin seats.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Artist Seats</p>
-                <p className="mt-2 text-2xl font-semibold text-white">{artistSeatMembers}</p>
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Admin Seats</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{adminSeatMembers}</p>
               </div>
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Team Admins</p>
-                <p className="mt-2 text-2xl font-semibold text-white">{adminSeatMembers}</p>
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Artist Seats</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{artistSeatMembers}</p>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-                <Link to="/enterprise/artists">
+                <Link to="/team">
                   <Users className="mr-2 h-4 w-4" />
-                  Open Artists
+                  Manage Admins
                 </Link>
               </Button>
               <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-                <Link to="/enterprise/upload">
+                <Link to="/enterprise/artists">
                   <Music2 className="mr-2 h-4 w-4" />
-                  Assign in Upload
+                  Open Artists
                 </Link>
               </Button>
             </div>
@@ -1419,7 +1422,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       <EnterpriseShell
         title={sectionTitle}
         subtitle={sectionSubtitle}
-        status="Elite Portal Online"
+        status="Enterprise Portal Online"
         labelName={labelName}
         actions={(
           <div className="flex flex-wrap items-center gap-3">
