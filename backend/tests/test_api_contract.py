@@ -57,6 +57,33 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
 
 
+def test_build_cors_allow_origins_includes_portal_defaults(monkeypatch):
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
+    monkeypatch.setenv("CORS_ORIGINS", "")
+
+    origins = server.build_cors_allow_origins()
+
+    assert "https://therecordbase.com" in origins
+    assert "https://www.therecordbase.com" in origins
+    assert "https://portal.therecordbase.com" in origins
+    assert "" not in origins
+
+
+def test_build_cors_allow_origins_normalizes_and_deduplicates(monkeypatch):
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://portal.therecordbase.com/")
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        " https://portal.therecordbase.com/ , https://custom.therecordbase.com , , https://custom.therecordbase.com ",
+    )
+
+    origins = server.build_cors_allow_origins()
+
+    assert origins.count("https://portal.therecordbase.com") == 1
+    assert origins.count("https://custom.therecordbase.com") == 1
+    assert all(origin == origin.rstrip("/") for origin in origins)
+    assert "" not in origins
+
+
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
 

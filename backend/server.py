@@ -166,6 +166,27 @@ MAINTENANCE_MESSAGE = os.environ.get(
     "We're updating our servers right now. Please check back soon.",
 ).strip()
 
+DEFAULT_CORS_ORIGINS = (
+    "https://therecordbase.com",
+    "https://www.therecordbase.com",
+    "https://portal.therecordbase.com",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+
+
+def build_cors_allow_origins() -> list[str]:
+    origins: list[str] = []
+    for raw_origin in [
+        *DEFAULT_CORS_ORIGINS,
+        FRONTEND_URL,
+        *os.environ.get("CORS_ORIGINS", "").split(","),
+    ]:
+        origin = (raw_origin or "").strip().rstrip("/")
+        if origin and origin not in origins:
+            origins.append(origin)
+    return origins
+
 
 def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -17729,7 +17750,7 @@ app.include_router(api_router)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=[os.environ.get('FRONTEND_URL', 'http://localhost:3000')] + os.environ.get('CORS_ORIGINS', '').split(','),
+    allow_origins=build_cors_allow_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
