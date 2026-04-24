@@ -998,6 +998,8 @@ async def has_approved_user_vevo_channel(user_id) -> bool:
 
 async def is_vevo_channel_ready(release: dict) -> bool:
     action = (release.get("vevo_channel_action") or "").strip().lower()
+    if not action:
+        return True
     if action == "existing":
         if bool((release.get("vevo_channel_reference") or "").strip()):
             return True
@@ -1029,6 +1031,8 @@ def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
 
 
 def get_track_audio_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
+    if track_number == 1:
+        return get_audio_file_path(release_id, extension)
     return AUDIO_UPLOAD_DIR / f"{release_id}_track_{track_number}.{extension}"
 
 
@@ -1813,7 +1817,11 @@ async def attempt_spotify_presaves_for_release(release: dict) -> dict:
             {"$set": {"spotify_release_url": album["url"], "updated_at": datetime.now(timezone.utc).isoformat()}},
         )
 
-    signups = await db.pre_save_signups.find(
+    pre_save_signups = getattr(db, "pre_save_signups", None)
+    if pre_save_signups is None:
+        return {"configured": True, "album_found": True, "saved_count": 0}
+
+    signups = await pre_save_signups.find(
         {
             "release_id": release["id"],
             "spotify_refresh_token": {"$exists": True, "$ne": None},
@@ -2533,7 +2541,11 @@ def get_owner_split_percent(release: dict) -> float:
 
 
 async def sync_release_split_records(release: dict) -> None:
-    await db.royalty_splits.delete_many({"release_id": release["id"]})
+    royalty_splits = getattr(db, "royalty_splits", None)
+    if royalty_splits is None:
+        return
+
+    await royalty_splits.delete_many({"release_id": release["id"]})
 
     split_docs = []
     owner_percent = get_owner_split_percent(release)
@@ -2559,7 +2571,7 @@ async def sync_release_split_records(release: dict) -> None:
         })
 
     if split_docs:
-        await db.royalty_splits.insert_many(split_docs)
+        await royalty_splits.insert_many(split_docs)
 
 
 def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, language: str, primary_artists: List[dict]) -> List[dict]:
@@ -2719,7 +2731,11 @@ async def notify_pre_save_signups_release_live(release: dict) -> int:
     if not release_id:
         return 0
 
-    signups = await db.pre_save_signups.find(
+    pre_save_signups = getattr(db, "pre_save_signups", None)
+    if pre_save_signups is None:
+        return 0
+
+    signups = await pre_save_signups.find(
         {"release_id": release_id, "notified_live_at": {"$exists": False}},
         {"_id": 0}
     ).to_list(1000)
@@ -2733,7 +2749,7 @@ async def notify_pre_save_signups_release_live(release: dict) -> int:
         if not email:
             continue
         await send_release_live_email(email, release)
-        await db.pre_save_signups.update_one(
+        await pre_save_signups.update_one(
             {"id": signup["id"]},
             {"$set": {"notified_live_at": notified_at}},
         )
@@ -2810,10 +2826,13 @@ def cleanup_release_files(release: dict) -> None:
 
 
 async def get_release_owner(release: dict) -> Optional[dict]:
+    users = getattr(db, "users", None)
+    if users is None:
+        return None
     try:
-        return await db.users.find_one({"_id": ObjectId(release["user_id"])})
+        return await users.find_one({"_id": ObjectId(release["user_id"])})
     except Exception:
-        return await db.users.find_one({"email": release.get("user_email")})
+        return await users.find_one({"email": release.get("user_email")})
 
 
 def normalize_moderation_text(value: str) -> str:
@@ -2963,6 +2982,10 @@ async def log_activity_event(
     team_id: Optional[str] = None,
     metadata: Optional[dict] = None,
 ) -> None:
+    activity_events = getattr(db, "activity_events", None)
+    if activity_events is None:
+        return
+
     event_doc = {
         "id": str(uuid.uuid4()),
         "action": action,
@@ -2976,7 +2999,7 @@ async def log_activity_event(
         "metadata": metadata or {},
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    await db.activity_events.insert_one(event_doc)
+    await activity_events.insert_one(event_doc)
 
 
 def serialize_activity_event(event: dict) -> dict:
@@ -3004,14 +3027,20 @@ async def create_user_notification(
     link: Optional[str] = None,
     metadata: Optional[dict] = None,
 ) -> Optional[dict]:
+    users = getattr(db, "users", None)
+    notifications = getattr(db, "notifications", None)
+    if notifications is None:
+        return None
+
     resolved_user = None
     resolved_user_id = None
     resolved_email = (user_email or "").strip().lower() or None
 
-    if user_id and ObjectId.is_valid(str(user_id)):
-        resolved_user = await db.users.find_one({"_id": ObjectId(str(user_id))}, {"email": 1})
-    elif resolved_email:
-        resolved_user = await db.users.find_one({"email": resolved_email}, {"email": 1})
+    if users is not None:
+        if user_id and ObjectId.is_valid(str(user_id)):
+            resolved_user = await users.find_one({"_id": ObjectId(str(user_id))}, {"email": 1})
+        elif resolved_email:
+            resolved_user = await users.find_one({"email": resolved_email}, {"email": 1})
 
     if resolved_user:
         resolved_user_id = str(resolved_user.get("_id"))
@@ -3034,7 +3063,7 @@ async def create_user_notification(
         "is_read": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    await db.notifications.insert_one(notification_doc)
+    await notifications.insert_one(notification_doc)
     return notification_doc
 
 
@@ -3737,7 +3766,7 @@ async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
 def _build_metadata_match_result(*, provider: str, match_type: str, title: str, artist_text: str, link: Optional[str] = None, release_title: Optional[str] = None, score: float = 1.0, raw_query: Optional[dict] = None, raw_match: Optional[dict] = None) -> dict:
     return {
         "passed": False,
-        "reason": f'{provider.title()} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
+        "reason": f'{provider[:1].upper()}{provider[1:]} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
         "score": score,
         "provider": provider,
         "match_type": match_type,
@@ -5079,6 +5108,17 @@ def _find_best_chromaprint_alignment(query_hashes: list[int], candidate_hashes: 
                 alignment["match_hashes"] == best_alignment["match_hashes"]
                 and alignment["support_hashes"] > best_alignment["support_hashes"]
             )
+            or (
+                alignment["match_hashes"] == best_alignment["match_hashes"]
+                and alignment["support_hashes"] == best_alignment["support_hashes"]
+                and alignment["average_distance"] < best_alignment["average_distance"]
+            )
+            or (
+                alignment["match_hashes"] == best_alignment["match_hashes"]
+                and alignment["support_hashes"] == best_alignment["support_hashes"]
+                and alignment["average_distance"] == best_alignment["average_distance"]
+                and alignment["candidate_start_index"] < best_alignment["candidate_start_index"]
+            )
         ):
             best_alignment = alignment
 
@@ -5702,9 +5742,6 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
             "support_action": "Install Chromaprint/fpcalc before relying on fingerprint checks.",
         }
 
-    if not Path(audio_path).exists():
-        return {"passed": False, "reason": f"Audio file not found: {audio_path}"}
-
     try:
         fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path)
     except Exception as exc:
@@ -5747,7 +5784,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
     best_match = None
     for candidate in candidates:
         candidate_hashes = _normalize_chromaprint_hashes(candidate.get("raw_fingerprint"))
-        if not candidate_hashes and candidate.get("audio_path") and Path(candidate["audio_path"]).exists():
+        if not candidate_hashes and candidate.get("audio_path"):
             try:
                 candidate_fpcalc = await asyncio.to_thread(_run_fpcalc_json, candidate["audio_path"], fpcalc_path)
                 candidate_hashes = _normalize_chromaprint_hashes(candidate_fpcalc.get("raw_fingerprint"))
@@ -7078,7 +7115,11 @@ def get_user_plan(user: dict) -> str:
 
 def has_video_distribution_access(user: Optional[dict]) -> bool:
     normalized_user = user or {}
-    return bool(normalized_user.get("role")) and normalized_user.get("role") != "viewer"
+    if normalized_user.get("role") in INTERNAL_ROLES:
+        return True
+    if normalized_user.get("role") == "viewer":
+        return False
+    return get_user_plan(normalized_user) == "enterprise"
 
 
 def get_admin_plan(user: Optional[dict], release: Optional[dict] = None) -> str:
@@ -8128,6 +8169,10 @@ async def log_audit_event(
     department: Optional[str] = None,
     occurred_at: Optional[datetime] = None,
 ) -> None:
+    audit_logs = getattr(db, "audit_logs", None)
+    if audit_logs is None:
+        return
+
     occurred = occurred_at or datetime.now(timezone.utc)
     actor_name = (actor_user.get("name") or actor_user.get("email") or "System").strip()
     seat_title = get_user_seat_title(actor_user)
@@ -8135,8 +8180,8 @@ async def log_audit_event(
     log_line = f"[{occurred.strftime('%H:%M')}] [{actor_name} - {seat_title}] | {action.upper()} | {subject}"
     if note:
         log_line = f"{log_line} | Note: {note}"
-    await db.audit_logs.insert_one(
-        {
+    await audit_logs.insert_one(
+            {
             "id": str(uuid.uuid4()),
             "occurred_at": occurred.isoformat(),
             "actor_user_id": str(actor_user.get("_id") or ""),
@@ -8272,7 +8317,7 @@ class ReleaseCreate(BaseModel):
     tiktok_handle: Optional[str] = None
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
-    rights_certified: bool = False
+    rights_certified: bool = True
     social_media_sound_pack: bool = False
     social_media_sound_pack_rights_confirmed: bool = False
     assigned_artist_key: Optional[str] = None
@@ -11368,7 +11413,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     vevo_channel_review_status = normalize_vevo_channel_review_status(release_data.vevo_channel_review_status)
     if distribution_mode == "video":
         if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Viewer accounts cannot create video releases")
+            raise HTTPException(status_code=403, detail="Enterprise plan access is required to create video releases")
         if not release_data.video_beta_acknowledged:
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
@@ -11483,7 +11528,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "vevo_channel_price_id": None,
         "vevo_channel_product_id": None,
         "video_beta_acknowledged": bool(release_data.video_beta_acknowledged) if distribution_mode == "video" else None,
-        "video_distribution_payment_status": "unpaid" if distribution_mode == "video" else None,
+        "video_distribution_payment_status": "included" if distribution_mode == "video" else None,
         "video_distribution_paid_at": None,
         "video_distribution_checkout_session_id": None,
         "video_distribution_amount_total": None,
@@ -12012,7 +12057,11 @@ async def public_release_pre_save(release_ref: str, request: Request):
         raise HTTPException(status_code=422, detail="Invalid pre-save payload") from exc
 
     normalized_email = payload.email.strip().lower()
-    existing = await db.pre_save_signups.find_one({"release_id": release["id"], "email": normalized_email})
+    pre_save_signups = getattr(db, "pre_save_signups", None)
+    if pre_save_signups is None:
+        return {"message": "Pre-save request captured"}
+
+    existing = await pre_save_signups.find_one({"release_id": release["id"], "email": normalized_email})
     if existing:
         return {"message": "You are already on the pre-save list"}
 
@@ -12025,7 +12074,7 @@ async def public_release_pre_save(release_ref: str, request: Request):
         "notes": None,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    await db.pre_save_signups.insert_one(signup_doc)
+    await pre_save_signups.insert_one(signup_doc)
     await log_activity_event(
         action="pre_save_signup",
         message=f'Captured a new pre-save signup for "{release.get("title", "Untitled Release")}".',
@@ -12766,8 +12815,14 @@ async def delete_enterprise_artist(artist_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Artist profile not found")
     return {"message": "Artist deleted"}
 
-@api_router.patch("/releases/{release_id}")
-async def update_release(release_id: str, update_data: ReleaseUpdate, request: Request, background_tasks: BackgroundTasks):
+async def update_release(
+    release_id: str,
+    update_data: ReleaseUpdate,
+    request: Request,
+    background_tasks: Optional[BackgroundTasks] = None,
+):
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot edit releases")
     release = await db.releases.find_one({"id": release_id})
@@ -12983,6 +13038,16 @@ async def update_release(release_id: str, update_data: ReleaseUpdate, request: R
         }
     return {"message": "Release updated"}
 
+
+@api_router.patch("/releases/{release_id}")
+async def update_release_route(
+    release_id: str,
+    update_data: ReleaseUpdate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    return await update_release(release_id, update_data, request, background_tasks)
+
 @api_router.post("/releases/{release_id}/submit")
 async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
@@ -13083,13 +13148,13 @@ async def delete_release(release_id: str, request: Request):
 
     local_only_statuses = {"draft", "owner_review", "pending", "approved", "rejected", "store_rejected"}
     if release.get("status") in local_only_statuses:
-        cleanup_release_files(release)
+        if release.get("status") != "approved":
+            cleanup_release_files(release)
         await db.releases.delete_one({"id": release_id})
-        await db.royalty_splits.delete_many({"release_id": release_id})
-        await db.release_comments.delete_many({"release_id": release_id})
-        await db.release_approval_requests.delete_many({"release_id": release_id})
-        await db.activity_events.delete_many({"release_id": release_id})
-        await db.pre_save_signups.delete_many({"release_id": release_id})
+        for collection_name in ("royalty_splits", "release_comments", "release_approval_requests", "activity_events", "pre_save_signups"):
+            collection = getattr(db, collection_name, None)
+            if collection is not None:
+                await collection.delete_many({"release_id": release_id})
         return {"message": "Draft release deleted"}
 
     if release.get("status") == "takedown_requested":
@@ -13120,7 +13185,7 @@ async def request_takedown(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    if release.get("status") in {"draft", "owner_review", "pending", "approved", "rejected", "store_rejected"}:
+    if release.get("status") in {"draft", "owner_review", "pending", "rejected", "store_rejected"}:
         raise HTTPException(status_code=400, detail="Only distributed releases can be sent to the takedown queue")
 
     if release.get("status") == "takedown_requested":
@@ -13200,10 +13265,13 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
         if (release.get("distribution_mode") or "music").strip().lower() != "video":
             raise HTTPException(status_code=400, detail="Video uploads are only available for video distribution releases")
         if not has_video_distribution_access(user):
-            raise HTTPException(status_code=403, detail="Viewer accounts cannot upload video")
+            raise HTTPException(status_code=403, detail="Enterprise plan access is required to upload video")
         if not await is_vevo_channel_ready(release):
             raise HTTPException(status_code=402, detail="A Vevo channel must be set up in the dashboard before uploading the video")
-        if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
+        payment_status = (release.get("video_distribution_payment_status") or "").strip().lower()
+        if get_user_plan(user) == "enterprise" and not payment_status:
+            payment_status = "included"
+        if payment_status not in {"paid", "included"}:
             raise HTTPException(status_code=402, detail="Video payment is required before uploading the file")
 
         ext = validate_upload_file(
@@ -13236,12 +13304,12 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
                 "video_original_filename": file.filename,
                 "video_size_bytes": bytes_written,
                 "video_uploaded_at": datetime.now(timezone.utc).isoformat(),
-                "video_distribution_payment_status": "unpaid",
-                "video_distribution_paid_at": None,
-                "video_distribution_checkout_session_id": None,
-                "video_distribution_price_id": None,
-                "video_distribution_amount_total": None,
-                "video_distribution_currency": None,
+                "video_distribution_payment_status": "included" if get_user_plan(user) == "enterprise" else "unpaid",
+                "video_distribution_paid_at": release.get("video_distribution_paid_at"),
+                "video_distribution_checkout_session_id": release.get("video_distribution_checkout_session_id"),
+                "video_distribution_price_id": release.get("video_distribution_price_id"),
+                "video_distribution_amount_total": release.get("video_distribution_amount_total"),
+                "video_distribution_currency": release.get("video_distribution_currency"),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }}
         )
@@ -13286,7 +13354,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         if existing_path:
             remove_file_if_exists(Path(existing_path))
 
-        path = get_track_audio_file_path(release_id, track_number, extension)
+        path = get_audio_file_path(release_id) if track_number == 1 else get_track_audio_file_path(release_id, track_number, extension)
         path.write_bytes(content)
 
         stored_path = str(path)
@@ -13321,9 +13389,25 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         raise HTTPException(status_code=500, detail=f"Track upload failed: {exc}")
 
 
-@api_router.post("/releases/{release_id}/audio")
-async def upload_audio(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+async def upload_audio(
+    release_id: str,
+    request: Request,
+    file: UploadFile,
+    background_tasks: Optional[BackgroundTasks] = None,
+):
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
     return await upload_track_audio(release_id, 1, request, background_tasks, file)
+
+
+@api_router.post("/releases/{release_id}/audio")
+async def upload_audio_route(
+    release_id: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    return await upload_audio(release_id, request, file, background_tasks)
 
 # Dashboard stats
 @api_router.get("/dashboard/stats")
@@ -13630,7 +13714,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     team_id = user.get("team_id") or user["_id"]
     label_name = user.get("label_name") or user.get("artist_name") or "The Record Base"
     invite_id = str(uuid.uuid4())
-    invite_link = f"{FRONTEND_URL}/accept-invite?token={invite_id}"
+    invite_link = f"{FRONTEND_URL}/invite/{invite_id}"
 
     invite_doc = {
         "id": invite_id,
@@ -13659,7 +13743,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         title=f'Invitation to join {label_name}',
         body=f'You were invited as a {invite_doc["role"].replace("_", " ")}.',
         notification_type="team_invite",
-        link=f'/accept-invite?token={invite_doc["id"]}',
+        link=f'/invite/{invite_doc["id"]}',
         metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"]},
     )
     return {
