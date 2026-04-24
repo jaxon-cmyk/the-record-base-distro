@@ -355,7 +355,7 @@ export default function Upload() {
   const editingReleaseId = searchParams.get('releaseId');
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [, setReleaseId] = useState(null);
@@ -1224,14 +1224,14 @@ export default function Upload() {
   };
 
   const handleStepNavigation = (targetStep) => {
-    if (loading || targetStep === currentStep) return;
+    if (isSubmitting || targetStep === currentStep) return;
     setError('');
     setSuccessMessage('');
     setCurrentStep(targetStep);
   };
 
   const handleSubmit = async () => {
-    setLoading(true);
+    setIsSubmitting(true);
     setError('');
     setSuccessMessage('');
     let createdReleaseId = null;
@@ -1475,7 +1475,7 @@ export default function Upload() {
       }
       setError([phasePrefix, apiMessage].filter(Boolean).join(' '));
     } finally {
-      setLoading(false);
+      setIsSubmitting(false);
     }
   };
 
@@ -3300,7 +3300,7 @@ export default function Upload() {
                   <button
                     type="button"
                     onClick={() => handleStepNavigation(step.id)}
-                    disabled={loading}
+                    disabled={isSubmitting}
                     className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm transition-colors ${
                       currentStep > step.id
                         ? 'bg-[#0070f3] text-white'
@@ -3380,25 +3380,25 @@ export default function Upload() {
 
           {/* Navigation */}
           <div className="flex justify-between mt-8 pt-6 border-t border-white/10">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setCurrentStep(currentStep - 1)}
-              disabled={currentStep === 1 || loading}
-              className="text-gray-400 hover:text-white"
-              data-testid="upload-back"
-            >
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setCurrentStep(currentStep - 1)}
+                disabled={currentStep === 1 || isSubmitting}
+                className="text-gray-400 hover:text-white"
+                data-testid="upload-back"
+              >
               <ArrowLeft className="w-4 h-4 mr-2" />
               Back
             </Button>
-            <Button
-              type="button"
-              onClick={handleNext}
-              disabled={loading}
-              className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-              data-testid="upload-next"
-            >
-                  {loading ? (
+              <Button
+                type="button"
+                onClick={handleNext}
+                disabled={isSubmitting}
+                className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                data-testid="upload-next"
+              >
+                  {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}

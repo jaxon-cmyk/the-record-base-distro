@@ -6011,7 +6011,9 @@ async def run_release_moderation_pipeline(release_id: str):
         for target in audio_targets:
             free_ai_result = run_free_ai_metadata_check(release, target)
             first_free_ai_result = first_free_ai_result or free_ai_result
-            audio_hash = compute_audio_file_sha1(target["audio_path"])
+            # Hashing large audio files can take long enough to block the event loop,
+            # so keep it off the main thread while moderation is running.
+            audio_hash = await asyncio.to_thread(compute_audio_file_sha1, target["audio_path"])
 
             if not free_ai_result["passed"]:
                 track_results.append({
@@ -6569,6 +6571,39 @@ async def send_invite_email(email: str, label_name: str, invite_link: str):
         f"<p>Click here to join: <a href=\"{invite_link}\">{invite_link}</a></p>"
     )
     result = await send_notification_email(email, subject, html)
+    provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
+    return {"sent": bool(result), "provider": provider}
+
+
+async def send_team_invite_cao_email(*, invite_doc: dict, invited_by: dict) -> dict:
+    cao_email = (os.environ.get("CAO_EMAIL") or "cao@therecordbase.com").strip().lower()
+    if not cao_email:
+        return {"sent": False, "provider": "none"}
+
+    subject = f"CAO approval required: {invite_doc.get('email', 'new team invite')}"
+    approval_url = f"{FRONTEND_URL}/team"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Team Invite Needs Approval</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            A new team member was added and is waiting on manual CAO approval before the account becomes active.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Invitee</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{invite_doc.get('name', 'New team member')} ({invite_doc.get('email', '')})</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Role</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{invite_doc.get('role', 'viewer').replace('_', ' ').title()}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Invited by</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{invited_by.get('name') or invited_by.get('email') or 'Team owner'}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{approval_url}" style="display: inline-block; background: #ffffff; color: #000000; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Review Team Dashboard
+            </a>
+        </p>
+    </div>
+    """
+    result = await send_notification_email(cao_email, subject, html)
     provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
     return {"sent": bool(result), "provider": provider}
 
@@ -13489,6 +13524,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"]},
     )
     email_result = await send_invite_email(invite_doc["email"], label_name, invite_link)
+    cao_email_result = await send_team_invite_cao_email(invite_doc=invite_doc, invited_by=user)
     await create_user_notification(
         user_email=invite_doc["email"],
         title=f'Invitation to join {label_name}',
@@ -13501,7 +13537,8 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         "message": "Invite sent",
         "id": invite_doc["id"],
         "invite_link": invite_link,
-        "email_sent": email_result.get("sent", False)
+        "email_sent": email_result.get("sent", False),
+        "cao_email_sent": cao_email_result.get("sent", False),
     }
 
 

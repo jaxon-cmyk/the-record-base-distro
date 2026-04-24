@@ -1,7 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
-import { hasArtistRosterAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasEnterprisePortalAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 
 export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   const { user, loading } = useAuth();
@@ -43,6 +43,10 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 
   if (requiredAccess === 'video_distribution' && !hasVideoDistributionAccess(user)) {
     return <Navigate to="/dashboard" replace />;
+  }
+
+  if (requiredAccess === 'enterprise_portal' && !hasEnterprisePortalAccess(user)) {
+    return <Navigate to="/" replace />;
   }
 
   return children;

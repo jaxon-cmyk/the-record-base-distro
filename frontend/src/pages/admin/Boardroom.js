@@ -71,11 +71,13 @@ export default function AdminBoardroom() {
   const [importError, setImportError] = useState('');
 
   useEffect(() => {
-    loadBoardroom();
+    loadBoardroom(true);
   }, []);
 
-  const loadBoardroom = async () => {
-    setLoading(true);
+  const loadBoardroom = async (showPageLoading = false) => {
+    if (showPageLoading) {
+      setLoading(true);
+    }
     setError('');
     try {
       const [{ data: boardroom }, { data: catalog }] = await Promise.all([
@@ -87,7 +89,9 @@ export default function AdminBoardroom() {
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load boardroom data.');
     } finally {
-      setLoading(false);
+      if (showPageLoading) {
+        setLoading(false);
+      }
       setChromaprintCatalogLoading(false);
     }
   };
@@ -99,7 +103,8 @@ export default function AdminBoardroom() {
     try {
       const { data: result } = await adminAPI.fetchChromaprintCatalog();
       setChromaprintResult(result);
-      await loadBoardroom();
+      setChromaprintCatalogLoading(true);
+      await loadBoardroom(false);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to fetch Chromaprint catalog.');
     } finally {
@@ -134,7 +139,8 @@ export default function AdminBoardroom() {
     try {
       const { data } = await adminAPI.importChromaprintLibrary(importCsvFile, importArchiveFile);
       setImportPreview(data);
-      await loadBoardroom();
+      setChromaprintCatalogLoading(true);
+      await loadBoardroom(false);
     } catch (err) {
       setImportError(err.response?.data?.detail || 'Failed to import the Chromaprint library.');
     } finally {

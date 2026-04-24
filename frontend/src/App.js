@@ -57,6 +57,7 @@ import Account from "./pages/Account";
 import Fans from "./pages/Fans";
 import BulkUpload from "./pages/BulkUpload";
 import ReleaseCommandCenter from "./pages/ReleaseCommandCenter";
+import EnterpriseDashboard from "./pages/EnterpriseDashboard";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -225,9 +226,30 @@ function App() {
               <Fans />
             </ProtectedRoute>
           } />
-          <Route path="/team" element={
-            <ProtectedRoute requiredAccess="team_management">
+          <Route path="/team" element={<Navigate to="/enterprise/dashboard/team" replace />} />
+          <Route path="/enterprise/dashboard" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/enterprise/dashboard/team" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
               <Team />
+            </ProtectedRoute>
+          } />
+          <Route path="/enterprise/dashboard/catalog" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="catalog" />
+            </ProtectedRoute>
+          } />
+          <Route path="/enterprise/dashboard/vevo" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="vevo" />
+            </ProtectedRoute>
+          } />
+          <Route path="/enterprise/dashboard/finance" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="finance" />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/artists" element={
