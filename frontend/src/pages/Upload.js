@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
-import { 
+import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
 import { Switch } from '../components/ui/switch';
@@ -23,13 +23,14 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
+import { EnterpriseShell } from '../components/EnterpriseShell';
 
 const genres = [
   'Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Rock', 'Electronic', 'Dance', 'House',
@@ -347,7 +348,7 @@ const buildReadinessScore = ({
   };
 };
 
-export default function Upload() {
+export default function Upload({ enterpriseMode = false }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -363,13 +364,59 @@ export default function Upload() {
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
+  const isEnterprisePortal = enterpriseMode || hasEnterprisePortalAccess(user);
+  const Shell = isEnterprisePortal ? EnterpriseShell : Layout;
   const selectedMode = (
     searchParams.get('mode') === 'video'
     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
   ) ? 'video' : 'music';
   const isVideoDistribution = selectedMode === 'video';
+  const shellProps = isEnterprisePortal ? {
+    title: isEditMode ? 'Edit Enterprise Release' : isVideoDistribution ? 'Enterprise Video Upload' : 'Enterprise Release Upload',
+    subtitle: isEditMode
+      ? 'Update release metadata, artists, and assets inside the private portal.'
+      : isVideoDistribution
+        ? 'Create a video delivery submission from the enterprise workspace.'
+        : 'Build a new enterprise release without leaving the private portal.',
+    status: 'Enterprise Portal Online',
+    labelName: user?.label_name || user?.artist_name || 'Enterprise Portal',
+    profileName: user?.label_name || user?.artist_name || 'Enterprise Portal',
+    actions: (
+      <div className="flex flex-wrap items-center gap-3">
+        <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+          <Link to="/enterprise/dashboard">
+            <Building2 className="mr-2 h-4 w-4" />
+            Dashboard
+          </Link>
+        </Button>
+        <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+          <Link to="/enterprise/artists">
+            <Users className="mr-2 h-4 w-4" />
+            Artists
+          </Link>
+        </Button>
+      </div>
+    ),
+  } : {};
   const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
   const videoSubmitButtonLabel = 'Submit Video';
+  const pageTitle = isEnterprisePortal
+    ? (isEditMode ? 'Edit Enterprise Release' : isVideoDistribution ? 'Enterprise Video Upload' : 'Enterprise Release Upload')
+    : (isEditMode ? 'Edit Release' : isVideoDistribution ? 'New Video Distribution' : 'New Release');
+  const pageSubtitle = isEnterprisePortal
+    ? (isEditMode
+      ? 'Update release metadata, artists, and assets inside the private portal.'
+      : isVideoDistribution
+        ? 'Create a video delivery submission from the enterprise workspace.'
+        : 'Build a new enterprise release without leaving the private portal.')
+    : (isEditMode
+      ? 'Update release metadata, assets, and promo details'
+      : isVideoDistribution
+        ? 'Prepare a Vevo and Apple Music video delivery request'
+        : 'Distribute your music to 150+ platforms');
+  const modeMusicLabel = isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
+  const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload VEVO';
+  const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
 
   // Step 1: Metadata
   const [title, setTitle] = useState('');
@@ -3202,22 +3249,23 @@ export default function Upload() {
   };
 
   if (isViewer) {
-    return (
-      <Layout>
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-          <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
-            <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
-            <p className="text-gray-400">
-              Viewer accounts can review releases, but they cannot upload, edit, or submit music.
-            </p>
-          </div>
+    const viewerContent = (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <div className="max-w-lg mx-auto rounded-xl border border-white/10 bg-surface p-8 text-center">
+          <h1 className="font-unbounded text-2xl text-white mb-3">Read-Only Access</h1>
+          <p className="text-gray-400">
+            Viewer accounts can review releases, but they cannot upload, edit, or submit music.
+          </p>
         </div>
-      </Layout>
+      </div>
+    );
+    return (
+      <Shell {...shellProps}>{viewerContent}</Shell>
     );
   }
 
   return (
-    <Layout>
+    <Shell {...shellProps}>
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {initializingEdit ? (
           <div className="flex items-center justify-center py-20">
@@ -3229,14 +3277,10 @@ export default function Upload() {
         <div className="mb-8 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="upload-page-title">
-              {isEditMode ? 'Edit Release' : isVideoDistribution ? 'New Video Distribution' : 'New Release'}
+              {pageTitle}
             </h1>
             <p className="text-gray-400 mt-1">
-              {isEditMode
-                ? 'Update release metadata, assets, and promo details'
-                : isVideoDistribution
-                  ? 'Prepare a Vevo and Apple Music video delivery request'
-                  : 'Distribute your music to 150+ platforms'}
+              {pageSubtitle}
             </p>
           </div>
           {!isEditMode && (
@@ -3250,7 +3294,7 @@ export default function Upload() {
                   data-testid="upload-mode-music"
                 >
                   <Music className="w-4 h-4 mr-2" />
-                  Upload Music
+                  {modeMusicLabel}
                 </Button>
                 <TooltipProvider>
                   <Tooltip>
@@ -3267,7 +3311,7 @@ export default function Upload() {
                           data-testid="upload-mode-video"
                         >
                           <Video className="w-4 h-4 mr-2" />
-                          Upload VEVO
+                          {modeVideoLabel}
                         </Button>
                       </span>
                     </TooltipTrigger>
@@ -3282,10 +3326,10 @@ export default function Upload() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => navigate('/upload/bulk')}
+                onClick={() => navigate(isEnterprisePortal ? '/enterprise/upload/bulk' : '/upload/bulk')}
                 className="border-white/10 text-white hover:bg-white/5"
               >
-                Bulk Upload
+                {bulkUploadLabel}
               </Button>
             </div>
           )}
@@ -3422,6 +3466,6 @@ export default function Upload() {
           </>
         )}
       </div>
-    </Layout>
+    </Shell>
   );
 }

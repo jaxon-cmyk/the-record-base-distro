@@ -404,9 +404,9 @@ function VevoSubmissionModal({
                 <div className="rounded-3xl border border-white/10 bg-black/60 p-5">
                   <p className="text-xs uppercase tracking-[0.25em] text-white/55">Delivery Notes</p>
                   <ul className="mt-4 space-y-2 text-sm leading-6 text-white/65">
-                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> The upload flow keeps the release handoff aligned with the standard portal.</li>
+                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> The enterprise intake flow keeps metadata, assets, and approvals inside this portal.</li>
                     <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> If you already have a draft, you can come back here and continue later.</li>
-                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> The final review step will point you into the existing upload process.</li>
+                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> The final review step keeps the submission inside the enterprise workflow.</li>
                   </ul>
                 </div>
               </div>
@@ -473,8 +473,8 @@ function VevoSubmissionModal({
                       <p className="text-xs uppercase tracking-[0.25em] text-white/55">What Happens Next</p>
                       <ul className="mt-3 space-y-2 text-sm leading-6 text-white/65">
                         <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-300" /> The submission draft is saved.</li>
-                        <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-300" /> The standard upload flow opens for the final handoff.</li>
-                        <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-300" /> CAO review and payment happen through the normal workflow.</li>
+                        <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-300" /> The enterprise upload flow opens for the final handoff.</li>
+                        <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-300" /> CAO review and payment stay inside the enterprise workflow.</li>
                       </ul>
                     </div>
                   </div>
@@ -687,9 +687,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           createdAt: new Date().toISOString(),
         }),
       );
-      toast.success('Submission saved. Opening the standard upload flow.');
+      toast.success('Submission saved. Opening the enterprise upload flow.');
       setVevoModalOpen(false);
-      navigate('/upload?mode=video');
+      navigate('/enterprise/upload?mode=video');
     } finally {
       setVevoSubmitting(false);
     }
@@ -845,9 +845,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
             <div className="grid gap-3 px-5 py-4">
               <Button asChild className="justify-start border border-white/10 bg-white text-black hover:bg-[#c0c0c0]">
-                <Link to="/upload">
+                <Link to="/enterprise/upload">
                   <UploadCloud className="mr-2 h-4 w-4" />
-                  Open Upload Wizard
+                  Open Enterprise Upload
                 </Link>
               </Button>
               <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
@@ -911,9 +911,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         body={sectionSubtitle}
         action={(
           <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-            <Link to="/upload">
+            <Link to="/enterprise/upload">
               <UploadCloud className="mr-2 h-4 w-4" />
-              Open Upload Wizard
+              Open Enterprise Upload
             </Link>
           </Button>
         )}
@@ -929,21 +929,21 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
         <PortalPanel>
           <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Upload Standard</p>
-            <h3 className="mt-2 font-unbounded text-xl text-white">Same workflow as the main portal</h3>
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Enterprise Standard</p>
+            <h3 className="mt-2 font-unbounded text-xl text-white">Enterprise release intake</h3>
           </div>
           <div className="space-y-4 px-6 py-5">
             <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Safe Import Rule</p>
+              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Enterprise Import Rule</p>
               <p className="mt-3 text-sm leading-6 text-white/65">
-                Enterprise users should use the exact same upload flow everyone else uses so metadata, assets, review, and submission all stay aligned.
+                Enterprise users can import and submit from this portal alone, with metadata, assets, review, and approval all staying in the enterprise workspace.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-                <Link to="/upload">
+                <Link to="/enterprise/upload">
                   <UploadCloud className="mr-2 h-4 w-4" />
-                  Open Upload Wizard
+                  Open Enterprise Upload
                 </Link>
               </Button>
               <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
@@ -953,7 +953,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
               <p className="text-xs uppercase tracking-[0.24em] text-white/45">Workflow</p>
               <p className="mt-3 text-sm leading-6 text-white/65">
-                Metadata, audio/video assets, splits, and review happen in the same pipeline so there is no separate enterprise sync path to maintain.
+                Metadata, audio/video assets, splits, and review all happen in the enterprise pipeline so there is no shared handoff to maintain.
               </p>
             </div>
           </div>
@@ -1088,7 +1088,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   <CreditCard className="h-4 w-4 text-[#c0c0c0]" />
                   <p className="font-medium text-white">$40 review fee</p>
                 </div>
-                <p className="mt-2 text-sm leading-6 text-white/60">The final step hands off to the normal upload and payment path used across the platform.</p>
+                <p className="mt-2 text-sm leading-6 text-white/60">The final step keeps release review and payment inside the enterprise path.</p>
               </div>
             </div>
           </PortalPanel>
@@ -1393,7 +1393,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 </Link>
               </Button>
               <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-                <Link to="/upload">
+                <Link to="/enterprise/upload">
                   <Music2 className="mr-2 h-4 w-4" />
                   Assign in Upload
                 </Link>

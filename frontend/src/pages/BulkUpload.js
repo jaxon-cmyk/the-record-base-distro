@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import { EnterpriseShell } from '../components/EnterpriseShell';
 import { releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { getEffectivePlan } from '../lib/entitlements';
+import { getEffectivePlan, hasEnterprisePortalAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import {
@@ -604,9 +605,32 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
   };
 }
 
-export default function BulkUpload() {
+export default function BulkUpload({ enterpriseMode = false }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const isEnterprisePortal = enterpriseMode || hasEnterprisePortalAccess(user);
+  const Shell = isEnterprisePortal ? EnterpriseShell : Layout;
+  const shellProps = isEnterprisePortal ? {
+    title: 'Enterprise Batch Import',
+    subtitle: 'Stage release rows for the enterprise catalog without touching the consumer upload flow.',
+    status: 'Enterprise Portal Online',
+    labelName: user?.label_name || user?.artist_name || 'Enterprise Portal',
+    profileName: user?.label_name || user?.artist_name || 'Enterprise Portal',
+    actions: (
+      <div className="flex flex-wrap items-center gap-3">
+        <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+          <Link to="/enterprise/upload">
+            Back to Enterprise Upload
+          </Link>
+        </Button>
+        <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+          <Link to="/enterprise/dashboard">
+            Dashboard
+          </Link>
+        </Button>
+      </div>
+    ),
+  } : {};
   const [rows, setRows] = useState([]);
   const [importing, setImporting] = useState(false);
   const [results, setResults] = useState({ created: 0, failed: [] });
@@ -686,16 +710,22 @@ export default function BulkUpload() {
   };
 
   return (
-    <Layout>
+    <Shell {...shellProps}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-8">
           <div>
-            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Bulk Upload</h1>
-            <p className="text-gray-400 mt-1">Import one row per track, grouped by release, so your CSV behaves like a real release operations sheet.</p>
+            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
+              {isEnterprisePortal ? 'Enterprise Batch Import' : 'Bulk Upload'}
+            </h1>
+            <p className="text-gray-400 mt-1">
+              {isEnterprisePortal
+                ? 'Import release rows for the enterprise catalog, with each CSV row driving a single track inside the private portal.'
+                : 'Import one row per track, grouped by release, so your CSV behaves like a real release operations sheet.'}
+            </p>
           </div>
           <Button onClick={downloadTemplate} variant="outline" className="border-white/10 text-white hover:bg-white/5">
             <FileSpreadsheet className="w-4 h-4 mr-2" />
-            Download Template
+            {isEnterprisePortal ? 'Download Enterprise Template' : 'Download Template'}
           </Button>
         </div>
 
@@ -703,17 +733,31 @@ export default function BulkUpload() {
           <section className="rounded-xl border border-white/10 bg-surface p-6">
             <div className="rounded-xl border border-dashed border-[#0070f3]/35 bg-[#0070f3]/5 p-6 text-center">
               <UploadCloud className="w-10 h-10 text-[#66a8ff] mx-auto mb-4" />
-              <h2 className="font-unbounded text-lg text-white mb-2">Upload Your CSV</h2>
-              <p className="text-sm text-gray-400 mb-3">Use one row per track. Repeat release fields on each row and keep all tracks for the same release under the same `release_key`.</p>
+              <h2 className="font-unbounded text-lg text-white mb-2">
+                {isEnterprisePortal ? 'Upload Enterprise CSV' : 'Upload Your CSV'}
+              </h2>
+              <p className="text-sm text-gray-400 mb-3">
+                {isEnterprisePortal
+                  ? 'Use one row per track. Repeat release fields on each row and keep all tracks for the same enterprise release under the same `release_key`.'
+                  : 'Use one row per track. Repeat release fields on each row and keep all tracks for the same release under the same `release_key`.'}
+              </p>
               <p className="text-xs text-gray-500 mb-2">{multiValueHelp}</p>
               <p className="text-xs text-gray-500 mb-5">{creditHelp}</p>
               <Input type="file" accept=".csv" onChange={handleFile} className="bg-surface-elevated border-white/10 text-white" />
             </div>
 
             <div className="mt-6 space-y-3 text-sm text-gray-300">
-              <p>Bulk upload still creates draft releases only.</p>
-              <p>Artwork, audio files, and replacements still happen in the normal upload editor after the draft is created.</p>
-              <p>This format is now row-based instead of nested inside cells, which makes it much easier to manage in Excel, Sheets, or exported ops files.</p>
+              <p>Bulk import still creates draft releases only.</p>
+              <p>
+                {isEnterprisePortal
+                  ? 'Artwork, audio files, replacements, and final approval all continue inside the enterprise portal after the draft is created.'
+                  : 'Artwork, audio files, and replacements still happen in the normal upload editor after the draft is created.'}
+              </p>
+              <p>
+                {isEnterprisePortal
+                  ? 'This format is row-based so enterprise ops teams can manage large batches in Excel, Sheets, or export files.'
+                  : 'This format is now row-based instead of nested inside cells, which makes it much easier to manage in Excel, Sheets, or exported ops files.'}
+              </p>
             </div>
 
             <div className="mt-6 rounded-lg border border-white/10 bg-surface-elevated p-4">
@@ -736,10 +780,12 @@ export default function BulkUpload() {
               </div>
               <div className="flex gap-3">
                 <Button onClick={runImport} disabled={validRows.length === 0 || importing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                  {importing ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Importing...</> : 'Create Draft Releases'}
+                  {importing
+                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Importing...</>
+                    : (isEnterprisePortal ? 'Create Enterprise Drafts' : 'Create Draft Releases')}
                 </Button>
-                <Button onClick={() => navigate('/music')} variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                  Open Music
+                <Button onClick={() => navigate(isEnterprisePortal ? '/enterprise/dashboard' : '/music')} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                  {isEnterprisePortal ? 'Open Dashboard' : 'Open Music'}
                 </Button>
               </div>
             </div>
@@ -807,6 +853,6 @@ export default function BulkUpload() {
           </section>
         </div>
       </div>
-    </Layout>
+    </Shell>
   );
 }

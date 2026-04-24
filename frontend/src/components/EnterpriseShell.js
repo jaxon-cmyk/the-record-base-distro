@@ -4,10 +4,11 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Separator } from './ui/separator';
 import { cn } from '@/lib/utils';
-import { ArrowRight, Building2, DollarSign, FileVideo, LogOut, Music2, PlaySquare, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, Building2, DollarSign, FileVideo, LogOut, Music2, PlaySquare, ShieldCheck, UploadCloud, Users } from 'lucide-react';
 
 const enterpriseNavItems = [
   { href: '/overview', label: 'Dashboard Overview', icon: Building2, exact: true },
+  { href: '/enterprise/upload', label: 'Upload', icon: UploadCloud },
   { href: '/catalog', label: 'Catalog Manager', icon: Music2 },
   { href: '/vevo', label: 'Vevo & Video', icon: FileVideo },
   { href: '/enterprise/artists', label: 'Artists', icon: Users },
