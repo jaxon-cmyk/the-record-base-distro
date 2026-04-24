@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>The Record Base - Access Restricted</title>
+    <title>The Record Base - Maintenance</title>
     <style>
       :root {
         color-scheme: dark;
@@ -11,6 +11,7 @@
         --panel: rgba(255, 255, 255, 0.04);
         --border: rgba(255, 255, 255, 0.12);
         --accent: #0070f3;
+        --accent-soft: rgba(0, 112, 243, 0.16);
         --text: #ffffff;
         --muted: #cbd5e1;
       }
@@ -19,7 +20,7 @@
       body {
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         background:
-          radial-gradient(circle at top, rgba(0, 112, 243, 0.18), rgba(8, 8, 8, 0.98) 52%),
+          radial-gradient(circle at top, rgba(0, 112, 243, 0.25), rgba(8, 8, 8, 0.98) 52%),
           var(--bg);
         color: var(--text);
       }
@@ -44,7 +45,7 @@
         align-items: center;
         gap: 10px;
         border: 1px solid rgba(0, 112, 243, 0.25);
-        background: rgba(0, 112, 243, 0.12);
+        background: var(--accent-soft);
         color: #9cc7ff;
         text-transform: uppercase;
         letter-spacing: 0.2em;
@@ -107,17 +108,18 @@
   </head>
   <body>
     <main class="wrap">
-      <section class="card" aria-label="Access restricted notice">
-        <div class="badge">Access restricted</div>
-        <h1>That page is not available right now</h1>
+      <section class="card" aria-label="Maintenance notice">
+        <div class="badge">Maintenance mode</div>
+        <h1>We are updating our servers right now</h1>
         <p>
-          We could not show this page at the moment. If you think you should have access, please contact support and we will take a look.
+          The Record Base is temporarily unavailable while we finish an update.
+          Please check back in a few minutes.
         </p>
         <div class="actions">
-          <a class="btn btn-primary" href="/">Go home</a>
+          <a class="btn btn-primary" href="/" onclick="window.location.reload(); return false;">Refresh</a>
           <a class="btn btn-secondary" href="mailto:support@therecordbase.com">Contact support</a>
         </div>
-        <div class="footer">The Record Base</div>
+        <div class="footer">Thanks for your patience</div>
       </section>
     </main>
   </body>
