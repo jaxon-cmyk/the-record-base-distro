@@ -774,6 +774,67 @@ def test_preview_and_import_chromaprint_library(monkeypatch, tmp_path):
     assert stored["raw_fingerprint"] == []
 
 
+def test_enterprise_song_metadata_import_matches_title_and_artist(monkeypatch):
+    release = {
+        "_id": "mongo-release-10",
+        "id": "release-10",
+        "user_id": "user-10",
+        "team_id": "team-10",
+        "title": "Old Title",
+        "release_date": "2026-01-01",
+        "primary_artists": ["Artist One"],
+        "primary_artists_full": [{"name": "Artist One"}],
+        "genre": "Hip-Hop",
+        "language": "English",
+        "tracks": [
+            {
+                "id": "track-10",
+                "track_number": 1,
+                "title": "Old Title",
+                "isrc": "OLDISRC",
+                "genre": "Hip-Hop",
+                "language": "English",
+                "primary_artists": ["Artist One"],
+                "featured_artists_full": [],
+                "featured_artists": [],
+                "songwriter_names": [],
+                "credits": [],
+            }
+        ],
+    }
+    fake_db = FakeDB([release])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_release_scope_query", lambda _user: {})
+
+    upload = make_upload(
+        "catalog.csv",
+        (
+            "release title,primary artist,genre,track title,track isrc\n"
+            "New Title,Artist One,Pop,New Title,NEWISRC\n"
+        ).encode("utf-8"),
+        "text/csv",
+    )
+
+    result = run(
+        server._process_enterprise_song_metadata_import(
+            upload,
+            {"_id": "user-10", "role": "label_owner", "team_id": "team-10", "plan": "enterprise"},
+            apply_updates=True,
+        )
+    )
+
+    assert result["rows_processed"] == 1
+    assert result["rows_matched"] == 1
+    assert result["rows_unmatched"] == 0
+    assert result["releases_updated"] == 1
+
+    stored = fake_db.releases.docs["release-10"]
+    assert stored["title"] == "New Title"
+    assert stored["genre"] == "Pop"
+    assert stored["tracks"][0]["title"] == "New Title"
+    assert stored["tracks"][0]["isrc"] == "NEWISRC"
+
+
 def test_request_takedown_updates_release_status(monkeypatch):
     release = {
         "_id": "mongo-release-3",

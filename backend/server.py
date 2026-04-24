@@ -2247,6 +2247,14 @@ def normalize_import_text(value: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (value or "").strip().casefold()).strip()
 
 
+def normalize_import_artist_text(value: Optional[str]) -> str:
+    text = (value or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"\s*[|;/]\s*", " / ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def normalize_import_date(value: Optional[str]) -> str:
     trimmed = (value or "").strip()
     if not trimmed:
@@ -2289,7 +2297,7 @@ def get_release_primary_artist_text(release: dict) -> str:
 def build_import_release_signature(release: dict) -> tuple[str, str, str]:
     return (
         normalize_import_text(release.get("title")),
-        normalize_import_text(get_release_primary_artist_text(release)),
+        normalize_import_artist_text(get_release_primary_artist_text(release)),
         normalize_import_date(release.get("release_date")),
     )
 
@@ -2297,7 +2305,7 @@ def build_import_release_signature(release: dict) -> tuple[str, str, str]:
 def build_import_row_signature(row: dict) -> tuple[str, str, str]:
     return (
         normalize_import_text(get_csv_value(row, "release title")),
-        normalize_import_text(get_csv_value(row, "primary artist")),
+        normalize_import_artist_text(get_csv_value(row, "primary artist")),
         normalize_import_date(get_csv_value(row, "release date")),
     )
 
@@ -17518,6 +17526,477 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
         "skipped_rows": skipped_rows[:25],
         "safety_note": "Only UPC, ISRC, track ISRC, and updated_at were touched. Release links, artwork, and workflow status were left unchanged.",
     }
+
+
+def _split_import_cell(value: Optional[str]) -> List[str]:
+    parts = re.split(r"\s*(?:;|\||\n)\s*", (value or "").strip())
+    return [part.strip() for part in parts if part and part.strip()]
+
+
+def _parse_import_boolean(value: Optional[str]) -> Optional[bool]:
+    normalized = (value or "").strip().lower()
+    if not normalized:
+        return None
+    if normalized in {"true", "yes", "y", "1", "on"}:
+        return True
+    if normalized in {"false", "no", "n", "0", "off"}:
+        return False
+    return None
+
+
+def _first_import_value(rows: List[dict], *names: str) -> str:
+    for row in rows:
+        value = get_csv_value(row, *names)
+        if value:
+            return value
+    return ""
+
+
+def _parse_artist_names_cell(value: Optional[str]) -> List[str]:
+    raw = (value or "").strip()
+    if not raw:
+        return []
+    return [item for item in _split_import_cell(raw) if item]
+
+
+def _parse_credit_entries_cell(value: Optional[str]) -> List[dict]:
+    credits = []
+    for item in _split_import_cell(value):
+        match = re.match(r"^(?P<name>[^:(]+?)(?:\s*[:(]\s*(?P<role>.+?)\s*\)?)?$", item)
+        if not match:
+            continue
+        name = (match.group("name") or "").strip()
+        role = (match.group("role") or "").strip()
+        if not name:
+            continue
+        if role:
+            credits.append({"name": name, "role": role})
+        else:
+            credits.append({"name": name})
+    return credits
+
+
+async def _process_enterprise_song_metadata_import(file: UploadFile, user: dict, *, apply_updates: bool) -> dict:
+    filename = (file.filename or "").strip().lower()
+    if filename.endswith((".numbers", ".xlsx", ".xls")):
+        raise HTTPException(
+            status_code=400,
+            detail="Please export the spreadsheet as CSV first. This import panel reads row-based CSV exports.",
+        )
+
+    content = await file.read()
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = content.decode("latin-1")
+
+    if not decoded.strip():
+        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+
+    sample = decoded[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+    except csv.Error:
+        dialect = csv.excel
+
+    reader = csv.DictReader(io.StringIO(decoded), dialect=dialect)
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file is missing headers")
+
+    releases = await db.releases.find(
+        get_release_scope_query(user),
+        {
+            "_id": 0,
+            "id": 1,
+            "title": 1,
+            "release_date": 1,
+            "release_time": 1,
+            "upc": 1,
+            "isrc": 1,
+            "primary_artists": 1,
+            "primary_artists_full": 1,
+            "featured_artists": 1,
+            "featured_artists_full": 1,
+            "genre": 1,
+            "language": 1,
+            "explicit": 1,
+            "is_explicit": 1,
+            "sublabel_name": 1,
+            "label_name": 1,
+            "parent_label_name": 1,
+            "p_line": 1,
+            "c_line": 1,
+            "spotify_uri": 1,
+            "apple_uri": 1,
+            "assigned_artist_name": 1,
+            "assigned_artist_key": 1,
+            "internal_notes": 1,
+            "tracks": 1,
+            "updated_at": 1,
+        },
+    ).to_list(5000)
+
+    releases_by_upc: dict[str, list[str]] = {}
+    releases_by_signature: dict[tuple[str, str, str], list[str]] = {}
+    releases_by_loose_signature: dict[tuple[str, str], list[str]] = {}
+    release_lookup: dict[str, dict] = {}
+    for release in releases:
+        release_id = release.get("id")
+        if not release_id:
+            continue
+        release_lookup[release_id] = release
+
+        release_upc = sanitize_export_code(release.get("upc"))
+        if release_upc:
+            releases_by_upc.setdefault(release_upc, []).append(release_id)
+
+        signature = build_import_release_signature(release)
+        releases_by_signature.setdefault(signature, []).append(release_id)
+        releases_by_loose_signature.setdefault(signature[:2], []).append(release_id)
+
+    rows_processed = 0
+    rows_matched = 0
+    rows_unmatched = 0
+    grouped_rows: dict[str, list[dict]] = {}
+    skipped_rows: list[dict] = []
+
+    for row_index, row in enumerate(reader, start=1):
+        rows_processed += 1
+        normalized_row = {
+            "row_number": row_index,
+            "release_id": get_csv_value(row, "release id", "id"),
+            "release_title": get_csv_value(row, "release title", "song name", "song_title", "title"),
+            "primary_artist": get_csv_value(row, "primary artist", "primary artists", "artist", "artists"),
+            "release_date": get_csv_value(row, "release date", "date"),
+            "track_title": get_csv_value(row, "track title", "song title", "title"),
+            "track_version": get_csv_value(row, "track version"),
+            "upc": sanitize_export_code(get_csv_value(row, "upc", "release upc")),
+            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
+        }
+
+        if not any([normalized_row["release_id"], normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
+            rows_unmatched += 1
+            skipped_rows.append({
+                "row_number": row_index,
+                "reason": "empty_row",
+            })
+            continue
+
+        matched_release_id: Optional[str] = None
+        matched_reason = ""
+
+        if normalized_row["release_id"] and normalized_row["release_id"] in release_lookup:
+            matched_release_id = normalized_row["release_id"]
+            matched_reason = "release_id"
+
+        if not matched_release_id and normalized_row["upc"]:
+            upc_candidates = releases_by_upc.get(normalized_row["upc"], [])
+            if len(upc_candidates) == 1:
+                matched_release_id = upc_candidates[0]
+                matched_reason = "upc"
+            elif len(upc_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_upc",
+                    "upc": normalized_row["upc"],
+                })
+                continue
+
+        if not matched_release_id:
+            exact_signature = (
+                normalize_import_text(normalized_row["release_title"]),
+                normalize_import_artist_text(normalized_row["primary_artist"]),
+                normalize_import_date(normalized_row["release_date"]),
+            )
+            exact_candidates = releases_by_signature.get(exact_signature, [])
+            if len(exact_candidates) == 1:
+                matched_release_id = exact_candidates[0]
+                matched_reason = "title_artist_date"
+            elif len(exact_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_title_artist_date",
+                    "title": normalized_row["release_title"],
+                    "primary_artist": normalized_row["primary_artist"],
+                    "release_date": normalized_row["release_date"],
+                })
+                continue
+
+        if not matched_release_id:
+            loose_signature = (
+                normalize_import_text(normalized_row["release_title"]),
+                normalize_import_artist_text(normalized_row["primary_artist"]),
+            )
+            loose_candidates = releases_by_loose_signature.get(loose_signature, [])
+            if len(loose_candidates) == 1:
+                matched_release_id = loose_candidates[0]
+                matched_reason = "title_artist"
+            elif len(loose_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_title_artist",
+                    "title": normalized_row["release_title"],
+                    "primary_artist": normalized_row["primary_artist"],
+                })
+                continue
+
+        if not matched_release_id:
+            rows_unmatched += 1
+            skipped_rows.append({
+                "row_number": row_index,
+                "reason": "no_match",
+                "title": normalized_row["release_title"],
+                "primary_artist": normalized_row["primary_artist"],
+                "upc": normalized_row["upc"] or None,
+                "isrc": normalized_row["isrc"] or None,
+            })
+            continue
+
+        rows_matched += 1
+        grouped_rows.setdefault(matched_release_id, []).append({
+            **normalized_row,
+            "matched_reason": matched_reason,
+            "raw_row": row,
+        })
+
+    updated_releases = []
+    now = datetime.now(timezone.utc).isoformat()
+    plan_rules = get_plan_compliance_rules(get_user_plan(user))
+
+    for release_id, rows in grouped_rows.items():
+        release = release_lookup.get(release_id)
+        if not release:
+            continue
+
+        update_fields: dict = {}
+        updated_fields: list[str] = []
+        tracks = copy.deepcopy(release.get("tracks") or [])
+
+        new_title = _first_import_value(rows, "release title", "song name", "song_title", "title")
+        if new_title:
+            new_title = normalize_tier_title(new_title)
+            if new_title != (release.get("title") or ""):
+                update_fields["title"] = new_title
+                updated_fields.append("title")
+
+        primary_artist_text = _first_import_value(rows, "primary artist", "primary artists", "artist", "artists")
+        if primary_artist_text:
+            primary_artist_names = _parse_artist_names_cell(primary_artist_text)
+            if primary_artist_names:
+                current_primary = [name for name in (release.get("primary_artists") or []) if name]
+                if primary_artist_names != current_primary:
+                    update_fields["primary_artists"] = primary_artist_names
+                    update_fields["primary_artists_full"] = [{"name": name, "isNewArtist": False} for name in primary_artist_names]
+                    updated_fields.append("primary_artists")
+
+        featured_artist_text = _first_import_value(rows, "featured artists", "featured_artist", "featured")
+        if featured_artist_text:
+            featured_artist_names = _parse_artist_names_cell(featured_artist_text)
+            if featured_artist_names:
+                current_featured = [name for name in (release.get("featured_artists") or []) if name]
+                if featured_artist_names != current_featured:
+                    update_fields["featured_artists"] = featured_artist_names
+                    update_fields["featured_artists_full"] = [{"name": name} for name in featured_artist_names]
+                    updated_fields.append("featured_artists")
+
+        release_date_value = _first_import_value(rows, "release date", "date")
+        if release_date_value:
+            normalized_release_date = normalize_import_date(release_date_value)
+            if normalized_release_date and normalized_release_date != (release.get("release_date") or ""):
+                update_fields["release_date"] = normalized_release_date
+                updated_fields.append("release_date")
+
+        release_time_value = _first_import_value(rows, "release time", "time")
+        if release_time_value and release_time_value != (release.get("release_time") or ""):
+            update_fields["release_time"] = release_time_value
+            updated_fields.append("release_time")
+
+        for field_name, aliases in [
+            ("genre", ("genre", "release genre")),
+            ("language", ("language", "release language")),
+            ("spotify_uri", ("spotify uri", "spotify_uri")),
+            ("apple_uri", ("apple uri", "apple_uri")),
+            ("assigned_artist_name", ("assigned artist name", "assigned_artist_name")),
+            ("internal_notes", ("internal notes", "notes", "admin notes")),
+            ("original_release_date", ("original release date", "transfer release date")),
+            ("original_upc", ("original upc",)),
+            ("original_isrc", ("original isrc",)),
+            ("upc", ("upc", "release upc")),
+            ("isrc", ("isrc", "track_isrc")),
+            ("sublabel_name", ("sublabel name", "label", "sub label")),
+            ("p_line", ("p line", "p_line")),
+            ("c_line", ("c line", "c_line")),
+        ]:
+            value = _first_import_value(rows, *aliases)
+            if not value:
+                continue
+            if field_name in {"upc", "isrc", "original_upc", "original_isrc"}:
+                value = sanitize_export_code(value)
+            elif field_name in {"p_line", "c_line", "assigned_artist_name", "internal_notes", "sublabel_name", "genre", "language", "release_time", "spotify_uri", "apple_uri", "original_release_date"}:
+                value = value.strip()
+
+            if field_name == "sublabel_name":
+                parent_label_name = release.get("parent_label_name") or get_release_brand_name(user)
+                brand_name = value if has_branding_access(user) and value else parent_label_name
+                if value != (release.get("sublabel_name") or ""):
+                    update_fields["sublabel_name"] = value or None
+                    update_fields["label_name"] = brand_name
+                    updated_fields.extend(["sublabel_name", "label_name"])
+                continue
+
+            if field_name in {"p_line", "c_line"} and not plan_rules["custom_pline_cline"]:
+                default_line = f"℗ {datetime.now().year} The Record Base" if field_name == "p_line" else f"© {datetime.now().year} The Record Base"
+                if default_line != (release.get(field_name) or ""):
+                    update_fields[field_name] = default_line
+                    updated_fields.append(field_name)
+                continue
+
+            if value and value != (release.get(field_name) or ""):
+                update_fields[field_name] = value
+                updated_fields.append(field_name)
+
+        explicit_value = _parse_import_boolean(_first_import_value(rows, "explicit", "is explicit", "is_explicit"))
+        if explicit_value is not None and explicit_value != bool(release.get("is_explicit", release.get("explicit", False))):
+            update_fields["explicit"] = explicit_value
+            update_fields["is_explicit"] = explicit_value
+            updated_fields.extend(["explicit", "is_explicit"])
+
+        if "primary_artists" in update_fields:
+            new_primary_artist_names = update_fields.get("primary_artists") or []
+            if tracks:
+                for track in tracks:
+                    track["primary_artists"] = list(new_primary_artist_names)
+
+        release_track_title = _first_import_value(rows, "track title", "song title", "track_title")
+        release_track_version = _first_import_value(rows, "track version")
+        release_track_isrc = sanitize_export_code(_first_import_value(rows, "track isrc", "isrc"))
+        release_track_genre = _first_import_value(rows, "track genre")
+        release_track_language = _first_import_value(rows, "track language")
+        release_track_songwriters = _first_import_value(rows, "track songwriter names", "songwriter names")
+        release_track_credits = _first_import_value(rows, "track credit entries")
+        release_track_number_raw = _first_import_value(rows, "track number", "track")
+        try:
+            release_track_number = int(release_track_number_raw) if release_track_number_raw else None
+        except (TypeError, ValueError):
+            release_track_number = None
+
+        if tracks:
+            matched_track_index = None
+            if release_track_number and 1 <= release_track_number <= len(tracks):
+                matched_track_index = release_track_number - 1
+            elif release_track_title:
+                if len(tracks) == 1:
+                    matched_track_index = 0
+                else:
+                    row_track_signature = (
+                        normalize_import_text(release_track_title),
+                        normalize_import_text(release_track_version),
+                    )
+                    if row_track_signature[0]:
+                        for index, track in enumerate(tracks):
+                            track_signature = build_track_signature(track)
+                            if row_track_signature[0] == track_signature[0] and (
+                                not row_track_signature[1] or row_track_signature[1] == track_signature[1]
+                            ):
+                                matched_track_index = index
+                                break
+                    if matched_track_index is None:
+                        release_title_signature = normalize_import_text(release.get("title"))
+                        if row_track_signature[0] and row_track_signature[0] == release_title_signature:
+                            matched_track_index = 0
+
+            if matched_track_index is None and len(tracks) == 1:
+                matched_track_index = 0
+
+            if matched_track_index is not None and matched_track_index < len(tracks):
+                track_entry = tracks[matched_track_index]
+                track_updates = {}
+                track_updated_fields = []
+                effective_track_title = release_track_title or (new_title if len(tracks) == 1 else "")
+
+                if effective_track_title and effective_track_title != (track_entry.get("title") or ""):
+                    track_updates["title"] = normalize_tier_title(effective_track_title)
+                    track_updated_fields.append("title")
+                if release_track_isrc and release_track_isrc != sanitize_export_code(track_entry.get("isrc")):
+                    track_updates["isrc"] = release_track_isrc
+                    track_updated_fields.append("isrc")
+                if release_track_genre and release_track_genre != (track_entry.get("genre") or ""):
+                    track_updates["genre"] = release_track_genre
+                    track_updated_fields.append("genre")
+                if release_track_language and release_track_language != (track_entry.get("language") or ""):
+                    track_updates["language"] = release_track_language
+                    track_updated_fields.append("language")
+                if release_track_songwriters:
+                    songwriter_names = _parse_artist_names_cell(release_track_songwriters)
+                    if songwriter_names and songwriter_names != (track_entry.get("songwriter_names") or []):
+                        track_updates["songwriter_names"] = songwriter_names
+                        track_updated_fields.append("songwriter_names")
+                if release_track_credits:
+                    credits = _parse_credit_entries_cell(release_track_credits)
+                    if credits and credits != (track_entry.get("credits") or []):
+                        track_updates["credits"] = credits
+                        track_updated_fields.append("credits")
+                if track_updates:
+                    track_entry.update(track_updates)
+                    updated_fields.extend([f"tracks.{matched_track_index}.{field}" for field in track_updated_fields])
+
+        if "title" in update_fields or "primary_artists" in update_fields or "primary_artists_full" in update_fields:
+            update_fields["promo_slug"] = await build_release_slug(
+                update_fields.get("title") or release.get("title"),
+                update_fields.get("primary_artists") or release.get("primary_artists") or [],
+                release_id=release_id,
+            )
+            updated_fields.append("promo_slug")
+
+        if tracks != (release.get("tracks") or []):
+            update_fields["tracks"] = tracks
+            updated_fields.append("tracks")
+
+        if not update_fields:
+            continue
+
+        update_fields["updated_at"] = now
+        updated_fields.append("updated_at")
+        if apply_updates:
+            await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+        updated_releases.append({
+            "release_id": release_id,
+            "title": update_fields.get("title") or release.get("title"),
+            "primary_artists": update_fields.get("primary_artists") or release.get("primary_artists") or [],
+            "updated_fields": sorted(set(updated_fields)),
+            "matched_rows": len(rows),
+            "match_source": rows[0].get("matched_reason") or "unknown",
+            "applied": apply_updates,
+        })
+
+    return {
+        "message": "Enterprise song metadata import completed" if apply_updates else "Enterprise song metadata preview completed",
+        "rows_processed": rows_processed,
+        "rows_matched": rows_matched,
+        "rows_unmatched": rows_unmatched,
+        "releases_matched": len(grouped_rows),
+        "releases_updated": len(updated_releases),
+        "updated_releases": updated_releases[:25],
+        "skipped_rows": skipped_rows[:25],
+        "applied_updates": apply_updates,
+        "match_rules": "Release ID, UPC, exact title + artist + date, then loose title + artist",
+        "safety_note": "Only the populated metadata fields were touched. Audio, artwork, and workflow state were left unchanged.",
+    }
+
+
+@api_router.post("/enterprise/catalog/import-song-metadata")
+async def import_enterprise_song_metadata(request: Request, file: UploadFile = File(...), apply_updates: bool = Form(False)):
+    user = await get_current_user(request)
+    if not has_enterprise_portal_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise portal access is required")
+
+    return await _process_enterprise_song_metadata_import(file, user, apply_updates=apply_updates)
 
 
 # Admin Special Access Requests

@@ -256,6 +256,14 @@ export const enterpriseAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  importSongMetadata: (file, applyUpdates = false) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('apply_updates', applyUpdates ? 'true' : 'false');
+    return api.post('/enterprise/catalog/import-song-metadata', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 // Team

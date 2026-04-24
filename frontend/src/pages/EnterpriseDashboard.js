@@ -15,23 +15,34 @@ import {
   CreditCard,
   DollarSign,
   AlertTriangle,
+  CheckCircle2,
+  Disc,
   FileVideo,
+  FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
   Plus,
   Radio,
+  Play,
   RefreshCcw,
   Send,
   UploadCloud,
   Users,
   Wallet,
   Music2,
+  Music,
+  TrendingUp,
+  Clock,
   Clock3,
   CircleDot,
   ArrowUpRight,
   ArrowDownRight,
   ReceiptText,
   ShieldCheck,
+  CalendarClock,
+  Link2,
+  Fingerprint,
+  Video,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '../components/ui/sonner';
@@ -45,7 +56,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Textarea } from '../components/ui/textarea';
 import { useAuth } from '../contexts/AuthContext';
-import { bankAPI, dashboardAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
+import TaxComplianceModule from '../components/TaxComplianceModule';
+import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
+import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 
 const sectionMeta = {
@@ -536,7 +549,7 @@ function VevoSubmissionModal({
 }
 
 export default function EnterpriseDashboard({ section = 'overview' }) {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState(null);
@@ -544,6 +557,12 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const [releases, setReleases] = useState([]);
   const [teamData, setTeamData] = useState({ members: [], invites: [] });
   const [error, setError] = useState('');
+  const [labelName, setLabelName] = useState(user?.label_name || '');
+  const [labelSaving, setLabelSaving] = useState(false);
+  const [labelFeedback, setLabelFeedback] = useState('');
+  const [complianceFile, setComplianceFile] = useState(null);
+  const [complianceSaving, setComplianceSaving] = useState(false);
+  const [complianceFeedback, setComplianceFeedback] = useState('');
   const [vevoModalOpen, setVevoModalOpen] = useState(false);
   const [vevoModalStep, setVevoModalStep] = useState(1);
   const [vevoSubmitting, setVevoSubmitting] = useState(false);
@@ -563,9 +582,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   });
   const [oacSubmitting, setOacSubmitting] = useState(false);
   const [oacMessage, setOacMessage] = useState('');
+  const [songSyncFile, setSongSyncFile] = useState(null);
+  const [songSyncSubmitting, setSongSyncSubmitting] = useState(false);
+  const [songSyncResult, setSongSyncResult] = useState(null);
+  const [songSyncError, setSongSyncError] = useState('');
 
   const currentSection = sectionMeta[section] ? section : 'overview';
-  const labelName = user?.label_name || user?.artist_name || 'Enterprise Portal';
+  const portalLabelName = user?.label_name || user?.artist_name || 'Enterprise Portal';
 
   const loadData = async () => {
     setLoading(true);
@@ -592,6 +615,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    setLabelName(user?.label_name || '');
+  }, [user?.label_name]);
 
   useEffect(() => {
     if (!oacMessage) return undefined;
@@ -629,6 +656,120 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const activeMembers = Array.isArray(teamData.members) ? teamData.members.length : 0;
   const pendingInvites = Array.isArray(teamData.invites) ? teamData.invites.length : 0;
   const teamSeatCap = Number(user?.team_seat_limit || user?.seat_limit || user?.max_team_seats || 0);
+  const canManageLabelBranding = hasBrandingAccess(user);
+  const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
+  const effectivePlan = getEffectivePlan(user);
+  const nextUnlocks = {
+    artist: ['Smooth release setup with Partner', 'Team tools with Manager', 'Custom branding with Label'],
+    partner: ['Team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
+    manager: ['Custom label branding with Label', 'Royalty split tools with Label', 'Enterprise onboarding support'],
+    label: ['Enterprise onboarding support', 'Priority release handling', 'Larger roster support'],
+    enterprise: ['Enterprise onboarding support', 'Priority release handling', 'Larger roster support'],
+  };
+
+  const mainStatCards = [
+    {
+      label: 'Total Releases',
+      value: stats?.total_releases || 0,
+      icon: Music,
+      color: 'text-[#0070f3]',
+      bgColor: 'bg-[#0070f3]/20',
+    },
+    {
+      label: 'Total Streams',
+      value: (stats?.total_streams || 0).toLocaleString(),
+      icon: Play,
+      color: 'text-emerald-400',
+      bgColor: 'bg-emerald-500/20',
+    },
+    {
+      label: 'Total Earnings',
+      value: `$${(stats?.total_earnings || stats?.total_revenue || 0).toFixed(2)}`,
+      icon: DollarSign,
+      color: 'text-amber-400',
+      bgColor: 'bg-amber-500/20',
+    },
+    {
+      label: 'Pending Releases',
+      value: stats?.pending_releases || 0,
+      icon: Clock,
+      color: 'text-purple-400',
+      bgColor: 'bg-purple-500/20',
+    },
+    ...(teamData?.members?.length ? [{
+      label: 'Roster Artists',
+      value: stats?.roster_total || 0,
+      icon: Users,
+      color: 'text-cyan-300',
+      bgColor: 'bg-cyan-500/20',
+    }] : []),
+    ...((['manager', 'label', 'enterprise'].includes(effectivePlan)) ? [{
+      label: 'Owner Review',
+      value: stats?.owner_review_releases || 0,
+      icon: ShieldCheck,
+      color: 'text-orange-300',
+      bgColor: 'bg-orange-500/20',
+    }] : []),
+  ];
+
+  const commandCenterSummary = [
+    {
+      label: 'Upcoming Releases',
+      value: releases.filter((release) => release.release_date && new Date(release.release_date) > new Date()).length,
+      icon: CalendarClock,
+      tone: 'text-cyan-300 bg-cyan-500/15',
+    },
+    {
+      label: 'Action Needed',
+      value: releases.filter((release) => ['draft', 'owner_review', 'rejected', 'store_rejected'].includes(release.status)).length,
+      icon: AlertTriangle,
+      tone: 'text-amber-300 bg-amber-500/15',
+    },
+    {
+      label: 'Share-Ready Links',
+      value: releases.filter((release) => release.smart_link_url).length,
+      icon: Link2,
+      tone: 'text-[#66a8ff] bg-[#0070f3]/15',
+    },
+  ];
+
+  const sortedReleases = [...releases].sort((left, right) => new Date(right.created_at || 0) - new Date(left.created_at || 0));
+  const commandCenterItems = sortedReleases
+    .filter((release) => release.status !== 'deleted')
+    .slice(0, 4)
+    .map((release) => {
+      const releaseDate = release.release_date ? new Date(release.release_date) : null;
+      const isUpcoming = releaseDate && !Number.isNaN(releaseDate.getTime()) && releaseDate > new Date();
+      const isBlocked = ['rejected', 'store_rejected', 'takedown_requested'].includes(release.status);
+      const needsAction = release.status === 'draft' || release.status === 'owner_review' || isBlocked;
+      return {
+        ...release,
+        badge: isBlocked ? 'Needs Fix' : isUpcoming ? 'Scheduled' : needsAction ? 'Action Needed' : 'In Motion',
+        badgeClass: isBlocked
+          ? 'text-red-300 border-red-500/30 bg-red-500/10'
+          : isUpcoming
+          ? 'text-cyan-200 border-cyan-500/30 bg-cyan-500/10'
+          : needsAction
+          ? 'text-amber-200 border-amber-500/30 bg-amber-500/10'
+          : 'text-emerald-200 border-emerald-500/30 bg-emerald-500/10',
+        helper: isBlocked
+          ? (release.store_rejection_reason || release.rejection_reason || 'Review this release before delivery can continue.')
+          : release.status === 'draft'
+          ? 'Finish assets and submit when you are ready.'
+          : release.status === 'owner_review'
+          ? 'Waiting on label-owner approval before platform review.'
+          : isUpcoming
+          ? `Scheduled for ${releaseDate.toLocaleDateString()}`
+          : 'Share your link, monitor delivery, and keep campaign momentum going.',
+      };
+    });
+
+  const fingerprintRelease = [...sortedReleases].find((release) => release?.upc || release?.isrc || (release?.tracks || []).some((track) => track?.isrc))
+    || sortedReleases[0]
+    || null;
+  const fingerprintTrack = fingerprintRelease?.tracks?.find((track) => track?.isrc) || fingerprintRelease?.tracks?.[0] || null;
+  const displayIsrc = fingerprintTrack?.isrc || fingerprintRelease?.isrc || 'Not set yet';
+  const displayUpc = fingerprintRelease?.upc || 'Not set yet';
 
   const ledgerRows = useMemo(() => buildLedgerRows(bankSummary || {}), [bankSummary]);
   const videoReleases = useMemo(
@@ -717,6 +858,62 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       toast.error(err.response?.data?.detail || 'Could not send the OAC request.');
     } finally {
       setOacSubmitting(false);
+    }
+  };
+
+  const handleSaveLabelName = async (event) => {
+    event.preventDefault();
+    if (!labelName.trim()) return;
+
+    setLabelSaving(true);
+    setLabelFeedback('');
+    try {
+      await authAPI.updateProfile({ label_name: labelName.trim() });
+      await refreshUser();
+      setLabelFeedback('Label name updated successfully.');
+    } catch (err) {
+      setLabelFeedback(err.response?.data?.detail || 'Failed to update label name.');
+    } finally {
+      setLabelSaving(false);
+    }
+  };
+
+  const handleComplianceUpload = async (event) => {
+    event.preventDefault();
+    if (!complianceFile) return;
+
+    setComplianceSaving(true);
+    setComplianceFeedback('');
+    try {
+      await complianceAPI.upload(complianceFile);
+      await refreshUser();
+      setComplianceFile(null);
+      setComplianceFeedback('Compliance document uploaded and queued for verification.');
+    } catch (err) {
+      setComplianceFeedback(err.response?.data?.detail || 'Failed to upload compliance document.');
+    } finally {
+      setComplianceSaving(false);
+    }
+  };
+
+  const handleSongMetadataImport = async (applyUpdates = false) => {
+    if (!songSyncFile) {
+      toast.error('Choose a CSV export first.');
+      return;
+    }
+
+    setSongSyncSubmitting(true);
+    setSongSyncError('');
+    try {
+      const { data } = await enterpriseAPI.importSongMetadata(songSyncFile, applyUpdates);
+      setSongSyncResult(data || null);
+      toast.success(applyUpdates ? 'Catalog sync applied.' : 'Preview generated.');
+    } catch (err) {
+      const message = err.response?.data?.detail || 'Could not process the import.';
+      setSongSyncError(message);
+      toast.error(message);
+    } finally {
+      setSongSyncSubmitting(false);
     }
   };
 
@@ -855,6 +1052,468 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </PortalPanel>
         </div>
       </div>
+
+      {canManageLabelBranding && (
+        <PortalPanel>
+          <div className="border-b border-[#1f1f1f] px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Label Branding</p>
+            <h3 className="mt-2 font-unbounded text-xl text-white">Keep the label name consistent</h3>
+          </div>
+          <div className="grid gap-6 px-6 py-5 lg:grid-cols-[0.95fr_1.05fr]">
+            <div className="space-y-4">
+              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Current Label</p>
+                <p className="mt-2 text-xl font-semibold text-white">{user?.label_name || 'No label name set yet'}</p>
+                <p className="mt-2 text-sm leading-6 text-white/60">
+                  Your releases will show "Provided to YouTube by {user?.label_name || '[Your Label Name]'}"
+                </p>
+              </div>
+              <form onSubmit={handleSaveLabelName} className="space-y-3">
+                <div>
+                  <Label htmlFor="enterprise-label-name" className="text-gray-300">Record Label Name</Label>
+                  <Input
+                    id="enterprise-label-name"
+                    value={labelName}
+                    onChange={(e) => setLabelName(e.target.value)}
+                    placeholder="Enter your label name"
+                    className="mt-1 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  disabled={labelSaving || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
+                  className="bg-white text-black hover:bg-[#c0c0c0]"
+                >
+                  {labelSaving ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    'Save Label Name'
+                  )}
+                </Button>
+                {labelFeedback && (
+                  <p className={`text-sm flex items-center gap-2 ${labelFeedback.includes('successfully') ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {labelFeedback.includes('successfully') && <CheckCircle2 className="h-4 w-4" />}
+                    {labelFeedback}
+                  </p>
+                )}
+              </form>
+            </div>
+
+            <div className="space-y-4">
+              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Compliance Status</p>
+                {hasW9 ? (
+                  <div className="mt-3 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+                    <div className="flex items-center gap-3">
+                      <ShieldCheck className="h-5 w-5 text-emerald-300" />
+                      <p className="font-semibold text-emerald-100">Identity Verified &amp; Payouts Active.</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    <span className="inline-flex rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100">
+                      Payout Status: Pending (Tax Form Required).
+                    </span>
+                    <form onSubmit={handleComplianceUpload} className="space-y-3">
+                      <Input
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                        onChange={(event) => setComplianceFile(event.target.files?.[0] || null)}
+                        className="border-[#1f1f1f] bg-black/70 text-white"
+                      />
+                      <Button
+                        type="submit"
+                        disabled={!complianceFile || complianceSaving}
+                        className="bg-white text-black hover:bg-[#c0c0c0]"
+                      >
+                        {complianceSaving ? 'Uploading...' : 'Upload W-9'}
+                      </Button>
+                    </form>
+                    {complianceFeedback && (
+                      <p className={`text-sm ${complianceFeedback.includes('Failed') ? 'text-red-400' : 'text-emerald-300'}`}>
+                        {complianceFeedback}
+                      </p>
+                    )}
+                    <TaxComplianceModule />
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Release Codes</p>
+                {fingerprintRelease ? (
+                  <div className="mt-3 space-y-4">
+                    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release</p>
+                      <p className="mt-1 font-semibold text-white">{fingerprintRelease.title || 'Untitled release'}</p>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">UPC</p>
+                        <p className="mt-2 font-mono text-lg text-white">{displayUpc}</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">ISRC</p>
+                        <p className="mt-2 font-mono text-lg text-white">{displayIsrc}</p>
+                      </div>
+                    </div>
+                    <p className="text-sm text-gray-400">
+                      These are the registration codes tied to your release and track metadata.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-2xl border border-dashed border-white/10 bg-white/[0.03] p-6 text-sm text-gray-400">
+                    Add a release to see its UPC and ISRC codes here.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </PortalPanel>
+      )}
+
+      <div className={`grid grid-cols-2 ${mainStatCards.length > 4 ? 'xl:grid-cols-6 lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`}>
+        {mainStatCards.map((stat, index) => {
+          const Icon = stat.icon;
+          return (
+            <motion.div
+              key={stat.label}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: index * 0.05 }}
+              className="rounded-lg border border-white/10 bg-surface p-6"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${stat.bgColor}`}>
+                  <Icon className={`h-5 w-5 ${stat.color}`} />
+                </div>
+                <TrendingUp className="h-4 w-4 text-emerald-400" />
+              </div>
+              <p className="mb-1 text-sm text-gray-400">{stat.label}</p>
+              <p className="font-unbounded text-2xl font-bold text-white">{stat.value}</p>
+            </motion.div>
+          );
+        })}
+      </div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+        className="rounded-lg border border-white/10 bg-surface p-6"
+      >
+        <div className="mb-6 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <p className="mb-2 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">What’s happening now</p>
+            <h2 className="font-unbounded text-xl text-white">A quick look at your releases</h2>
+            <p className="mt-2 max-w-2xl text-sm text-gray-400">
+              See upcoming drops, anything that needs a little attention, and links that are ready to share.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3 lg:min-w-[420px]">
+            {commandCenterSummary.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.label} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <div className={`mb-3 flex h-9 w-9 items-center justify-center rounded-lg ${item.tone}`}>
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <p className="text-xs text-gray-500">{item.label}</p>
+                  <p className="font-unbounded text-2xl text-white">{item.value}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {commandCenterItems.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
+            <p className="mb-2 font-medium text-white">No releases in motion yet</p>
+            <p className="mb-4 text-sm text-gray-400">Your next upload will start filling in the command center automatically.</p>
+            <Link to="/enterprise/upload">
+              <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                <Music className="mr-2 h-4 w-4" />
+                Start a release
+              </Button>
+            </Link>
+          </div>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {commandCenterItems.map((release) => (
+              <div key={release.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-white">{release.title}</p>
+                    <p className="text-sm text-gray-400">{(release.primary_artists || []).join(', ') || 'Unassigned artist'}</p>
+                  </div>
+                  <span className={`inline-flex items-center rounded-full border px-3 py-1 text-xs ${release.badgeClass}`}>
+                    {release.badge}
+                  </span>
+                </div>
+                <p className="mb-4 text-sm text-gray-300">{release.helper}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Link to={`/upload?releaseId=${release.id}`}>
+                    <Button size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                      Open Release
+                    </Button>
+                  </Link>
+                  {release.smart_link_url && (
+                    <a href={release.smart_link_url} target="_blank" rel="noreferrer">
+                      <Button size="sm" variant="ghost" className="text-[#66a8ff] hover:bg-[#0070f3]/10">
+                        Open Smart Link
+                      </Button>
+                    </a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </motion.div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        {teamData?.members?.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.08 }}
+            className="rounded-lg border border-white/10 bg-surface p-6"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-cyan-500/15">
+                <Users className="h-5 w-5 text-cyan-300" />
+              </div>
+              <div>
+                <h2 className="font-unbounded font-semibold text-white">Artist Roster</h2>
+                <p className="text-xs text-gray-500">Track readiness before uploads start</p>
+              </div>
+            </div>
+            <div className="mb-4 grid grid-cols-3 gap-3">
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-3 text-center">
+                <p className="text-xs text-gray-500">Total</p>
+                <p className="text-xl font-semibold text-white">{stats?.roster_total || 0}</p>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-3 text-center">
+                <p className="text-xs text-gray-500">Ready</p>
+                <p className="text-xl font-semibold text-blue-200">{stats?.roster_ready || 0}</p>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-3 text-center">
+                <p className="text-xs text-gray-500">Active</p>
+                <p className="text-xl font-semibold text-emerald-300">{stats?.roster_active || 0}</p>
+              </div>
+            </div>
+            <Link to="/enterprise/artists">
+              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5">
+                Open Artist Roster
+                <ArrowUpRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+          </motion.div>
+        )}
+
+        {(stats?.assigned_artists || []).length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.12 }}
+            className="rounded-lg border border-white/10 bg-surface p-6"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0070f3]/15">
+                <Music className="h-5 w-5 text-[#0070f3]" />
+              </div>
+              <div>
+                <h2 className="font-unbounded font-semibold text-white">Roster Workload</h2>
+                <p className="text-xs text-gray-500">Top assigned artists in your release queue</p>
+              </div>
+            </div>
+            <div className="space-y-3">
+              {stats.assigned_artists.map((artist) => (
+                <div key={artist.name} className="flex items-center justify-between rounded-lg border border-white/10 bg-surface-elevated px-3 py-2">
+                  <span className="truncate text-sm text-white">{artist.name}</span>
+                  <span className="text-xs text-gray-400">{artist.count} release{artist.count === 1 ? '' : 's'}</span>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+
+        {nextUnlocks[effectivePlan] && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.16 }}
+            className="rounded-lg border border-white/10 bg-surface p-6"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10">
+                <Sparkles className="h-5 w-5 text-white" />
+              </div>
+              <div>
+                <h2 className="font-unbounded font-semibold text-white">Next Unlocks</h2>
+                <p className="text-xs text-gray-500">Plan upgrades that add the most value next</p>
+              </div>
+            </div>
+            <div className="mb-4 space-y-3">
+              {nextUnlocks[effectivePlan].map((item) => (
+                <div key={item} className="rounded-lg border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-gray-300">
+                  {item}
+                </div>
+              ))}
+            </div>
+            <Link to="/pricing">
+              <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5">
+                View Plans
+                <ArrowUpRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+          </motion.div>
+        )}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.2 }}
+          className="rounded-lg border border-white/10 bg-surface p-6 lg:col-span-2"
+        >
+          <div className="mb-6 flex items-center justify-between">
+            <h2 className="font-unbounded font-semibold text-white">Activity</h2>
+            <span className="text-xs text-gray-400">Recent performance</span>
+          </div>
+
+          {(stats?.earnings_data || []).length === 0 ? (
+            <div className="flex h-64 flex-col items-center justify-center">
+              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#0070f3]/10">
+                <BarChart3 className="h-8 w-8 text-[#0070f3]/50" />
+              </div>
+              <p className="mb-2 text-center text-gray-400">No activity yet</p>
+              <p className="max-w-xs text-center text-sm text-gray-500">
+                Activity will appear here once you start releasing and earning through the platform.
+              </p>
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={stats?.earnings_data || []}>
+                  <defs>
+                    <linearGradient id="earningsGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0070f3" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#0070f3" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
+                  <XAxis dataKey="label" stroke="#555" fontSize={11} tickLine={false} axisLine={{ stroke: '#333' }} />
+                  <YAxis stroke="#555" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(value) => `$${value}`} />
+                  <ChartTooltip
+                    contentStyle={{
+                      backgroundColor: '#1a1d24',
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      borderRadius: '8px',
+                      boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
+                    }}
+                    labelStyle={{ color: '#fff', fontWeight: 600, marginBottom: 4 }}
+                    itemStyle={{ color: '#0070f3' }}
+                    formatter={(value) => [`$${Number(value || 0).toFixed(2)}`, 'Earnings']}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="earnings"
+                    stroke="#0070f3"
+                    strokeWidth={2}
+                    fill="url(#earningsGradient)"
+                    dot={{ fill: '#0070f3', strokeWidth: 0, r: 3 }}
+                    activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </motion.div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.24 }}
+          className="rounded-lg border border-white/10 bg-surface p-6"
+        >
+          <h2 className="mb-6 font-unbounded font-semibold text-white">Your wallet</h2>
+          <div className="mb-6 rounded-lg border border-white/10 bg-surface-elevated py-6 text-center">
+            <p className="mb-1 text-sm text-gray-400">Available balance</p>
+            <p className="font-unbounded text-3xl font-bold text-white">
+              ${(stats?.wallet_balance || 0).toFixed(2)}
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <Link to="/bank">
+              <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+                View Bank
+                <ArrowUpRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="mt-6 border-t border-white/10 pt-6">
+            <p className="mb-2 text-xs text-gray-500">Quick snapshot</p>
+            <div className="space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-400">Approved releases</span>
+                <span className="text-white">{stats?.approved_releases || 0}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-400">Pending review</span>
+                <span className="text-amber-400">{stats?.pending_releases || 0}</span>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3, delay: 0.28 }}
+        className="rounded-lg border border-white/10 bg-surface p-6"
+      >
+        <h2 className="mb-4 font-unbounded font-semibold text-white">Quick actions</h2>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <Link to="/enterprise/upload">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <Music className="mr-2 h-4 w-4 text-[#0070f3]" />
+              New Release
+            </Button>
+          </Link>
+          <Link to="/catalog">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <Disc className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Catalog
+            </Button>
+          </Link>
+          <Link to="/vevo">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <Video className="mr-2 h-4 w-4 text-amber-300" />
+              VEVO
+            </Button>
+          </Link>
+          <Link to="/tools">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <TrendingUp className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Tools
+            </Button>
+          </Link>
+          <Link to="/support">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <Clock className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Support
+            </Button>
+          </Link>
+        </div>
+      </motion.div>
 
       <PortalPanel>
         <div className="border-b border-[#1f1f1f] px-6 py-5">
@@ -1181,6 +1840,198 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </div>
         </PortalPanel>
       </div>
+
+      <PortalPanel>
+        <div className="border-b border-[#1f1f1f] px-6 py-5">
+          <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Metadata Sync</p>
+          <h3 className="mt-2 font-unbounded text-xl text-white">Import song updates from a spreadsheet</h3>
+        </div>
+        <div className="grid gap-6 px-6 py-5 xl:grid-cols-[0.9fr_1.1fr]">
+          <div className="space-y-4">
+            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <p className="text-xs uppercase tracking-[0.24em] text-white/45">What this does</p>
+              <p className="mt-3 text-sm leading-6 text-white/65">
+                Upload a CSV export from Numbers or Excel, match each row by song title and artist, and update the fields that are filled in on the sheet.
+              </p>
+              <p className="mt-3 text-sm leading-6 text-white/55">
+                Release artwork, audio files, and workflow status stay untouched.
+              </p>
+            </div>
+
+            <div>
+              <Label className="text-xs uppercase tracking-[0.25em] text-white/55">Spreadsheet file</Label>
+              <Input
+                type="file"
+                accept=".csv,.tsv,.txt,.numbers"
+                onChange={(event) => {
+                  setSongSyncFile(event.target.files?.[0] || null);
+                  setSongSyncResult(null);
+                  setSongSyncError('');
+                }}
+                className="mt-2 border-[#1f1f1f] bg-black/70 text-white file:mr-4 file:border-0 file:bg-white file:px-4 file:py-2 file:text-sm file:font-medium file:text-black"
+              />
+              <p className="mt-2 text-xs uppercase tracking-[0.18em] text-white/35">
+                Export from Numbers as CSV first. The importer reads row-based spreadsheet exports.
+              </p>
+              {songSyncFile ? (
+                <p className="mt-2 text-sm text-white/70">Selected: {songSyncFile.name}</p>
+              ) : null}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button
+                onClick={() => handleSongMetadataImport(false)}
+                disabled={songSyncSubmitting}
+                variant="outline"
+                className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]"
+              >
+                {songSyncSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-2 h-4 w-4" />}
+                Preview Matches
+              </Button>
+              <Button
+                onClick={() => handleSongMetadataImport(true)}
+                disabled={songSyncSubmitting}
+                className="bg-white text-black hover:bg-[#c0c0c0]"
+              >
+                {songSyncSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
+                Apply Updates
+              </Button>
+            </div>
+
+            {songSyncError ? (
+              <div className="rounded-3xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-100">
+                {songSyncError}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="space-y-4">
+            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Matching rules</p>
+              <div className="mt-3 space-y-3 text-sm leading-6 text-white/65">
+                <p>1. Release ID, if the sheet includes one.</p>
+                <p>2. UPC, if it uniquely identifies a release.</p>
+                <p>3. Exact song title + artist + release date.</p>
+                <p>4. Loose song title + artist when the exact match is not enough.</p>
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Supported fields</p>
+              <p className="mt-3 text-sm leading-6 text-white/65">
+                release title, primary artist, release date, release time, genre, language, explicit, sublabel, P-line, C-line, UPC, ISRC, Spotify URI, Apple URI, assigned artist, internal notes, track title, track ISRC, track genre, track language, songwriter names, and track credits.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {songSyncResult ? (
+          <div className="border-t border-[#1f1f1f] px-6 py-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Import Result</p>
+                <h4 className="mt-2 font-unbounded text-lg text-white">
+                  {songSyncResult.applied_updates ? 'Updates applied' : 'Preview only'}
+                </h4>
+              </div>
+              <Badge className={songSyncResult.applied_updates ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-white/10 bg-white/[0.04] text-white/70'}>
+                <CheckCircle2 className="mr-2 h-3.5 w-3.5" />
+                {songSyncResult.match_rules}
+              </Badge>
+            </div>
+
+            <div className="mt-4 grid gap-4 xl:grid-cols-4">
+              <MetricCard label="Rows Processed" value={String(songSyncResult.rows_processed ?? 0)} helper="Rows read from the spreadsheet." icon={FileSpreadsheet} tone="text-[#c0c0c0]" />
+              <MetricCard label="Rows Matched" value={String(songSyncResult.rows_matched ?? 0)} helper="Rows matched to a release in the portal." icon={CheckCircle2} tone="text-emerald-300" />
+              <MetricCard label="Releases Updated" value={String(songSyncResult.releases_updated ?? 0)} helper="Releases with at least one changed field." icon={UploadCloud} tone="text-[#c0c0c0]" />
+              <MetricCard label="Rows Skipped" value={String(songSyncResult.rows_unmatched ?? 0)} helper="Rows that could not be matched safely." icon={AlertTriangle} tone="text-amber-300" />
+            </div>
+
+            <div className="mt-6 grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
+              <div className="rounded-3xl border border-white/10 bg-black/60">
+                <div className="border-b border-white/10 px-5 py-4">
+                  <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Updated Releases</p>
+                </div>
+                <div className="overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-white/10 hover:bg-transparent">
+                        <TableHead className="pl-5 text-white/50">Release</TableHead>
+                        <TableHead className="text-white/50">Match</TableHead>
+                        <TableHead className="text-white/50">Fields</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(songSyncResult.updated_releases || []).length === 0 ? (
+                        <TableRow className="border-white/10">
+                          <TableCell colSpan={3} className="py-12 text-center text-white/50">
+                            No releases changed in this preview.
+                          </TableCell>
+                        </TableRow>
+                      ) : songSyncResult.updated_releases.slice(0, 5).map((release) => (
+                        <TableRow key={release.release_id} className="border-white/10 hover:bg-white/[0.03]">
+                          <TableCell className="pl-5">
+                            <div className="font-medium text-white">{release.title || 'Untitled Release'}</div>
+                            <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">
+                              {Array.isArray(release.primary_artists) && release.primary_artists.length ? release.primary_artists.join(', ') : 'Unknown artist'}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-white/70">
+                            <Badge className="border-white/10 bg-white/[0.04] text-white/70">{release.match_source || 'unknown'}</Badge>
+                          </TableCell>
+                          <TableCell className="text-white/70">
+                            <div className="flex flex-wrap gap-2">
+                              {(release.updated_fields || []).slice(0, 4).map((field) => (
+                                <Badge key={field} className="border-white/10 bg-white/[0.03] text-white/65">{field}</Badge>
+                              ))}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+
+              <div className="rounded-3xl border border-white/10 bg-black/60">
+                <div className="border-b border-white/10 px-5 py-4">
+                  <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Skipped Rows</p>
+                </div>
+                <div className="overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-white/10 hover:bg-transparent">
+                        <TableHead className="pl-5 text-white/50">Row</TableHead>
+                        <TableHead className="text-white/50">Reason</TableHead>
+                        <TableHead className="text-white/50">Title</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(songSyncResult.skipped_rows || []).length === 0 ? (
+                        <TableRow className="border-white/10">
+                          <TableCell colSpan={3} className="py-12 text-center text-white/50">
+                            No skipped rows in this preview.
+                          </TableCell>
+                        </TableRow>
+                      ) : songSyncResult.skipped_rows.slice(0, 5).map((row) => (
+                        <TableRow key={`${row.row_number}-${row.reason}`} className="border-white/10 hover:bg-white/[0.03]">
+                          <TableCell className="pl-5 text-white/70">{row.row_number}</TableCell>
+                          <TableCell className="text-white/70">{row.reason}</TableCell>
+                          <TableCell className="text-white/70">{row.title || row.primary_artist || row.upc || row.isrc || '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-3xl border border-white/10 bg-black/60 p-4 text-sm leading-6 text-white/60">
+              {songSyncResult.safety_note}
+            </div>
+          </div>
+        ) : null}
+      </PortalPanel>
     </div>
   );
 
@@ -1318,7 +2169,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         action={(
           <div className="flex flex-wrap items-center gap-3">
             <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-              <Link to="/team">
+              <Link to="/enterprise/dashboard/team">
                 <Users className="mr-2 h-4 w-4" />
                 Manage Admins
               </Link>
@@ -1390,7 +2241,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-                <Link to="/team">
+                <Link to="/enterprise/dashboard/team">
                   <Users className="mr-2 h-4 w-4" />
                   Manage Admins
                 </Link>
@@ -1423,7 +2274,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         title={sectionTitle}
         subtitle={sectionSubtitle}
         status="Enterprise Portal Online"
-        labelName={labelName}
+        labelName={portalLabelName}
         actions={(
           <div className="flex flex-wrap items-center gap-3">
             <Button
