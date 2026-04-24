@@ -250,7 +250,7 @@ export default function AdminBoardroom() {
                   <p className="text-xs uppercase tracking-[0.2em] text-amber-300 mb-2">Enterprise Access</p>
                   <h2 className="font-unbounded text-xl text-white">Grant private portal access from the admin area</h2>
                   <p className="text-sm text-gray-400 mt-1">
-                    Manage enterprise portal access explicitly, separate from the billing plan, so portal users can be approved without moving their core subscription.
+                    Manage enterprise portal access explicitly, separate from the billing plan, so Label accounts keep their normal plan access unless you also approve the private portal.
                   </p>
                 </div>
                 <Link

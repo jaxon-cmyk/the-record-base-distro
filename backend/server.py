@@ -7101,6 +7101,18 @@ def normalize_seat_status(value: Optional[str]) -> str:
     return normalized
 
 
+def normalize_seat_limit(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        limit = int(float(value))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Seat limit must be a whole number")
+    if limit < 0:
+        raise HTTPException(status_code=400, detail="Seat limit cannot be negative")
+    return limit
+
+
 def normalize_power_level(value: Optional[int | str]) -> int:
     try:
         level = int(value if value is not None else 0)
@@ -9621,6 +9633,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "enterprise_portal_enabled": False,
         "enterprise_access_enabled": False,
         "enterprise_partner": False,
+        "team_seat_limit": None,
+        "seat_limit": None,
+        "max_team_seats": None,
         "w9_uploaded": False,
         "w9_verified": False,
         "bank_balance": 0.0,
@@ -9658,6 +9673,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "enterprise_portal_enabled": False,
         "enterprise_access_enabled": False,
         "enterprise_partner": False,
+        "team_seat_limit": None,
+        "seat_limit": None,
+        "max_team_seats": None,
         "compliance_status": "PENDING",
         "agreement_version_accepted": 3,
         "w9_uploaded": False,
@@ -9725,6 +9743,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
         "enterprise_partner": user.get("enterprise_partner", False),
+        "team_seat_limit": user.get("team_seat_limit"),
+        "seat_limit": user.get("seat_limit"),
+        "max_team_seats": user.get("max_team_seats"),
         "compliance_status": get_compliance_status(user),
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
@@ -9798,6 +9819,12 @@ async def get_me(request: Request):
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
+        "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
+        "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
+        "enterprise_partner": user.get("enterprise_partner", False),
+        "team_seat_limit": user.get("team_seat_limit"),
+        "seat_limit": user.get("seat_limit"),
+        "max_team_seats": user.get("max_team_seats"),
         "compliance_status": get_compliance_status(user),
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
@@ -10993,6 +11020,9 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         "enterprise_portal_enabled": updated_user.get("enterprise_portal_enabled", False),
         "enterprise_access_enabled": updated_user.get("enterprise_access_enabled", False),
         "enterprise_partner": updated_user.get("enterprise_partner", False),
+        "team_seat_limit": updated_user.get("team_seat_limit"),
+        "seat_limit": updated_user.get("seat_limit"),
+        "max_team_seats": updated_user.get("max_team_seats"),
         "wallet_balance": updated_user.get("wallet_balance", 0.0),
         "created_at": updated_user.get("created_at")
     }
@@ -16432,6 +16462,11 @@ async def update_user(user_id: str, request: Request):
         update_fields["enterprise_access_enabled"] = bool(body["enterprise_access_enabled"])
     if "enterprise_partner" in body:
         update_fields["enterprise_partner"] = bool(body["enterprise_partner"])
+    if "team_seat_limit" in body or "seat_limit" in body or "max_team_seats" in body:
+        seat_limit = normalize_seat_limit(body.get("team_seat_limit", body.get("seat_limit", body.get("max_team_seats"))))
+        update_fields["team_seat_limit"] = seat_limit
+        update_fields["seat_limit"] = seat_limit
+        update_fields["max_team_seats"] = seat_limit
     if "w9_verified" in body:
         update_fields["w9_verified"] = bool(body["w9_verified"])
     if "power_level" in body:

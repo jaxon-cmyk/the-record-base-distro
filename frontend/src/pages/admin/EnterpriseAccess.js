@@ -48,16 +48,29 @@ export default function AdminEnterpriseAccess() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState(null);
+  const [savingSeatUserId, setSavingSeatUserId] = useState(null);
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [seatDrafts, setSeatDrafts] = useState({});
+
+  const normalizeSeatDraft = (value) => {
+    if (value === '' || value === null || value === undefined) return '';
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? String(parsed) : '';
+  };
 
   const loadUsers = async () => {
     setLoading(true);
     setError('');
     try {
       const { data } = await adminAPI.getUsers();
-      setUsers(Array.isArray(data) ? data : []);
+      const nextUsers = Array.isArray(data) ? data : [];
+      setUsers(nextUsers);
+      setSeatDrafts(Object.fromEntries(nextUsers.map((user) => [
+        user.id,
+        normalizeSeatDraft(user.team_seat_limit ?? user.seat_limit ?? user.max_team_seats ?? ''),
+      ])));
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load enterprise access users.');
     } finally {
@@ -75,10 +88,14 @@ export default function AdminEnterpriseAccess() {
     setMessage('');
     setError('');
     try {
+      const seatLimit = seatDrafts[user.id] === '' || seatDrafts[user.id] === undefined
+        ? user.team_seat_limit ?? user.seat_limit ?? user.max_team_seats ?? ''
+        : seatDrafts[user.id];
       await adminAPI.updateUser(user.id, {
         enterprise_portal_enabled: nextEnabled,
         enterprise_access_enabled: nextEnabled,
         enterprise_partner: nextEnabled,
+        team_seat_limit: seatLimit,
       });
       setMessage(`${user.name || user.email} ${nextEnabled ? 'granted' : 'revoked'} enterprise portal access.`);
       await loadUsers();
@@ -86,6 +103,30 @@ export default function AdminEnterpriseAccess() {
       setError(err.response?.data?.detail || 'Failed to update enterprise access.');
     } finally {
       setSavingUserId(null);
+    }
+  };
+
+  const updateSeatLimit = async (user) => {
+    if (!user) return;
+    const seatDraft = seatDrafts[user.id];
+    if (seatDraft === undefined || seatDraft === '') {
+      setError('Seat limit must be a whole number.');
+      return;
+    }
+
+    setSavingSeatUserId(user.id);
+    setMessage('');
+    setError('');
+    try {
+      await adminAPI.updateUser(user.id, {
+        team_seat_limit: Number.parseInt(seatDraft, 10),
+      });
+      setMessage(`${user.name || user.email} seat limit updated.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to update seat limit.');
+    } finally {
+      setSavingSeatUserId(null);
     }
   };
 
@@ -124,7 +165,7 @@ export default function AdminEnterpriseAccess() {
             <p className="text-xs uppercase tracking-[0.25em] text-amber-300 mb-2">Enterprise</p>
             <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Center</h1>
             <p className="mt-2 text-gray-400">
-              Grant or revoke private portal access without changing the billing plan. Enterprise plan users still inherit access automatically.
+              Grant or revoke private portal access without changing the billing plan. Set each enterprise account&apos;s seat cap here, while label access stays plan-based and enterprise plan users still inherit access automatically.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -207,6 +248,7 @@ export default function AdminEnterpriseAccess() {
                 <tr className="border-b border-white/10 bg-surface-elevated">
                   <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">User</th>
                   <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400 hidden md:table-cell">Plan</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400 hidden lg:table-cell">Seats</th>
                   <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400 hidden lg:table-cell">Access</th>
                   <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Action</th>
                 </tr>
@@ -250,6 +292,34 @@ export default function AdminEnterpriseAccess() {
                         </div>
                       </td>
                       <td className="px-4 py-4 hidden lg:table-cell">
+                        <div className="flex items-center gap-2">
+                          <Input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={seatDrafts[user.id] ?? ''}
+                            onChange={(event) => setSeatDrafts((current) => ({ ...current, [user.id]: event.target.value }))}
+                            placeholder="10"
+                            className="w-24 border-white/10 bg-surface text-white"
+                          />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => updateSeatLimit(user)}
+                            disabled={savingSeatUserId === user.id}
+                            className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+                          >
+                            {savingSeatUserId === user.id ? (
+                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            ) : null}
+                            Save
+                          </Button>
+                        </div>
+                        <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-gray-500">
+                          Current: {user.team_seat_limit ?? user.seat_limit ?? user.max_team_seats ?? 'Unset'}
+                        </p>
+                      </td>
+                      <td className="px-4 py-4 hidden lg:table-cell">
                         <div className="flex flex-wrap gap-2">
                           {state.portalAccess ? (
                             <span className="rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">
@@ -264,29 +334,36 @@ export default function AdminEnterpriseAccess() {
                         </div>
                       </td>
                       <td className="px-4 py-4 text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => updateAccess(user, !state.explicit)}
-                          disabled={actionDisabled}
-                          className={actionTone}
-                        >
-                          {savingUserId === user.id ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                          ) : state.explicit ? (
-                            <ToggleLeft className="mr-2 h-4 w-4" />
-                          ) : (
-                            <ToggleRight className="mr-2 h-4 w-4" />
+                        <div className="flex flex-col items-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => updateAccess(user, !state.explicit)}
+                            disabled={actionDisabled}
+                            className={actionTone}
+                          >
+                            {savingUserId === user.id ? (
+                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            ) : state.explicit ? (
+                              <ToggleLeft className="mr-2 h-4 w-4" />
+                            ) : (
+                              <ToggleRight className="mr-2 h-4 w-4" />
+                            )}
+                            {actionLabel}
+                          </Button>
+                          {state.plan === 'enterprise' && (
+                            <span className="text-[11px] uppercase tracking-[0.18em] text-gray-500">
+                              Seat cap inherited from enterprise plan
+                            </span>
                           )}
-                          {actionLabel}
-                        </Button>
+                        </div>
                       </td>
                     </motion.tr>
                   );
                 })}
                 {filteredUsers.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="px-4 py-12 text-center text-sm text-gray-500">
+                    <td colSpan={5} className="px-4 py-12 text-center text-sm text-gray-500">
                       No matching users found.
                     </td>
                   </tr>

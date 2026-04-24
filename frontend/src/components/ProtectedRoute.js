@@ -46,7 +46,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   }
 
   if (requiredAccess === 'enterprise_portal' && !hasEnterprisePortalAccess(user)) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/enterprise/access-denied" replace />;
   }
 
   return children;

@@ -59,6 +59,7 @@ import Fans from "./pages/Fans";
 import BulkUpload from "./pages/BulkUpload";
 import ReleaseCommandCenter from "./pages/ReleaseCommandCenter";
 import EnterpriseDashboard from "./pages/EnterpriseDashboard";
+import EnterpriseAccessDenied from "./pages/EnterpriseAccessDenied";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -100,7 +101,7 @@ function HomeRoute() {
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('portal.');
 
-  return isPortalHost ? <Navigate to="/enterprise/dashboard" replace /> : <Home />;
+  return isPortalHost ? <Navigate to="/overview" replace /> : <Home />;
 }
 
 function App() {
@@ -201,9 +202,29 @@ function App() {
               <VevoDashboard />
             </ProtectedRoute>
           } />
+          <Route path="/overview" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="overview" />
+            </ProtectedRoute>
+          } />
+          <Route path="/catalog" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="catalog" />
+            </ProtectedRoute>
+          } />
           <Route path="/vevo" element={
-            <ProtectedRoute requiredAccess="video_distribution">
-              <VevoDashboard />
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="vevo" />
+            </ProtectedRoute>
+          } />
+          <Route path="/finance" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="finance" />
+            </ProtectedRoute>
+          } />
+          <Route path="/oac-request" element={
+            <ProtectedRoute requiredAccess="enterprise_portal">
+              <EnterpriseDashboard section="oac-request" />
             </ProtectedRoute>
           } />
           <Route path="/vevo/create" element={
@@ -242,29 +263,22 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard />
-            </ProtectedRoute>
+            <Navigate to="/overview" replace />
           } />
+          <Route path="/enterprise/access-denied" element={<EnterpriseAccessDenied />} />
           <Route path="/enterprise/dashboard/team" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
               <EnterpriseTeam />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard/catalog" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="catalog" />
-            </ProtectedRoute>
+            <Navigate to="/catalog" replace />
           } />
           <Route path="/enterprise/dashboard/vevo" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="vevo" />
-            </ProtectedRoute>
+            <Navigate to="/vevo" replace />
           } />
           <Route path="/enterprise/dashboard/finance" element={
-            <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseDashboard section="finance" />
-            </ProtectedRoute>
+            <Navigate to="/finance" replace />
           } />
           <Route path="/enterprise/artists" element={
             <ProtectedRoute requiredAccess="artist_roster">
