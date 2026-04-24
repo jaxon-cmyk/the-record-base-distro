@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Layout } from '../components/Layout';
+import { Link } from 'react-router-dom';
+import { EnterpriseShell } from '../components/EnterpriseShell';
 import { enterpriseArtistsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
@@ -137,6 +138,27 @@ export default function EnterpriseArtists() {
   const fileInputRef = useRef(null);
 
   const canAccessRoster = hasArtistRosterAccess(user);
+  const shellProps = {
+    title: 'Enterprise Artist Library',
+    subtitle: 'Manage roster profiles, DSP links, and release-ready artist details from inside the private portal.',
+    status: 'Enterprise Portal Online',
+    labelName: user?.label_name || user?.artist_name || 'Enterprise Portal',
+    profileName: user?.label_name || user?.artist_name || 'Enterprise Portal',
+    actions: (
+      <div className="flex flex-wrap items-center gap-3">
+        <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+          <Link to="/enterprise/upload">
+            Upload
+          </Link>
+        </Button>
+        <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+          <Link to="/enterprise/dashboard">
+            Dashboard
+          </Link>
+        </Button>
+      </div>
+    ),
+  };
 
   useEffect(() => {
     if (canAccessRoster) {
@@ -280,7 +302,7 @@ export default function EnterpriseArtists() {
   };
 
   return (
-    <Layout>
+    <EnterpriseShell {...shellProps}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {!canAccessRoster ? (
           <div className="max-w-lg mx-auto text-center py-20">
@@ -288,10 +310,10 @@ export default function EnterpriseArtists() {
               <Lock className="w-10 h-10 text-red-300" />
             </div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white mb-3">
-              Access Denied
+              Enterprise Access Required
             </h1>
             <p className="text-gray-400">
-              Your current role does not include artist roster access, even though this account may be on a higher plan. Ask your owner or admin if you need access.
+              Your current role does not include access to the enterprise artist library. Ask your owner or admin if you need this roster enabled.
             </p>
           </div>
         ) : (
@@ -299,15 +321,15 @@ export default function EnterpriseArtists() {
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-8">
           <div>
             <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">
-              Artist Roster
+              Enterprise Artist Library
             </h1>
             <p className="text-gray-400 mt-1 max-w-2xl">
-              Build a ready-to-release roster with artist links, statuses, notes, and tags so your team can move faster when it is time to upload.
+              Build a release-ready roster with links, statuses, notes, and tags so your team can move faster when it is time to upload.
             </p>
           </div>
           <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 space-y-3">
             <p className="text-sm text-blue-100">
-              Saved artist profiles flow into the upload artist library for Manager, Label, and Enterprise accounts.
+              Saved artist profiles flow into the enterprise upload library and are available across the private portal.
             </p>
             <div className="flex flex-col sm:flex-row gap-3">
               <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleImport} />
@@ -318,7 +340,7 @@ export default function EnterpriseArtists() {
                 className="border-[#0070f3]/40 text-white hover:bg-[#0070f3]/10"
               >
                 <Download className="w-4 h-4 mr-2" />
-                Download Template
+                Download Enterprise Template
               </Button>
               <Button
                 type="button"
@@ -328,10 +350,10 @@ export default function EnterpriseArtists() {
                 className="border-[#0070f3]/40 text-white hover:bg-[#0070f3]/10"
               >
                 {importing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <UploadCloud className="w-4 h-4 mr-2" />}
-                Import CSV
+                Import Roster CSV
               </Button>
               <p className="text-xs text-gray-400 self-center">
-                One row per artist. Includes links, socials, public-page fields, status, tags, and notes.
+                One row per artist. Includes links, socials, public profile fields, status, tags, and notes.
               </p>
             </div>
           </div>
@@ -382,7 +404,7 @@ export default function EnterpriseArtists() {
                 </div>
                 <div>
                   <h2 className="text-white font-semibold">{editingId ? 'Edit Artist Profile' : 'Add Artist Profile'}</h2>
-                  <p className="text-xs text-gray-500">Store links, socials, statuses, and notes before release setup.</p>
+                  <p className="text-xs text-gray-500">Store links, socials, statuses, and notes before the release is staged.</p>
                 </div>
               </div>
               {editingId && (
@@ -427,14 +449,14 @@ export default function EnterpriseArtists() {
               </div>
               <div>
                 <Label className="text-gray-300">Public Headline</Label>
-                <Input value={form.headline} onChange={(e) => updateForm('headline', e.target.value)} placeholder="One-line artist description for the public page" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                <Input value={form.headline} onChange={(e) => updateForm('headline', e.target.value)} placeholder="One-line artist description for the public profile" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
               </div>
             </div>
 
             <div className="flex items-center justify-between rounded-lg bg-surface-elevated border border-white/10 px-4 py-3">
               <div className="pr-4">
-                <p className="text-sm text-white font-medium">Brand New Artist</p>
-                <p className="text-xs text-gray-400">Turn this on if this artist has no existing DSP profile yet.</p>
+                <p className="text-sm text-white font-medium">New to the roster</p>
+                <p className="text-xs text-gray-400">Turn this on if this artist does not already have a DSP profile.</p>
               </div>
               <Switch checked={form.is_new_artist} onCheckedChange={(value) => updateForm('is_new_artist', value)} className="data-[state=checked]:bg-[#0070f3]" />
             </div>
@@ -500,8 +522,8 @@ export default function EnterpriseArtists() {
                   <Users className="w-5 h-5 text-[#0070f3]" />
                 </div>
                 <div>
-                  <h2 className="text-white font-semibold">Saved Artist Roster</h2>
-                  <p className="text-xs text-gray-500">Reusable artist metadata for roster-based release prep.</p>
+                  <h2 className="text-white font-semibold">Saved Artist Library</h2>
+                  <p className="text-xs text-gray-500">Reusable artist metadata for enterprise release prep.</p>
                 </div>
               </div>
               <div className="flex flex-col sm:flex-row gap-3">
@@ -533,7 +555,7 @@ export default function EnterpriseArtists() {
               <div className="text-center py-16">
                 <Music className="w-12 h-12 text-gray-600 mx-auto mb-4" />
                 <h3 className="text-white font-semibold mb-2">No artist profiles yet</h3>
-                <p className="text-sm text-gray-500">Add your first artist on the left so your roster is ready for upload.</p>
+                <p className="text-sm text-gray-500">Add your first artist on the left so the enterprise upload flow can attach releases to it.</p>
               </div>
             ) : (
               <div className="space-y-4">
@@ -633,7 +655,7 @@ export default function EnterpriseArtists() {
                                 className="border-[#0070f3]/30 text-[#66a8ff] hover:bg-[#0070f3]/10"
                               >
                                 <Link2 className="w-4 h-4 mr-2" />
-                                Public Page
+                                Public Profile
                               </Button>
                             </a>
                           )}
@@ -667,6 +689,6 @@ export default function EnterpriseArtists() {
           </>
         )}
       </div>
-    </Layout>
+    </EnterpriseShell>
   );
 }
