@@ -56,13 +56,38 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     assert ai_summary is not None, "Admin AI summary route should exist in OpenAPI"
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
 
-
 def test_enterprise_portal_access_stays_enterprise_only():
     assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
     assert server.has_team_access({"role": "label_owner"}) is True
     assert server.has_team_access({"role": "label_manager"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True
+
+def test_build_cors_allow_origins_includes_portal_defaults(monkeypatch):
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
+    monkeypatch.setenv("CORS_ORIGINS", "")
+
+    origins = server.build_cors_allow_origins()
+
+    assert "https://therecordbase.com" in origins
+    assert "https://www.therecordbase.com" in origins
+    assert "https://portal.therecordbase.com" in origins
+    assert "" not in origins
+
+
+def test_build_cors_allow_origins_normalizes_and_deduplicates(monkeypatch):
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://portal.therecordbase.com/")
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        " https://portal.therecordbase.com/ , https://custom.therecordbase.com , , https://custom.therecordbase.com ",
+    )
+
+    origins = server.build_cors_allow_origins()
+
+    assert origins.count("https://portal.therecordbase.com") == 1
+    assert origins.count("https://custom.therecordbase.com") == 1
+    assert all(origin == origin.rstrip("/") for origin in origins)
+    assert "" not in origins
 
 
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
