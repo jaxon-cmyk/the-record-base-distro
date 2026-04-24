@@ -76,8 +76,8 @@ const sectionMeta = {
   },
   team: {
     eyebrow: 'Team',
-    title: 'Team & Permissions',
-    subtitle: 'A preview of the dedicated team manager, seat usage, and invitation flow.',
+    title: 'Team & Seats',
+    subtitle: 'Enterprise manages seats, artist access, and invite flow inside the private portal.',
   },
 };
 
@@ -648,6 +648,14 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     () => [...(teamData.members || [])].slice(0, 5),
     [teamData],
   );
+  const artistSeatMembers = useMemo(
+    () => (teamData.members || []).filter((member) => (member.role || '').toLowerCase() === 'artist').length,
+    [teamData],
+  );
+  const adminSeatMembers = useMemo(
+    () => (teamData.members || []).filter((member) => (member.role || '').toLowerCase() === 'label_manager').length,
+    [teamData],
+  );
 
   const sectionTitle = sectionMeta[currentSection].title;
   const sectionSubtitle = sectionMeta[currentSection].subtitle;
@@ -845,7 +853,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
                 <Link to="/enterprise/dashboard/team">
                   <Users className="mr-2 h-4 w-4" />
-                  Open Team Manager
+                  Open Team & Seats
                 </Link>
               </Button>
             </div>
@@ -1310,13 +1318,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     <div className="space-y-6">
       <SectionHeader
         eyebrow="Team"
-        title="Team & Permissions"
-        body="The dedicated team manager is available here when you need direct access to seats, roles, and invite controls."
+        title="Enterprise Team & Seats"
+        body="Enterprise is its own workspace. Use this area to manage team seats, artist seats, and roster access without falling back to the general label workflow."
         action={(
           <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-            <Link to="/enterprise/dashboard/team">
+            <Link to="/enterprise/artists">
               <Users className="mr-2 h-4 w-4" />
-              Open Team Manager
+              Open Artist Seat
             </Link>
           </Button>
         )}
@@ -1325,28 +1333,75 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard label="Members" value={String(activeMembers)} helper="Seats currently in use." icon={Users} tone="text-[#c0c0c0]" />
         <MetricCard label="Invites" value={String(pendingInvites)} helper="Pending invitations waiting to be accepted." icon={Send} tone="text-amber-300" />
-        <MetricCard label="Role Mix" value={String(activeMembers ? Math.max(1, Math.ceil(activeMembers / 2)) : 0)} helper="Manager and viewer allocation snapshot." icon={ShieldCheck} tone="text-emerald-300" />
+        <MetricCard label="Artist Seats" value={String(artistSeatMembers)} helper="Team members assigned to artist seat workflow." icon={Music2} tone="text-emerald-300" />
         <MetricCard label="Portal Access" value={user?.enterprise_portal_enabled ? 'Enabled' : 'Pending'} helper="Enterprise portal access status for the signed-in user." icon={BadgeCheck} tone="text-[#c0c0c0]" />
       </div>
 
-      <PortalPanel>
-        <div className="border-b border-[#1f1f1f] px-6 py-5">
-          <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Preview</p>
-          <h3 className="mt-2 font-unbounded text-xl text-white">Current members</h3>
-        </div>
-        <div className="grid gap-3 p-6 md:grid-cols-2 xl:grid-cols-3">
-          {teamPreview.length === 0 ? (
-            <div className="rounded-3xl border border-white/10 bg-black/60 p-5 text-white/55 md:col-span-2 xl:col-span-3">
-              No team members found.
+      <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
+        <PortalPanel>
+          <div className="border-b border-[#1f1f1f] px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Preview</p>
+            <h3 className="mt-2 font-unbounded text-xl text-white">Current seats</h3>
+          </div>
+          <div className="grid gap-3 p-6 md:grid-cols-2">
+            {teamPreview.length === 0 ? (
+              <div className="rounded-3xl border border-white/10 bg-black/60 p-5 text-white/55 md:col-span-2">
+                No seats are active yet.
+              </div>
+            ) : teamPreview.map((member) => {
+              const seatRole = (member.role || '').toLowerCase() === 'artist'
+                ? 'Artist Seat'
+                : (member.role || '').toLowerCase() === 'label_manager'
+                  ? 'Team Admin'
+                  : 'Viewer Seat';
+              return (
+                <div key={member.id} className="rounded-3xl border border-white/10 bg-black/60 p-5">
+                  <p className="text-sm font-medium text-white">{member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.email}</p>
+                  <p className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">{seatRole}</p>
+                </div>
+              );
+            })}
+          </div>
+        </PortalPanel>
+
+        <PortalPanel>
+          <div className="border-b border-[#1f1f1f] px-5 py-4">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Artist Seat</p>
+          </div>
+          <div className="space-y-4 px-5 py-4">
+            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Roster Workflow</p>
+              <p className="mt-2 text-sm leading-6 text-white/60">
+                Enterprise users can open the roster, assign an artist seat, and attach releases to saved artists from the same portal.
+              </p>
             </div>
-          ) : teamPreview.map((member) => (
-            <div key={member.id} className="rounded-3xl border border-white/10 bg-black/60 p-5">
-              <p className="text-sm font-medium text-white">{member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || member.email}</p>
-              <p className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">{member.role || 'member'}</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Artist Seats</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{artistSeatMembers}</p>
+              </div>
+              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+                <p className="text-xs uppercase tracking-[0.24em] text-white/45">Team Admins</p>
+                <p className="mt-2 text-2xl font-semibold text-white">{adminSeatMembers}</p>
+              </div>
             </div>
-          ))}
-        </div>
-      </PortalPanel>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
+                <Link to="/enterprise/artists">
+                  <Users className="mr-2 h-4 w-4" />
+                  Open Artists
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                <Link to="/upload">
+                  <Music2 className="mr-2 h-4 w-4" />
+                  Assign in Upload
+                </Link>
+              </Button>
+            </div>
+          </div>
+        </PortalPanel>
+      </div>
     </div>
   );
 

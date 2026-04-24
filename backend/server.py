@@ -8249,6 +8249,12 @@ def get_plan_compliance_rules(plan: Optional[str]) -> dict:
     }
 
 
+def get_release_queue_priority_for_user(user: dict) -> str:
+    if get_user_plan(user) == "enterprise":
+        return "high"
+    return "normal"
+
+
 async def log_legal_consent(*, user_id: str, email: str, request: Request, accepted_terms: str, guardian_name: Optional[str] = None, dob: Optional[str] = None) -> None:
     consent_doc = {
         "id": str(uuid.uuid4()),
@@ -11553,7 +11559,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "video_distribution_amount_total": None,
         "video_distribution_currency": None,
         "video_distribution_price_id": None,
-        "admin_priority": "normal",
+        "admin_priority": get_release_queue_priority_for_user(user),
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
         "owner_approval_required": bool(user.get("team_id") and user.get("role") in {"label_manager", "artist"}),
@@ -13092,11 +13098,15 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
+    next_priority = get_release_queue_priority_for_user(user)
+    update_fields = {"status": next_status, "submitted_at": now, "updated_at": now}
+    if next_priority:
+        update_fields["admin_priority"] = next_priority
     await db.releases.update_one(
         {"id": release_id}, 
-        {"$set": {"status": next_status, "submitted_at": now, "updated_at": now}}
+        {"$set": update_fields}
     )
-    updated_release = {**release, "status": next_status, "submitted_at": now, "updated_at": now}
+    updated_release = {**release, **update_fields}
     await log_activity_event(
         action="release_submitted",
         message=f'Submitted "{release.get("title", "Untitled Release")}" for review.',

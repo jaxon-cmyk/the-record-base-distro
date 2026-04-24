@@ -29,7 +29,7 @@ export default function Maintenance({ message = 'We are updating our servers rig
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
-          <a href="/contact">
+          <a href="mailto:support@therecordbase.com">
             <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
               Contact support
             </Button>

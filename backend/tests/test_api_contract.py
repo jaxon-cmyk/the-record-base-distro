@@ -63,6 +63,12 @@ def test_enterprise_portal_access_stays_enterprise_only():
     assert server.has_team_access({"role": "label_manager"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True
 
+
+def test_enterprise_releases_default_to_priority_queue():
+    assert server.get_release_queue_priority_for_user({"plan": "enterprise"}) == "high"
+    assert server.get_release_queue_priority_for_user({"plan": "label"}) == "normal"
+    assert server.get_release_queue_priority_for_user({"role": "label_owner"}) == "normal"
+
 def test_build_cors_allow_origins_includes_portal_defaults(monkeypatch):
     monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
     monkeypatch.setenv("CORS_ORIGINS", "")

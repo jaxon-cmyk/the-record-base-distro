@@ -47,7 +47,6 @@ import Bank from "./pages/Bank";
 import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
 import LabelTeam from "./pages/LabelTeam";
-import EnterpriseTeam from "./pages/Team";
 import EnterpriseArtists from "./pages/EnterpriseArtists";
 import Support from "./pages/Support";
 import SupportArticle from "./pages/SupportArticle";
@@ -268,7 +267,7 @@ function App() {
           <Route path="/enterprise/access-denied" element={<EnterpriseAccessDenied />} />
           <Route path="/enterprise/dashboard/team" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
-              <EnterpriseTeam />
+              <EnterpriseDashboard section="team" />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard/catalog" element={

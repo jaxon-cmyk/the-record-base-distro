@@ -10,7 +10,8 @@ const enterpriseNavItems = [
   { href: '/overview', label: 'Dashboard Overview', icon: Building2, exact: true },
   { href: '/catalog', label: 'Catalog Manager', icon: Music2 },
   { href: '/vevo', label: 'Vevo & Video', icon: FileVideo },
-  { href: '/enterprise/dashboard/team', label: 'Team & Permissions', icon: Users },
+  { href: '/enterprise/artists', label: 'Artists', icon: Users },
+  { href: '/enterprise/dashboard/team', label: 'Team & Seats', icon: Users },
   { href: '/finance', label: 'Financial Ledger', icon: DollarSign },
   { href: '/oac-request', label: 'OAC Request', icon: PlaySquare },
 ];
