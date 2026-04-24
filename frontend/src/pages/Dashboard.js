@@ -42,14 +42,22 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    loadStats();
+    loadStats(true);
+    const refreshTimer = window.setInterval(() => {
+      loadStats(false);
+    }, 20000);
+
+    return () => window.clearInterval(refreshTimer);
   }, []);
 
   useEffect(() => {
     setLabelName(user?.label_name || '');
   }, [user?.label_name]);
 
-  const loadStats = async () => {
+  const loadStats = async (showLoading = false) => {
+    if (showLoading) {
+      setLoading(true);
+    }
     try {
       const [{ data: statsData }, { data: releaseData }] = await Promise.all([
         dashboardAPI.getStats(true),
@@ -60,7 +68,9 @@ export default function Dashboard() {
     } catch (err) {
       console.error('Failed to load stats:', err);
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
   };
 

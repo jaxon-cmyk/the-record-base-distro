@@ -2894,6 +2894,35 @@ def extract_artist_names(release: dict) -> List[str]:
     return [name for name in release.get("primary_artists", []) if name]
 
 
+def _release_mentions_artist(release: dict, artist: dict) -> bool:
+    artist_name = (artist.get("name") or "").strip()
+    artist_key = normalize_artist_library_key(artist.get("key") or artist_name)
+    if not artist_key:
+        return False
+
+    assigned_artist_key = normalize_artist_library_key(release.get("assigned_artist_key"))
+    if assigned_artist_key and assigned_artist_key == artist_key:
+        return True
+
+    assigned_artist_name = normalize_artist_library_key(release.get("assigned_artist_name"))
+    if assigned_artist_name and assigned_artist_name == artist_key:
+        return True
+
+    for field_name in ("primary_artists", "featured_artists"):
+        for name in release.get(field_name) or []:
+            if normalize_artist_library_key(name) == artist_key:
+                return True
+
+    for field_name in ("primary_artists_full", "featured_artists_full"):
+        for credit in release.get(field_name) or []:
+            if not isinstance(credit, dict):
+                continue
+            if normalize_artist_library_key(credit.get("name")) == artist_key:
+                return True
+
+    return False
+
+
 def normalize_artist_library_key(name: str) -> str:
     return normalize_moderation_text(name or "")
 
@@ -12510,19 +12539,14 @@ async def get_public_artist_profile(artist_ref: str):
         raise HTTPException(status_code=404, detail="Artist profile not found")
 
     release_candidates = await db.releases.find(
-        {
-            "status": {"$in": ["approved", "distributed", "takedown_requested"]},
-            "$or": [
-                {"assigned_artist_key": artist.get("key")},
-                {"assigned_artist_name": artist.get("name")},
-                {"primary_artists": artist.get("name")},
-            ],
-        },
+        {"status": {"$in": ["approved", "distributed", "takedown_requested"]}},
         {"_id": 0}
-    ).sort("release_date", -1).to_list(25)
+    ).sort("release_date", -1).to_list(1000)
 
     releases = []
     for release in release_candidates:
+        if not _release_mentions_artist(release, artist):
+            continue
         serialized = serialize_release(release)
         releases.append({
             "id": serialized.get("id"),
@@ -16970,6 +16994,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     matched_rows = 0
     total_amount = 0.0
     updated_user_ids = set()
+    platform_breakdown: dict[str, dict[str, Any]] = {}
 
     for row in reader:
         imported_rows += 1
@@ -16979,10 +17004,28 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         except (TypeError, ValueError):
             continue
 
+        stream_count_raw = get_csv_value(row, "streams", "stream_count", "plays", "units", "quantity")
+        try:
+            stream_count = int(float(stream_count_raw)) if stream_count_raw not in {None, ""} else 1
+        except (TypeError, ValueError):
+            stream_count = 1
+        if stream_count <= 0:
+            stream_count = 1
+
         isrc = sanitize_export_code(get_csv_value(row, "isrc", "track_isrc"))
         upc = sanitize_export_code(get_csv_value(row, "upc", "release_upc"))
         period = get_csv_value(row, "period", "statement_period", "month") or "Royalty Import"
         description = get_csv_value(row, "description", "memo") or f"{period} Royalties"
+        description_lower = description.lower()
+        platform = "other"
+        if "spotify" in description_lower:
+            platform = "spotify"
+        elif "apple music" in description_lower or "apple" in description_lower:
+            platform = "apple music"
+
+        platform_totals = platform_breakdown.setdefault(platform, {"rows": 0, "amount": 0.0})
+        platform_totals["rows"] = int(platform_totals["rows"]) + 1
+        platform_totals["amount"] = round(float(platform_totals["amount"]) + amount, 2)
 
         release_query = {}
         if isrc:
@@ -16999,6 +17042,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         matched_rows += 1
         total_amount += amount
         created_at = datetime.now(timezone.utc).isoformat()
+        await db.releases.update_one(
+            {"id": release["id"]},
+            {"$inc": {"streams": stream_count, "revenue": amount}, "$set": {"updated_at": created_at}},
+        )
         collaborator_splits = release.get("collaborator_splits", [])
         owner_amount = round(amount * (get_owner_split_percent(release) / 100.0), 2)
         distributed_total = owner_amount
@@ -17019,7 +17066,9 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 created_at=created_at,
                 extra={
                     "gross_amount": amount,
+                    "stream_count": stream_count,
                     "period": period,
+                    "source_platform": platform,
                     "upc": upc or None,
                     "isrc": isrc or None,
                     "split_role": "owner",
@@ -17053,7 +17102,9 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 created_at=created_at,
                 extra={
                     "gross_amount": amount,
+                    "stream_count": stream_count,
                     "period": period,
+                    "source_platform": platform,
                     "upc": upc or None,
                     "isrc": isrc or None,
                     "split_role": "collaborator",
@@ -17067,6 +17118,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "matched_rows": matched_rows,
         "total_amount": round(total_amount, 2),
         "users_updated": len(updated_user_ids),
+        "platform_breakdown": platform_breakdown,
     }
 
 
@@ -17084,10 +17136,32 @@ async def upload_distributor_report(request: Request, file: UploadFile = File(..
     return await process_royalty_report_file(file)
 
 
+@api_router.post("/admin/boardroom/royalties/import")
+async def upload_boardroom_royalty_report(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_board_access(user)
+    return await process_royalty_report_file(file)
+
+
 @api_router.get("/admin/upload-report/sample")
 async def download_sample_royalty_report(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "bank")
+
+    if not ROYALTY_REPORT_SAMPLE_PATH.exists():
+        raise HTTPException(status_code=404, detail="Sample royalty report not found")
+
+    return FileResponse(
+        ROYALTY_REPORT_SAMPLE_PATH,
+        media_type="text/csv",
+        filename=ROYALTY_REPORT_SAMPLE_PATH.name,
+    )
+
+
+@api_router.get("/admin/boardroom/royalties/sample")
+async def download_boardroom_sample_royalty_report(request: Request):
+    user = await get_current_user(request)
+    require_board_access(user)
 
     if not ROYALTY_REPORT_SAMPLE_PATH.exists():
         raise HTTPException(status_code=404, detail="Sample royalty report not found")
@@ -17576,7 +17650,7 @@ def _parse_credit_entries_cell(value: Optional[str]) -> List[dict]:
     return credits
 
 
-async def _process_enterprise_song_metadata_import(file: UploadFile, user: dict, *, apply_updates: bool) -> dict:
+async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_updates: bool) -> dict:
     filename = (file.filename or "").strip().lower()
     if filename.endswith((".numbers", ".xlsx", ".xls")):
         raise HTTPException(
@@ -17976,7 +18050,7 @@ async def _process_enterprise_song_metadata_import(file: UploadFile, user: dict,
         })
 
     return {
-        "message": "Enterprise song metadata import completed" if apply_updates else "Enterprise song metadata preview completed",
+        "message": "Song metadata import completed" if apply_updates else "Song metadata preview completed",
         "rows_processed": rows_processed,
         "rows_matched": rows_matched,
         "rows_unmatched": rows_unmatched,
@@ -17990,13 +18064,12 @@ async def _process_enterprise_song_metadata_import(file: UploadFile, user: dict,
     }
 
 
-@api_router.post("/enterprise/catalog/import-song-metadata")
-async def import_enterprise_song_metadata(request: Request, file: UploadFile = File(...), apply_updates: bool = Form(False)):
+@api_router.post("/admin/catalog/import-song-metadata")
+async def import_admin_song_metadata(request: Request, file: UploadFile = File(...), apply_updates: bool = Form(False)):
     user = await get_current_user(request)
-    if not has_enterprise_portal_access(user):
-        raise HTTPException(status_code=403, detail="Enterprise portal access is required")
+    require_admin_panel_access(user, "release_manager")
 
-    return await _process_enterprise_song_metadata_import(file, user, apply_updates=apply_updates)
+    return await _process_song_metadata_import(file, user, apply_updates=apply_updates)
 
 
 # Admin Special Access Requests

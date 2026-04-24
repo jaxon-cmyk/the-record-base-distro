@@ -256,14 +256,6 @@ export const enterpriseAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
-  importSongMetadata: (file, applyUpdates = false) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('apply_updates', applyUpdates ? 'true' : 'false');
-    return api.post('/enterprise/catalog/import-song-metadata', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  },
 };
 
 // Team
@@ -332,6 +324,14 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  importSongMetadata: (file, applyUpdates = false) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('apply_updates', applyUpdates ? 'true' : 'false');
+    return api.post('/admin/catalog/import-song-metadata', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   getVevoChannels: (status) => api.get('/admin/vevo-channels', { params: status ? { status } : undefined }),
@@ -364,6 +364,14 @@ export const adminAPI = {
   getBankSummary: () => api.get('/admin/bank/summary'),
   completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),
   adjustEarnings: (data) => api.post('/bank/adjustments', data),
+  uploadBoardroomRoyaltyReport: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/boardroom/royalties/import', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  getBoardroomRoyaltyReportSample: () => api.get('/admin/boardroom/royalties/sample', { responseType: 'blob' }),
   uploadRoyaltyReport: (file) => {
     const formData = new FormData();
     formData.append('file', file);

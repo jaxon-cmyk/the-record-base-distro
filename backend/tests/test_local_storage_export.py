@@ -1413,3 +1413,79 @@ def test_upload_track_audio_rejects_invalid_track_list(monkeypatch, tmp_path):
 
     assert exc.value.status_code == 400
     assert "track list is invalid" in exc.value.detail.lower()
+
+
+class FakeArtistProfilesCollection:
+    def __init__(self, docs):
+        self.docs = [dict(doc) for doc in docs]
+
+    async def find_one(self, query, projection=None):
+        for doc in self.docs:
+            if query.get("$or"):
+                for clause in query["$or"]:
+                    if clause.get("id") == doc.get("id"):
+                        return dict(doc)
+                    if clause.get("public_slug") == doc.get("public_slug"):
+                        return dict(doc)
+            if query.get("id") == doc.get("id"):
+                return dict(doc)
+            if query.get("public_slug") == doc.get("public_slug"):
+                return dict(doc)
+        return None
+
+    def find(self, *_args, **_kwargs):
+        return FakeCursor(self.docs)
+
+
+class FakePublicReleasesCollection:
+    def __init__(self, docs):
+        self.docs = [dict(doc) for doc in docs]
+
+    def find(self, *_args, **_kwargs):
+        return FakeCursor(self.docs)
+
+
+class FakeArtistProfileSignupsCollection:
+    async def count_documents(self, *_args, **_kwargs):
+        return 0
+
+
+def test_public_artist_profile_includes_featured_artist_releases(monkeypatch):
+    artist = {
+        "id": "artist-1",
+        "name": "Artist One",
+        "key": "artist one",
+        "public_slug": "artist-one",
+        "status": "active",
+        "tags": [],
+    }
+    releases = [
+        {
+            "id": "release-1",
+            "title": "Featured Release",
+            "release_date": "2026-04-01",
+            "status": "approved",
+            "featured_artists_full": [{"name": "Artist One"}],
+            "primary_artists_full": [{"name": "Some Other Artist"}],
+        },
+        {
+            "id": "release-2",
+            "title": "Unrelated Release",
+            "release_date": "2026-04-02",
+            "status": "approved",
+            "primary_artists_full": [{"name": "Different Artist"}],
+        },
+    ]
+
+    fake_db = SimpleNamespace(
+        artist_profiles=FakeArtistProfilesCollection([artist]),
+        releases=FakePublicReleasesCollection(releases),
+        artist_profile_signups=FakeArtistProfileSignupsCollection(),
+    )
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = run(server.get_public_artist_profile("artist-one"))
+
+    assert result["id"] == "artist-1"
+    assert [release["id"] for release in result["releases"]] == ["release-1"]
+    assert result["featured_release"]["id"] == "release-1"

@@ -15,10 +15,8 @@ import {
   CreditCard,
   DollarSign,
   AlertTriangle,
-  CheckCircle2,
   Disc,
   FileVideo,
-  FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -57,7 +55,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Textarea } from '../components/ui/textarea';
 import { useAuth } from '../contexts/AuthContext';
 import TaxComplianceModule from '../components/TaxComplianceModule';
-import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
+import { authAPI, bankAPI, complianceAPI, dashboardAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 
@@ -582,16 +580,14 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   });
   const [oacSubmitting, setOacSubmitting] = useState(false);
   const [oacMessage, setOacMessage] = useState('');
-  const [songSyncFile, setSongSyncFile] = useState(null);
-  const [songSyncSubmitting, setSongSyncSubmitting] = useState(false);
-  const [songSyncResult, setSongSyncResult] = useState(null);
-  const [songSyncError, setSongSyncError] = useState('');
 
   const currentSection = sectionMeta[section] ? section : 'overview';
   const portalLabelName = user?.label_name || user?.artist_name || 'Enterprise Portal';
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (showLoading = false) => {
+    if (showLoading) {
+      setLoading(true);
+    }
     setError('');
     try {
       const [statsResponse, bankResponse, releaseResponse, teamResponse] = await Promise.all([
@@ -608,12 +604,19 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       console.error('Failed to load enterprise dashboard:', err);
       setError('The portal data could not be loaded right now.');
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    loadData();
+    loadData(true);
+    const refreshTimer = window.setInterval(() => {
+      loadData(false);
+    }, 20000);
+
+    return () => window.clearInterval(refreshTimer);
   }, []);
 
   useEffect(() => {
@@ -893,27 +896,6 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       setComplianceFeedback(err.response?.data?.detail || 'Failed to upload compliance document.');
     } finally {
       setComplianceSaving(false);
-    }
-  };
-
-  const handleSongMetadataImport = async (applyUpdates = false) => {
-    if (!songSyncFile) {
-      toast.error('Choose a CSV export first.');
-      return;
-    }
-
-    setSongSyncSubmitting(true);
-    setSongSyncError('');
-    try {
-      const { data } = await enterpriseAPI.importSongMetadata(songSyncFile, applyUpdates);
-      setSongSyncResult(data || null);
-      toast.success(applyUpdates ? 'Catalog sync applied.' : 'Preview generated.');
-    } catch (err) {
-      const message = err.response?.data?.detail || 'Could not process the import.';
-      setSongSyncError(message);
-      toast.error(message);
-    } finally {
-      setSongSyncSubmitting(false);
     }
   };
 
@@ -1841,197 +1823,6 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         </PortalPanel>
       </div>
 
-      <PortalPanel>
-        <div className="border-b border-[#1f1f1f] px-6 py-5">
-          <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Metadata Sync</p>
-          <h3 className="mt-2 font-unbounded text-xl text-white">Import song updates from a spreadsheet</h3>
-        </div>
-        <div className="grid gap-6 px-6 py-5 xl:grid-cols-[0.9fr_1.1fr]">
-          <div className="space-y-4">
-            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-              <p className="text-xs uppercase tracking-[0.24em] text-white/45">What this does</p>
-              <p className="mt-3 text-sm leading-6 text-white/65">
-                Upload a CSV export from Numbers or Excel, match each row by song title and artist, and update the fields that are filled in on the sheet.
-              </p>
-              <p className="mt-3 text-sm leading-6 text-white/55">
-                Release artwork, audio files, and workflow status stay untouched.
-              </p>
-            </div>
-
-            <div>
-              <Label className="text-xs uppercase tracking-[0.25em] text-white/55">Spreadsheet file</Label>
-              <Input
-                type="file"
-                accept=".csv,.tsv,.txt,.numbers"
-                onChange={(event) => {
-                  setSongSyncFile(event.target.files?.[0] || null);
-                  setSongSyncResult(null);
-                  setSongSyncError('');
-                }}
-                className="mt-2 border-[#1f1f1f] bg-black/70 text-white file:mr-4 file:border-0 file:bg-white file:px-4 file:py-2 file:text-sm file:font-medium file:text-black"
-              />
-              <p className="mt-2 text-xs uppercase tracking-[0.18em] text-white/35">
-                Export from Numbers as CSV first. The importer reads row-based spreadsheet exports.
-              </p>
-              {songSyncFile ? (
-                <p className="mt-2 text-sm text-white/70">Selected: {songSyncFile.name}</p>
-              ) : null}
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Button
-                onClick={() => handleSongMetadataImport(false)}
-                disabled={songSyncSubmitting}
-                variant="outline"
-                className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]"
-              >
-                {songSyncSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-2 h-4 w-4" />}
-                Preview Matches
-              </Button>
-              <Button
-                onClick={() => handleSongMetadataImport(true)}
-                disabled={songSyncSubmitting}
-                className="bg-white text-black hover:bg-[#c0c0c0]"
-              >
-                {songSyncSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
-                Apply Updates
-              </Button>
-            </div>
-
-            {songSyncError ? (
-              <div className="rounded-3xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-100">
-                {songSyncError}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="space-y-4">
-            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Matching rules</p>
-              <div className="mt-3 space-y-3 text-sm leading-6 text-white/65">
-                <p>1. Release ID, if the sheet includes one.</p>
-                <p>2. UPC, if it uniquely identifies a release.</p>
-                <p>3. Exact song title + artist + release date.</p>
-                <p>4. Loose song title + artist when the exact match is not enough.</p>
-              </div>
-            </div>
-
-            <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
-              <p className="text-xs uppercase tracking-[0.24em] text-white/45">Supported fields</p>
-              <p className="mt-3 text-sm leading-6 text-white/65">
-                release title, primary artist, release date, release time, genre, language, explicit, sublabel, P-line, C-line, UPC, ISRC, Spotify URI, Apple URI, assigned artist, internal notes, track title, track ISRC, track genre, track language, songwriter names, and track credits.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {songSyncResult ? (
-          <div className="border-t border-[#1f1f1f] px-6 py-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Import Result</p>
-                <h4 className="mt-2 font-unbounded text-lg text-white">
-                  {songSyncResult.applied_updates ? 'Updates applied' : 'Preview only'}
-                </h4>
-              </div>
-              <Badge className={songSyncResult.applied_updates ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-white/10 bg-white/[0.04] text-white/70'}>
-                <CheckCircle2 className="mr-2 h-3.5 w-3.5" />
-                {songSyncResult.match_rules}
-              </Badge>
-            </div>
-
-            <div className="mt-4 grid gap-4 xl:grid-cols-4">
-              <MetricCard label="Rows Processed" value={String(songSyncResult.rows_processed ?? 0)} helper="Rows read from the spreadsheet." icon={FileSpreadsheet} tone="text-[#c0c0c0]" />
-              <MetricCard label="Rows Matched" value={String(songSyncResult.rows_matched ?? 0)} helper="Rows matched to a release in the portal." icon={CheckCircle2} tone="text-emerald-300" />
-              <MetricCard label="Releases Updated" value={String(songSyncResult.releases_updated ?? 0)} helper="Releases with at least one changed field." icon={UploadCloud} tone="text-[#c0c0c0]" />
-              <MetricCard label="Rows Skipped" value={String(songSyncResult.rows_unmatched ?? 0)} helper="Rows that could not be matched safely." icon={AlertTriangle} tone="text-amber-300" />
-            </div>
-
-            <div className="mt-6 grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
-              <div className="rounded-3xl border border-white/10 bg-black/60">
-                <div className="border-b border-white/10 px-5 py-4">
-                  <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Updated Releases</p>
-                </div>
-                <div className="overflow-hidden">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-white/10 hover:bg-transparent">
-                        <TableHead className="pl-5 text-white/50">Release</TableHead>
-                        <TableHead className="text-white/50">Match</TableHead>
-                        <TableHead className="text-white/50">Fields</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {(songSyncResult.updated_releases || []).length === 0 ? (
-                        <TableRow className="border-white/10">
-                          <TableCell colSpan={3} className="py-12 text-center text-white/50">
-                            No releases changed in this preview.
-                          </TableCell>
-                        </TableRow>
-                      ) : songSyncResult.updated_releases.slice(0, 5).map((release) => (
-                        <TableRow key={release.release_id} className="border-white/10 hover:bg-white/[0.03]">
-                          <TableCell className="pl-5">
-                            <div className="font-medium text-white">{release.title || 'Untitled Release'}</div>
-                            <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">
-                              {Array.isArray(release.primary_artists) && release.primary_artists.length ? release.primary_artists.join(', ') : 'Unknown artist'}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-white/70">
-                            <Badge className="border-white/10 bg-white/[0.04] text-white/70">{release.match_source || 'unknown'}</Badge>
-                          </TableCell>
-                          <TableCell className="text-white/70">
-                            <div className="flex flex-wrap gap-2">
-                              {(release.updated_fields || []).slice(0, 4).map((field) => (
-                                <Badge key={field} className="border-white/10 bg-white/[0.03] text-white/65">{field}</Badge>
-                              ))}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-
-              <div className="rounded-3xl border border-white/10 bg-black/60">
-                <div className="border-b border-white/10 px-5 py-4">
-                  <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Skipped Rows</p>
-                </div>
-                <div className="overflow-hidden">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-white/10 hover:bg-transparent">
-                        <TableHead className="pl-5 text-white/50">Row</TableHead>
-                        <TableHead className="text-white/50">Reason</TableHead>
-                        <TableHead className="text-white/50">Title</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {(songSyncResult.skipped_rows || []).length === 0 ? (
-                        <TableRow className="border-white/10">
-                          <TableCell colSpan={3} className="py-12 text-center text-white/50">
-                            No skipped rows in this preview.
-                          </TableCell>
-                        </TableRow>
-                      ) : songSyncResult.skipped_rows.slice(0, 5).map((row) => (
-                        <TableRow key={`${row.row_number}-${row.reason}`} className="border-white/10 hover:bg-white/[0.03]">
-                          <TableCell className="pl-5 text-white/70">{row.row_number}</TableCell>
-                          <TableCell className="text-white/70">{row.reason}</TableCell>
-                          <TableCell className="text-white/70">{row.title || row.primary_artist || row.upc || row.isrc || '—'}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4 rounded-3xl border border-white/10 bg-black/60 p-4 text-sm leading-6 text-white/60">
-              {songSyncResult.safety_note}
-            </div>
-          </div>
-        ) : null}
-      </PortalPanel>
     </div>
   );
 

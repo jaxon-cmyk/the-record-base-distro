@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Building2, CheckCircle2, Disc3, Download, FileUp, Loader2, RefreshCw, Shield, TrendingUp, Upload } from 'lucide-react';
@@ -31,6 +31,55 @@ const chromaprintImportTemplateRow = [
   'Replace with real release notes if needed',
 ];
 
+const songMetadataImportTemplateHeaders = [
+  'release title',
+  'primary artist',
+  'release date',
+  'track title',
+  'track version',
+  'track number',
+  'upc',
+  'isrc',
+  'featured artists',
+  'genre',
+  'language',
+  'explicit',
+  'track songwriter names',
+  'track credit entries',
+  'internal notes',
+];
+
+const songMetadataImportTemplateRow = [
+  'Popular Song',
+  'Artist Name',
+  '2026-04-24',
+  'Popular Song',
+  'Radio Edit',
+  '1',
+  '123456789012',
+  'USABC2400001',
+  'Featured Artist',
+  'Pop',
+  'English',
+  'false',
+  'Writer One, Writer Two',
+  'Writer One (Composer), Writer Two (Producer)',
+  'Replace with release notes if needed',
+];
+
+const royaltyImportTemplateHeaders = [
+  'period',
+  'description',
+  'isrc',
+  'upc',
+  'net amount',
+];
+
+const royaltyImportTemplateRows = [
+  ['2026-01', 'Jaxon West Test Royalties - Spotify Streams', 'QZTBB2567132', '199516531785', '1.00'],
+  ['2026-01', 'Jaxon West Test Royalties - Apple Music Streams', 'QZTBB2567132', '199516531785', '1.00'],
+];
+
 function csvEscape(value) {
   const text = `${value ?? ''}`;
   if (/[",\n\r]/.test(text)) {
@@ -56,6 +105,40 @@ function downloadChromaprintTemplate() {
   URL.revokeObjectURL(url);
 }
 
+function downloadSongMetadataTemplate() {
+  const rows = [
+    songMetadataImportTemplateHeaders,
+    songMetadataImportTemplateRow,
+  ];
+  const csv = rows.map((row) => row.map(csvEscape).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', 'song-metadata-sync-template.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function downloadRoyaltyImportTemplate() {
+  const rows = [
+    royaltyImportTemplateHeaders,
+    ...royaltyImportTemplateRows,
+  ];
+  const csv = rows.map((row) => row.map(csvEscape).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', 'stream-royalty-import-template.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export default function AdminBoardroom() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
@@ -70,6 +153,17 @@ export default function AdminBoardroom() {
   const [importLoading, setImportLoading] = useState(false);
   const [importPreviewLoading, setImportPreviewLoading] = useState(false);
   const [importError, setImportError] = useState('');
+  const [metadataImportFile, setMetadataImportFile] = useState(null);
+  const [metadataImportPreview, setMetadataImportPreview] = useState(null);
+  const [metadataImportLoading, setMetadataImportLoading] = useState(false);
+  const [metadataImportPreviewLoading, setMetadataImportPreviewLoading] = useState(false);
+  const [metadataImportError, setMetadataImportError] = useState('');
+  const [royaltyImportFile, setRoyaltyImportFile] = useState(null);
+  const [royaltyImportResult, setRoyaltyImportResult] = useState(null);
+  const [royaltyImportLoading, setRoyaltyImportLoading] = useState(false);
+  const [royaltyImportSampleLoading, setRoyaltyImportSampleLoading] = useState(false);
+  const [royaltyImportError, setRoyaltyImportError] = useState('');
+  const royaltyFileInputRef = useRef(null);
 
   useEffect(() => {
     loadBoardroom(true);
@@ -149,6 +243,82 @@ export default function AdminBoardroom() {
     }
   };
 
+  const handleLoadRoyaltySample = async (shouldDownload = false) => {
+    setRoyaltyImportSampleLoading(true);
+    setRoyaltyImportError('');
+    try {
+      const { data, headers } = await adminAPI.getBoardroomRoyaltyReportSample();
+      const contentType = headers['content-type'] || 'text/csv';
+      const file = new File([data], 'jaxon_fake_earnings_report.csv', { type: contentType });
+      setRoyaltyImportFile(file);
+
+      if (shouldDownload) {
+        const url = window.URL.createObjectURL(data);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      setRoyaltyImportError(err.response?.data?.detail || 'Failed to load the sample royalty report.');
+    } finally {
+      setRoyaltyImportSampleLoading(false);
+    }
+  };
+
+  const handleRoyaltyUpload = async () => {
+    if (!royaltyImportFile) return;
+    setRoyaltyImportLoading(true);
+    setRoyaltyImportError('');
+    setRoyaltyImportResult(null);
+    try {
+      const { data } = await adminAPI.uploadBoardroomRoyaltyReport(royaltyImportFile);
+      setRoyaltyImportResult(data);
+      setRoyaltyImportFile(null);
+      if (royaltyFileInputRef.current) {
+        royaltyFileInputRef.current.value = '';
+      }
+    } catch (err) {
+      setRoyaltyImportError(err.response?.data?.detail || 'Failed to process the royalty report.');
+    } finally {
+      setRoyaltyImportLoading(false);
+    }
+  };
+
+  const runSongMetadataImport = async (applyUpdates = false) => {
+    if (!metadataImportFile) {
+      setMetadataImportError('Choose a CSV file first.');
+      return;
+    }
+    if (metadataImportFile.name && !metadataImportFile.name.toLowerCase().endsWith('.csv')) {
+      setMetadataImportError('Export the sheet as CSV first. Numbers files are not supported directly.');
+      return;
+    }
+
+    if (applyUpdates) {
+      setMetadataImportLoading(true);
+    } else {
+      setMetadataImportPreviewLoading(true);
+    }
+    setMetadataImportError('');
+
+    try {
+      const { data } = await adminAPI.importSongMetadata(metadataImportFile, applyUpdates);
+      setMetadataImportPreview(data);
+    } catch (err) {
+      setMetadataImportError(err.response?.data?.detail || 'Failed to import song metadata.');
+    } finally {
+      if (applyUpdates) {
+        setMetadataImportLoading(false);
+      } else {
+        setMetadataImportPreviewLoading(false);
+      }
+    }
+  };
+
   const revenueCards = [
     { label: 'Users', value: data?.revenue?.total_users || 0, icon: Building2, tone: 'text-[#66a8ff]' },
     { label: 'Releases', value: data?.revenue?.total_releases || 0, icon: TrendingUp, tone: 'text-emerald-300' },
@@ -217,6 +387,120 @@ export default function AdminBoardroom() {
                   <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                     <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Skipped</p>
                     <p className="text-white font-medium">{chromaprintResult.skipped ?? 0}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div id="royalty-streams" className="rounded-xl border border-white/10 bg-surface p-5 mb-8">
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between mb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Royalty Streams</p>
+                  <h2 className="font-unbounded text-xl text-white">Import Spotify and Apple Music streams</h2>
+                  <p className="text-sm text-gray-400">
+                    Upload a CSV export from your distributor or royalty system. Spotify and Apple Music reports now live in the boardroom area so the upload workflow stays in one place.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    onClick={downloadRoyaltyImportTemplate}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Template
+                  </Button>
+                  <Button
+                    onClick={() => handleLoadRoyaltySample(false)}
+                    disabled={royaltyImportSampleLoading || royaltyImportLoading}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    {royaltyImportSampleLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
+                    Use Test CSV
+                  </Button>
+                  <Button
+                    onClick={() => handleLoadRoyaltySample(true)}
+                    disabled={royaltyImportSampleLoading || royaltyImportLoading}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    {royaltyImportSampleLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                    Download Test CSV
+                  </Button>
+                  <Button
+                    onClick={handleRoyaltyUpload}
+                    disabled={!royaltyImportFile || royaltyImportLoading || royaltyImportSampleLoading}
+                    className="bg-[#0070f3] text-white hover:bg-[#005fce] shadow-lg shadow-[#0070f3]/20"
+                  >
+                    {royaltyImportLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    Upload Report
+                  </Button>
+                </div>
+              </div>
+
+              {royaltyImportError && (
+                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {royaltyImportError}
+                </div>
+              )}
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
+                  <span className="text-xs uppercase tracking-[0.2em] text-gray-500">CSV File</span>
+                  <Input
+                    ref={royaltyFileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => setRoyaltyImportFile(event.target.files?.[0] || null)}
+                    className="bg-transparent border-white/10 text-white"
+                  />
+                  <span className="text-xs text-gray-500">
+                    Use a CSV export with `period`, `description`, `isrc`, `upc`, and `net amount` columns.
+                  </span>
+                </label>
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Platform Notes</p>
+                  <ul className="mt-3 space-y-2 text-sm text-gray-300">
+                    <li>Spotify rows should mention Spotify in the description.</li>
+                    <li>Apple Music rows should mention Apple Music in the description.</li>
+                    <li>ISRC or UPC is used to match the report back onto catalog releases.</li>
+                  </ul>
+                </div>
+              </div>
+
+              {royaltyImportResult && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-4 text-sm">
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
+                    <p className="text-white font-medium">{royaltyImportResult.imported_rows ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched</p>
+                    <p className="text-white font-medium">{royaltyImportResult.matched_rows ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Users Updated</p>
+                    <p className="text-white font-medium">{royaltyImportResult.users_updated ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Total Amount</p>
+                    <p className="text-white font-medium">${Number(royaltyImportResult.total_amount || 0).toFixed(2)}</p>
+                  </div>
+                </div>
+              )}
+
+              {royaltyImportResult?.platform_breakdown && (
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Platform Breakdown</p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    {Object.entries(royaltyImportResult.platform_breakdown).map(([platform, platformData]) => (
+                      <div key={platform} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3">
+                        <p className="text-sm font-medium text-white capitalize">{platform}</p>
+                        <p className="text-xs text-gray-400 mt-1">{platformData.rows ?? 0} row{(platformData.rows ?? 0) === 1 ? '' : 's'}</p>
+                        <p className="text-sm text-emerald-300 mt-2">${Number(platformData.amount || 0).toFixed(2)}</p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -362,6 +646,119 @@ export default function AdminBoardroom() {
                         <div className="text-right">
                           <p className="capitalize text-gray-300">{item.status}</p>
                           <p className="text-gray-500">{item.reason}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-surface p-5 mb-8">
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between mb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Metadata Sync</p>
+                  <h2 className="font-unbounded text-xl text-white">Sync song metadata from CSV</h2>
+                  <p className="text-sm text-gray-400">
+                    Upload a CSV export from Numbers or Excel to match release titles, artists, and dates back onto catalog rows.
+                    This tool is for platform admins only.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    onClick={downloadSongMetadataTemplate}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Template
+                  </Button>
+                  <Button
+                    onClick={() => runSongMetadataImport(false)}
+                    disabled={metadataImportPreviewLoading || metadataImportLoading}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    {metadataImportPreviewLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
+                    Preview Match
+                  </Button>
+                  <Button
+                    onClick={() => runSongMetadataImport(true)}
+                    disabled={metadataImportLoading || metadataImportPreviewLoading}
+                    className="bg-[#0070f3] text-white hover:bg-[#005fce] shadow-lg shadow-[#0070f3]/20"
+                  >
+                    {metadataImportLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    Apply Updates
+                  </Button>
+                </div>
+              </div>
+
+              {metadataImportError && (
+                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {metadataImportError}
+                </div>
+              )}
+
+              <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+                <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
+                  <span className="text-xs uppercase tracking-[0.2em] text-gray-500">CSV File</span>
+                  <Input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => setMetadataImportFile(event.target.files?.[0] || null)}
+                    className="bg-transparent border-white/10 text-white"
+                  />
+                  <span className="text-xs text-gray-500">
+                    Use a CSV export with release title, primary artist, and release date columns. Numbers files need to be exported first.
+                  </span>
+                </label>
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Matching Rules</p>
+                  <ul className="mt-3 space-y-2 text-sm text-gray-300">
+                    <li>Release ID or UPC</li>
+                    <li>Exact title + artist + date</li>
+                    <li>Loose title + artist</li>
+                  </ul>
+                </div>
+              </div>
+
+              {metadataImportPreview && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-5 text-sm">
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
+                    <p className="text-white font-medium">{metadataImportPreview.rows_processed ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched</p>
+                    <p className="text-white font-medium">{metadataImportPreview.rows_matched ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Unmatched</p>
+                    <p className="text-white font-medium">{metadataImportPreview.rows_unmatched ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Updated</p>
+                    <p className="text-white font-medium">{metadataImportPreview.releases_updated ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched Releases</p>
+                    <p className="text-white font-medium">{metadataImportPreview.releases_matched ?? 0}</p>
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(metadataImportPreview?.updated_releases) && metadataImportPreview.updated_releases.length > 0 && (
+                <div className="mt-4 space-y-2 max-h-72 overflow-auto pr-1">
+                  {metadataImportPreview.updated_releases.map((item) => (
+                    <div key={`${item.release_id}-${item.title}`} className="rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-white font-medium">{item.title || 'Untitled release'}</p>
+                          <p className="text-gray-400">{(item.primary_artists || []).join(', ') || 'Unknown artist'}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="capitalize text-gray-300">{item.match_source || 'unknown'}</p>
+                          <p className="text-gray-500">{(item.updated_fields || []).join(', ') || 'No changes'}</p>
                         </div>
                       </div>
                     </div>
