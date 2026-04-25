@@ -35,6 +35,9 @@ export default function Dashboard() {
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const streamActivityData = Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data : [];
+  const estimatedSpotifyPayment = Number(stats?.estimated_payment || 0);
+  const estimatedSpotifyRate = Number(stats?.estimated_stream_rate || 0);
+  const estimatedSpotifyStreams = Number(stats?.estimated_streams || 0);
   const nextUnlocks = {
     artist: ['Smooth release setup with Partner', 'Team tools with Manager', 'Custom branding with Label'],
     partner: ['Team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
@@ -743,6 +746,15 @@ export default function Dashboard() {
                   <p className="font-unbounded text-3xl font-bold text-white">
                     ${(stats?.wallet_balance || 0).toFixed(2)}
                   </p>
+                  <div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3">
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-emerald-200">Estimated payment</p>
+                    <p className="mt-1 font-unbounded text-2xl text-white">
+                      ${estimatedSpotifyPayment.toFixed(2)}
+                    </p>
+                    <p className="mt-1 text-xs text-emerald-100/70">
+                      Based on {estimatedSpotifyStreams.toLocaleString()} Spotify streams at ${estimatedSpotifyRate.toFixed(4)} per stream.
+                    </p>
+                  </div>
                 </div>
 
                 <div className="space-y-4">

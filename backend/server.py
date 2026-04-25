@@ -13554,6 +13554,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     earnings_data = [{"label": label, "earnings": max(0.0, amount)} for label, amount in earnings_by_month.items()]
     stream_activity_data = [{"label": label, "streams": int(count)} for label, count in streams_by_month.items()]
     display_earnings = round(max(0.0, total_earnings), 2)
+    estimated_payment = round(platform_streams.get("spotify", 0) * SPOTIFY_ESTIMATED_STREAM_RATE, 2)
 
     return {
         "total_releases": total_releases,
@@ -13564,6 +13565,9 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "total_revenue": display_earnings,
         "total_earnings": display_earnings,
         "wallet_balance": user.get("wallet_balance", 0),
+        "estimated_payment": estimated_payment,
+        "estimated_stream_rate": SPOTIFY_ESTIMATED_STREAM_RATE,
+        "estimated_streams": platform_streams.get("spotify", 0),
         "earnings_data": earnings_data,
         "stream_activity_data": stream_activity_data,
         "stream_platform_activity": platform_streams,
