@@ -102,6 +102,14 @@ function csvEscape(value) {
   return text;
 }
 
+function formatMoney(value) {
+  return `$${Number(value || 0).toFixed(2)}`;
+}
+
+function formatStreamRate(value) {
+  return `$${Number(value || 0).toFixed(4)}`;
+}
+
 function downloadChromaprintTemplate() {
   const rows = [
     chromaprintImportTemplateHeaders,
@@ -537,13 +545,18 @@ export default function AdminBoardroom() {
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                       <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">
-                        {royaltyImportResult.source_format === 'spotify_stream_export' ? 'Net Amount' : 'Total Amount'}
+                        {royaltyImportResult.source_format === 'spotify_stream_export' ? 'Estimated Payment' : 'Total Amount'}
                       </p>
                       <p className="text-white text-2xl font-unbounded leading-none">
                         {royaltyImportResult.source_format === 'spotify_stream_export'
-                          ? '$0.00'
-                          : `$${Number(royaltyImportResult.total_amount || 0).toFixed(2)}`}
+                          ? formatMoney(royaltyImportResult.estimated_payment ?? (Number(royaltyImportResult.total_streams || 0) * Number(royaltyImportResult.estimated_stream_rate || 0)))
+                          : formatMoney(royaltyImportResult.total_amount)}
                       </p>
+                      {royaltyImportResult.source_format === 'spotify_stream_export' && (
+                        <p className="mt-2 text-xs text-gray-400">
+                          Estimated at {formatStreamRate(royaltyImportResult.estimated_stream_rate || 0)} per stream.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -560,9 +573,14 @@ export default function AdminBoardroom() {
                         <p className="text-xs text-gray-400 mt-1">{Number(platformData.streams || 0).toLocaleString()} stream{Number(platformData.streams || 0) === 1 ? '' : 's'}</p>
                         <p className="text-sm text-emerald-300 mt-2">
                           {royaltyImportResult.source_format === 'spotify_stream_export'
-                            ? '$0.00'
-                            : `$${Number(platformData.amount || 0).toFixed(2)}`}
+                            ? formatMoney(platformData.estimated_payment ?? (Number(platformData.streams || 0) * Number(royaltyImportResult.estimated_stream_rate || 0)))
+                            : formatMoney(platformData.amount)}
                         </p>
+                        {royaltyImportResult.source_format === 'spotify_stream_export' && (
+                          <p className="text-[11px] text-gray-500 mt-1">
+                            Rate: {formatStreamRate((platformData.estimated_rate ?? royaltyImportResult.estimated_stream_rate) || 0)} / stream
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>

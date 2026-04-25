@@ -165,6 +165,7 @@ MAINTENANCE_MESSAGE = os.environ.get(
     "MAINTENANCE_MESSAGE",
     "We're updating our servers right now. Please check back soon.",
 ).strip()
+SPOTIFY_ESTIMATED_STREAM_RATE = float(os.environ.get("SPOTIFY_ESTIMATED_STREAM_RATE", "0.004") or 0.004)
 APP_VERSION = (
     os.environ.get("APP_VERSION")
     or os.environ.get("RENDER_GIT_COMMIT")
@@ -17075,6 +17076,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     matched_rows = 0
     total_amount = 0.0
     total_streams = 0
+    estimated_payment = 0.0
     updated_user_ids = set()
     platform_breakdown: dict[str, dict[str, Any]] = {}
 
@@ -17161,6 +17163,14 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         matched_rows += 1
         total_amount += amount
         total_streams += stream_count
+        if is_spotify_stream_export or platform == "spotify":
+            estimated_payment = round(estimated_payment + (stream_count * SPOTIFY_ESTIMATED_STREAM_RATE), 2)
+            platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + (stream_count * SPOTIFY_ESTIMATED_STREAM_RATE), 2)
+            platform_totals["estimated_rate"] = SPOTIFY_ESTIMATED_STREAM_RATE
+        elif amount:
+            estimated_payment = round(estimated_payment + amount, 2)
+            platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + amount, 2)
+            platform_totals["estimated_rate"] = None
         created_at = datetime.now(timezone.utc).isoformat()
         release_id = release.get("id") or str(release.get("_id") or "")
         if not release_id:
@@ -17253,6 +17263,8 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "matched_rows": matched_rows,
         "total_amount": round(total_amount, 2),
         "total_streams": total_streams,
+        "estimated_payment": round(estimated_payment, 2),
+        "estimated_stream_rate": SPOTIFY_ESTIMATED_STREAM_RATE if is_spotify_stream_export else None,
         "users_updated": len(updated_user_ids),
         "platform_breakdown": platform_breakdown,
         "source_format": "spotify_stream_export" if is_spotify_stream_export else "royalty_statement",
