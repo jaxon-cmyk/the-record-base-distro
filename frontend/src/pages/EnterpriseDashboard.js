@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import {
   Area,
   AreaChart,
@@ -1561,7 +1562,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard label="All Releases" value={String(releases.length)} helper="Total items in the portal catalog." icon={Music2} tone="text-[#c0c0c0]" />
-        <MetricCard label="Audio Tracks" value={String(totalTracks)} helper="Tracks represented across the catalog." icon={AudioIcon} tone="text-[#c0c0c0]" />
+        <MetricCard label="Audio Tracks" value={String(totalTracks)} helper="Tracks represented across the catalog." icon={Music2} tone="text-[#c0c0c0]" />
         <MetricCard label="Video Items" value={String(totalVideos)} helper="Music videos and VEVO-ready assets." icon={FileVideo} tone="text-[#c0c0c0]" />
         <MetricCard label="Active Labels" value={String(activeLabels)} helper="Sub-label entities grouped under the portal." icon={Users} tone="text-[#c0c0c0]" />
       </div>
@@ -2120,8 +2121,4 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       />
     </>
   );
-}
-
-function AudioIcon(props) {
-  return <Music2 {...props} />;
 }

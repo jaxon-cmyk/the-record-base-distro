@@ -2251,8 +2251,8 @@ def normalize_import_artist_text(value: Optional[str]) -> str:
     text = (value or "").strip()
     if not text:
         return ""
-    text = re.sub(r"\s*[|;/]\s*", " / ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s*(?:,|&|/|;|\+|\bx\b|\bfeat\.?\b|\bfeaturing\b|\bft\.?\b)\s*", " ", text, flags=re.IGNORECASE)
+    return normalize_import_text(text)
 
 
 def normalize_import_date(value: Optional[str]) -> str:
@@ -17756,6 +17756,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
     releases_by_upc: dict[str, list[str]] = {}
     releases_by_catalog_number: dict[str, list[str]] = {}
     releases_by_link: dict[str, list[str]] = {}
+    releases_by_track_id: dict[str, list[tuple[str, int]]] = {}
     releases_by_signature: dict[tuple[str, str, str], list[str]] = {}
     releases_by_loose_signature: dict[tuple[str, str], list[str]] = {}
     releases_by_track_signature: dict[tuple[str, str, str], list[str]] = {}
@@ -17784,7 +17785,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
 
         release_artist_text = normalize_import_artist_text(get_release_primary_artist_text(release))
         release_date = normalize_import_date(release.get("release_date"))
-        for track in release.get("tracks") or []:
+        for track_index, track in enumerate(release.get("tracks") or []):
             track_title = normalize_import_text(track.get("title"))
             if not track_title:
                 continue
@@ -17792,6 +17793,14 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             releases_by_track_signature.setdefault((track_title, release_artist_text, release_date), []).append(release_id)
             if track_version:
                 releases_by_track_signature.setdefault((f"{track_title} {track_version}", release_artist_text, release_date), []).append(release_id)
+
+            track_id = str(track.get("id") or track.get("track_id") or track.get("source_id") or "").strip()
+            if track_id:
+                releases_by_track_id.setdefault(track_id, []).append((release_id, track_index))
+
+        root_track_id = str(release.get("track_id") or release.get("source_id") or "").strip()
+        if root_track_id:
+            releases_by_track_id.setdefault(root_track_id, []).append((release_id, 0))
 
     rows_processed = 0
     rows_matched = 0
@@ -17810,12 +17819,14 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             "release_date": get_csv_value(row, "release date", "date"),
             "track_title": get_csv_value(row, "track title", "song title", "title"),
             "track_version": get_csv_value(row, "track version"),
+            "track_listing": get_csv_value(row, "track listing", "track number", "track"),
+            "track_id": get_csv_value(row, "track id", "track_id", "source id"),
             "upc": sanitize_export_code(get_csv_value(row, "upc", "release upc")),
             "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
             "release_link": get_csv_value(row, "release link", "release_url", "link"),
         }
 
-        if not any([normalized_row["release_id"], normalized_row["catalog_number"], normalized_row["release_link"], normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
+        if not any([normalized_row["release_id"], normalized_row["catalog_number"], normalized_row["release_link"], normalized_row["track_id"], normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
             rows_unmatched += 1
             skipped_rows.append({
                 "row_number": row_index,
@@ -17855,6 +17866,21 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
                     "row_number": row_index,
                     "reason": "ambiguous_release_link",
                     "release_link": normalized_row["release_link"],
+                })
+                continue
+
+        if not matched_release_id and normalized_row["track_id"]:
+            track_candidates = releases_by_track_id.get(str(normalized_row["track_id"]).strip(), [])
+            unique_release_candidates = list({release_id for release_id, _ in track_candidates})
+            if len(unique_release_candidates) == 1:
+                matched_release_id = unique_release_candidates[0]
+                matched_reason = "track_id"
+            elif len(unique_release_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_track_id",
+                    "track_id": normalized_row["track_id"],
                 })
                 continue
 
@@ -18085,6 +18111,8 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
 
         release_track_title = _first_import_value(rows, "track title", "song title", "track_title")
         release_track_version = _first_import_value(rows, "track version")
+        release_track_listing = _first_import_value(rows, "track listing", "track number", "track")
+        release_track_id = _first_import_value(rows, "track id", "track_id", "source id")
         release_track_isrc = sanitize_export_code(_first_import_value(rows, "track isrc", "isrc"))
         release_track_genre = _first_import_value(rows, "track genre")
         release_track_language = _first_import_value(rows, "track language")
@@ -18098,9 +18126,17 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
 
         if tracks:
             matched_track_index = None
-            if release_track_number and 1 <= release_track_number <= len(tracks):
+            if release_track_id:
+                for index, track in enumerate(tracks):
+                    candidate_track_id = str(track.get("id") or track.get("track_id") or track.get("source_id") or "").strip()
+                    if candidate_track_id and candidate_track_id == str(release_track_id).strip():
+                        matched_track_index = index
+                        break
+            if matched_track_index is None and release_track_listing and str(release_track_listing).strip().isdigit():
+                release_track_number = int(str(release_track_listing).strip())
+            if matched_track_index is None and release_track_number and 1 <= release_track_number <= len(tracks):
                 matched_track_index = release_track_number - 1
-            elif release_track_title:
+            elif matched_track_index is None and release_track_title:
                 if len(tracks) == 1:
                     matched_track_index = 0
                 else:
