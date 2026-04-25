@@ -620,6 +620,21 @@ export default function Bank() {
                   </motion.div>
                 </div>
 
+                <div className="grid sm:grid-cols-2 gap-6 mb-8">
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated streaming income</p>
+                    <p className="mt-2 font-unbounded text-3xl text-white">
+                      ${(summary?.team_artist_totals?.total_estimated_income || 0).toFixed(2)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                    <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated usage rows</p>
+                    <p className="mt-2 font-unbounded text-3xl text-white">
+                      {(summary?.team_artist_totals?.total_estimated_streams || 0).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
                 <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
                   <h2 className="font-unbounded font-semibold text-white mb-6">Artist Earnings Overview</h2>
 
@@ -637,6 +652,8 @@ export default function Bank() {
                             <th className="pb-3 font-medium">Role</th>
                             <th className="pb-3 font-medium">Available</th>
                             <th className="pb-3 font-medium">Credited</th>
+                            <th className="pb-3 font-medium">Estimated</th>
+                            <th className="pb-3 font-medium">Estimated Streams</th>
                             <th className="pb-3 font-medium">Pending Payouts</th>
                             <th className="pb-3 font-medium">Last Activity</th>
                           </tr>
@@ -651,6 +668,8 @@ export default function Bank() {
                               <td className="py-4 pr-4 text-gray-300 capitalize">{String(artist.role || '').replace('_', ' ')}</td>
                               <td className="py-4 pr-4 text-white">${Number(artist.available_balance || 0).toFixed(2)}</td>
                               <td className="py-4 pr-4 text-emerald-400 font-semibold">${Number(artist.total_credited || 0).toFixed(2)}</td>
+                              <td className="py-4 pr-4 text-cyan-300 font-semibold">${Number(artist.estimated_income || 0).toFixed(2)}</td>
+                              <td className="py-4 pr-4 text-gray-300">{Number(artist.estimated_streams || 0).toLocaleString()}</td>
                               <td className="py-4 pr-4 text-amber-300">${Number(artist.pending_withdrawals || 0).toFixed(2)}</td>
                               <td className="py-4 text-gray-400">
                                 {artist.last_activity ? new Date(artist.last_activity).toLocaleDateString() : 'N/A'}

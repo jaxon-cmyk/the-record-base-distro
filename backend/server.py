@@ -166,6 +166,7 @@ MAINTENANCE_MESSAGE = os.environ.get(
     "We're updating our servers right now. Please check back soon.",
 ).strip()
 SPOTIFY_ESTIMATED_STREAM_RATE = float(os.environ.get("SPOTIFY_ESTIMATED_STREAM_RATE", "0.004") or 0.004)
+USAGE_ESTIMATED_STREAM_RATE = float(os.environ.get("USAGE_ESTIMATED_STREAM_RATE", str(SPOTIFY_ESTIMATED_STREAM_RATE)) or SPOTIFY_ESTIMATED_STREAM_RATE)
 APP_VERSION = (
     os.environ.get("APP_VERSION")
     or os.environ.get("RENDER_GIT_COMMIT")
@@ -2427,7 +2428,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
     member_object_ids = [member["_id"] for member in team_members]
     transactions = await db.transaction_history.find(
         {"user_id": {"$in": member_ids + member_object_ids}},
-        {"_id": 0, "user_id": 1, "amount": 1, "type": 1, "created_at": 1, "description": 1, "source": 1},
+        {"_id": 0, "user_id": 1, "amount": 1, "estimated_amount": 1, "stream_count": 1, "source_platform": 1, "type": 1, "created_at": 1, "description": 1, "source": 1},
     ).sort("created_at", -1).to_list(2000)
     withdrawals = await db.withdrawals.find(
         {"user_id": {"$in": member_ids + member_object_ids}},
@@ -2454,6 +2455,8 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         "total_available_balance": 0.0,
         "total_net_income": 0.0,
         "total_pending_withdrawals": 0.0,
+        "total_estimated_income": 0.0,
+        "total_estimated_streams": 0,
     }
 
     for member in team_members:
@@ -2461,6 +2464,8 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         member_transactions = transactions_by_user.get(member_id, [])
         credited = round(sum(float(entry.get("amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "Credit").lower() == "credit" and float(entry.get("amount", 0) or 0) > 0), 2)
         debited = round(sum(abs(float(entry.get("amount", 0) or 0)) for entry in member_transactions if (entry.get("type") or "Credit").lower() != "credit" or float(entry.get("amount", 0) or 0) < 0), 2)
+        estimated_income = round(sum(float(entry.get("estimated_amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "").lower() == "estimate"), 2)
+        estimated_streams = int(sum(int(float(entry.get("stream_count", 0) or 0) or 0) for entry in member_transactions if (entry.get("type") or "").lower() == "estimate"))
         latest_activity = member_transactions[0].get("created_at") if member_transactions else None
         available_balance = get_nonnegative_available_funds(member)
         pending_amount = pending_withdrawals_by_user.get(member_id, 0.0)
@@ -2474,6 +2479,8 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
             "available_balance": current_earnings,
             "total_credited": credited,
             "total_debited": debited,
+            "estimated_income": estimated_income,
+            "estimated_streams": estimated_streams,
             "net_income": current_earnings,
             "pending_withdrawals": pending_amount,
             "last_activity": latest_activity,
@@ -2482,6 +2489,8 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         totals["total_available_balance"] = round(totals["total_available_balance"] + current_earnings, 2)
         totals["total_net_income"] = round(totals["total_net_income"] + current_earnings, 2)
         totals["total_pending_withdrawals"] = round(totals["total_pending_withdrawals"] + pending_amount, 2)
+        totals["total_estimated_income"] = round(totals["total_estimated_income"] + estimated_income, 2)
+        totals["total_estimated_streams"] += estimated_streams
 
     breakdown.sort(key=lambda item: (-item["net_income"], item["name"].lower()))
     return breakdown, totals
@@ -13527,16 +13536,23 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     # Build earnings and imported stream activity chart data from royalty transaction history
     transaction_history = await db.transaction_history.find(
         {"user_id": user["_id"]},
-        {"_id": 0, "created_at": 1, "amount": 1, "stream_count": 1, "source_platform": 1, "period": 1, "description": 1}
+        {"_id": 0, "created_at": 1, "amount": 1, "estimated_amount": 1, "stream_count": 1, "source_platform": 1, "period": 1, "description": 1, "type": 1}
     ).sort("created_at", 1).to_list(250)
 
     earnings_by_month = {}
     streams_by_month = {}
-    platform_streams = {"spotify": 0, "apple music": 0, "other": 0}
+    platform_streams = {"spotify": 0, "deezer": 0, "meta": 0, "tiktok": 0, "apple music": 0, "shazam": 0, "other": 0}
     total_earnings = 0.0
+    estimated_payment = 0.0
     for entry in transaction_history:
         amount = float(entry.get("amount", 0) or 0)
+        entry_type = (entry.get("type") or "").strip().lower()
+        estimated_amount = float(entry.get("estimated_amount", 0) or 0)
         total_earnings += amount
+        if estimated_amount and entry_type == "estimate":
+            estimated_payment += estimated_amount
+        elif entry_type == "estimate":
+            estimated_payment += amount
         stream_count = int(float(entry.get("stream_count", 0) or 0) or 0)
         source_platform = (entry.get("source_platform") or "other").strip().lower()
         if source_platform not in platform_streams:
@@ -13554,7 +13570,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     earnings_data = [{"label": label, "earnings": max(0.0, amount)} for label, amount in earnings_by_month.items()]
     stream_activity_data = [{"label": label, "streams": int(count)} for label, count in streams_by_month.items()]
     display_earnings = round(max(0.0, total_earnings), 2)
-    estimated_payment = round(platform_streams.get("spotify", 0) * SPOTIFY_ESTIMATED_STREAM_RATE, 2)
+    estimated_streams = sum(count for platform_name, count in platform_streams.items() if platform_name != "other")
 
     return {
         "total_releases": total_releases,
@@ -13565,9 +13581,9 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "total_revenue": display_earnings,
         "total_earnings": display_earnings,
         "wallet_balance": user.get("wallet_balance", 0),
-        "estimated_payment": estimated_payment,
-        "estimated_stream_rate": SPOTIFY_ESTIMATED_STREAM_RATE,
-        "estimated_streams": platform_streams.get("spotify", 0),
+        "estimated_payment": round(estimated_payment, 2),
+        "estimated_stream_rate": USAGE_ESTIMATED_STREAM_RATE,
+        "estimated_streams": estimated_streams,
         "earnings_data": earnings_data,
         "stream_activity_data": stream_activity_data,
         "stream_platform_activity": platform_streams,
@@ -17024,7 +17040,39 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         raise HTTPException(status_code=400, detail="CSV file is missing headers")
 
     header_names = {str(name).strip().lower() for name in (reader.fieldnames or []) if str(name).strip()}
+    filename_lower = (file.filename or "").strip().lower()
+    usage_summary_platform = None
+    for platform_key, aliases in [
+        ("spotify", ("spotify",)),
+        ("deezer", ("deezer",)),
+        ("meta", ("meta", "facebook", "instagram")),
+        ("tiktok", ("tiktok", "tik tok")),
+        ("apple music", ("apple", "apple music", "itunes")),
+        ("shazam", ("shazam",)),
+    ]:
+        if any(alias in filename_lower for alias in aliases):
+            usage_summary_platform = platform_key
+            break
     is_spotify_stream_export = {"song name", "artist name", "isrc", "streams"}.issubset(header_names) and "net amount" not in header_names and "description" not in header_names
+    is_usage_summary_export = bool(usage_summary_platform) or {"song name", "artist name", "isrc"}.issubset(header_names) and (
+        "streams" in header_names or "usage total" in header_names or "creations" in header_names or "video views" in header_names
+    ) and "net amount" not in header_names and "description" not in header_names
+    if is_usage_summary_export and not usage_summary_platform:
+        if "usage total" in header_names or "creations" in header_names:
+            usage_summary_platform = "meta"
+        elif "video views" in header_names:
+            usage_summary_platform = "tiktok"
+        else:
+            usage_summary_platform = "spotify"
+    count_field_candidates = {
+        "spotify": ("streams", "stream count", "stream_count", "plays", "usage total", "usage_total"),
+        "deezer": ("streams", "stream count", "stream_count", "plays", "usage total", "usage_total"),
+        "meta": ("usage total", "usage_total", "streams", "creations", "video views", "views", "plays"),
+        "tiktok": ("creations", "usage total", "usage_total", "video views", "views", "streams", "plays"),
+        "apple music": ("streams", "stream count", "stream_count", "plays", "usage total", "usage_total"),
+        "shazam": ("usage total", "usage_total", "shazams", "streams", "plays"),
+        "other": ("streams", "stream count", "stream_count", "plays", "usage total", "usage_total", "creations", "video views", "views"),
+    }
 
     releases = await db.releases.find(
         {},
@@ -17082,7 +17130,21 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     total_streams = 0
     estimated_payment = 0.0
     updated_user_ids = set()
+    estimated_artist_totals: dict[str, dict[str, Any]] = {}
     platform_breakdown: dict[str, dict[str, Any]] = {}
+
+    def record_estimated_artist(user_id: Any, amount: float, stream_count: int, role: str, source_platform: str) -> None:
+        if not user_id:
+            return
+        user_key = str(user_id)
+        bucket = estimated_artist_totals.setdefault(
+            user_key,
+            {"user_id": user_key, "estimated_income": 0.0, "estimated_streams": 0, "role": role, "source_platforms": set()},
+        )
+        bucket["estimated_income"] = round(float(bucket["estimated_income"] or 0.0) + float(amount or 0.0), 2)
+        bucket["estimated_streams"] = int(bucket["estimated_streams"] or 0) + int(stream_count or 0)
+        bucket["role"] = role or bucket.get("role") or "artist"
+        bucket["source_platforms"].add(source_platform)
 
     for row in reader:
         imported_rows += 1
@@ -17097,7 +17159,24 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             except (TypeError, ValueError):
                 amount = 0.0
 
-        stream_count_raw = get_csv_value(row, "streams", "stream_count", "plays", "units", "quantity")
+        row_platform = usage_summary_platform or "other"
+        description = get_csv_value(row, "description", "memo")
+        if description:
+            description_lower = description.lower()
+            if "spotify" in description_lower:
+                row_platform = "spotify"
+            elif "apple music" in description_lower or "apple" in description_lower:
+                row_platform = "apple music"
+            elif "deezer" in description_lower:
+                row_platform = "deezer"
+            elif "tiktok" in description_lower or "tik tok" in description_lower:
+                row_platform = "tiktok"
+            elif "meta" in description_lower or "facebook" in description_lower or "instagram" in description_lower:
+                row_platform = "meta"
+            elif "shazam" in description_lower:
+                row_platform = "shazam"
+
+        stream_count_raw = get_csv_value(row, *count_field_candidates.get(row_platform, count_field_candidates["other"]))
         try:
             stream_count = int(float(stream_count_raw)) if stream_count_raw not in {None, ""} else 1
         except (TypeError, ValueError):
@@ -17108,17 +17187,15 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         isrc = sanitize_export_code(get_csv_value(row, "isrc", "track_isrc"))
         upc = sanitize_export_code(get_csv_value(row, "upc", "release_upc"))
         period = get_csv_value(row, "period", "statement_period", "month") or "Royalty Import"
-        description = get_csv_value(row, "description", "memo")
         if not description:
             description = song_name or f"{period} Royalties"
         description_lower = description.lower()
-        platform = "other"
-        if "spotify" in description_lower:
-            platform = "spotify"
-        elif "apple music" in description_lower or "apple" in description_lower:
-            platform = "apple music"
-        elif is_spotify_stream_export:
-            platform = "spotify"
+        platform = row_platform
+        if platform == "other":
+            if "spotify" in description_lower:
+                platform = "spotify"
+            elif "apple music" in description_lower or "apple" in description_lower:
+                platform = "apple music"
 
         platform_totals = platform_breakdown.setdefault(platform, {"rows": 0, "amount": 0.0, "streams": 0})
         platform_totals["rows"] = int(platform_totals["rows"]) + 1
@@ -17167,10 +17244,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         matched_rows += 1
         total_amount += amount
         total_streams += stream_count
-        if is_spotify_stream_export or platform == "spotify":
-            estimated_payment = round(estimated_payment + (stream_count * SPOTIFY_ESTIMATED_STREAM_RATE), 2)
-            platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + (stream_count * SPOTIFY_ESTIMATED_STREAM_RATE), 2)
-            platform_totals["estimated_rate"] = SPOTIFY_ESTIMATED_STREAM_RATE
+        if is_spotify_stream_export or is_usage_summary_export or platform in {"spotify", "deezer", "meta", "tiktok", "apple music", "shazam"}:
+            estimated_payment = round(estimated_payment + (stream_count * USAGE_ESTIMATED_STREAM_RATE), 2)
+            platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + (stream_count * USAGE_ESTIMATED_STREAM_RATE), 2)
+            platform_totals["estimated_rate"] = USAGE_ESTIMATED_STREAM_RATE
         elif amount:
             estimated_payment = round(estimated_payment + amount, 2)
             platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + amount, 2)
@@ -17198,6 +17275,8 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         collaborator_splits = release.get("collaborator_splits", [])
         owner_amount = round(amount * (get_owner_split_percent(release) / 100.0), 2)
         distributed_total = owner_amount
+        usage_estimated_total = round(stream_count * USAGE_ESTIMATED_STREAM_RATE, 2) if (is_spotify_stream_export or is_usage_summary_export) else 0.0
+        estimated_owner_amount = round(usage_estimated_total * (get_owner_split_percent(release) / 100.0), 2) if usage_estimated_total else 0.0
 
         if owner_amount:
             await db.users.update_one(
@@ -17215,6 +17294,28 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 created_at=created_at,
                 extra={
                     "gross_amount": amount,
+                    "stream_count": stream_count,
+                    "period": period,
+                    "source_platform": platform,
+                    "upc": upc or None,
+                    "isrc": isrc or None,
+                    "split_role": "owner",
+                },
+            )
+
+        if estimated_owner_amount:
+            record_estimated_artist(release.get("user_id"), estimated_owner_amount, stream_count, "owner", platform)
+            await create_transaction_entry(
+                user_id=release["user_id"],
+                release_id=release_id,
+                amount=0.0,
+                source=period,
+                entry_type="Estimate",
+                description=f"Estimated usage payout for {description}",
+                created_at=created_at,
+                extra={
+                    "estimated_amount": estimated_owner_amount,
+                    "estimated_gross_amount": usage_estimated_total,
                     "stream_count": stream_count,
                     "period": period,
                     "source_platform": platform,
@@ -17261,6 +17362,59 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 },
             )
 
+            if usage_estimated_total:
+                collaborator_estimated_amount = round(usage_estimated_total * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
+                if collaborator_estimated_amount > 0:
+                    record_estimated_artist(collaborator_user["_id"], collaborator_estimated_amount, stream_count, "collaborator", platform)
+                    await create_transaction_entry(
+                        user_id=collaborator_user["_id"],
+                        release_id=release_id,
+                        amount=0.0,
+                        source=period,
+                        entry_type="Estimate",
+                        description=f"Estimated usage payout for {description} (Split from {', '.join(extract_artist_names(release)) or release.get('title', 'release')})",
+                        created_at=created_at,
+                        extra={
+                            "estimated_amount": collaborator_estimated_amount,
+                            "estimated_gross_amount": usage_estimated_total,
+                            "stream_count": stream_count,
+                            "period": period,
+                            "source_platform": platform,
+                            "upc": upc or None,
+                            "isrc": isrc or None,
+                            "split_role": "collaborator",
+                            "split_email": normalize_split_email(split.get("email")),
+                        },
+                    )
+
+    estimated_artist_breakdown = []
+    estimated_user_ids = []
+    for user_key in estimated_artist_totals.keys():
+        try:
+            estimated_user_ids.append(ObjectId(user_key))
+        except Exception:
+            continue
+    estimated_users: dict[str, dict] = {}
+    if estimated_user_ids:
+        user_docs = await db.users.find(
+            {"_id": {"$in": estimated_user_ids}},
+            {"_id": 1, "name": 1, "email": 1, "artist_name": 1, "role": 1},
+        ).to_list(len(estimated_user_ids))
+        estimated_users = {str(doc["_id"]): doc for doc in user_docs}
+
+    for user_key, bucket in estimated_artist_totals.items():
+        user_doc = estimated_users.get(user_key, {})
+        estimated_artist_breakdown.append({
+            "user_id": user_key,
+            "name": user_doc.get("artist_name") or user_doc.get("name") or user_doc.get("email") or bucket.get("role") or "Unknown artist",
+            "email": user_doc.get("email"),
+            "role": user_doc.get("role") or bucket.get("role") or "artist",
+            "estimated_income": round(float(bucket.get("estimated_income") or 0.0), 2),
+            "estimated_streams": int(bucket.get("estimated_streams") or 0),
+            "source_platforms": sorted(bucket.get("source_platforms") or []),
+        })
+    estimated_artist_breakdown.sort(key=lambda item: (-float(item.get("estimated_income") or 0.0), item.get("name", "").lower()))
+
     return {
         "message": "Royalty import completed",
         "imported_rows": imported_rows,
@@ -17268,10 +17422,11 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "total_amount": round(total_amount, 2),
         "total_streams": total_streams,
         "estimated_payment": round(estimated_payment, 2),
-        "estimated_stream_rate": SPOTIFY_ESTIMATED_STREAM_RATE if is_spotify_stream_export else None,
+        "estimated_stream_rate": USAGE_ESTIMATED_STREAM_RATE if (is_spotify_stream_export or is_usage_summary_export) else None,
         "users_updated": len(updated_user_ids),
         "platform_breakdown": platform_breakdown,
-        "source_format": "spotify_stream_export" if is_spotify_stream_export else "royalty_statement",
+        "estimated_artist_breakdown": estimated_artist_breakdown,
+        "source_format": f"usage_summary_{usage_summary_platform}" if is_usage_summary_export else ("spotify_stream_export" if is_spotify_stream_export else "royalty_statement"),
     }
 
 

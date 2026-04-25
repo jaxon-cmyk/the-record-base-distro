@@ -110,6 +110,28 @@ function formatStreamRate(value) {
   return `$${Number(value || 0).toFixed(4)}`;
 }
 
+function getUsageSummaryLabel(sourceFormat) {
+  if (!sourceFormat) return 'Royalty Statement';
+  if (sourceFormat === 'spotify_stream_export') return 'Spotify Usage Summary';
+  if (!sourceFormat.startsWith('usage_summary_')) return 'Royalty Statement';
+  const platform = sourceFormat.replace('usage_summary_', '');
+  const labels = {
+    spotify: 'Spotify',
+    deezer: 'Deezer',
+    meta: 'Meta',
+    tiktok: 'TikTok',
+    'apple music': 'Apple Music',
+    shazam: 'Shazam',
+  };
+  return `${labels[platform] || platform} Usage Summary`;
+}
+
+function getUsageSummaryRateLabel(sourceFormat) {
+  if (!sourceFormat) return 'per stream';
+  if (sourceFormat === 'spotify_stream_export' || sourceFormat.startsWith('usage_summary_')) return 'per usage';
+  return 'per stream';
+}
+
 function downloadChromaprintTemplate() {
   const rows = [
     chromaprintImportTemplateHeaders,
@@ -520,10 +542,10 @@ export default function AdminBoardroom() {
                 <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs uppercase tracking-[0.2em] text-emerald-200">
-                      {royaltyImportResult.source_format === 'spotify_stream_export' ? 'Spotify Stream Export' : 'Royalty Statement'}
+                      {getUsageSummaryLabel(royaltyImportResult.source_format)}
                     </span>
                     <p className="text-sm text-gray-300">
-                      Stream rows update release totals even when the report does not include a money column.
+                      Usage summary rows update release totals even when the report does not include a money column.
                     </p>
                   </div>
                   <div className="mt-4 grid gap-3 sm:grid-cols-5 text-sm">
@@ -545,16 +567,16 @@ export default function AdminBoardroom() {
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                       <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">
-                        {royaltyImportResult.source_format === 'spotify_stream_export' ? 'Estimated Payment' : 'Total Amount'}
+                        {royaltyImportResult.source_format?.startsWith('usage_summary_') || royaltyImportResult.source_format === 'spotify_stream_export' ? 'Estimated Payment' : 'Total Amount'}
                       </p>
                       <p className="text-white text-2xl font-unbounded leading-none">
-                        {royaltyImportResult.source_format === 'spotify_stream_export'
+                        {(royaltyImportResult.source_format?.startsWith('usage_summary_') || royaltyImportResult.source_format === 'spotify_stream_export')
                           ? formatMoney(royaltyImportResult.estimated_payment ?? (Number(royaltyImportResult.total_streams || 0) * Number(royaltyImportResult.estimated_stream_rate || 0)))
                           : formatMoney(royaltyImportResult.total_amount)}
                       </p>
-                      {royaltyImportResult.source_format === 'spotify_stream_export' && (
+                      {(royaltyImportResult.source_format?.startsWith('usage_summary_') || royaltyImportResult.source_format === 'spotify_stream_export') && (
                         <p className="mt-2 text-xs text-gray-400">
-                          Estimated at {formatStreamRate(royaltyImportResult.estimated_stream_rate || 0)} per stream.
+                          Estimated at {formatStreamRate(royaltyImportResult.estimated_stream_rate || 0)} {getUsageSummaryRateLabel(royaltyImportResult.source_format)}.
                         </p>
                       )}
                     </div>
@@ -572,17 +594,45 @@ export default function AdminBoardroom() {
                         <p className="text-xs text-gray-400 mt-1">{platformData.rows ?? 0} row{(platformData.rows ?? 0) === 1 ? '' : 's'}</p>
                         <p className="text-xs text-gray-400 mt-1">{Number(platformData.streams || 0).toLocaleString()} stream{Number(platformData.streams || 0) === 1 ? '' : 's'}</p>
                         <p className="text-sm text-emerald-300 mt-2">
-                          {royaltyImportResult.source_format === 'spotify_stream_export'
+                          {(royaltyImportResult.source_format?.startsWith('usage_summary_') || royaltyImportResult.source_format === 'spotify_stream_export')
                             ? formatMoney(platformData.estimated_payment ?? (Number(platformData.streams || 0) * Number(royaltyImportResult.estimated_stream_rate || 0)))
                             : formatMoney(platformData.amount)}
                         </p>
-                        {royaltyImportResult.source_format === 'spotify_stream_export' && (
+                        {(royaltyImportResult.source_format?.startsWith('usage_summary_') || royaltyImportResult.source_format === 'spotify_stream_export') && (
                           <p className="text-[11px] text-gray-500 mt-1">
-                            Rate: {formatStreamRate((platformData.estimated_rate ?? royaltyImportResult.estimated_stream_rate) || 0)} / stream
+                            Rate: {formatStreamRate((platformData.estimated_rate ?? royaltyImportResult.estimated_stream_rate) || 0)} {getUsageSummaryRateLabel(royaltyImportResult.source_format)}.
                           </p>
                         )}
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(royaltyImportResult?.estimated_artist_breakdown) && royaltyImportResult.estimated_artist_breakdown.length > 0 && (
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated Earnings by Artist</p>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-left text-gray-500 border-b border-white/10">
+                          <th className="pb-3 font-medium">Artist</th>
+                          <th className="pb-3 font-medium">Role</th>
+                          <th className="pb-3 font-medium">Estimated Streams</th>
+                          <th className="pb-3 font-medium">Estimated Earnings</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {royaltyImportResult.estimated_artist_breakdown.map((artist) => (
+                          <tr key={artist.user_id} className="border-b border-white/5 last:border-b-0">
+                            <td className="py-3 pr-4 text-white">{artist.name || artist.email || 'Unknown artist'}</td>
+                            <td className="py-3 pr-4 text-gray-300 capitalize">{String(artist.role || '').replace('_', ' ')}</td>
+                            <td className="py-3 pr-4 text-gray-300">{Number(artist.estimated_streams || 0).toLocaleString()}</td>
+                            <td className="py-3 text-emerald-300 font-semibold">${Number(artist.estimated_income || 0).toFixed(2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -743,7 +793,7 @@ export default function AdminBoardroom() {
                   <h2 className="font-unbounded text-xl text-white">Sync song metadata from CSV</h2>
                   <p className="text-sm text-gray-400">
                     Upload a CSV export from Numbers or Excel to match release titles, artist names, and ISRCs back onto catalog rows.
-                    This tool is for platform admins only.
+                    This tool accepts Spotify, Deezer, Meta, TikTok, Apple, and Shazam usage summaries plus the regular royalty statement format.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3">
@@ -791,7 +841,7 @@ export default function AdminBoardroom() {
                     className="bg-transparent border-white/10 text-white"
                   />
                   <span className="text-xs text-gray-500">
-                    Use a CSV export with release title or song name, artist name, and ISRC columns. Spotify exports with Song Name / Artist Name / ISRC / Streams work here.
+                    Use a CSV export with song or release title, artist name, ISRC, and the platform count column. Spotify, Deezer, and Apple use Streams; Meta and Shazam use Usage Total; TikTok uses Creations.
                   </span>
                 </label>
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4">
@@ -800,7 +850,7 @@ export default function AdminBoardroom() {
                     <li>Release ID or UPC</li>
                     <li>Exact title + artist + date</li>
                     <li>Loose title + artist</li>
-                    <li>Spotify song name + artist name + ISRC</li>
+                    <li>Platform usage summaries match by ISRC first, then by song title and artist name</li>
                   </ul>
                 </div>
               </div>
