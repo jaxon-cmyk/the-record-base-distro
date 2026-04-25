@@ -636,20 +636,20 @@ export default function Bank() {
                 </div>
 
                 <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
-                  <h2 className="font-unbounded font-semibold text-white mb-6">Artist Earnings Overview</h2>
+                  <h2 className="font-unbounded font-semibold text-white mb-6">Label Earnings Overview</h2>
 
                   {(summary?.team_artist_breakdown || []).length === 0 ? (
                     <div className="text-center py-10">
                       <Users className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-                      <p className="text-gray-400">No artist earnings are linked to your team yet</p>
+                      <p className="text-gray-400">No label earnings are linked to your team yet</p>
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="text-left text-gray-500 border-b border-white/10">
-                            <th className="pb-3 font-medium">Artist</th>
-                            <th className="pb-3 font-medium">Role</th>
+                            <th className="pb-3 font-medium">Label / Team</th>
+                            <th className="pb-3 font-medium">Members</th>
                             <th className="pb-3 font-medium">Available</th>
                             <th className="pb-3 font-medium">Credited</th>
                             <th className="pb-3 font-medium">Estimated</th>
@@ -665,7 +665,7 @@ export default function Bank() {
                                 <p className="text-white">{artist.name}</p>
                                 <p className="text-xs text-gray-500 mt-1">{artist.email}</p>
                               </td>
-                              <td className="py-4 pr-4 text-gray-300 capitalize">{String(artist.role || '').replace('_', ' ')}</td>
+                              <td className="py-4 pr-4 text-gray-300">{artist.member_count || 0}</td>
                               <td className="py-4 pr-4 text-white">${Number(artist.available_balance || 0).toFixed(2)}</td>
                               <td className="py-4 pr-4 text-emerald-400 font-semibold">${Number(artist.total_credited || 0).toFixed(2)}</td>
                               <td className="py-4 pr-4 text-cyan-300 font-semibold">${Number(artist.estimated_income || 0).toFixed(2)}</td>

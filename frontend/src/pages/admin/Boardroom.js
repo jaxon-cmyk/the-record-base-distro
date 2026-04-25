@@ -414,7 +414,7 @@ export default function AdminBoardroom() {
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Sync</p>
                   <h2 className="font-unbounded text-xl text-white">Fetch approved and distributed fingerprints</h2>
                   <p className="text-sm text-gray-400 mt-1">
-                    Backfill Chromaprint for approved or distributed releases with audio. Rejected releases are removed from the catalog.
+                    Backfill Chromaprint for approved or distributed releases with audio in smaller batches so the server stays responsive. Rejected releases are removed from the catalog.
                   </p>
                 </div>
                 <Button

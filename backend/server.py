@@ -153,6 +153,7 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstri
 FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 CATALOG_RECONCILIATION_INTERVAL_SECONDS = max(120, int(os.environ.get("CATALOG_RECONCILIATION_INTERVAL_SECONDS", "120")))
+CHROMAPRINT_RECONCILIATION_BATCH_SIZE = max(1, int(os.environ.get("CHROMAPRINT_RECONCILIATION_BATCH_SIZE", "25")))
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
@@ -2418,7 +2419,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
 
     team_members = await db.users.find(
-        {"team_id": effective_team_id, "role": {"$in": ["artist", "label_manager"]}},
+        {"team_id": effective_team_id, "role": {"$in": ["artist", "label_manager", "label_owner"]}},
         {"name": 1, "email": 1, "role": 1, "artist_name": 1, "bank_balance": 1, "wallet_balance": 1},
     ).to_list(100)
     if not team_members:
@@ -2459,6 +2460,10 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         "total_estimated_streams": 0,
     }
 
+    combined_member_names = []
+    total_credited = 0.0
+    total_debited = 0.0
+    latest_activity = None
     for member in team_members:
         member_id = str(member["_id"])
         member_transactions = transactions_by_user.get(member_id, [])
@@ -2466,31 +2471,38 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         debited = round(sum(abs(float(entry.get("amount", 0) or 0)) for entry in member_transactions if (entry.get("type") or "Credit").lower() != "credit" or float(entry.get("amount", 0) or 0) < 0), 2)
         estimated_income = round(sum(float(entry.get("estimated_amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "").lower() == "estimate"), 2)
         estimated_streams = int(sum(int(float(entry.get("stream_count", 0) or 0) or 0) for entry in member_transactions if (entry.get("type") or "").lower() == "estimate"))
-        latest_activity = member_transactions[0].get("created_at") if member_transactions else None
+        member_latest_activity = member_transactions[0].get("created_at") if member_transactions else None
+        if member_latest_activity and (not latest_activity or member_latest_activity > latest_activity):
+            latest_activity = member_latest_activity
         available_balance = get_nonnegative_available_funds(member)
         pending_amount = pending_withdrawals_by_user.get(member_id, 0.0)
         current_earnings = round(max(0.0, available_balance), 2)
-
-        breakdown.append({
-            "user_id": member_id,
-            "name": member.get("artist_name") or member.get("name") or member.get("email") or "Unnamed artist",
-            "email": member.get("email"),
-            "role": member.get("role"),
-            "available_balance": current_earnings,
-            "total_credited": credited,
-            "total_debited": debited,
-            "estimated_income": estimated_income,
-            "estimated_streams": estimated_streams,
-            "net_income": current_earnings,
-            "pending_withdrawals": pending_amount,
-            "last_activity": latest_activity,
-        })
+        combined_member_names.append(member.get("artist_name") or member.get("name") or member.get("email") or "Unnamed artist")
+        total_credited = round(total_credited + credited, 2)
+        total_debited = round(total_debited + debited, 2)
         totals["artist_count"] += 1
         totals["total_available_balance"] = round(totals["total_available_balance"] + current_earnings, 2)
         totals["total_net_income"] = round(totals["total_net_income"] + current_earnings, 2)
         totals["total_pending_withdrawals"] = round(totals["total_pending_withdrawals"] + pending_amount, 2)
         totals["total_estimated_income"] = round(totals["total_estimated_income"] + estimated_income, 2)
         totals["total_estimated_streams"] += estimated_streams
+
+    breakdown.append({
+        "user_id": "label-combined",
+        "name": user.get("label_name") or user.get("artist_name") or user.get("name") or "Label combined",
+        "email": user.get("email"),
+        "role": user.get("role") or "label_owner",
+        "member_count": totals["artist_count"],
+        "member_names": combined_member_names,
+        "available_balance": totals["total_available_balance"],
+        "total_credited": total_credited,
+        "total_debited": total_debited,
+        "estimated_income": totals["total_estimated_income"],
+        "estimated_streams": totals["total_estimated_streams"],
+        "net_income": totals["total_net_income"],
+        "pending_withdrawals": totals["total_pending_withdrawals"],
+        "last_activity": latest_activity,
+    })
 
     breakdown.sort(key=lambda item: (-item["net_income"], item["name"].lower()))
     return breakdown, totals
@@ -5622,14 +5634,34 @@ async def _backfill_internal_approved_catalog_entries() -> dict:
     }
 
 
-async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> dict:
+async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False, *, batch_size: int = CHROMAPRINT_RECONCILIATION_BATCH_SIZE) -> dict:
+    global _chromaprint_reconciliation_cursor
     processed = 0
     stored = 0
     skipped = 0
     failures = []
     catalog = _get_chromaprint_catalog_collection()
-    async for release in db.releases.find({}):
+    query = {"status": {"$in": ["approved", "distributed"]}}
+    if _chromaprint_reconciliation_cursor:
+        query["updated_at"] = {"$lt": _chromaprint_reconciliation_cursor}
+    releases = await db.releases.find(query).sort("updated_at", -1).limit(batch_size).to_list(batch_size)
+    if not releases:
+        _chromaprint_reconciliation_cursor = None
+        return {
+            "processed": 0,
+            "stored": 0,
+            "skipped": 0,
+            "failures": [],
+            "has_more": False,
+            "batch_size": batch_size,
+        }
+
+    oldest_marker = None
+    for release in releases:
         processed += 1
+        release_marker = release.get("updated_at") or release.get("created_at") or ""
+        if release_marker and (oldest_marker is None or release_marker < oldest_marker):
+            oldest_marker = release_marker
         try:
             release_status = (release.get("status") or "").strip().lower()
             if release_status in {"rejected", "store_rejected"}:
@@ -5652,11 +5684,14 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False) -> 
             skipped += 1
             failures.append(f"{release.get('id')}: {exc}")
             logger.warning("Failed to backfill Chromaprint catalog for %s: %s", release.get("id"), exc)
+    _chromaprint_reconciliation_cursor = oldest_marker
     return {
         "processed": processed,
         "stored": stored,
         "skipped": skipped,
         "failures": failures,
+        "has_more": len(releases) >= batch_size,
+        "batch_size": batch_size,
     }
 
 
@@ -6247,16 +6282,14 @@ async def run_release_moderation_pipeline(release_id: str):
 
             audio_qc_task = asyncio.create_task(run_audio_qc_check(release, target))
             metadata_match_task = asyncio.create_task(run_metadata_match_check(release, target))
-            chromaprint_task = asyncio.create_task(run_chromaprint_check(target["audio_path"]))
-            audio_qc_result, metadata_match_result, chromaprint_result = await asyncio.gather(
+            audio_qc_result, metadata_match_result = await asyncio.gather(
                 audio_qc_task,
                 metadata_match_task,
-                chromaprint_task,
             )
 
             first_audio_qc_result = first_audio_qc_result or audio_qc_result
             first_metadata_match_result = first_metadata_match_result or metadata_match_result
-            first_acoustid_result = first_acoustid_result or chromaprint_result
+            chromaprint_result = {"passed": True, "available": True, "reason": "Chromaprint deferred."}
 
             if metadata_match_result.get("passed") is False:
                 track_results.append({
@@ -6309,6 +6342,9 @@ async def run_release_moderation_pipeline(release_id: str):
                     },
                 )
                 return
+
+            chromaprint_result = await run_chromaprint_check(target["audio_path"])
+            first_acoustid_result = first_acoustid_result or chromaprint_result
 
             if chromaprint_result.get("passed") is False:
                 track_results.append({
@@ -9702,6 +9738,7 @@ app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
 _catalog_reconciliation_task: Optional[asyncio.Task] = None
 _catalog_reconciliation_stop = asyncio.Event()
+_chromaprint_reconciliation_cursor: Optional[str] = None
 ensure_upload_dirs()
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
@@ -17258,6 +17295,9 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         release_user_id = release.get("user_id")
         if not release_id:
             continue
+        if not release_user_id:
+            logger.warning("Skipping royalty import for %s because the release is missing a user_id", release_id)
+            continue
         try:
             current_streams = int(float(release.get("streams") or 0) or 0)
         except (TypeError, ValueError):
@@ -17281,8 +17321,6 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         estimated_owner_amount = round(usage_estimated_total * (get_owner_split_percent(release) / 100.0), 2) if usage_estimated_total else 0.0
 
         if owner_amount:
-            if not release_user_id:
-                continue
             await db.users.update_one(
                 {"_id": ObjectId(release_user_id)},
                 {"$inc": {"wallet_balance": owner_amount, "bank_balance": owner_amount}}
