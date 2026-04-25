@@ -17079,6 +17079,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         {
             "_id": 0,
             "id": 1,
+            "user_id": 1,
             "title": 1,
             "release_date": 1,
             "upc": 1,
@@ -17254,6 +17255,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             platform_totals["estimated_rate"] = None
         created_at = datetime.now(timezone.utc).isoformat()
         release_id = release.get("id") or str(release.get("_id") or "")
+        release_user_id = release.get("user_id")
         if not release_id:
             continue
         try:
@@ -17279,13 +17281,15 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         estimated_owner_amount = round(usage_estimated_total * (get_owner_split_percent(release) / 100.0), 2) if usage_estimated_total else 0.0
 
         if owner_amount:
+            if not release_user_id:
+                continue
             await db.users.update_one(
-                {"_id": ObjectId(release["user_id"])},
+                {"_id": ObjectId(release_user_id)},
                 {"$inc": {"wallet_balance": owner_amount, "bank_balance": owner_amount}}
             )
-            updated_user_ids.add(str(release["user_id"]))
+            updated_user_ids.add(str(release_user_id))
             await create_transaction_entry(
-                user_id=release["user_id"],
+                user_id=release_user_id,
                 release_id=release_id,
                 amount=owner_amount,
                 source=period,
@@ -17304,9 +17308,9 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             )
 
         if estimated_owner_amount:
-            record_estimated_artist(release.get("user_id"), estimated_owner_amount, stream_count, "owner", platform)
+            record_estimated_artist(release_user_id, estimated_owner_amount, stream_count, "owner", platform)
             await create_transaction_entry(
-                user_id=release["user_id"],
+                user_id=release_user_id,
                 release_id=release_id,
                 amount=0.0,
                 source=period,
