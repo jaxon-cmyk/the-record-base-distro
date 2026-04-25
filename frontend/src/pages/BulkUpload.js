@@ -125,6 +125,23 @@ function parseCsv(text) {
 
   const [headerRow, ...dataRows] = rows;
   const headers = headerRow.map((item) => item.trim().toLowerCase());
+
+  const isPendingReleaseExport = (
+    headers[0] === 'release status'
+    && headers[1] === 'release id'
+    && headers[2] === 'art'
+    && headers.includes('release_key')
+    && headers.includes('track_credit_entries')
+  );
+
+  if (isPendingReleaseExport) {
+    return dataRows.map((row, rowIndex) => templateHeaders.reduce((acc, field, fieldIndex) => {
+      acc[field] = (row[fieldIndex + 3] || '').trim();
+      acc.__rowNumber = rowIndex + 2;
+      return acc;
+    }, {}));
+  }
+
   return dataRows.map((row, rowIndex) => headers.reduce((acc, header, index) => {
     acc[header] = (row[index] || '').trim();
     acc.__rowNumber = rowIndex + 2;
