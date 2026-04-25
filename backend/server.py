@@ -17114,9 +17114,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         elif is_spotify_stream_export:
             platform = "spotify"
 
-        platform_totals = platform_breakdown.setdefault(platform, {"rows": 0, "amount": 0.0})
+        platform_totals = platform_breakdown.setdefault(platform, {"rows": 0, "amount": 0.0, "streams": 0})
         platform_totals["rows"] = int(platform_totals["rows"]) + 1
         platform_totals["amount"] = round(float(platform_totals["amount"]) + amount, 2)
+        platform_totals["streams"] = int(platform_totals.get("streams") or 0) + stream_count
 
         matched_release_id = None
         if isrc:

@@ -521,23 +521,29 @@ export default function AdminBoardroom() {
                   <div className="mt-4 grid gap-3 sm:grid-cols-5 text-sm">
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                       <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
-                      <p className="text-white font-medium">{royaltyImportResult.imported_rows ?? 0}</p>
+                      <p className="text-white text-2xl font-unbounded leading-none">{royaltyImportResult.imported_rows ?? 0}</p>
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                       <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched</p>
-                      <p className="text-white font-medium">{royaltyImportResult.matched_rows ?? 0}</p>
+                      <p className="text-white text-2xl font-unbounded leading-none">{royaltyImportResult.matched_rows ?? 0}</p>
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Streams</p>
-                      <p className="text-white font-medium">{royaltyImportResult.total_streams ?? 0}</p>
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Total Streams</p>
+                      <p className="text-white text-2xl font-unbounded leading-none">{Number(royaltyImportResult.total_streams || 0).toLocaleString()}</p>
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
                       <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Users Updated</p>
-                      <p className="text-white font-medium">{royaltyImportResult.users_updated ?? 0}</p>
+                      <p className="text-white text-2xl font-unbounded leading-none">{royaltyImportResult.users_updated ?? 0}</p>
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Total Amount</p>
-                      <p className="text-white font-medium">${Number(royaltyImportResult.total_amount || 0).toFixed(2)}</p>
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">
+                        {royaltyImportResult.source_format === 'spotify_stream_export' ? 'Net Amount' : 'Total Amount'}
+                      </p>
+                      <p className="text-white text-2xl font-unbounded leading-none">
+                        {royaltyImportResult.source_format === 'spotify_stream_export'
+                          ? '$0.00'
+                          : `$${Number(royaltyImportResult.total_amount || 0).toFixed(2)}`}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -551,7 +557,12 @@ export default function AdminBoardroom() {
                       <div key={platform} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3">
                         <p className="text-sm font-medium text-white capitalize">{platform}</p>
                         <p className="text-xs text-gray-400 mt-1">{platformData.rows ?? 0} row{(platformData.rows ?? 0) === 1 ? '' : 's'}</p>
-                        <p className="text-sm text-emerald-300 mt-2">${Number(platformData.amount || 0).toFixed(2)}</p>
+                        <p className="text-xs text-gray-400 mt-1">{Number(platformData.streams || 0).toLocaleString()} stream{Number(platformData.streams || 0) === 1 ? '' : 's'}</p>
+                        <p className="text-sm text-emerald-300 mt-2">
+                          {royaltyImportResult.source_format === 'spotify_stream_export'
+                            ? '$0.00'
+                            : `$${Number(platformData.amount || 0).toFixed(2)}`}
+                        </p>
                       </div>
                     ))}
                   </div>
