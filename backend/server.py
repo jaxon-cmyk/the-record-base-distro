@@ -13516,25 +13516,35 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     result = await db.releases.aggregate(pipeline).to_list(1)
     totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
     
-    # Build earnings chart data from royalty transaction history
+    # Build earnings and imported stream activity chart data from royalty transaction history
     transaction_history = await db.transaction_history.find(
         {"user_id": user["_id"]},
-        {"_id": 0, "created_at": 1, "amount": 1}
+        {"_id": 0, "created_at": 1, "amount": 1, "stream_count": 1, "source_platform": 1, "period": 1, "description": 1}
     ).sort("created_at", 1).to_list(250)
 
     earnings_by_month = {}
+    streams_by_month = {}
+    platform_streams = {"spotify": 0, "apple music": 0, "other": 0}
     total_earnings = 0.0
     for entry in transaction_history:
         amount = float(entry.get("amount", 0) or 0)
         total_earnings += amount
+        stream_count = int(float(entry.get("stream_count", 0) or 0) or 0)
+        source_platform = (entry.get("source_platform") or "other").strip().lower()
+        if source_platform not in platform_streams:
+            source_platform = "other"
+        platform_streams[source_platform] = platform_streams.get(source_platform, 0) + max(0, stream_count)
+
         created_at = entry.get("created_at")
         try:
             label = datetime.fromisoformat(created_at).strftime("%b %Y")
         except Exception:
             label = "Unknown"
         earnings_by_month[label] = round(earnings_by_month.get(label, 0.0) + amount, 2)
+        streams_by_month[label] = int(streams_by_month.get(label, 0) + max(0, stream_count))
 
     earnings_data = [{"label": label, "earnings": max(0.0, amount)} for label, amount in earnings_by_month.items()]
+    stream_activity_data = [{"label": label, "streams": int(count)} for label, count in streams_by_month.items()]
     display_earnings = round(max(0.0, total_earnings), 2)
 
     return {
@@ -13547,6 +13557,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "total_earnings": display_earnings,
         "wallet_balance": user.get("wallet_balance", 0),
         "earnings_data": earnings_data,
+        "stream_activity_data": stream_activity_data,
+        "stream_platform_activity": platform_streams,
         "roster_total": roster_total,
         "roster_ready": roster_ready,
         "roster_active": roster_active,

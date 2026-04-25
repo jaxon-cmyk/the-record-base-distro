@@ -34,6 +34,7 @@ export default function Dashboard() {
   const hasArtistRosterAccess = canViewRoster(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
+  const streamActivityData = Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data : [];
   const nextUnlocks = {
     artist: ['Smooth release setup with Partner', 'Team tools with Manager', 'Custom branding with Label'],
     partner: ['Team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
@@ -666,22 +667,22 @@ export default function Dashboard() {
                   <span className="text-xs text-gray-400">Recent performance</span>
                 </div>
                 
-                {(stats?.earnings_data || []).length === 0 ? (
+                {streamActivityData.length === 0 ? (
                   <div className="h-64 flex flex-col items-center justify-center">
                     <div className="w-16 h-16 rounded-full bg-[#0070f3]/10 flex items-center justify-center mb-4">
                       <BarChart3 className="w-8 h-8 text-[#0070f3]/50" />
                     </div>
-                    <p className="text-gray-400 text-center mb-2">No activity yet</p>
+                    <p className="text-gray-400 text-center mb-2">No stream activity yet</p>
                     <p className="text-gray-500 text-sm text-center max-w-xs">
-                      Activity will appear here once you start releasing and earning through the platform.
+                      Imported Spotify and Apple Music reports will show up here once boardroom syncs them.
                     </p>
                   </div>
                 ) : (
                   <div className="h-64">
                     <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={stats?.earnings_data || []}>
+                      <AreaChart data={streamActivityData}>
                         <defs>
-                          <linearGradient id="earningsGradient" x1="0" y1="0" x2="0" y2="1">
+                          <linearGradient id="streamActivityGradient" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="5%" stopColor="#0070f3" stopOpacity={0.3}/>
                             <stop offset="95%" stopColor="#0070f3" stopOpacity={0}/>
                           </linearGradient>
@@ -699,7 +700,7 @@ export default function Dashboard() {
                           fontSize={11}
                           tickLine={false}
                           axisLine={false}
-                          tickFormatter={(value) => `$${value}`}
+                          tickFormatter={(value) => Number(value || 0).toLocaleString()}
                         />
                         <ChartTooltip
                           contentStyle={{
@@ -710,14 +711,14 @@ export default function Dashboard() {
                           }}
                           labelStyle={{ color: '#fff', fontWeight: 600, marginBottom: 4 }}
                           itemStyle={{ color: '#0070f3' }}
-                          formatter={(value) => [`$${Number(value || 0).toFixed(2)}`, 'Earnings']}
+                          formatter={(value) => [Number(value || 0).toLocaleString(), 'Streams']}
                         />
                         <Area
                           type="monotone"
-                          dataKey="earnings"
+                          dataKey="streams"
                           stroke="#0070f3"
                           strokeWidth={2}
-                          fill="url(#earningsGradient)"
+                          fill="url(#streamActivityGradient)"
                           dot={{ fill: '#0070f3', strokeWidth: 0, r: 3 }}
                           activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
                         />

@@ -645,6 +645,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       earnings: 0,
     }));
   }, [stats]);
+  const streamActivityData = useMemo(
+    () => (Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data.slice(-30) : []),
+    [stats]
+  );
 
   const totalRevenue = Number(stats?.total_earnings ?? stats?.total_revenue ?? bankSummary?.net_income ?? bankSummary?.bank_balance ?? 0);
   const totalTracks = releases.reduce((sum, release) => sum + Number(release?.tracks?.length || 0), 0);
@@ -1368,29 +1372,29 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             <span className="text-xs text-gray-400">Recent performance</span>
           </div>
 
-          {(stats?.earnings_data || []).length === 0 ? (
+          {streamActivityData.length === 0 ? (
             <div className="flex h-64 flex-col items-center justify-center">
               <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#0070f3]/10">
                 <BarChart3 className="h-8 w-8 text-[#0070f3]/50" />
               </div>
-              <p className="mb-2 text-center text-gray-400">No activity yet</p>
+              <p className="mb-2 text-center text-gray-400">No stream activity yet</p>
               <p className="max-w-xs text-center text-sm text-gray-500">
-                Activity will appear here once you start releasing and earning through the platform.
+                Imported Spotify and Apple Music reports will show up here once boardroom syncs them.
               </p>
             </div>
           ) : (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={stats?.earnings_data || []}>
+                <AreaChart data={streamActivityData}>
                   <defs>
-                    <linearGradient id="earningsGradient" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id="streamActivityGradient" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#0070f3" stopOpacity={0.3} />
                       <stop offset="95%" stopColor="#0070f3" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
                   <XAxis dataKey="label" stroke="#555" fontSize={11} tickLine={false} axisLine={{ stroke: '#333' }} />
-                  <YAxis stroke="#555" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(value) => `$${value}`} />
+                  <YAxis stroke="#555" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(value) => Number(value || 0).toLocaleString()} />
                   <ChartTooltip
                     contentStyle={{
                       backgroundColor: '#1a1d24',
@@ -1400,14 +1404,14 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                     }}
                     labelStyle={{ color: '#fff', fontWeight: 600, marginBottom: 4 }}
                     itemStyle={{ color: '#0070f3' }}
-                    formatter={(value) => [`$${Number(value || 0).toFixed(2)}`, 'Earnings']}
+                    formatter={(value) => [Number(value || 0).toLocaleString(), 'Streams']}
                   />
                   <Area
                     type="monotone"
-                    dataKey="earnings"
+                    dataKey="streams"
                     stroke="#0070f3"
                     strokeWidth={2}
-                    fill="url(#earningsGradient)"
+                    fill="url(#streamActivityGradient)"
                     dot={{ fill: '#0070f3', strokeWidth: 0, r: 3 }}
                     activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
                   />
