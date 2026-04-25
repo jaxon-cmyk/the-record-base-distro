@@ -80,6 +80,20 @@ const royaltyImportTemplateRows = [
   ['2026-01', 'Jaxon West Test Royalties - Apple Music Streams', 'QZTBB2567132', '199516531785', '1.00'],
 ];
 
+const spotifyStreamTemplateHeaders = [
+  'song name',
+  'artist name',
+  'isrc',
+  'streams',
+];
+
+const spotifyStreamTemplateRow = [
+  'Warning',
+  'Jeremiah Branham, Echoes of Eden',
+  'QT4K32621358',
+  '1',
+];
+
 function csvEscape(value) {
   const text = `${value ?? ''}`;
   if (/[",\n\r]/.test(text)) {
@@ -133,6 +147,23 @@ function downloadRoyaltyImportTemplate() {
   const link = document.createElement('a');
   link.href = url;
   link.setAttribute('download', 'stream-royalty-import-template.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function downloadSpotifyStreamTemplate() {
+  const rows = [
+    spotifyStreamTemplateHeaders,
+    spotifyStreamTemplateRow,
+  ];
+  const csv = rows.map((row) => row.map(csvEscape).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', 'spotify-stream-import-template.csv');
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -408,7 +439,15 @@ export default function AdminBoardroom() {
                     className="border-white/10 text-white hover:bg-white/5"
                   >
                     <Download className="w-4 h-4" />
-                    Download Template
+                    Download Royalty Template
+                  </Button>
+                  <Button
+                    onClick={downloadSpotifyStreamTemplate}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Spotify Template
                   </Button>
                   <Button
                     onClick={() => handleLoadRoyaltySample(false)}
@@ -456,36 +495,50 @@ export default function AdminBoardroom() {
                     className="bg-transparent border-white/10 text-white"
                   />
                   <span className="text-xs text-gray-500">
-                    Use a CSV export with `period`, `description`, `isrc`, `upc`, and `net amount` columns.
+                    Use a CSV export with `song name`, `artist name`, `isrc`, and `streams` columns for Spotify, or `period`, `description`, `isrc`, `upc`, and `net amount` for royalty statements.
                   </span>
                 </label>
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                   <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Platform Notes</p>
                   <ul className="mt-3 space-y-2 text-sm text-gray-300">
-                    <li>Spotify rows should mention Spotify in the description.</li>
-                    <li>Apple Music rows should mention Apple Music in the description.</li>
-                    <li>ISRC or UPC is used to match the report back onto catalog releases.</li>
+                    <li>Spotify exports match by ISRC first, then by song name and artist name.</li>
+                    <li>Apple Music royalty statements still match by description, ISRC, or UPC.</li>
+                    <li>Stream rows update release totals even when net amount is missing.</li>
                   </ul>
                 </div>
               </div>
 
               {royaltyImportResult && (
-                <div className="mt-4 grid gap-3 sm:grid-cols-4 text-sm">
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
-                    <p className="text-white font-medium">{royaltyImportResult.imported_rows ?? 0}</p>
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs uppercase tracking-[0.2em] text-emerald-200">
+                      {royaltyImportResult.source_format === 'spotify_stream_export' ? 'Spotify Stream Export' : 'Royalty Statement'}
+                    </span>
+                    <p className="text-sm text-gray-300">
+                      Stream rows update release totals even when the report does not include a money column.
+                    </p>
                   </div>
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched</p>
-                    <p className="text-white font-medium">{royaltyImportResult.matched_rows ?? 0}</p>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Users Updated</p>
-                    <p className="text-white font-medium">{royaltyImportResult.users_updated ?? 0}</p>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Total Amount</p>
-                    <p className="text-white font-medium">${Number(royaltyImportResult.total_amount || 0).toFixed(2)}</p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-5 text-sm">
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
+                      <p className="text-white font-medium">{royaltyImportResult.imported_rows ?? 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched</p>
+                      <p className="text-white font-medium">{royaltyImportResult.matched_rows ?? 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Streams</p>
+                      <p className="text-white font-medium">{royaltyImportResult.total_streams ?? 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Users Updated</p>
+                      <p className="text-white font-medium">{royaltyImportResult.users_updated ?? 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Total Amount</p>
+                      <p className="text-white font-medium">${Number(royaltyImportResult.total_amount || 0).toFixed(2)}</p>
+                    </div>
                   </div>
                 </div>
               )}

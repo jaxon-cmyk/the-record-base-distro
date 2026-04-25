@@ -17018,19 +17018,78 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     if not reader.fieldnames:
         raise HTTPException(status_code=400, detail="CSV file is missing headers")
 
+    header_names = {str(name).strip().lower() for name in (reader.fieldnames or []) if str(name).strip()}
+    is_spotify_stream_export = {"song name", "artist name", "isrc", "streams"}.issubset(header_names) and "net amount" not in header_names and "description" not in header_names
+
+    releases = await db.releases.find(
+        {},
+        {
+            "_id": 0,
+            "id": 1,
+            "title": 1,
+            "release_date": 1,
+            "upc": 1,
+            "isrc": 1,
+            "primary_artists": 1,
+            "assigned_artist_name": 1,
+            "tracks": 1,
+            "release_link": 1,
+            "smart_link_url": 1,
+        },
+    ).to_list(5000)
+
+    release_lookup: dict[str, dict] = {}
+    releases_by_isrc: dict[str, list[str]] = {}
+    releases_by_upc: dict[str, list[str]] = {}
+    releases_by_title_artist: dict[tuple[str, str], list[str]] = {}
+    releases_by_track_title_artist: dict[tuple[str, str], list[str]] = {}
+    for release in releases:
+        release_id = release.get("id")
+        if not release_id:
+            continue
+        release_lookup[release_id] = release
+
+        release_isrc = sanitize_export_code(release.get("isrc"))
+        if release_isrc:
+            releases_by_isrc.setdefault(release_isrc, []).append(release_id)
+
+        release_upc = sanitize_export_code(release.get("upc"))
+        if release_upc:
+            releases_by_upc.setdefault(release_upc, []).append(release_id)
+
+        release_title = normalize_import_text(release.get("title"))
+        release_artist = normalize_import_artist_text(get_release_primary_artist_text(release))
+        if release_title and release_artist:
+            releases_by_title_artist.setdefault((release_title, release_artist), []).append(release_id)
+
+        for track in release.get("tracks") or []:
+            track_title = normalize_import_text(track.get("title"))
+            track_artist = release_artist
+            if track_title and track_artist:
+                releases_by_track_title_artist.setdefault((track_title, track_artist), []).append(release_id)
+            track_isrc = sanitize_export_code(track.get("isrc"))
+            if track_isrc:
+                releases_by_isrc.setdefault(track_isrc, []).append(release_id)
+
     imported_rows = 0
     matched_rows = 0
     total_amount = 0.0
+    total_streams = 0
     updated_user_ids = set()
     platform_breakdown: dict[str, dict[str, Any]] = {}
 
     for row in reader:
         imported_rows += 1
+        song_name = get_csv_value(row, "song name", "track title", "title", "release title")
+        artist_name = get_csv_value(row, "artist name", "primary artist", "artist", "artists")
         amount_raw = get_csv_value(row, "net amount", "net_amount", "amount", "royalty_amount", "earnings")
-        try:
-            amount = float(amount_raw)
-        except (TypeError, ValueError):
-            continue
+        if amount_raw in {None, ""}:
+            amount = 0.0
+        else:
+            try:
+                amount = float(amount_raw)
+            except (TypeError, ValueError):
+                amount = 0.0
 
         stream_count_raw = get_csv_value(row, "streams", "stream_count", "plays", "units", "quantity")
         try:
@@ -17043,32 +17102,64 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         isrc = sanitize_export_code(get_csv_value(row, "isrc", "track_isrc"))
         upc = sanitize_export_code(get_csv_value(row, "upc", "release_upc"))
         period = get_csv_value(row, "period", "statement_period", "month") or "Royalty Import"
-        description = get_csv_value(row, "description", "memo") or f"{period} Royalties"
+        description = get_csv_value(row, "description", "memo")
+        if not description:
+            description = song_name or f"{period} Royalties"
         description_lower = description.lower()
         platform = "other"
         if "spotify" in description_lower:
             platform = "spotify"
         elif "apple music" in description_lower or "apple" in description_lower:
             platform = "apple music"
+        elif is_spotify_stream_export:
+            platform = "spotify"
 
         platform_totals = platform_breakdown.setdefault(platform, {"rows": 0, "amount": 0.0})
         platform_totals["rows"] = int(platform_totals["rows"]) + 1
         platform_totals["amount"] = round(float(platform_totals["amount"]) + amount, 2)
 
-        release_query = {}
+        matched_release_id = None
         if isrc:
-            release_query["isrc"] = isrc
-        elif upc:
-            release_query["upc"] = upc
-        else:
+            isrc_candidates = list(dict.fromkeys(releases_by_isrc.get(isrc, [])))
+            if len(isrc_candidates) == 1:
+                matched_release_id = isrc_candidates[0]
+        if not matched_release_id and upc:
+            upc_candidates = list(dict.fromkeys(releases_by_upc.get(upc, [])))
+            if len(upc_candidates) == 1:
+                matched_release_id = upc_candidates[0]
+        if not matched_release_id and song_name and artist_name:
+            row_title = normalize_import_text(song_name)
+            row_artist = normalize_import_artist_text(artist_name)
+            title_artist_candidates = list(dict.fromkeys(releases_by_title_artist.get((row_title, row_artist), [])))
+            if len(title_artist_candidates) == 1:
+                matched_release_id = title_artist_candidates[0]
+            elif not title_artist_candidates:
+                track_candidates = list(dict.fromkeys(releases_by_track_title_artist.get((row_title, row_artist), [])))
+                if len(track_candidates) == 1:
+                    matched_release_id = track_candidates[0]
+
+        if not matched_release_id and is_spotify_stream_export and song_name and artist_name:
+            row_title = normalize_import_text(song_name)
+            row_artist = normalize_import_artist_text(artist_name)
+            for candidate_release_id, candidate_release in release_lookup.items():
+                candidate_title = normalize_import_text(candidate_release.get("title"))
+                candidate_artist = normalize_import_artist_text(get_release_primary_artist_text(candidate_release))
+                if candidate_title == row_title and candidate_artist and row_artist and candidate_artist == row_artist:
+                    matched_release_id = candidate_release_id
+                    break
+
+        if not matched_release_id:
             continue
 
-        release = await db.releases.find_one(release_query)
+        release = release_lookup.get(matched_release_id)
+        if not release:
+            release = await db.releases.find_one({"id": matched_release_id})
         if not release:
             continue
 
         matched_rows += 1
         total_amount += amount
+        total_streams += stream_count
         created_at = datetime.now(timezone.utc).isoformat()
         release_id = release.get("id") or str(release.get("_id") or "")
         if not release_id:
@@ -17160,8 +17251,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "imported_rows": imported_rows,
         "matched_rows": matched_rows,
         "total_amount": round(total_amount, 2),
+        "total_streams": total_streams,
         "users_updated": len(updated_user_ids),
         "platform_breakdown": platform_breakdown,
+        "source_format": "spotify_stream_export" if is_spotify_stream_export else "royalty_statement",
     }
 
 

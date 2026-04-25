@@ -1031,7 +1031,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 </Link>
               </Button>
               <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-                <Link to="/enterprise/dashboard/team">
+                <Link to="/team">
                   <Users className="mr-2 h-4 w-4" />
                   Open Team & Seats
                 </Link>
@@ -1966,7 +1966,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         action={(
           <div className="flex flex-wrap items-center gap-3">
             <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-              <Link to="/enterprise/dashboard/team">
+              <Link to="/team">
                 <Users className="mr-2 h-4 w-4" />
                 Manage Admins
               </Link>
@@ -2038,7 +2038,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
-                <Link to="/enterprise/dashboard/team">
+                <Link to="/team">
                   <Users className="mr-2 h-4 w-4" />
                   Manage Admins
                 </Link>
