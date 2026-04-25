@@ -103,6 +103,14 @@ function HomeRoute() {
   return isPortalHost ? <Navigate to="/overview" replace /> : <Home />;
 }
 
+const APP_VERSION_STORAGE_KEY = 'therecordbase:app-version';
+
+function forceVersionReload(version) {
+  const nextUrl = new URL(window.location.href);
+  nextUrl.searchParams.set('__v', version || 'dev');
+  window.location.replace(nextUrl.toString());
+}
+
 function App() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
 
@@ -112,6 +120,18 @@ function App() {
       try {
         const { data } = await publicAPI.getSiteStatus();
         if (!active) return;
+        const version = String(data?.version || 'dev').trim();
+        const lastVersion = window.localStorage.getItem(APP_VERSION_STORAGE_KEY) || '';
+        if (version) {
+          if (lastVersion && lastVersion !== version) {
+            window.localStorage.setItem(APP_VERSION_STORAGE_KEY, version);
+            forceVersionReload(version);
+            return;
+          }
+          if (!lastVersion) {
+            window.localStorage.setItem(APP_VERSION_STORAGE_KEY, version);
+          }
+        }
         setMaintenanceState({
           checked: true,
           enabled: Boolean(data?.maintenance_mode),
@@ -123,8 +143,10 @@ function App() {
       }
     };
     loadSiteStatus();
+    const timer = window.setInterval(loadSiteStatus, 60000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, []);
 

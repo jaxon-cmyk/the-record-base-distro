@@ -660,7 +660,7 @@ export default function AdminBoardroom() {
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Metadata Sync</p>
                   <h2 className="font-unbounded text-xl text-white">Sync song metadata from CSV</h2>
                   <p className="text-sm text-gray-400">
-                    Upload a CSV export from Numbers or Excel to match release titles, artists, and dates back onto catalog rows.
+                    Upload a CSV export from Numbers or Excel to match release titles, artist names, and ISRCs back onto catalog rows.
                     This tool is for platform admins only.
                   </p>
                 </div>
@@ -709,7 +709,7 @@ export default function AdminBoardroom() {
                     className="bg-transparent border-white/10 text-white"
                   />
                   <span className="text-xs text-gray-500">
-                    Use a CSV export with release title, primary artist, and release date columns. Numbers files need to be exported first.
+                    Use a CSV export with release title or song name, artist name, and ISRC columns. Spotify exports with Song Name / Artist Name / ISRC / Streams work here.
                   </span>
                 </label>
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4">
@@ -718,6 +718,7 @@ export default function AdminBoardroom() {
                     <li>Release ID or UPC</li>
                     <li>Exact title + artist + date</li>
                     <li>Loose title + artist</li>
+                    <li>Spotify song name + artist name + ISRC</li>
                   </ul>
                 </div>
               </div>

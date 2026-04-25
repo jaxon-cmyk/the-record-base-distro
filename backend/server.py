@@ -165,6 +165,13 @@ MAINTENANCE_MESSAGE = os.environ.get(
     "MAINTENANCE_MESSAGE",
     "We're updating our servers right now. Please check back soon.",
 ).strip()
+APP_VERSION = (
+    os.environ.get("APP_VERSION")
+    or os.environ.get("RENDER_GIT_COMMIT")
+    or os.environ.get("VERCEL_GIT_COMMIT_SHA")
+    or os.environ.get("HEROKU_SLUG_COMMIT")
+    or "dev"
+).strip()
 
 DEFAULT_CORS_ORIGINS = (
     "https://therecordbase.com",
@@ -17815,7 +17822,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             "release_id": get_csv_value(row, "release id", "id"),
             "catalog_number": get_csv_value(row, "catalog number", "catalog_number"),
             "release_title": get_csv_value(row, "release title", "song name", "song_title", "title"),
-            "primary_artist": get_csv_value(row, "primary artist", "primary artists", "artist", "artists"),
+            "primary_artist": get_csv_value(row, "primary artist", "primary artists", "artist name", "artist", "artists"),
             "release_date": get_csv_value(row, "release date", "date"),
             "track_title": get_csv_value(row, "track title", "song title", "title"),
             "track_version": get_csv_value(row, "track version"),
@@ -18021,7 +18028,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
                 update_fields["title"] = new_title
                 updated_fields.append("title")
 
-        primary_artist_text = _first_import_value(rows, "primary artist", "primary artists", "artist", "artists")
+        primary_artist_text = _first_import_value(rows, "primary artist", "primary artists", "artist name", "artist", "artists")
         if primary_artist_text:
             primary_artist_names = _parse_artist_names_cell(primary_artist_text)
             if primary_artist_names:
@@ -18467,7 +18474,7 @@ async def delete_staff(user_id: str, request: Request):
 # Health check
 @api_router.api_route("/", methods=["GET", "HEAD"])
 async def root():
-    return {"message": "The Record Base API", "version": "1.0.0"}
+    return {"message": "The Record Base API", "version": APP_VERSION}
 
 
 @api_router.get("/public/site-status")
@@ -18475,6 +18482,7 @@ async def get_public_site_status():
     return {
         "maintenance_mode": MAINTENANCE_MODE,
         "message": MAINTENANCE_MESSAGE if MAINTENANCE_MODE else None,
+        "version": APP_VERSION,
     }
 
 # Include router
@@ -18485,6 +18493,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=build_cors_allow_origins(),
+    allow_origin_regex=r"^https://([a-z0-9-]+\.)?therecordbase\.com$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
