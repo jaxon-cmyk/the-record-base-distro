@@ -6927,12 +6927,29 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
         await set_release_moderation_state(release_id, "FLAGGED", "Video moderation pipeline error.", {"error": str(e)})
 
 # Email helper
+def render_email_footer() -> str:
+    support_email = os.environ.get("SUPPORT_EMAIL", "support@therecordbase.com").strip() or "support@therecordbase.com"
+    return f"""
+    <div style="max-width: 640px; margin: 20px auto 0 auto; padding: 0 32px 24px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <div style="border-top: 1px solid #222222; padding-top: 18px; color: #6b7280; font-size: 12px; line-height: 1.6;">
+            <p style="margin: 0 0 8px 0;">Need help? Reply to this email or contact <a href="mailto:{support_email}" style="color: #9fc8ff; text-decoration: none;">{support_email}</a>.</p>
+            <p style="margin: 0;">You can also sign in to The Record Base to review releases, billing, and notifications in one place.</p>
+        </div>
+    </div>
+    """
+
+
+def wrap_email_html(html: str) -> str:
+    return f"{html}{render_email_footer()}"
+
+
 async def send_notification_email(to_email: str, subject: str, html: str):
     smtp_host = os.environ.get("SMTP_HOST")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_username = os.environ.get("SMTP_USERNAME")
     smtp_password = os.environ.get("SMTP_PASSWORD")
     smtp_use_tls = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
+    full_html = wrap_email_html(html)
 
     if smtp_host and smtp_username and smtp_password:
         message = EmailMessage()
@@ -6940,7 +6957,7 @@ async def send_notification_email(to_email: str, subject: str, html: str):
         message["From"] = SENDER_EMAIL
         message["To"] = to_email
         message.set_content("HTML email available in supported clients.")
-        message.add_alternative(html, subtype="html")
+        message.add_alternative(full_html, subtype="html")
 
         def _send_smtp():
             with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as smtp:
@@ -6965,7 +6982,7 @@ async def send_notification_email(to_email: str, subject: str, html: str):
             "from": SENDER_EMAIL,
             "to": [to_email],
             "subject": subject,
-            "html": html
+            "html": full_html
         }
         result = await asyncio.to_thread(resend.Emails.send, params)
         logger.info(f"Email sent to {to_email} via Resend: {result}")
