@@ -704,6 +704,8 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
         "top_artist_link": inquiry.top_artist_link,
         "team_size": inquiry.team_size,
         "roster_size": inquiry.roster_size,
+        "seat_count": inquiry.seat_count,
+        "seat_contacts": inquiry.seat_contacts,
         "catalog_size": inquiry.catalog_size,
         "instagram": inquiry.instagram,
         "spotify": inquiry.spotify,
@@ -721,7 +723,7 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.partner_applications.insert_one(app_doc)
-    return app_doc
+    return serialize_partner_application(app_doc)
 
 
 async def get_approved_enterprise_application_for_user(user: dict, application_id: Optional[str] = None) -> Optional[dict]:
@@ -756,6 +758,19 @@ def serialize_career_application(application: dict) -> dict:
     serialized = dict(application)
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
+    if serialized.get("status") == "new":
+        serialized["status"] = "submitted"
+    elif not (serialized.get("status") or "").strip():
+        serialized["status"] = "submitted"
+    return serialized
+
+
+def serialize_partner_application(application: dict) -> dict:
+    serialized = dict(application)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    if serialized.get("user_id") is not None:
+        serialized["user_id"] = str(serialized["user_id"])
     if serialized.get("status") == "new":
         serialized["status"] = "submitted"
     elif not (serialized.get("status") or "").strip():
@@ -10120,6 +10135,8 @@ class PlanInquiryCreate(BaseModel):
     top_artist_link: Optional[str] = None
     team_size: Optional[int] = None
     roster_size: Optional[int] = None
+    seat_count: Optional[int] = None
+    seat_contacts: Optional[List[dict]] = None
     catalog_size: Optional[int] = None
     monthly_listeners: Optional[int] = None
     instagram: Optional[str] = None
@@ -10776,6 +10793,15 @@ async def create_checkout(request: Request):
     }
     if enterprise_application:
         metadata["enterprise_application_id"] = enterprise_application.get("id")
+        enterprise_seat_contacts = enterprise_application.get("seat_contacts") or []
+        enterprise_seat_count = enterprise_application.get("seat_count") or len(enterprise_seat_contacts)
+        try:
+            enterprise_seat_count = max(int(enterprise_seat_count), 0)
+        except Exception:
+            enterprise_seat_count = len(enterprise_seat_contacts)
+        enterprise_extra_seats = max(enterprise_seat_count - 10, 0)
+        metadata["enterprise_seat_count"] = str(enterprise_seat_count)
+        metadata["enterprise_extra_seats"] = str(enterprise_extra_seats)
     trial_offer = get_trial_offer_state(user)
     trial_offer_active = bool(trial_offer and trial_offer.get("visible") and trial_offer.get("plan") == plan)
 
@@ -10823,18 +10849,37 @@ async def create_checkout(request: Request):
     elif referral_page and referral_page.get("stripe_promotion_code_id"):
         discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
 
+    line_items = [
+        {
+            "price": plan_config["price_id"],
+            "quantity": 1,
+        }
+    ]
+    if plan == "enterprise" and enterprise_application:
+        enterprise_extra_seats = max(int(metadata.get("enterprise_extra_seats") or 0), 0)
+        if enterprise_extra_seats > 0:
+            line_items.append({
+                "price_data": {
+                    "currency": "usd",
+                    "unit_amount": 200,
+                    "product_data": {
+                        "name": "Additional Enterprise Seat",
+                        "description": "Additional white-label seat beyond the included 10 seats",
+                    },
+                    "recurring": {
+                        "interval": "month",
+                    },
+                },
+                "quantity": enterprise_extra_seats,
+            })
+
     session_kwargs = {
         "mode": "subscription",
         "success_url": success_url,
         "cancel_url": cancel_url,
         "client_reference_id": str(user["_id"]),
         "customer_email": user["email"],
-        "line_items": [
-            {
-                "price": plan_config["price_id"],
-                "quantity": 1,
-            }
-        ],
+        "line_items": line_items,
         "metadata": metadata,
     }
     if trial_offer_active:
@@ -10879,6 +10924,8 @@ async def create_checkout(request: Request):
         "upgrade_from_transaction_id": metadata.get("upgrade_from_transaction_id"),
         "upgrade_from_session_id": metadata.get("upgrade_from_session_id"),
         "enterprise_application_id": metadata.get("enterprise_application_id"),
+        "enterprise_seat_count": metadata.get("enterprise_seat_count"),
+        "enterprise_extra_seats": metadata.get("enterprise_extra_seats"),
         "trial_offer_applied": trial_offer_active,
         "trial_offer_plan": plan if trial_offer_active else None,
         "created_at": datetime.now(timezone.utc).isoformat()
@@ -11904,7 +11951,7 @@ async def get_plan_inquiry_history(request: Request):
         {"user_id": user["_id"]},
         {"_id": 0}
     ).sort("created_at", -1).to_list(50)
-    return inquiries
+    return [serialize_partner_application(inquiry) for inquiry in inquiries]
 
 
 # Careers
@@ -16716,7 +16763,7 @@ async def get_partner_applications(request: Request):
     require_admin_panel_access(user, "partners")
     
     applications = await db.partner_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
-    return applications
+    return [serialize_partner_application(application) for application in applications]
 
 @api_router.post("/admin/partners/{app_id}/approve")
 async def approve_partner(app_id: str, request: Request):
@@ -16737,6 +16784,8 @@ async def approve_partner(app_id: str, request: Request):
             {"$set": {"status": "approved_pending_payment", "approved_at": processed_at, "processed_at": processed_at}},
         )
         if user_email:
+            seat_count = int(app.get("seat_count") or len(app.get("seat_contacts") or []) or 0)
+            extra_seats = max(seat_count - 10, 0)
             checkout_link = f"{FRONTEND_URL}/onboarding/enterprise?checkout=1&application_id={quote_plus(app_id)}"
             html = f"""
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
@@ -16749,6 +16798,11 @@ async def approve_partner(app_id: str, request: Request):
                 <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
                     CAO approved your white-label application. Click below to continue to Stripe and activate your enterprise plan.
                 </p>
+                <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                    <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Seats</p>
+                    <p style="color: #ffffff; font-size: 14px; margin: 0;">{seat_count} total seats{f' ({extra_seats} overage)' if extra_seats else ''}</p>
+                    <p style="color: #9ca3af; font-size: 13px; margin: 8px 0 0 0;">10 seats are included. Additional seats add $2/month each.</p>
+                </div>
                 <div style="text-align: center; margin-bottom: 24px;">
                     <a href="{checkout_link}" style="display: inline-block; background: #f59e0b; color: #111111; text-decoration: none; padding: 12px 32px; border-radius: 8px; font-weight: 700; font-size: 14px;">
                         Proceed to Stripe

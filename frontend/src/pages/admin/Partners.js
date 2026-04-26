@@ -207,6 +207,7 @@ export default function AdminPartners() {
                               {app.monthly_listeners ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Listeners: {app.monthly_listeners.toLocaleString()}</span> : null}
                               {app.team_size ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Team: {app.team_size}</span> : null}
                               {app.roster_size ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Roster: {app.roster_size}</span> : null}
+                              {app.seat_count ? <span className="px-2 py-1 rounded-full bg-white/5 border border-white/10">Seats: {app.seat_count}</span> : null}
                             </div>
                           </div>
 

@@ -19,15 +19,14 @@ const initialForm = {
   catalogSize: '',
   teamSize: '',
   rosterSize: '',
-  admin1Name: '',
-  admin1Email: '',
-  admin2Name: '',
-  admin2Email: '',
-  admin3Name: '',
-  admin3Email: '',
   description: '',
   termsAccepted: false,
 };
+
+const initialSeatContacts = [
+  { role: 'Primary Admin', name: '', email: '' },
+  { role: 'Second Admin', name: '', email: '' },
+];
 
 const featureList = [
   'White-label portal branding',
@@ -52,6 +51,7 @@ export default function OnboardingEnterprise() {
   const checkoutApplicationId = (searchParams.get('application_id') || '').trim();
   const { user } = useAuth();
   const [form, setForm] = useState(initialForm);
+  const [seatContacts, setSeatContacts] = useState(initialSeatContacts);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
@@ -62,11 +62,33 @@ export default function OnboardingEnterprise() {
     { label: 'Company', value: form.companyName || 'Your label or agency' },
     { label: 'Genre', value: form.primaryGenre || 'Primary genre' },
     { label: 'Catalog', value: form.catalogSize ? `${form.catalogSize} releases` : 'Catalog size' },
-    { label: 'Team', value: form.teamSize ? `${form.teamSize} people` : 'Team size' },
-  ], [form.companyName, form.primaryGenre, form.catalogSize, form.teamSize]);
+    { label: 'Seats', value: `${seatContacts.length} seats` },
+  ], [form.companyName, form.primaryGenre, form.catalogSize, seatContacts.length]);
+
+  const enterpriseSeatCount = seatContacts.length;
+  const enterpriseExtraSeats = Math.max(enterpriseSeatCount - 10, 0);
+  const enterpriseEstimate = 100 + (enterpriseExtraSeats * 2);
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const updateSeat = (index, field, value) => {
+    setSeatContacts((current) => current.map((seat, seatIndex) => (
+      seatIndex === index ? { ...seat, [field]: value } : seat
+    )));
+  };
+
+  const addSeat = () => {
+    setSeatContacts((current) => ([
+      ...current,
+      { role: `Seat ${current.length + 1}`, name: '', email: '' },
+    ]));
+  };
+
+  const removeSeat = (index) => {
+    if (index < 2) return;
+    setSeatContacts((current) => current.filter((_, seatIndex) => seatIndex !== index));
   };
 
   const fetchEnterpriseApplication = async () => {
@@ -105,6 +127,10 @@ export default function OnboardingEnterprise() {
       setError('Please accept the enterprise terms to continue.');
       return;
     }
+    if (!seatContacts[0]?.name?.trim() || !seatContacts[0]?.email?.trim() || !seatContacts[1]?.name?.trim() || !seatContacts[1]?.email?.trim()) {
+      setError('Primary and second admin seats are required before submitting.');
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -119,12 +145,12 @@ export default function OnboardingEnterprise() {
         catalog_size: toNumberOrNull(form.catalogSize),
         team_size: toNumberOrNull(form.teamSize),
         roster_size: toNumberOrNull(form.rosterSize),
-        admin_1_name: form.admin1Name || null,
-        admin_1_email: form.admin1Email || null,
-        admin_2_name: form.admin2Name || null,
-        admin_2_email: form.admin2Email || null,
-        admin_3_name: form.admin3Name || null,
-        admin_3_email: form.admin3Email || null,
+        seat_count: seatContacts.length,
+        seat_contacts: seatContacts.map((seat) => ({
+          role: seat.role,
+          name: seat.name || null,
+          email: seat.email || null,
+        })),
         description: form.description || 'Enterprise application submitted from the onboarding flow.',
         terms_accepted: true,
       });
@@ -234,25 +260,36 @@ export default function OnboardingEnterprise() {
                   <h2 className="font-semibold text-white">Team</h2>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
-                  {[
-                    ['admin1Name', 'admin1Email', 'Primary Admin'],
-                    ['admin2Name', 'admin2Email', 'Second Admin'],
-                    ['admin3Name', 'admin3Email', 'Third Admin'],
-                  ].map(([nameKey, emailKey, label]) => (
-                    <div key={nameKey} className="rounded-xl border border-white/10 bg-surface-elevated/60 p-4">
-                      <p className="text-sm font-medium text-white">{label}</p>
+                  {seatContacts.map((seat, index) => (
+                    <div key={seat.role} className="rounded-xl border border-white/10 bg-surface-elevated/60 p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-sm font-medium text-white">{seat.role}</p>
+                        {index >= 2 && (
+                          <button type="button" onClick={() => removeSeat(index)} className="text-xs text-red-300 hover:text-red-200">
+                            Remove
+                          </button>
+                        )}
+                      </div>
                       <div className="mt-3 space-y-3">
                         <div>
                           <Label className="text-xs text-gray-400">Name</Label>
-                          <Input value={form[nameKey]} onChange={(e) => updateField(nameKey, e.target.value)} className="mt-1 bg-black/20 border-white/10 text-white" placeholder="Jane Doe" />
+                          <Input value={seat.name} onChange={(e) => updateSeat(index, 'name', e.target.value)} className="mt-1 bg-black/20 border-white/10 text-white" placeholder="Jane Doe" />
                         </div>
                         <div>
                           <Label className="text-xs text-gray-400">Email</Label>
-                          <Input type="email" value={form[emailKey]} onChange={(e) => updateField(emailKey, e.target.value)} className="mt-1 bg-black/20 border-white/10 text-white" placeholder="jane@label.com" />
+                          <Input type="email" value={seat.email} onChange={(e) => updateSeat(index, 'email', e.target.value)} className="mt-1 bg-black/20 border-white/10 text-white" placeholder="jane@label.com" />
                         </div>
                       </div>
                     </div>
                   ))}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-gray-400">
+                    Start with 2 seats, then add more as your team grows.
+                  </p>
+                  <Button type="button" onClick={addSeat} variant="outline" className="border-white/10 bg-transparent text-white hover:bg-white/[0.04]">
+                    Add Seat
+                  </Button>
                 </div>
               </section>
 
@@ -327,6 +364,16 @@ export default function OnboardingEnterprise() {
                     : (enterpriseApplication?.status === 'approved_pending_payment' || enterpriseApplication?.status === 'approved')
                     ? (checkoutRequested ? 'CAO approved this application. Your checkout link is ready.' : 'CAO approved this application. Checkout is waiting on your email link.')
                     : 'Your application is pending CAO review.'}
+              </div>
+
+              <div className="mt-4 rounded-2xl border border-white/10 bg-black/20 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm text-gray-400">Monthly estimate</span>
+                  <span className="font-unbounded text-xl text-white">${enterpriseEstimate}</span>
+                </div>
+                <p className="mt-2 text-xs leading-6 text-gray-500">
+                  $100 includes up to 10 seats. Every seat after that adds $2/month.
+                </p>
               </div>
 
               {(enterpriseApplication?.status === 'approved_pending_payment' || enterpriseApplication?.status === 'approved') && (

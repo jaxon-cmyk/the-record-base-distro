@@ -551,6 +551,7 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
             "status": "approved",
             "user_id": "user-1",
             "user_email": "enterprise@example.com",
+            "seat_count": 12,
         }
 
     def fake_create_checkout_session(**kwargs):
@@ -576,6 +577,11 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
     assert captured["metadata"]["plan"] == "enterprise"
     assert captured["metadata"]["price_id"] == "price_enterprise"
     assert captured["metadata"]["enterprise_application_id"] == "app-enterprise-1"
+    assert captured["metadata"]["enterprise_seat_count"] == "12"
+    assert captured["metadata"]["enterprise_extra_seats"] == "2"
+    assert len(captured["line_items"]) == 2
+    assert captured["line_items"][1]["quantity"] == 2
+    assert captured["line_items"][1]["price_data"]["unit_amount"] == 200
     assert "subscription_data" not in captured
     assert captured["allow_promotion_codes"] is True
     assert server.db.payment_transactions.docs[0]["plan"] == "enterprise"
@@ -1602,7 +1608,7 @@ def test_create_enterprise_plan_inquiry_persists_application_fields(monkeypatch)
     monkeypatch.setattr(server.db, "partner_applications", fake_partner_applications)
 
     user = {
-        "_id": "user-1",
+        "_id": server.ObjectId("507f1f77bcf86cd799439011"),
         "email": "enterprise@example.com",
         "name": "Enterprise Lead",
     }
@@ -1615,12 +1621,12 @@ def test_create_enterprise_plan_inquiry_persists_application_fields(monkeypatch)
         catalog_size=42,
         team_size=5,
         roster_size=20,
-        admin_1_name="Jane One",
-        admin_1_email="jane1@example.com",
-        admin_2_name="Jane Two",
-        admin_2_email="jane2@example.com",
-        admin_3_name="Jane Three",
-        admin_3_email="jane3@example.com",
+        seat_count=12,
+        seat_contacts=[
+            {"role": "Primary Admin", "name": "Jane One", "email": "jane1@example.com"},
+            {"role": "Second Admin", "name": "Jane Two", "email": "jane2@example.com"},
+            {"role": "Seat 3", "name": "Jane Three", "email": "jane3@example.com"},
+        ],
         terms_accepted=True,
         description="Need white-label onboarding and migration help.",
     )
@@ -1628,8 +1634,24 @@ def test_create_enterprise_plan_inquiry_persists_application_fields(monkeypatch)
     result = asyncio.run(server.create_plan_inquiry(user, inquiry))
 
     assert result["plan_type"] == "enterprise"
+    assert result["user_id"] == str(user["_id"])
     assert fake_partner_applications.inserted_docs[0]["primary_genre"] == "Hip-Hop"
     assert fake_partner_applications.inserted_docs[0]["top_artist_link"] == "https://spotify.com/artist/abc"
     assert fake_partner_applications.inserted_docs[0]["catalog_size"] == 42
-    assert fake_partner_applications.inserted_docs[0]["admin_1_email"] == "jane1@example.com"
+    assert fake_partner_applications.inserted_docs[0]["seat_count"] == 12
+    assert fake_partner_applications.inserted_docs[0]["seat_contacts"][0]["email"] == "jane1@example.com"
     assert fake_partner_applications.inserted_docs[0]["terms_accepted"] is True
+
+
+def test_serialize_partner_application_converts_object_ids():
+    application = {
+        "_id": server.ObjectId("507f1f77bcf86cd799439012"),
+        "user_id": server.ObjectId("507f1f77bcf86cd799439013"),
+        "status": "pending",
+    }
+
+    serialized = server.serialize_partner_application(application)
+
+    assert serialized["_id"] == "507f1f77bcf86cd799439012"
+    assert serialized["user_id"] == "507f1f77bcf86cd799439013"
+    assert serialized["status"] == "pending"
