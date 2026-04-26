@@ -4,7 +4,44 @@ import { Layout } from '../components/Layout';
 import { ticketsAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
-import { ArrowLeft, Loader2, Send } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock3, Loader2, MessageSquare, Send, ShieldAlert } from 'lucide-react';
+
+function timelineMeta(event) {
+  const status = (event?.status || '').toLowerCase();
+  if (event?.type === 'created') {
+    return {
+      label: 'Ticket opened',
+      tone: 'text-[#66a8ff] bg-[#0070f3]/10 border-[#0070f3]/20',
+      Icon: MessageSquare,
+    };
+  }
+  if (status === 'resolved') {
+    return {
+      label: 'Resolved',
+      tone: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/20',
+      Icon: CheckCircle2,
+    };
+  }
+  if (status === 'waiting_on_user') {
+    return {
+      label: 'Waiting on You',
+      tone: 'text-amber-300 bg-amber-500/10 border-amber-500/20',
+      Icon: Clock3,
+    };
+  }
+  if (status === 'waiting_on_admin') {
+    return {
+      label: 'Waiting on Admin',
+      tone: 'text-red-300 bg-red-500/10 border-red-500/20',
+      Icon: ShieldAlert,
+    };
+  }
+  return {
+    label: status.replace(/_/g, ' ') || 'Update',
+    tone: 'text-gray-300 bg-white/5 border-white/10',
+    Icon: Clock3,
+  };
+}
 
 export default function SupportTicket() {
   const { ticketId } = useParams();
@@ -70,6 +107,45 @@ export default function SupportTicket() {
               <p className="text-sm text-gray-400">
                 Status: <span className="text-white">{ticket.status?.replace(/_/g, ' ')}</span>
               </p>
+            </div>
+
+            <div className="mb-6 rounded-lg border border-white/10 bg-surface-elevated p-4">
+              <div className="flex items-center gap-2 mb-4">
+                <Clock3 className="w-4 h-4 text-[#66a8ff]" />
+                <h2 className="text-white font-semibold">Status Timeline</h2>
+              </div>
+              <div className="space-y-4">
+                {(ticket.status_history || []).map((event, index) => {
+                  const meta = timelineMeta(event);
+                  const Icon = meta.Icon;
+                  return (
+                    <div key={event.id || `${event.type}-${index}`} className="flex gap-3">
+                      <div className="relative flex flex-col items-center">
+                        <div className={`w-10 h-10 rounded-full border flex items-center justify-center ${meta.tone}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        {index < (ticket.status_history || []).length - 1 && (
+                          <div className="w-px flex-1 bg-white/10 mt-2" />
+                        )}
+                      </div>
+                      <div className="flex-1 rounded-lg border border-white/10 bg-surface p-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                          <div>
+                            <p className="text-white font-semibold">{meta.label}</p>
+                            <p className="text-xs text-gray-400 mt-1">
+                              {event.actor_name || (event.actor_role ? event.actor_role.replace(/_/g, ' ') : 'System')}
+                            </p>
+                          </div>
+                          <p className="text-xs text-gray-500">
+                            {event.created_at ? new Date(event.created_at).toLocaleString() : ''}
+                          </p>
+                        </div>
+                        {event.note && <p className="text-sm text-gray-300 mt-3">{event.note}</p>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="max-h-[460px] overflow-y-auto space-y-4 rounded-lg border border-white/10 bg-surface-elevated p-4 mb-6">

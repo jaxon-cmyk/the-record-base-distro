@@ -525,6 +525,47 @@ def test_active_trialing_subscription_grants_access(monkeypatch):
     assert result["subscription_status"] == "trialing"
 
 
+def test_support_ticket_timeline_tracks_create_and_reply(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {"_id": "user-1", "role": "artist", "email": "support@example.com", "name": "Support User"}
+    fake_db = SimpleNamespace(
+        tickets=UpdateableCollection([]),
+        ticket_messages=UpdateableCollection([]),
+    )
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+
+    create_payload = server.TicketCreate(subject="Need help", message="I need a hand", category="general")
+    created = asyncio.run(server.create_ticket(create_payload, SimpleNamespace()))
+
+    assert created["id"]
+    stored_ticket = fake_db.tickets.docs[0]
+    assert stored_ticket["status"] == "waiting_on_admin"
+    assert stored_ticket["status_history"][0]["type"] == "created"
+
+    reply_payload = server.TicketReplyCreate(message="Any update?")
+    replied = asyncio.run(server.reply_to_ticket(created["id"], reply_payload, SimpleNamespace()))
+
+    assert replied["status_history"][-1]["type"] == "reply"
+    assert replied["status_history"][-1]["status"] == "waiting_on_admin"
+    assert replied["message_count"] == 2
+
+
 def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):

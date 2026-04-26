@@ -7254,6 +7254,51 @@ async def get_ticket_thread(ticket: dict) -> List[dict]:
     }]
 
 
+def _append_ticket_status_event(history: Optional[List[dict]], *, event_type: str, status: Optional[str], actor: Optional[dict], note: Optional[str] = None, created_at: Optional[str] = None) -> List[dict]:
+    event = {
+        "id": str(uuid.uuid4()),
+        "type": event_type,
+        "status": status,
+        "note": (note or "").strip() or None,
+        "actor_id": str(actor.get("_id") or "") if actor else None,
+        "actor_role": actor.get("role") if actor else None,
+        "actor_name": actor.get("name") if actor else None,
+        "created_at": created_at or datetime.now(timezone.utc).isoformat(),
+    }
+    return [*(history or []), event]
+
+
+def build_ticket_timeline(ticket: dict) -> List[dict]:
+    history = list(ticket.get("status_history") or [])
+    if not history:
+        created_at = ticket.get("created_at") or datetime.now(timezone.utc).isoformat()
+        history = [{
+            "id": f"{ticket.get('id')}-created",
+            "type": "created",
+            "status": ticket.get("status") or "waiting_on_admin",
+            "note": "Ticket opened",
+            "actor_id": ticket.get("user_id"),
+            "actor_role": "user",
+            "actor_name": ticket.get("user_name"),
+            "created_at": created_at,
+        }]
+
+    normalized = []
+    for event in history:
+        normalized.append({
+            "id": event.get("id") or str(uuid.uuid4()),
+            "type": event.get("type") or "status_change",
+            "status": event.get("status") or ticket.get("status") or "open",
+            "note": (event.get("note") or "").strip() or None,
+            "actor_id": event.get("actor_id"),
+            "actor_role": event.get("actor_role"),
+            "actor_name": event.get("actor_name"),
+            "created_at": event.get("created_at") or ticket.get("created_at"),
+        })
+    normalized.sort(key=lambda item: item.get("created_at") or "")
+    return normalized
+
+
 def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dict:
     serialized = dict(ticket)
     if "_id" in serialized:
@@ -7261,6 +7306,7 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
     thread = messages or []
     serialized["messages"] = thread
     serialized["message_count"] = len(thread)
+    serialized["status_history"] = build_ticket_timeline(ticket)
     if thread:
         serialized["last_message_at"] = thread[-1].get("created_at") or serialized.get("created_at")
         serialized["last_message"] = thread[-1].get("message")
@@ -14693,6 +14739,14 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot contact support")
     created_at = datetime.now(timezone.utc).isoformat()
+    status_history = _append_ticket_status_event(
+        [],
+        event_type="created",
+        status="waiting_on_admin",
+        actor=user,
+        note="Ticket opened",
+        created_at=created_at,
+    )
     ticket_doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
@@ -14704,6 +14758,7 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "status": "waiting_on_admin",
         "created_at": created_at,
         "updated_at": created_at,
+        "status_history": status_history,
     }
     await db.tickets.insert_one(ticket_doc)
     await db.ticket_messages.insert_one({
@@ -15174,6 +15229,21 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         "is_admin_reply": is_admin_reply,
     }
     await db.ticket_messages.insert_one(message_doc)
+    updated_ticket = await db.tickets.find_one({"id": ticket_id})
+    status_history = list(updated_ticket.get("status_history") or []) if updated_ticket else []
+    status_history = _append_ticket_status_event(
+        status_history,
+        event_type="reply",
+        status=next_status,
+        actor=user,
+        note=message,
+        created_at=created_at,
+    )
+    if updated_ticket:
+        await db.tickets.update_one(
+            {"id": ticket_id},
+            {"$set": {"status_history": status_history}},
+        )
     await db.tickets.update_one(
         {"id": ticket_id},
         {"$set": {
@@ -16723,9 +16793,19 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
     if status not in allowed_statuses:
         raise HTTPException(status_code=400, detail="Invalid ticket status")
 
+    ticket = await db.tickets.find_one({"id": ticket_id})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    status_history = _append_ticket_status_event(
+        list(ticket.get("status_history") or []),
+        event_type="status_change",
+        status=status,
+        actor=user,
+        note=f"Ticket marked {status.replace('_', ' ')}",
+    )
     await db.tickets.update_one(
         {"id": ticket_id},
-        {"$set": {"status": status, "handled_by": user["_id"], "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {"status": status, "handled_by": user["_id"], "updated_at": datetime.now(timezone.utc).isoformat(), "status_history": status_history}}
     )
     return {"message": "Ticket updated"}
 
