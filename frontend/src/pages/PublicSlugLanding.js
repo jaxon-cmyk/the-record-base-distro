@@ -97,10 +97,25 @@ function PublicLabelSite({ site }) {
             </div>
             <div className="space-y-4">
               {(site.staff || []).length ? site.staff.map((member, index) => (
-                <div key={`${member.name}-${index}`} className="rounded-2xl border border-white/10 bg-black/20 p-4">
-                  <p className="font-medium text-white">{member.name}</p>
-                  <p className="text-sm text-[#66a8ff]">{member.title}</p>
-                  {member.description && <p className="mt-2 text-sm text-gray-400">{member.description}</p>}
+                <div key={`${member.name}-${index}`} className="overflow-hidden rounded-2xl border border-white/10 bg-black/20">
+                  <div className="grid gap-4 p-4 sm:grid-cols-[96px_minmax(0,1fr)] sm:items-start">
+                    <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-white/5">
+                      {member.image_url ? (
+                        <img
+                          src={member.image_url}
+                          alt={member.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Users className="h-8 w-8 text-[#66a8ff]" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-medium text-white">{member.name}</p>
+                      <p className="text-sm text-[#66a8ff]">{member.title}</p>
+                      {member.description && <p className="mt-2 text-sm text-gray-400">{member.description}</p>}
+                    </div>
+                  </div>
                 </div>
               )) : (
                 <p className="text-sm text-gray-400">No staff cards have been added yet.</p>
@@ -115,14 +130,29 @@ function PublicLabelSite({ site }) {
             </div>
             <div className="space-y-4">
               {(site.artists || []).length ? site.artists.map((artist, index) => (
-                <div key={`${artist.name}-${index}`} className="rounded-2xl border border-white/10 bg-black/20 p-4">
-                  <p className="font-medium text-white">{artist.name}</p>
-                  {artist.headline && <p className="mt-2 text-sm text-gray-400">{artist.headline}</p>}
-                  {artist.public_slug && (
-                    <a href={`/${artist.public_slug}`} className="mt-2 inline-flex text-sm text-[#66a8ff] hover:underline">
-                      Open artist page
-                    </a>
-                  )}
+                <div key={`${artist.name}-${index}`} className="overflow-hidden rounded-2xl border border-white/10 bg-black/20">
+                  <div className="grid gap-4 p-4 sm:grid-cols-[96px_minmax(0,1fr)] sm:items-start">
+                    <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-white/5">
+                      {artist.image_url ? (
+                        <img
+                          src={artist.image_url}
+                          alt={artist.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Music2 className="h-8 w-8 text-[#66a8ff]" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-medium text-white">{artist.name}</p>
+                      {artist.headline && <p className="mt-2 text-sm text-gray-400">{artist.headline}</p>}
+                      {artist.public_slug && (
+                        <a href={`/${artist.public_slug}`} className="mt-2 inline-flex text-sm text-[#66a8ff] hover:underline">
+                          Open artist page
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )) : (
                 <p className="text-sm text-gray-400">No artist cards have been added yet.</p>

@@ -3,7 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles } from './ProtectedRoute';
 import { 
-  LayoutDashboard, Music, Upload, Wallet, Wrench, Users, Globe,
+  LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -25,7 +25,7 @@ import {
 import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
-import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasArtistWebsiteAccess, hasTeamAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
 import { paymentsAPI } from '../lib/api';
 import { toast } from './ui/sonner';
 
@@ -138,8 +138,6 @@ export function Layout({ children }) {
       { path: '/fans', label: 'Fans', icon: Radio },
       { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
-      { path: '/website', label: 'Website', icon: Globe, requiresLabel: true },
-      { path: '/artist-site', label: 'Artist Site', icon: Music, requiresArtistWebsite: true },
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
       { path: '/support', label: 'Support', icon: HelpCircle },
     ];
@@ -221,10 +219,6 @@ export function Layout({ children }) {
       }
       return false;
     }
-    if (item.requiresArtistWebsite && !hasArtistWebsiteAccess(user)) {
-      e.preventDefault();
-      return false;
-    }
     if (item.requiresBank && !canAccessBank) {
       e.preventDefault();
       return false;
@@ -253,7 +247,7 @@ export function Layout({ children }) {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
-                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !canAccessArtistRoster) || (item.requiresBank && !canAccessBank) || (item.requiresArtistWebsite && !hasArtistWebsiteAccess(user));
+                const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !canAccessArtistRoster) || (item.requiresBank && !canAccessBank);
                 
                 return (
                   <Link
