@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
-import { authAPI, billingAPI, complianceAPI, dashboardAPI, releasesAPI } from '../lib/api';
+import { authAPI, billingAPI, complianceAPI, dashboardAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess } from '../lib/entitlements';
 import TrialOfferBanner from '../components/TrialOfferBanner';
+import { toast } from '../components/ui/sonner';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -30,6 +31,7 @@ export default function Dashboard() {
   const [complianceFile, setComplianceFile] = useState(null);
   const [complianceSaving, setComplianceSaving] = useState(false);
   const [complianceFeedback, setComplianceFeedback] = useState('');
+  const [startingTrial, setStartingTrial] = useState(false);
 
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
@@ -116,6 +118,24 @@ export default function Dashboard() {
       setComplianceFeedback(err.response?.data?.detail || 'Failed to upload compliance document.');
     } finally {
       setComplianceSaving(false);
+    }
+  };
+
+  const handleStartTrial = async () => {
+    const trialPlan = (user?.trial_offer_plan || '').toLowerCase();
+    if (!['manager', 'label'].includes(trialPlan)) return;
+
+    setStartingTrial(true);
+    try {
+      const { data } = await paymentsAPI.createCheckout(window.location.origin, trialPlan);
+      if (!data?.url) {
+        throw new Error('Stripe checkout did not return a redirect URL.');
+      }
+      window.location.href = data.url;
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Could not start the free trial checkout.');
+    } finally {
+      setStartingTrial(false);
     }
   };
 
@@ -232,6 +252,8 @@ export default function Dashboard() {
             expires_at: user.trial_offer_expires_at,
             visible: user.trial_offer_visible,
           } : null}
+          onStartTrial={handleStartTrial}
+          isStartingTrial={startingTrial}
           onDismiss={async () => {
             try {
               await billingAPI.dismissTrialOffer();

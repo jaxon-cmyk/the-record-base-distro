@@ -1,7 +1,7 @@
 import { Button } from './ui/button';
-import { Sparkles, X } from 'lucide-react';
+import { ArrowRight, Sparkles, X } from 'lucide-react';
 
-export default function TrialOfferBanner({ trialOffer, onDismiss, className = '' }) {
+export default function TrialOfferBanner({ trialOffer, onDismiss, onStartTrial, isStartingTrial = false, className = '' }) {
   if (!trialOffer?.visible) return null;
 
   const planLabel = (trialOffer.plan || 'manager').toLowerCase() === 'label' ? 'Label' : 'Manager';
@@ -20,11 +20,22 @@ export default function TrialOfferBanner({ trialOffer, onDismiss, className = ''
               You have been preselected for a 7-day free {planLabel} trial.
             </h3>
             <p className="text-sm text-cyan-50/90 mt-2">
-              Open Billing Center to start it, or dismiss this notice for today if you want to come back later.
+              Start it now to launch the Stripe checkout for your preselected plan, or dismiss this notice for today if you want to come back later.
             </p>
             <p className="text-xs text-cyan-100/75 mt-2">
               Offer window ends on {expiresAt}.
             </p>
+            {onStartTrial && (
+              <Button
+                type="button"
+                onClick={onStartTrial}
+                disabled={isStartingTrial}
+                className="mt-4 bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+              >
+                {isStartingTrial ? 'Starting...' : 'Get Free Trial'}
+                {!isStartingTrial && <ArrowRight className="ml-2 w-4 h-4" />}
+              </Button>
+            )}
           </div>
         </div>
         {onDismiss && (

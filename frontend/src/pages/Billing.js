@@ -78,6 +78,8 @@ export default function Billing() {
             expires_at: user.trial_offer_expires_at,
             visible: user.trial_offer_visible,
           } : null)}
+          onStartTrial={() => startCheckout((summary?.trial_offer?.plan || user?.trial_offer_plan || 'manager').toLowerCase())}
+          isStartingTrial={checkoutPlan === (summary?.trial_offer?.plan || user?.trial_offer_plan || '').toLowerCase()}
           onDismiss={async () => {
             try {
               await billingAPI.dismissTrialOffer();
