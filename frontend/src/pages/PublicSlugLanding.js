@@ -3,9 +3,18 @@ import { useParams } from 'react-router-dom';
 import { Loader2, Mail, Globe, Instagram, Youtube, Users, Music2, Sparkles, ExternalLink, Radio } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
+import { normalizeExternalUrl } from '../lib/utils';
 import AffiliateLanding from './AffiliateLanding';
 
 function PublicLabelSite({ site }) {
+  const labelLinks = [
+    ['Website', normalizeExternalUrl('website', site.website_url), Globe],
+    ['Instagram', normalizeExternalUrl('instagram', site.instagram_url), Instagram],
+    ['TikTok', normalizeExternalUrl('tiktok', site.tiktok_url), ExternalLink],
+    ['YouTube', normalizeExternalUrl('youtube', site.youtube_url), Youtube],
+    ['Contact', site.contact_email ? `mailto:${site.contact_email}` : '', Mail],
+  ].filter(([, href]) => href);
+
   return (
     <div className="min-h-screen bg-[#050505] text-white">
       <section className="relative overflow-hidden border-b border-white/10">
@@ -25,37 +34,24 @@ function PublicLabelSite({ site }) {
               </p>
 
               <div className="mt-8 flex flex-wrap gap-3">
-                {site.website_url && (
-                  <a href={site.website_url} target="_blank" rel="noreferrer">
-                    <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                      <Globe className="mr-2 h-4 w-4" />
-                      Website
+                {labelLinks.map(([label, href, Icon]) => (
+                  <a
+                    key={label}
+                    href={href}
+                    target={label === 'Contact' ? undefined : '_blank'}
+                    rel={label === 'Contact' ? undefined : 'noreferrer'}
+                  >
+                    <Button
+                      className={label === 'Contact'
+                        ? 'border border-white/10 bg-white/5 text-white hover:bg-white/10'
+                        : 'bg-[#0070f3] text-white hover:bg-[#328bf6]'}
+                      variant={label === 'Contact' ? 'outline' : 'default'}
+                    >
+                      <Icon className="mr-2 h-4 w-4" />
+                      {label}
                     </Button>
                   </a>
-                )}
-                {site.contact_email && (
-                  <a href={`mailto:${site.contact_email}`}>
-                    <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                      <Mail className="mr-2 h-4 w-4" />
-                      Contact
-                    </Button>
-                  </a>
-                )}
-              </div>
-
-              <div className="mt-8 flex flex-wrap gap-3 text-sm text-gray-300">
-                {site.instagram_url && (
-                  <a href={site.instagram_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                    <Instagram className="h-4 w-4 text-[#66a8ff]" />
-                    Instagram
-                  </a>
-                )}
-                {site.youtube_url && (
-                  <a href={site.youtube_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                    <Youtube className="h-4 w-4 text-red-300" />
-                    YouTube
-                  </a>
-                )}
+                ))}
               </div>
             </div>
 
@@ -80,12 +76,6 @@ function PublicLabelSite({ site }) {
           <div className="rounded-3xl border border-white/10 bg-surface p-6">
             <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">About Us</p>
             <p className="mt-4 text-sm leading-7 text-gray-300">{site.about}</p>
-          </div>
-          <div className="rounded-3xl border border-white/10 bg-surface p-6">
-            <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Home</p>
-            <p className="mt-4 text-sm leading-7 text-gray-300">
-              Welcome to {site.label_name}. This home page can introduce the roster, the brand story, and the current mission.
-            </p>
           </div>
         </div>
 
@@ -167,6 +157,15 @@ function PublicLabelSite({ site }) {
 
 function PublicArtistWebsite({ site, artistProfile }) {
   const releases = artistProfile?.releases || [];
+  const artistLinks = [
+    ['Website', normalizeExternalUrl('website', site.website_url), Globe],
+    ['Spotify', normalizeExternalUrl('spotify', site.spotify_url), Music2],
+    ['Apple Music', normalizeExternalUrl('website', site.apple_music_url), ExternalLink],
+    ['Instagram', normalizeExternalUrl('instagram', site.instagram_url), Instagram],
+    ['TikTok', normalizeExternalUrl('tiktok', site.tiktok_url), ExternalLink],
+    ['YouTube', normalizeExternalUrl('youtube', site.youtube_url), Youtube],
+    ['Contact', site.contact_email ? `mailto:${site.contact_email}` : '', Mail],
+  ].filter(([, href]) => href);
   return (
     <div className="min-h-screen bg-[#050505] text-white">
       <section className="relative overflow-hidden border-b border-white/10">
@@ -186,41 +185,21 @@ function PublicArtistWebsite({ site, artistProfile }) {
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 {site.cta_url && (
-                  <a href={site.cta_url} target="_blank" rel="noreferrer">
+                  <a href={normalizeExternalUrl('website', site.cta_url)} target="_blank" rel="noreferrer">
                     <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                       <ExternalLink className="mr-2 h-4 w-4" />
                       {site.cta_label || 'Listen Now'}
                     </Button>
                   </a>
                 )}
-                {site.contact_email && (
-                  <a href={`mailto:${site.contact_email}`}>
-                    <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                      <Mail className="mr-2 h-4 w-4" />
-                      Contact
+                {artistLinks.map(([label, href, Icon]) => (
+                  <a key={label} href={href} target={label === 'Contact' ? undefined : '_blank'} rel={label === 'Contact' ? undefined : 'noreferrer'}>
+                    <Button variant={label === 'Contact' ? 'outline' : 'outline'} className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                      <Icon className="mr-2 h-4 w-4" />
+                      {label}
                     </Button>
                   </a>
-                )}
-              </div>
-              <div className="mt-8 flex flex-wrap gap-3 text-sm text-gray-300">
-                {site.spotify_url && (
-                  <a href={site.spotify_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                    <Music2 className="h-4 w-4 text-[#66a8ff]" />
-                    Spotify
-                  </a>
-                )}
-                {site.instagram_url && (
-                  <a href={site.instagram_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                    <Instagram className="h-4 w-4 text-[#66a8ff]" />
-                    Instagram
-                  </a>
-                )}
-                {site.youtube_url && (
-                  <a href={site.youtube_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                    <Youtube className="h-4 w-4 text-red-300" />
-                    YouTube
-                  </a>
-                )}
+                ))}
               </div>
             </div>
 
@@ -245,12 +224,6 @@ function PublicArtistWebsite({ site, artistProfile }) {
           <div className="rounded-3xl border border-white/10 bg-surface p-6">
             <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">About</p>
             <p className="mt-4 text-sm leading-7 text-gray-300">{site.about}</p>
-          </div>
-          <div className="rounded-3xl border border-white/10 bg-surface p-6">
-            <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Music</p>
-            <p className="mt-4 text-sm leading-7 text-gray-300">
-              Share your best links, a call to action, and a clean public page fans can remember.
-            </p>
           </div>
         </div>
 
@@ -360,6 +333,7 @@ export default function PublicSlugLanding() {
       hero_image_url: artistProfile.featured_release?.artwork_url || '',
       spotify_url: artistProfile.spotify_uri || '',
       instagram_url: artistProfile.instagram || '',
+      tiktok_url: artistProfile.tiktok || '',
       youtube_url: artistProfile.youtube || '',
       contact_email: '',
       cta_label: 'Open Profile',

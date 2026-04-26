@@ -10109,6 +10109,7 @@ class LabelSiteCreate(BaseModel):
     hero_image_url: Optional[str] = None
     website_url: Optional[str] = None
     instagram_url: Optional[str] = None
+    tiktok_url: Optional[str] = None
     youtube_url: Optional[str] = None
     contact_email: Optional[EmailStr] = None
     active: bool = True
@@ -10124,6 +10125,7 @@ class LabelSiteUpdate(BaseModel):
     hero_image_url: Optional[str] = None
     website_url: Optional[str] = None
     instagram_url: Optional[str] = None
+    tiktok_url: Optional[str] = None
     youtube_url: Optional[str] = None
     contact_email: Optional[EmailStr] = None
     active: Optional[bool] = None
@@ -15247,6 +15249,7 @@ async def load_label_site_for_user(user: dict) -> dict:
         "hero_image_url": None,
         "website_url": None,
         "instagram_url": None,
+        "tiktok_url": None,
         "youtube_url": None,
         "contact_email": user.get("email"),
         "active": True,
@@ -15344,6 +15347,7 @@ async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: R
         "hero_image_url": (payload.get("hero_image_url") or (existing or {}).get("hero_image_url") or None),
         "website_url": (payload.get("website_url") or (existing or {}).get("website_url") or None),
         "instagram_url": (payload.get("instagram_url") or (existing or {}).get("instagram_url") or None),
+        "tiktok_url": (payload.get("tiktok_url") or (existing or {}).get("tiktok_url") or None),
         "youtube_url": (payload.get("youtube_url") or (existing or {}).get("youtube_url") or None),
         "contact_email": (payload.get("contact_email") or (existing or {}).get("contact_email") or user.get("email")),
         "active": bool(payload.get("active") if "active" in payload else (existing or {}).get("active", True)),

@@ -24,6 +24,7 @@ const initialForm = {
   hero_image_url: '',
   website_url: '',
   instagram_url: '',
+  tiktok_url: '',
   youtube_url: '',
   contact_email: '',
   active: true,
@@ -69,6 +70,7 @@ export default function LabelWebsite() {
           hero_image_url: data?.hero_image_url || '',
           website_url: data?.website_url || '',
           instagram_url: data?.instagram_url || '',
+          tiktok_url: data?.tiktok_url || '',
           youtube_url: data?.youtube_url || '',
           contact_email: data?.contact_email || '',
           active: data?.active !== false,
@@ -150,6 +152,7 @@ export default function LabelWebsite() {
         hero_image_url: form.hero_image_url.trim() || null,
         website_url: form.website_url.trim() || null,
         instagram_url: form.instagram_url.trim() || null,
+        tiktok_url: form.tiktok_url.trim() || null,
         youtube_url: form.youtube_url.trim() || null,
         contact_email: form.contact_email.trim() || null,
         active: Boolean(form.active),
@@ -175,6 +178,7 @@ export default function LabelWebsite() {
         hero_image_url: data?.hero_image_url || '',
         website_url: data?.website_url || '',
         instagram_url: data?.instagram_url || '',
+        tiktok_url: data?.tiktok_url || '',
         youtube_url: data?.youtube_url || '',
         contact_email: data?.contact_email || '',
         active: data?.active !== false,
@@ -264,6 +268,10 @@ export default function LabelWebsite() {
             <div>
               <Label className="text-gray-300">Instagram URL</Label>
               <Input value={form.instagram_url} onChange={(e) => updateField('instagram_url', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="https://instagram.com/..." />
+            </div>
+            <div>
+              <Label className="text-gray-300">TikTok URL</Label>
+              <Input value={form.tiktok_url} onChange={(e) => updateField('tiktok_url', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="https://tiktok.com/@..." />
             </div>
             <div>
               <Label className="text-gray-300">YouTube URL</Label>
