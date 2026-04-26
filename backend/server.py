@@ -2440,7 +2440,7 @@ LABEL_BANK_ROLES = {"label_owner", "label_manager"}
 
 
 def should_scope_bank_to_label_team(user: dict) -> bool:
-    return user.get("role") in LABEL_BANK_ROLES and bool(get_effective_team_id(user))
+    return bool(get_effective_team_id(user)) and user.get("role") not in INTERNAL_ROLES and user.get("role") != "viewer"
 
 
 def collect_scope_user_identifiers(scope_users: List[dict]) -> list:
@@ -8947,6 +8947,11 @@ def resolve_user_record_id(user_id):
     return text_id
 
 
+def resolve_label_finance_owner_id(user: dict):
+    team_owner_id = get_effective_team_id(user) or user.get("_id")
+    return resolve_user_record_id(team_owner_id)
+
+
 async def log_compliance_event(*, admin_user: dict, artist_user: dict, action: str, occurred_at: datetime) -> None:
     admin_name = (admin_user.get("name") or admin_user.get("email") or "Admin").strip()
     artist_name = (
@@ -11873,27 +11878,35 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
 @api_router.get("/billing/summary")
 async def get_billing_summary(request: Request):
     user = await get_current_user(request)
-    trial_offer = get_trial_offer_state(user)
+    billing_user = user
+    billing_owner_id = resolve_label_finance_owner_id(user)
+    current_user_id = resolve_user_record_id(user.get("_id"))
+    if billing_owner_id != current_user_id:
+        owner_doc = await db.users.find_one({"_id": billing_owner_id})
+        if owner_doc:
+            billing_user = owner_doc
+
+    trial_offer = get_trial_offer_state(billing_user)
 
     transactions = await db.payment_transactions.find(
-        {"user_id": user["_id"]},
+        {"user_id": billing_owner_id},
         {"_id": 0}
     ).sort("created_at", -1).to_list(20)
 
-    selected_plan = (user.get("plan") or "").strip().lower() or None
-    active_paid_plan = (user.get("active_paid_plan") or "").strip().lower() or None
+    selected_plan = (billing_user.get("plan") or "").strip().lower() or None
+    active_paid_plan = (billing_user.get("active_paid_plan") or "").strip().lower() or None
     display_plan = active_paid_plan or selected_plan or "artist"
-    subscription_status = (user.get("subscription_status") or "").strip().lower() or ("active" if user.get("has_paid_subscription") else None)
+    subscription_status = (billing_user.get("subscription_status") or "").strip().lower() or ("active" if billing_user.get("has_paid_subscription") else None)
     issue_states = {"past_due", "unpaid", "incomplete", "incomplete_expired", "paused"}
     billing_status = (
         "canceling"
-        if subscription_status == "canceling" and user.get("has_paid_subscription")
+        if subscription_status == "canceling" and billing_user.get("has_paid_subscription")
         else subscription_status
-        if subscription_status in {"active", "trialing"} and user.get("has_paid_subscription")
+        if subscription_status in {"active", "trialing"} and billing_user.get("has_paid_subscription")
         else subscription_status
         if subscription_status in issue_states
         else "selected"
-        if selected_plan in {"manager", "label"} and not user.get("has_paid_subscription")
+        if selected_plan in {"manager", "label"} and not billing_user.get("has_paid_subscription")
         else "free"
     )
     account_plan = active_paid_plan or "artist"
@@ -11925,13 +11938,13 @@ async def get_billing_summary(request: Request):
     latest_paid_transaction = next(
         (
             item for item in paid_transactions
-            if (item.get("plan") or "").strip().lower() == (user.get("active_paid_plan") or "").strip().lower()
+            if (item.get("plan") or "").strip().lower() == (billing_user.get("active_paid_plan") or "").strip().lower()
         ),
         None,
     )
     renewal_date = None
-    if user.get("subscription_current_period_end"):
-        renewal_date = user.get("subscription_current_period_end")
+    if billing_user.get("subscription_current_period_end"):
+        renewal_date = billing_user.get("subscription_current_period_end")
     if latest_paid_transaction and latest_paid_transaction.get("created_at"):
         try:
             if not renewal_date:
@@ -11947,13 +11960,13 @@ async def get_billing_summary(request: Request):
         "selected_plan": selected_plan,
         "active_paid_plan": active_paid_plan,
         "role": user.get("role"),
-        "has_paid_subscription": bool(user.get("has_paid_subscription")),
+        "has_paid_subscription": bool(billing_user.get("has_paid_subscription")),
         "subscription_status": subscription_status,
-        "subscription_cancel_at_period_end": bool(user.get("subscription_cancel_at_period_end")),
-        "subscription_current_period_end": user.get("subscription_current_period_end"),
+        "subscription_cancel_at_period_end": bool(billing_user.get("subscription_cancel_at_period_end")),
+        "subscription_current_period_end": billing_user.get("subscription_current_period_end"),
         "trial_offer": trial_offer,
-        "subscription_last_stripe_event": user.get("subscription_last_stripe_event"),
-        "subscription_last_stripe_event_at": user.get("subscription_last_stripe_event_at"),
+        "subscription_last_stripe_event": billing_user.get("subscription_last_stripe_event"),
+        "subscription_last_stripe_event_at": billing_user.get("subscription_last_stripe_event_at"),
         "billing_status": billing_status,
         "renewal_date": renewal_date,
         "invoice_count": paid_transaction_count,
@@ -12637,7 +12650,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     
     release_doc = {
         "id": str(uuid.uuid4()),
-        "user_id": user["_id"],
+        "user_id": resolve_label_finance_owner_id(user),
         "team_id": get_effective_team_id(user),
         "parent_label_name": parent_label_name,
         "sublabel_name": sublabel_name,
@@ -14599,8 +14612,14 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     assigned_artists = await db.releases.aggregate(assigned_pipeline).to_list(5)
     
     # Build earnings and imported stream activity chart data from royalty transaction history
+    scope_users = [user]
+    if should_scope_bank_to_label_team(user):
+        scoped_users = await get_label_bank_scope_users(user)
+        if scoped_users:
+            scope_users = scoped_users
+    scope_user_ids = collect_scope_user_identifiers(scope_users)
     transaction_history = await db.transaction_history.find(
-        {"user_id": user["_id"]},
+        {"user_id": {"$in": scope_user_ids}},
         {"_id": 0, "created_at": 1, "amount": 1, "estimated_amount": 1, "stream_count": 1, "source_platform": 1, "period": 1, "description": 1, "type": 1}
     ).sort("created_at", 1).to_list(250)
 
