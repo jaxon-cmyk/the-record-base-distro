@@ -84,6 +84,7 @@ export default function AdminBilling() {
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
   const [selectedPlan, setSelectedPlan] = useState('enterprise');
+  const [selectedTrialPlan, setSelectedTrialPlan] = useState('manager');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -119,6 +120,11 @@ export default function AdminBilling() {
     if (!selectedUser) return;
     setSelectedPlan((selectedUser.plan || 'artist').toLowerCase());
     setTeamAccessEnabled(Boolean(selectedUser.team_access_enabled));
+    setSelectedTrialPlan(
+      ['manager', 'label'].includes((selectedUser.trial_offer_plan || '').toLowerCase())
+        ? (selectedUser.trial_offer_plan || '').toLowerCase()
+        : (['manager', 'label'].includes((selectedUser.plan || '').toLowerCase()) ? (selectedUser.plan || '').toLowerCase() : 'manager')
+    );
   }, [selectedUser]);
 
   const filteredUsers = useMemo(() => {
@@ -188,9 +194,9 @@ export default function AdminBilling() {
 
   const grantTrialOffer = async (user) => {
     if (!user) return;
-    const plan = (selectedPlan || '').toLowerCase();
+    const plan = (selectedTrialPlan || '').toLowerCase();
     if (!['manager', 'label'].includes(plan)) {
-      setError('Choose Manager or Label before granting a trial.');
+      setError('Choose Manager or Label for the trial offer before granting it.');
       return;
     }
     if (!window.confirm(`Grant a 7-day free ${plan} trial to ${user.name || user.email}?`)) return;
@@ -337,7 +343,7 @@ export default function AdminBilling() {
                     </div>
                     <div className="flex items-end gap-2">
                       <Button
-                      onClick={() => persistUser(selectedUser, selectedPlan, { teamAccessEnabled })}
+                        onClick={() => persistUser(selectedUser, selectedPlan, { teamAccessEnabled })}
                         disabled={!selectedUser || savingUserId === selectedUser?.id}
                         className="flex-1 bg-[#0070f3] hover:bg-[#328bf6] text-white"
                       >
@@ -440,11 +446,23 @@ export default function AdminBilling() {
                         <p className="text-sm text-gray-400">Grant or revoke a 7-day trial offer for this account.</p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-3">
+                      <div className="w-full sm:w-56">
+                        <label className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2 block">Trial Plan</label>
+                        <Select value={selectedTrialPlan} onValueChange={setSelectedTrialPlan}>
+                          <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-surface border-white/10">
+                            <SelectItem value="manager" className="text-white hover:bg-white/10">Manager</SelectItem>
+                            <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
                       <Button
                         type="button"
                         onClick={() => grantTrialOffer(selectedUser)}
-                        disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'label'].includes((selectedPlan || '').toLowerCase())}
+                        disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'label'].includes((selectedTrialPlan || '').toLowerCase())}
                         className="bg-cyan-600 hover:bg-cyan-500 text-white border-0"
                       >
                         {grantingTrialUserId === selectedUser?.id ? (
@@ -477,7 +495,7 @@ export default function AdminBilling() {
                       </Button>
                     </div>
                     <p className="mt-3 text-xs text-gray-400">
-                      Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout.
+                      Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout. This does not change the account's current plan.
                     </p>
                   </div>
                 </div>
