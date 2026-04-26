@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { toolsAPI, releasesAPI, billingAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
@@ -9,9 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { motion } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
-import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasBrandingAccess, hasTeamAccess } from '../lib/entitlements';
 import {
-  Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Loader2,
+  Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Globe, Loader2,
   Music, Sparkles, Wrench, Youtube
 } from 'lucide-react';
 
@@ -158,7 +159,26 @@ export default function Tools() {
     active_paid_plan: billingSummary?.active_paid_plan || user?.active_paid_plan,
     has_paid_subscription: billingSummary?.has_paid_subscription ?? user?.has_paid_subscription,
   });
+  const canAccessLabelWebsite = hasTeamAccess(user);
   const selectedTheme = marketingThemePresets.find((theme) => theme.key === promoThemeKey) || marketingThemePresets[0];
+  const websiteTools = [
+    {
+      path: '/website',
+      label: 'Website',
+      description: 'Open the label website builder and manage your public website.',
+      icon: Globe,
+      locked: !canAccessLabelWebsite,
+      lockLabel: 'Label access required',
+    },
+    {
+      path: '/artist-site',
+      label: 'Artist Website',
+      description: 'Open the artist website builder and finish your public artist page.',
+      icon: Music,
+      locked: false,
+      lockLabel: '',
+    },
+  ];
 
   useEffect(() => {
     if (!selectedPromoRelease) return;
@@ -315,8 +335,63 @@ export default function Tools() {
             Tools
           </h1>
           <p className="text-gray-400 mt-1">
-            Manage fixes, promo links, lyrics, campaigns, and special access requests.
+            Manage fixes, promo links, lyrics, campaigns, website builders, and special access requests.
           </p>
+        </div>
+
+        <div className="mb-6 rounded-2xl border border-white/10 bg-[linear-gradient(135deg,rgba(0,112,243,0.12),rgba(255,255,255,0.03))] p-5">
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">Website Tools</p>
+              <h2 className="mt-1 font-unbounded text-lg text-white">Quickly launch your public sites</h2>
+            </div>
+            <p className="text-sm text-gray-400">Jump straight to the website builders from the tools hub.</p>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {websiteTools.map((tool) => {
+              const Icon = tool.icon;
+              const content = (
+                <div className="h-full rounded-xl border border-white/10 bg-surface-elevated p-4 transition-colors hover:border-[#0070f3]/40 hover:bg-white/[0.03]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#0070f3]/15">
+                        <Icon className="h-5 w-5 text-[#66a8ff]" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-white">{tool.label}</p>
+                        <p className="text-sm text-gray-400">{tool.description}</p>
+                      </div>
+                    </div>
+                    {tool.locked && (
+                      <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[10px] uppercase tracking-[0.2em] text-gray-400">
+                        {tool.lockLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-4 flex items-center justify-between gap-3">
+                    <span className="text-xs text-gray-500">
+                      {tool.locked ? 'Not available on your current plan.' : 'Available now.'}
+                    </span>
+                    <span className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${tool.locked ? 'border border-white/10 bg-white/[0.03] text-gray-500' : 'bg-[#0070f3] text-white'}`}>
+                      {tool.locked ? 'Locked' : `Open ${tool.label}`}
+                      {!tool.locked && <ExternalLink className="h-3.5 w-3.5" />}
+                    </span>
+                  </div>
+                </div>
+              );
+
+              return tool.locked ? (
+                <div key={tool.path}>
+                  {content}
+                </div>
+              ) : (
+                <Link key={tool.path} to={tool.path} className="block">
+                  {content}
+                </Link>
+              );
+            })}
+          </div>
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">

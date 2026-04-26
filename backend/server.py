@@ -135,6 +135,8 @@ AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
+LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
+ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
@@ -212,6 +214,8 @@ def ensure_upload_dirs() -> None:
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    LABEL_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    ARTIST_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CHROMAPRINT_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -886,7 +890,23 @@ def has_enterprise_portal_access(user: dict) -> bool:
 def has_artist_site_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    return get_user_plan(user) == "artist" or user.get("role") == "artist"
+    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+        return True
+    plan = get_user_plan(user)
+    if plan in {"label", "enterprise"}:
+        return True
+    if user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"):
+        return True
+    return plan == "artist" or user.get("role") == "artist"
+
+
+def has_free_artist_site_access(user: dict) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+        return True
+    plan = get_user_plan(user)
+    return plan in {"label", "enterprise"} or bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
 
 
 def can_manage_team_members(user: dict) -> bool:
@@ -3510,6 +3530,25 @@ def validate_upload_file(file: UploadFile, *, allowed_extensions: set[str], max_
         except ValueError:
             pass
     return extension
+
+
+async def upload_image_file(file: UploadFile, *, upload_dir: Path, url_prefix: str, label: str = "Image") -> dict:
+    extension = validate_upload_file(file, allowed_extensions={"jpg", "jpeg", "png", "webp"}, max_bytes=8 * 1024 * 1024, label=label)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    file_id = uuid.uuid4().hex
+    filename = f"{file_id}.{extension}"
+    path = upload_dir / filename
+    try:
+        contents = await file.read()
+        path.write_bytes(contents)
+    finally:
+        await file.close()
+
+    return {
+        "message": "Image uploaded",
+        "image_url": f"{url_prefix}/{filename}",
+        "filename": filename,
+    }
 
 
 async def stream_upload_file_to_path(file: UploadFile, path: Path, *, max_bytes: int, chunk_size: int = 8 * 1024 * 1024) -> int:
@@ -11474,6 +11513,29 @@ async def create_artist_site_checkout(request: Request):
     if site_slug and site.get("slug") != site_slug:
         raise HTTPException(status_code=400, detail="Artist site slug does not match the current draft")
 
+    if has_free_artist_site_access(user):
+        now = datetime.now(timezone.utc).isoformat()
+        await db.artist_sites.update_one(
+            {"owner_key": resolve_artist_site_owner(user)},
+            {"$set": {
+                "payment_status": "paid",
+                "active": True,
+                "paid_at": now,
+                "payment_amount": 0,
+                "payment_currency": "usd",
+                "checkout_session_id": None,
+                "updated_at": now,
+            }},
+            upsert=True,
+        )
+        return {
+            "free": True,
+            "payment_status": "paid",
+            "artist_site_id": site.get("id"),
+            "artist_site_slug": site.get("slug"),
+            "message": "Artist website is included on your plan.",
+        }
+
     if (site.get("payment_status") or "").strip().lower() == "paid":
         raise HTTPException(status_code=400, detail="This artist website is already unlocked")
 
@@ -15296,6 +15358,14 @@ async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: R
     return serialize_label_site(merged)
 
 
+@api_router.post("/label-site/me/upload-image")
+async def upload_label_site_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if not has_team_access(user):
+        raise HTTPException(status_code=403, detail="Label site access is required")
+    return await upload_image_file(file, upload_dir=LABEL_SITE_UPLOAD_DIR, url_prefix="/uploads/label-sites")
+
+
 @api_router.post("/public/music-note-badge-check")
 async def check_music_note_badge(payload: BadgeEligibilityCheckCreate):
     return evaluate_music_note_badge_eligibility(payload.youtube_url)
@@ -15354,18 +15424,30 @@ async def save_my_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request
         "cta_label": (payload.get("cta_label") or (existing or {}).get("cta_label") or "Listen Now"),
         "cta_url": (payload.get("cta_url") or (existing or {}).get("cta_url") or None),
         "active": bool(payload.get("active") if "active" in payload else (existing or {}).get("active", False)),
-        "payment_status": (existing or {}).get("payment_status") or "unpaid",
+        "payment_status": "paid" if has_free_artist_site_access(user) else (existing or {}).get("payment_status") or "unpaid",
         "payment_amount": (existing or {}).get("payment_amount"),
         "payment_currency": (existing or {}).get("payment_currency"),
         "checkout_session_id": (existing or {}).get("checkout_session_id"),
-        "paid_at": (existing or {}).get("paid_at"),
+        "paid_at": datetime.now(timezone.utc).isoformat() if has_free_artist_site_access(user) else (existing or {}).get("paid_at"),
         "updated_at": now,
         "created_at": (existing or {}).get("created_at") or now,
     }
+    if has_free_artist_site_access(user):
+        merged["active"] = True
+        merged["payment_amount"] = 0
+        merged["payment_currency"] = "usd"
+        merged["checkout_session_id"] = None
     if not existing:
         merged["id"] = str(uuid.uuid4())
     await db.artist_sites.update_one({"owner_key": owner_key}, {"$set": merged}, upsert=True)
     return serialize_artist_site(merged)
+
+
+@api_router.post("/artist-site/me/upload-image")
+async def upload_artist_site_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_artist_site_plan(user)
+    return await upload_image_file(file, upload_dir=ARTIST_SITE_UPLOAD_DIR, url_prefix="/uploads/artist-sites")
 
 
 @api_router.get("/admin/site-staff")

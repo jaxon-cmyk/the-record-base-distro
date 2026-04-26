@@ -10,7 +10,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Switch } from '../components/ui/switch';
 import { useAuth } from '../contexts/AuthContext';
 import { artistSiteAPI, paymentsAPI } from '../lib/api';
-import { getEffectivePlan } from '../lib/entitlements';
+import { getEffectivePlan, hasFreeArtistWebsiteAccess } from '../lib/entitlements';
 import { toast } from '../components/ui/sonner';
 
 const initialForm = {
@@ -36,11 +36,13 @@ export default function ArtistWebsite() {
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [site, setSite] = useState(null);
   const plan = getEffectivePlan(user);
+  const hasFreeAccess = hasFreeArtistWebsiteAccess(user);
 
   useEffect(() => {
     let active = true;
@@ -89,6 +91,26 @@ export default function ArtistWebsite() {
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const uploadImage = async (file, onSuccess) => {
+    if (!file) return;
+    setError('');
+    setUploadingImage(true);
+    try {
+      const { data } = await artistSiteAPI.uploadImage(file);
+      const imageUrl = data?.image_url || '';
+      if (!imageUrl) {
+        throw new Error('Image upload did not return a URL.');
+      }
+      onSuccess(imageUrl);
+    } catch (err) {
+      const detail = err.response?.data?.detail || err.message || 'Failed to upload image.';
+      setError(detail);
+      toast.error(detail);
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   const saveDraft = async () => {
@@ -152,6 +174,10 @@ export default function ArtistWebsite() {
       if (!saved) {
         return;
       }
+      if (hasFreeAccess) {
+        toast.success('Artist site is included on your plan.');
+        return;
+      }
       const siteSlug = (saved?.slug || form.slug || site?.slug || '').trim();
       const { data } = await paymentsAPI.createArtistSiteCheckout(window.location.origin, siteSlug);
       if (!data?.url) {
@@ -167,8 +193,8 @@ export default function ArtistWebsite() {
     }
   };
 
-  const websiteIsPaid = (site?.payment_status || '').toLowerCase() === 'paid';
-  const canPurchase = plan === 'artist';
+  const websiteIsPaid = hasFreeAccess || (site?.payment_status || '').toLowerCase() === 'paid';
+  const canPurchase = plan === 'artist' && !hasFreeAccess;
 
   return (
     <Layout>
@@ -183,7 +209,8 @@ export default function ArtistWebsite() {
             <p className="text-xs uppercase tracking-[0.3em] text-[#66a8ff] mb-2">Artist website</p>
             <h1 className="font-unbounded text-3xl font-bold text-white">Build your artist site</h1>
             <p className="mt-2 max-w-2xl text-sm text-gray-400">
-              Create a public page at a root slug like <span className="text-white">/{form.slug || 'artistname'}</span> and unlock it forever with a one-time $1 payment.
+              Create a public page at a root slug like <span className="text-white">/{form.slug || 'artistname'}</span>
+              {hasFreeAccess ? ' and publish it as part of your plan.' : ' and unlock it forever with a one-time $1 payment.'}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -207,7 +234,7 @@ export default function ArtistWebsite() {
           </div>
         )}
 
-        {!canPurchase && (
+        {!hasFreeAccess && !canPurchase && (
           <div className="mb-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 text-amber-100">
             Artist sites are available on the Artist plan. You can still edit the draft, but checkout is only available once the account is on the Artist plan.
           </div>
@@ -220,15 +247,21 @@ export default function ArtistWebsite() {
                 <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">Public page</p>
                 <h2 className="mt-2 font-unbounded text-2xl text-white">Artist website builder</h2>
               </div>
-              <Button
-                type="button"
-                onClick={unlockSite}
-                disabled={purchasing || loading || !canPurchase || websiteIsPaid}
-                className="bg-emerald-500 text-white hover:bg-emerald-600"
-              >
-                {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
-                {websiteIsPaid ? 'Site unlocked' : 'Unlock for $1'}
-              </Button>
+              {hasFreeAccess ? (
+                <div className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-4 py-2 text-sm font-medium text-emerald-300">
+                  Included on your plan
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  onClick={unlockSite}
+                  disabled={purchasing || loading || !canPurchase || websiteIsPaid}
+                  className="bg-emerald-500 text-white hover:bg-emerald-600"
+                >
+                  {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                  {websiteIsPaid ? 'Site unlocked' : 'Unlock for $1'}
+                </Button>
+              )}
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -251,6 +284,16 @@ export default function ArtistWebsite() {
               <div>
                 <Label className="text-gray-300">Hero Image URL</Label>
                 <Input value={form.hero_image_url} onChange={(e) => updateField('hero_image_url', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="https://..." />
+                <Input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingImage}
+                  onChange={(e) => uploadImage(e.target.files?.[0], (imageUrl) => updateField('hero_image_url', imageUrl))}
+                  className="mt-2 bg-surface-elevated border-white/10 text-white file:mr-4 file:rounded-md file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-[#328bf6]"
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  {uploadingImage ? 'Uploading hero image...' : 'You can paste a URL or upload a file here.'}
+                </p>
               </div>
               <div>
                 <Label className="text-gray-300">Website URL</Label>
@@ -326,12 +369,18 @@ export default function ArtistWebsite() {
                   <Sparkles className="w-5 h-5 text-[#66a8ff]" />
                 </div>
                 <div>
-                  <h3 className="font-unbounded text-lg text-white">One-time purchase</h3>
-                  <p className="text-sm text-gray-400">Pay once and keep the site forever.</p>
+                  <h3 className="font-unbounded text-lg text-white">
+                    {hasFreeAccess ? 'Included on your plan' : 'One-time purchase'}
+                  </h3>
+                  <p className="text-sm text-gray-400">
+                    {hasFreeAccess ? 'Your label or enterprise plan includes the artist site at no extra cost.' : 'Pay once and keep the site forever.'}
+                  </p>
                 </div>
               </div>
               <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-                The checkout charges $1 exactly once. After payment, your site becomes public at the slug you chose.
+                {hasFreeAccess
+                  ? 'Once you save the draft, your site becomes public at the slug you chose.'
+                  : 'The checkout charges $1 exactly once. After payment, your site becomes public at the slug you chose.'}
               </div>
               <div className="mt-4 space-y-3 text-sm text-gray-300">
                 <div className="flex items-center gap-2"><Music2 className="h-4 w-4 text-[#66a8ff]" /> Music links and social links</div>

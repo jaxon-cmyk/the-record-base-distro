@@ -102,8 +102,16 @@ export function hasEnterprisePortalAccess(user) {
   return plan === 'enterprise' || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
 }
 
-export function hasArtistWebsiteAccess(user) {
+export function hasFreeArtistWebsiteAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
+  if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
+  const plan = getEffectivePlan(user);
+  if (plan === 'label' || plan === 'enterprise') return true;
+  return Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
+}
+
+export function hasArtistWebsiteAccess(user) {
+  if (hasFreeArtistWebsiteAccess(user)) return true;
   const plan = getEffectivePlan(user);
   return plan === 'artist' || user?.role === 'artist';
 }

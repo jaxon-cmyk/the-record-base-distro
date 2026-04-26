@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, Loader2, Plus, Save, Trash2, Globe, Instagram, Youtube, Users, Music2, Sparkles } from 'lucide-react';
 import { Layout } from '../components/Layout';
@@ -46,6 +45,7 @@ export default function LabelWebsite() {
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingImageKey, setUploadingImageKey] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const canAccess = hasTeamAccess(user);
@@ -99,6 +99,26 @@ export default function LabelWebsite() {
       ...current,
       [field]: current[field].map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: value } : item)),
     }));
+  };
+
+  const uploadImage = async (file, key, onSuccess) => {
+    if (!file) return;
+    setError('');
+    setUploadingImageKey(key);
+    try {
+      const { data } = await labelSiteAPI.uploadImage(file);
+      const imageUrl = data?.image_url || '';
+      if (!imageUrl) {
+        throw new Error('Image upload did not return a URL.');
+      }
+      onSuccess(imageUrl);
+    } catch (err) {
+      const detail = err.response?.data?.detail || err.message || 'Failed to upload image.';
+      setError(detail);
+      toast.error(detail);
+    } finally {
+      setUploadingImageKey('');
+    }
   };
 
   const addListItem = (field, factory) => {
@@ -230,6 +250,16 @@ export default function LabelWebsite() {
             <div>
               <Label className="text-gray-300">Hero Image URL</Label>
               <Input value={form.hero_image_url} onChange={(e) => updateField('hero_image_url', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="https://..." />
+              <Input
+                type="file"
+                accept="image/*"
+                disabled={uploadingImageKey === 'hero_image_url'}
+                onChange={(e) => uploadImage(e.target.files?.[0], 'hero_image_url', (imageUrl) => updateField('hero_image_url', imageUrl))}
+                className="mt-2 bg-surface-elevated border-white/10 text-white file:mr-4 file:rounded-md file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-[#328bf6]"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                {uploadingImageKey === 'hero_image_url' ? 'Uploading image...' : 'You can paste a URL or upload a file here.'}
+              </p>
             </div>
             <div>
               <Label className="text-gray-300">Instagram URL</Label>
@@ -264,6 +294,16 @@ export default function LabelWebsite() {
                     <Input value={item.name} onChange={(e) => updateListItem('staff', index, 'name', e.target.value)} className="bg-surface-elevated border-white/10 text-white" placeholder="Staff name" />
                     <Input value={item.title} onChange={(e) => updateListItem('staff', index, 'title', e.target.value)} className="bg-surface-elevated border-white/10 text-white" placeholder="Title" />
                     <Input value={item.image_url} onChange={(e) => updateListItem('staff', index, 'image_url', e.target.value)} className="bg-surface-elevated border-white/10 text-white md:col-span-2" placeholder="Portrait URL" />
+                    <Input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingImageKey === `staff-${index}`}
+                      onChange={(e) => uploadImage(e.target.files?.[0], `staff-${index}`, (imageUrl) => updateListItem('staff', index, 'image_url', imageUrl))}
+                      className="bg-surface-elevated border-white/10 text-white md:col-span-2 file:mr-4 file:rounded-md file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-[#328bf6]"
+                    />
+                    <p className="text-xs text-gray-500 md:col-span-2">
+                      {uploadingImageKey === `staff-${index}` ? 'Uploading portrait...' : 'Upload a portrait or keep using an image URL.'}
+                    </p>
                     <Textarea value={item.description} onChange={(e) => updateListItem('staff', index, 'description', e.target.value)} className="min-h-[90px] bg-surface-elevated border-white/10 text-white md:col-span-2" placeholder="Short bio or role description" />
                   </div>
                   <div className="mt-3 flex justify-end">
@@ -295,6 +335,16 @@ export default function LabelWebsite() {
                     <Input value={item.name} onChange={(e) => updateListItem('artists', index, 'name', e.target.value)} className="bg-surface-elevated border-white/10 text-white" placeholder="Artist name" />
                     <Input value={item.public_slug} onChange={(e) => updateListItem('artists', index, 'public_slug', e.target.value)} className="bg-surface-elevated border-white/10 text-white" placeholder="Public artist slug" />
                     <Input value={item.image_url} onChange={(e) => updateListItem('artists', index, 'image_url', e.target.value)} className="bg-surface-elevated border-white/10 text-white md:col-span-2" placeholder="Artist image URL" />
+                    <Input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingImageKey === `artist-${index}`}
+                      onChange={(e) => uploadImage(e.target.files?.[0], `artist-${index}`, (imageUrl) => updateListItem('artists', index, 'image_url', imageUrl))}
+                      className="bg-surface-elevated border-white/10 text-white md:col-span-2 file:mr-4 file:rounded-md file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-[#328bf6]"
+                    />
+                    <p className="text-xs text-gray-500 md:col-span-2">
+                      {uploadingImageKey === `artist-${index}` ? 'Uploading artist image...' : 'Upload an artist image or keep using an image URL.'}
+                    </p>
                     <Textarea value={item.headline} onChange={(e) => updateListItem('artists', index, 'headline', e.target.value)} className="min-h-[90px] bg-surface-elevated border-white/10 text-white md:col-span-2" placeholder="Artist headline or short bio" />
                   </div>
                   <div className="mt-3 flex justify-end">

@@ -123,11 +123,25 @@ export const publicAPI = {
 export const labelSiteAPI = {
   getMine: () => api.get('/label-site/me'),
   saveMine: (data) => api.put('/label-site/me', data),
+  uploadImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/label-site/me/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 export const artistSiteAPI = {
   getMine: () => api.get('/artist-site/me'),
   saveMine: (data) => api.put('/artist-site/me', data),
+  uploadImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/artist-site/me/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 export const careersAPI = {
