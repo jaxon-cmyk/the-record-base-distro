@@ -169,6 +169,10 @@ export const vevoAPI = {
 
 export const billingAPI = {
   getSummary: () => api.get('/billing/summary'),
+  cancelMySubscription: (reason) => api.post('/billing/cancel-my-subscription', {
+    reason: reason || undefined,
+  }),
+  dismissTrialOffer: () => api.post('/billing/trial-offer/dismiss'),
 };
 
 export const notificationsAPI = {
@@ -243,6 +247,10 @@ export const audienceAPI = {
 // Bank
 export const bankAPI = {
   getSummary: () => api.get('/bank/summary'),
+  downloadMonthlyStatement: (period) => api.get('/bank/monthly-statement.csv', {
+    params: period ? { period } : undefined,
+    responseType: 'blob',
+  }),
   savePayoutProfile: (data) => api.post('/bank/payout-profile', data),
   withdraw: (data) => api.post('/bank/withdraw', data),
   adjustEarnings: (data) => api.post('/bank/adjustments', data),
@@ -402,6 +410,8 @@ export const adminAPI = {
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
   getUsers: () => api.get('/admin/users'),
   cancelUserSubscription: (id, data = {}) => api.post(`/admin/users/${id}/cancel-subscription`, data),
+  grantTrialOffer: (id, data = {}) => api.post(`/admin/users/${id}/trial-offer`, data),
+  revokeTrialOffer: (id, data = {}) => api.post(`/admin/users/${id}/trial-offer/revoke`, data),
   getComplianceQueue: () => api.get('/admin/compliance'),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   getOwnerVaultDocument: (userId) => api.get(`/admin/owner-vault/${userId}/document`, { responseType: 'blob' }),

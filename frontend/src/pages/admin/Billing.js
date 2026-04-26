@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui/select';
-import { Loader2, Search, Crown, CreditCard, Users2, Check, RefreshCw, Ban, ShieldAlert, BadgeDollarSign } from 'lucide-react';
+import { Loader2, Search, Crown, CreditCard, Users2, Check, RefreshCw, Ban, ShieldAlert, BadgeDollarSign, Sparkles } from 'lucide-react';
 
 const planOptions = [
   { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
@@ -32,6 +32,7 @@ function planBadge(plan) {
 
 function statusBadge(user) {
   const status = (user?.subscription_status || '').toLowerCase();
+  const trialOfferStatus = (user?.trial_offer_status || '').toLowerCase();
   const issueStatuses = new Map([
     ['past_due', 'Past Due'],
     ['unpaid', 'Unpaid'],
@@ -47,6 +48,9 @@ function statusBadge(user) {
   }
   if (issueStatuses.has(status)) {
     return <span className="inline-flex items-center rounded-full bg-red-500/20 px-2.5 py-1 text-xs font-medium text-red-300">{issueStatuses.get(status)}</span>;
+  }
+  if (trialOfferStatus === 'preselected') {
+    return <span className="inline-flex items-center rounded-full bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300">Preselected</span>;
   }
   if (user?.has_paid_subscription) {
     return <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">Active</span>;
@@ -74,6 +78,8 @@ export default function AdminBilling() {
   const [loading, setLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState(null);
   const [cancelingUserId, setCancelingUserId] = useState(null);
+  const [grantingTrialUserId, setGrantingTrialUserId] = useState(null);
+  const [revokingTrialUserId, setRevokingTrialUserId] = useState(null);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
@@ -177,6 +183,50 @@ export default function AdminBilling() {
       setError(err.response?.data?.detail || 'Failed to cancel subscription.');
     } finally {
       setCancelingUserId(null);
+    }
+  };
+
+  const grantTrialOffer = async (user) => {
+    if (!user) return;
+    const plan = (selectedPlan || '').toLowerCase();
+    if (!['manager', 'label'].includes(plan)) {
+      setError('Choose Manager or Label before granting a trial.');
+      return;
+    }
+    if (!window.confirm(`Grant a 7-day free ${plan} trial to ${user.name || user.email}?`)) return;
+    setGrantingTrialUserId(user.id);
+    setMessage('');
+    setError('');
+    try {
+      await adminAPI.grantTrialOffer(user.id, {
+        plan,
+        days: 7,
+      });
+      setMessage(`Granted a 7-day free ${plan} trial to ${user.name || user.email}.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to grant trial offer.');
+    } finally {
+      setGrantingTrialUserId(null);
+    }
+  };
+
+  const revokeTrialOffer = async (user) => {
+    if (!user) return;
+    if (!window.confirm(`Revoke the trial offer for ${user.name || user.email}?`)) return;
+    setRevokingTrialUserId(user.id);
+    setMessage('');
+    setError('');
+    try {
+      await adminAPI.revokeTrialOffer(user.id, {
+        reason: 'Revoked from admin billing center',
+      });
+      setMessage(`Revoked the trial offer for ${user.name || user.email}.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to revoke trial offer.');
+    } finally {
+      setRevokingTrialUserId(null);
     }
   };
 
@@ -336,10 +386,17 @@ export default function AdminBilling() {
                           ? 'Stripe has flagged this billing account for attention.'
                           : selectedUser.subscription_status === 'trialing'
                           ? 'This account is in a Stripe trial period.'
+                          : selectedUser.trial_offer_status === 'preselected'
+                          ? 'This account has been preselected for a 7-day free trial.'
                           : selectedUser.has_paid_subscription
                           ? 'This account currently has a live paid subscription.'
                           : 'This account is not on a live paid subscription right now.'}
                       </p>
+                      {selectedUser.trial_offer_status === 'preselected' && selectedUser.trial_offer_expires_at && (
+                        <p className="text-xs text-cyan-100">
+                          Trial offer expires {formatDate(selectedUser.trial_offer_expires_at)}.
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -371,6 +428,57 @@ export default function AdminBilling() {
                         </>
                       )}
                     </Button>
+                  </div>
+
+                  <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="w-10 h-10 rounded-lg bg-cyan-500/15 flex items-center justify-center">
+                        <Sparkles className="w-5 h-5 text-cyan-200" />
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-white">Free Trial Tools</h3>
+                        <p className="text-sm text-gray-400">Grant or revoke a 7-day trial offer for this account.</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        onClick={() => grantTrialOffer(selectedUser)}
+                        disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'label'].includes((selectedPlan || '').toLowerCase())}
+                        className="bg-cyan-600 hover:bg-cyan-500 text-white border-0"
+                      >
+                        {grantingTrialUserId === selectedUser?.id ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Granting...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-4 h-4 mr-2" />
+                            Grant 7-Day Trial
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => revokeTrialOffer(selectedUser)}
+                        disabled={!selectedUser || revokingTrialUserId === selectedUser?.id || selectedUser.trial_offer_status !== 'preselected'}
+                        className="border-white/10 bg-transparent text-white hover:bg-white/5"
+                      >
+                        {revokingTrialUserId === selectedUser?.id ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Revoking...
+                          </>
+                        ) : (
+                          'Revoke Trial'
+                        )}
+                      </Button>
+                    </div>
+                    <p className="mt-3 text-xs text-gray-400">
+                      Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout.
+                    </p>
                   </div>
                 </div>
               </section>

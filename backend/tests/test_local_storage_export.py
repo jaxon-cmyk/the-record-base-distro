@@ -634,6 +634,40 @@ def test_backfill_chromaprint_catalog_skips_existing_entries(monkeypatch):
     assert deleted_release_ids == ["release-3", "release-4"]
 
 
+def test_backfill_all_chromaprint_catalog_entries_runs_until_complete(monkeypatch):
+    calls = []
+
+    async def fake_backfill(skip_existing=False, batch_size=server.CHROMAPRINT_RECONCILIATION_BATCH_SIZE):
+        calls.append((skip_existing, batch_size))
+        if len(calls) == 1:
+            return {
+                "processed": 25,
+                "stored": 25,
+                "skipped": 0,
+                "failures": [],
+                "has_more": True,
+                "batch_size": batch_size,
+            }
+        return {
+            "processed": 4,
+            "stored": 4,
+            "skipped": 0,
+            "failures": [],
+            "has_more": False,
+            "batch_size": batch_size,
+        }
+
+    monkeypatch.setattr(server, "_backfill_chromaprint_catalog_entries", fake_backfill)
+
+    result = run(server._backfill_all_chromaprint_catalog_entries(skip_existing=True, batch_size=25))
+
+    assert calls == [(True, 25), (True, 25)]
+    assert result["processed"] == 29
+    assert result["stored"] == 29
+    assert result["skipped"] == 0
+    assert result["batches"] == 2
+
+
 def test_get_boardroom_chromaprint_catalog_returns_items(monkeypatch):
     class FakeCatalog:
         def __init__(self, docs):

@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import os
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 
@@ -370,6 +371,297 @@ def test_bank_summary_scopes_label_manager_to_team_earnings(monkeypatch):
     assert response["net_income"] == 200.0
     assert [item["total_earnings"] for item in response["release_breakdown"]] == [200.0]
     assert response["release_breakdown"][0]["release_title"] == "Team Release • Artist One"
+
+
+def test_bank_monthly_statement_csv_includes_all_team_earnings_and_transaction_sources(monkeypatch):
+    manager = {"_id": "manager-1", "role": "label_manager", "team_id": "team-1", "wallet_balance": 0, "bank_balance": 0, "compliance_status": "VERIFIED"}
+    owner = {"_id": "team-1", "role": "label_owner", "name": "Owner", "email": "owner@example.com", "label_name": "Label One", "wallet_balance": 125, "bank_balance": 125}
+    artist = {"_id": "artist-1", "role": "artist", "team_id": "team-1", "name": "Artist One", "email": "artist@example.com", "wallet_balance": 75, "bank_balance": 75, "artist_name": "Artist One"}
+
+    fake_db = SimpleNamespace(
+        transactions=FakeCollection([
+            {"id": "tx-owner", "user_id": "team-1", "amount": 125.0, "type": "Credit", "status": "completed", "created_at": "2026-04-20T10:00:00+00:00"},
+        ]),
+        transaction_history=FakeCollection([
+            {"id": "tx-artist", "user_id": "artist-1", "amount": 75.0, "type": "Credit", "status": "completed", "created_at": "2026-04-21T10:00:00+00:00"},
+            {"id": "tx-old", "user_id": "artist-1", "amount": 999.0, "type": "Credit", "status": "completed", "created_at": "2026-03-21T10:00:00+00:00"},
+        ]),
+        withdrawals=FakeCollection([
+            {"id": "wd-1", "user_id": "artist-1", "amount": 15.0, "status": "pending", "created_at": "2026-04-22T10:00:00+00:00"},
+        ]),
+        users=FakeCollection([manager, owner, artist]),
+    )
+
+    async def fake_current_user(_request):
+        return dict(manager)
+
+    async def fake_label_scope_users(_user):
+        return [dict(owner), dict(artist)]
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_label_bank_scope_users", fake_label_scope_users)
+
+    response = asyncio.run(server.download_bank_monthly_statement_csv(SimpleNamespace(), period="2026-04"))
+    rows = list(csv.DictReader(response.body.decode("utf-8").splitlines()))
+
+    assert response.headers["content-disposition"] == 'attachment; filename="bank-statement-2026-04.csv"'
+    assert len(rows) == 2
+    assert {row["user_name"] for row in rows} == {"Owner", "Artist One"}
+    assert next(row for row in rows if row["user_name"] == "Owner")["credits"] == "125.00"
+    artist_row = next(row for row in rows if row["user_name"] == "Artist One")
+    assert artist_row["credits"] == "75.00"
+    assert artist_row["pending_withdrawals"] == "15.00"
+    assert artist_row["transaction_count"] == "1"
+
+
+def test_grant_trial_offer_marks_user_and_sends_email(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {"_id": "user-1", "name": "Trial User", "email": "trial@example.com", "plan": "artist"}
+    fake_db = SimpleNamespace(
+        users=UpdateableCollection([user]),
+        payment_transactions=FakeCollection([]),
+    )
+    captured = {}
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured["to_email"] = to_email
+        captured["subject"] = subject
+        captured["html"] = html
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
+
+    result = asyncio.run(server.grant_trial_offer_for_user(user, {"_id": "admin-1"}, plan="label", days=7))
+
+    stored = fake_db.users.docs[0]
+    assert result["trial_offer_status"] == "preselected"
+    assert stored["trial_offer_status"] == "preselected"
+    assert stored["trial_offer_plan"] == "label"
+    assert stored["trial_offer_expires_at"]
+    assert captured["to_email"] == "trial@example.com"
+    assert "free Label trial" in captured["subject"]
+    assert "Billing Center" in captured["html"]
+
+
+def test_create_checkout_applies_trial_offer_to_subscription_session(monkeypatch):
+    class InsertCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    class FakeSession:
+        def __init__(self, url="https://stripe.test/session", session_id="cs_trial"):
+            self.url = url
+            self.id = session_id
+
+    captured = {}
+
+    async def fake_current_user(_request):
+        return {
+            "_id": "user-1",
+            "email": "trial@example.com",
+            "plan": "artist",
+            "trial_offer_status": "preselected",
+            "trial_offer_plan": "label",
+            "trial_offer_expires_at": "2026-05-02T00:00:00+00:00",
+        }
+
+    async def fake_get_active_paid_subscription(_user):
+        return None
+
+    def fake_get_paid_plan_config(plan):
+        return {"price_id": "price_label_trial", "display_name": "Label"}
+
+    def fake_create_checkout_session(**kwargs):
+        captured.update(kwargs)
+        return FakeSession()
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_get_active_paid_subscription)
+    monkeypatch.setattr(server, "get_paid_plan_config", fake_get_paid_plan_config)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=InsertCollection(), affiliate_pages=SimpleNamespace(find_one=lambda *args, **kwargs: None)))
+
+    class FakeRequest:
+        async def json(self):
+            return {"origin_url": "https://therecordbase.com", "plan": "label"}
+
+    result = asyncio.run(server.create_checkout(FakeRequest()))
+
+    assert result["session_id"] == "cs_trial"
+    assert captured["subscription_data"]["trial_period_days"] == 7
+    assert captured["metadata"]["trial_offer_applied"] == "true"
+    assert captured["metadata"]["trial_offer_plan"] == "label"
+    assert server.db.payment_transactions.docs[0]["trial_offer_applied"] is True
+
+
+def test_active_trialing_subscription_grants_access(monkeypatch):
+    user = {
+        "_id": "user-1",
+        "plan": "artist",
+        "active_paid_plan": "manager",
+        "subscription_status": "trialing",
+        "subscription_current_period_end": "2026-05-02T00:00:00+00:00",
+    }
+
+    result = asyncio.run(server.get_active_paid_subscription(user))
+
+    assert result is not None
+    assert result["plan"] == "manager"
+    assert result["subscription_status"] == "trialing"
+
+
+def test_dismiss_trial_offer_hides_it_for_the_rest_of_the_day(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {
+        "_id": "user-1",
+        "trial_offer_status": "preselected",
+        "trial_offer_plan": "label",
+        "trial_offer_expires_at": "2026-05-02T00:00:00+00:00",
+    }
+    fake_db = SimpleNamespace(users=UpdateableCollection([user]))
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    response = asyncio.run(server.dismiss_trial_offer(SimpleNamespace()))
+
+    assert response["message"] == "Trial offer dismissed for today"
+    assert fake_db.users.docs[0]["trial_offer_dismissed_for_date"] == today
+    assert fake_db.users.docs[0]["trial_offer_dismissed_at"]
+
+
+def test_cancel_my_subscription_schedules_period_end_cancellation(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if not matches:
+                    continue
+                doc.update(update.get("$set", {}))
+                return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {"_id": "user-1", "role": "artist", "plan": "manager", "active_paid_plan": "manager", "has_paid_subscription": True, "subscription_status": "active", "subscription_current_period_end": "2026-05-01T00:00:00+00:00"}
+    transaction = {"id": "txn-1", "user_id": "user-1", "plan": "manager", "payment_status": "paid", "subscription_id": "sub_123", "created_at": "2026-04-20T10:00:00+00:00"}
+
+    fake_db = SimpleNamespace(
+        users=UpdateableCollection([user]),
+        payment_transactions=UpdateableCollection([transaction]),
+    )
+
+    class FakeSubscription:
+        status = "active"
+        current_period_end = int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp())
+        canceled_at = None
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.Subscription, "modify", lambda *args, **kwargs: FakeSubscription())
+
+    response = asyncio.run(server.cancel_my_subscription(server.CancelMySubscriptionRequest(reason="No longer needed"), SimpleNamespace()))
+
+    assert response["message"] == "Subscription set to cancel at period end"
+    assert response["previous_plan"] == "manager"
+    assert fake_db.users.docs[0]["subscription_status"] == "canceling"
+    assert fake_db.users.docs[0]["subscription_cancel_at_period_end"] is True
+    assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
+
+
+def test_dashboard_stats_treat_distributed_releases_as_live_and_count_stream_history(monkeypatch):
+    class FakeStatsCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def _matches(self, query, doc):
+            for key, value in query.items():
+                doc_value = doc.get(key)
+                if isinstance(value, dict) and "$in" in value:
+                    if not any(str(doc_value) == str(candidate) for candidate in value["$in"]):
+                        return False
+                    continue
+                if str(doc_value) != str(value):
+                    return False
+            return True
+
+        async def count_documents(self, query):
+            return sum(1 for doc in self.docs if self._matches(query, doc))
+
+        def aggregate(self, pipeline):
+            match_stage = next((stage.get("$match") for stage in pipeline if "$match" in stage), {})
+            matched_docs = [doc for doc in self.docs if self._matches(match_stage, doc)]
+            total_streams = sum(int(doc.get("streams", 0) or 0) for doc in matched_docs)
+            total_revenue = sum(float(doc.get("revenue", 0) or 0) for doc in matched_docs)
+            return FakeCursor([{"total_streams": total_streams, "total_revenue": total_revenue}])
+
+    class FakeHistoryCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, *args, **kwargs):
+            return FakeCursor(self.docs)
+
+    class FakeCountCollection:
+        async def count_documents(self, *_args, **_kwargs):
+            return 0
+
+    fake_db = SimpleNamespace(
+        releases=FakeStatsCollection([
+            {"id": "release-1", "status": "distributed", "streams": 0, "revenue": 0},
+            {"id": "release-2", "status": "approved", "streams": 0, "revenue": 0},
+            {"id": "release-3", "status": "pending", "streams": 0, "revenue": 0},
+            {"id": "release-4", "status": "owner_review", "streams": 0, "revenue": 0},
+        ]),
+        transaction_history=FakeHistoryCollection([
+            {"created_at": "2026-04-20T10:00:00+00:00", "amount": 12.5, "stream_count": 250, "source_platform": "spotify", "type": "actual"},
+            {"created_at": "2026-04-21T10:00:00+00:00", "amount": 7.5, "stream_count": 150, "source_platform": "apple music", "type": "estimate", "estimated_amount": 7.5},
+        ]),
+        artist_profiles=FakeCountCollection(),
+    )
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "role": "label_owner", "team_id": "team-1", "wallet_balance": 0}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_release_scope_query", lambda _user: {})
+
+    response = asyncio.run(server.get_dashboard_stats(SimpleNamespace(), owned_only=True))
+
+    assert response["approved_releases"] == 2
+    assert response["pending_releases"] == 2
+    assert response["total_streams"] == 400
+    assert response["total_earnings"] == 20.0
+    assert response["estimated_streams"] == 400
 
 
 def test_store_chromaprint_catalog_entries_adds_album_summary_for_multitrack_releases(monkeypatch, tmp_path):

@@ -159,9 +159,23 @@ function deriveQueueStatus(release = {}) {
   const payment = String(release.video_distribution_payment_status || release.vevo_channel_payment_status || '').toLowerCase();
 
   if (raw.includes('reject') || raw.includes('action') || review === 'rejected' || payment === 'failed') return 'Action Required';
-  if (raw === 'live' || raw === 'approved' || raw === 'published' || raw === 'exported' || release.video_path || payment === 'paid') return 'Live';
+  if (
+    raw === 'live' ||
+    raw === 'approved' ||
+    raw === 'distributed' ||
+    raw === 'published' ||
+    raw === 'exported' ||
+    raw === 'store_accepted' ||
+    raw === 'accepted' ||
+    release.video_path ||
+    payment === 'paid'
+  ) return 'Live';
   if (raw === 'pending' || raw === 'processing' || raw === 'owner_review' || raw === 'draft' || review === 'pending' || payment === 'pending') return 'Processing';
   return 'Processing';
+}
+
+function getEnterpriseReleaseEditUrl(releaseId) {
+  return `/enterprise/upload?releaseId=${encodeURIComponent(releaseId)}`;
 }
 
 function deriveAssetType(release = {}) {
@@ -1221,10 +1235,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
             <p className="mb-2 font-medium text-white">No releases in motion yet</p>
             <p className="mb-4 text-sm text-gray-400">Your next upload will start filling in the command center automatically.</p>
-            <Link to="/enterprise/upload">
-              <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                <Music className="mr-2 h-4 w-4" />
-                Start a release
+              <Link to="/enterprise/upload">
+                <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  <Music className="mr-2 h-4 w-4" />
+                  Start a release
               </Button>
             </Link>
           </div>
@@ -1243,9 +1257,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 </div>
                 <p className="mb-4 text-sm text-gray-300">{release.helper}</p>
                 <div className="flex flex-wrap gap-2">
-                  <Link to={`/upload?releaseId=${release.id}`}>
+                  <Link to={getEnterpriseReleaseEditUrl(release.id)}>
                     <Button size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                      Open Release
+                      Edit Release
                     </Button>
                   </Link>
                   {release.smart_link_url && (
@@ -1614,12 +1628,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   <TableHead className="text-white/50">Type</TableHead>
                   <TableHead className="text-white/50">Updated</TableHead>
                   <TableHead className="text-white/50">State</TableHead>
+                  <TableHead className="text-white/50 text-right">Edit</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {releaseOptions.slice(0, 6).length === 0 ? (
                   <TableRow className="border-[#1f1f1f]">
-                    <TableCell colSpan={4} className="py-16 text-center text-white/50">No catalog items yet.</TableCell>
+                    <TableCell colSpan={5} className="py-16 text-center text-white/50">No catalog items yet.</TableCell>
                   </TableRow>
                 ) : releaseOptions.slice(0, 6).map((release) => {
                   const status = deriveQueueStatus(release);
@@ -1634,6 +1649,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                       <TableCell className="text-white/70">{deriveAssetType(release)}</TableCell>
                       <TableCell className="text-white/70">{formatDate(release.updated_at || release.created_at)}</TableCell>
                       <TableCell><GlowingStatus status={status} /></TableCell>
+                      <TableCell className="text-right">
+                        <Button asChild size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                          <Link to={getEnterpriseReleaseEditUrl(release.id)}>Edit</Link>
+                        </Button>
+                      </TableCell>
                     </TableRow>
                   );
                 })}
@@ -1680,12 +1700,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   <TableHead className="text-white/50">ISRC</TableHead>
                   <TableHead className="text-white/50">Submitted</TableHead>
                   <TableHead className="text-white/50">Status</TableHead>
+                  <TableHead className="text-white/50 text-right">Edit</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {videoReleases.length === 0 ? (
                   <TableRow className="border-[#1f1f1f]">
-                    <TableCell colSpan={4} className="py-16 text-center text-white/50">No video submissions yet.</TableCell>
+                    <TableCell colSpan={5} className="py-16 text-center text-white/50">No video submissions yet.</TableCell>
                   </TableRow>
                 ) : videoReleases.map((release) => (
                   <TableRow key={release.id} className="border-[#1f1f1f] hover:bg-white/[0.03]">
@@ -1698,6 +1719,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                     <TableCell className="text-white/70">{release.isrc || 'Distributor generated'}</TableCell>
                     <TableCell className="text-white/70">{formatDate(release.updated_at || release.created_at)}</TableCell>
                     <TableCell><GlowingStatus status={deriveQueueStatus(release)} /></TableCell>
+                    <TableCell className="text-right">
+                      <Button asChild size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                        <Link to={getEnterpriseReleaseEditUrl(release.id)}>Edit</Link>
+                      </Button>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

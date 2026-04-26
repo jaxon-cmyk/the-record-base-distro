@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Layout } from '../components/Layout';
-import { authAPI, complianceAPI, dashboardAPI, releasesAPI } from '../lib/api';
+import { authAPI, billingAPI, complianceAPI, dashboardAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import TaxComplianceModule from '../components/TaxComplianceModule';
 import { 
@@ -17,6 +17,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, ResponsiveContainer
 } from 'recharts';
 import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess } from '../lib/entitlements';
+import TrialOfferBanner from '../components/TrialOfferBanner';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -53,6 +54,12 @@ export default function Dashboard() {
 
     return () => window.clearInterval(refreshTimer);
   }, []);
+
+  useEffect(() => {
+    refreshUser().catch((err) => {
+      console.error('Failed to refresh dashboard user:', err);
+    });
+  }, [refreshUser]);
 
   useEffect(() => {
     setLabelName(user?.label_name || '');
@@ -219,6 +226,22 @@ export default function Dashboard() {
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <TrialOfferBanner
+          trialOffer={user?.trial_offer_visible ? {
+            plan: user.trial_offer_plan,
+            expires_at: user.trial_offer_expires_at,
+            visible: user.trial_offer_visible,
+          } : null}
+          onDismiss={async () => {
+            try {
+              await billingAPI.dismissTrialOffer();
+              await refreshUser();
+            } catch (err) {
+              console.error('Failed to dismiss trial offer:', err);
+            }
+          }}
+          className="mb-6"
+        />
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>

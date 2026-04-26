@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
-import { authAPI, planInquiryAPI } from '../lib/api';
+import { authAPI, billingAPI, planInquiryAPI } from '../lib/api';
 import { getEffectivePlan } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -17,8 +17,11 @@ export default function Account() {
   });
   const [saving, setSaving] = useState(false);
   const [passwordSending, setPasswordSending] = useState(false);
+  const [cancelingPlan, setCancelingPlan] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [billingMessage, setBillingMessage] = useState('');
+  const [billingError, setBillingError] = useState('');
   const [inquiries, setInquiries] = useState([]);
 
   useEffect(() => {
@@ -45,6 +48,12 @@ export default function Account() {
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
+
+  const activePlan = (user?.active_paid_plan || user?.plan || '').toLowerCase();
+  const subscriptionStatus = (user?.subscription_status || '').toLowerCase();
+  const canCancelPlan = Boolean(user?.has_paid_subscription && ['manager', 'label'].includes(activePlan) && !['canceling', 'canceled'].includes(subscriptionStatus));
+  const isCanceling = subscriptionStatus === 'canceling' || Boolean(user?.subscription_cancel_at_period_end);
+  const showPlanCancellation = canCancelPlan || isCanceling;
 
   const handleSave = async (event) => {
     event.preventDefault();
@@ -74,6 +83,27 @@ export default function Account() {
       setError(err.response?.data?.detail || 'Could not send password reset email.');
     } finally {
       setPasswordSending(false);
+    }
+  };
+
+  const handleCancelPlan = async () => {
+    if (!canCancelPlan) return;
+    const confirmed = window.confirm(
+      `Cancel your ${activePlan} plan at the end of the billing period? You will keep access until then.`
+    );
+    if (!confirmed) return;
+
+    setCancelingPlan(true);
+    setBillingMessage('');
+    setBillingError('');
+    try {
+      const { data } = await billingAPI.cancelMySubscription();
+      setBillingMessage(data?.message || 'Your plan is now set to cancel at period end.');
+      await refreshUser();
+    } catch (err) {
+      setBillingError(err.response?.data?.detail || 'Could not cancel your subscription right now.');
+    } finally {
+      setCancelingPlan(false);
     }
   };
 
@@ -212,6 +242,63 @@ export default function Account() {
                 </div>
               )}
             </section>
+
+            {showPlanCancellation && (
+              <section className="rounded-xl border border-white/10 bg-surface p-6">
+                <div className="flex items-center gap-3 mb-5">
+                  <div className="w-11 h-11 rounded-lg bg-red-500/15 flex items-center justify-center">
+                    <Shield className="w-5 h-5 text-red-200" />
+                  </div>
+                  <div>
+                    <h2 className="font-unbounded text-lg text-white">Cancel Plan</h2>
+                    <p className="text-sm text-gray-400">
+                      Self-serve paid plans can be canceled from here without opening an admin ticket.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-4">
+                  <p className="text-sm text-red-100">
+                    {activePlan === 'manager'
+                      ? 'Canceling your Manager plan will keep your team tools active until the end of the billing period.'
+                      : 'Canceling your Label plan will keep your label tools active until the end of the billing period.'}
+                  </p>
+                  <p className="text-xs text-red-200/80 mt-2">
+                    If you already see a canceling status, the plan is scheduled to end on the date shown in Billing Center.
+                  </p>
+                </div>
+
+                {billingMessage && (
+                  <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+                    {billingMessage}
+                  </div>
+                )}
+                {billingError && (
+                  <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                    {billingError}
+                  </div>
+                )}
+
+                <Button
+                  type="button"
+                  onClick={handleCancelPlan}
+                  disabled={cancelingPlan || isCanceling}
+                  variant="outline"
+                  className="mt-4 border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-white"
+                >
+                  {cancelingPlan ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Canceling...
+                    </>
+                  ) : isCanceling ? (
+                    'Cancellation Scheduled'
+                  ) : (
+                    'Cancel Plan'
+                  )}
+                </Button>
+              </section>
+            )}
           </div>
         </div>
       </div>

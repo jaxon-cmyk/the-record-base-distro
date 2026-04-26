@@ -414,7 +414,7 @@ export default function AdminBoardroom() {
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Sync</p>
                   <h2 className="font-unbounded text-xl text-white">Fetch approved and distributed fingerprints</h2>
                   <p className="text-sm text-gray-400 mt-1">
-                    Backfill Chromaprint for approved or distributed releases with audio in smaller batches so the server stays responsive. Rejected releases are removed from the catalog.
+                    Backfill Chromaprint for approved or distributed releases with audio in smaller batches until the catalog is fully synced. Rejected releases are removed from the catalog.
                   </p>
                 </div>
                 <Button
@@ -430,24 +430,35 @@ export default function AdminBoardroom() {
                   ) : (
                     <>
                       <RefreshCw className="w-4 h-4" />
-                      Fetch Chromaprint
+                      Fetch All Chromaprint
                     </>
                   )}
                 </Button>
               </div>
               {chromaprintResult && (
-                <div className="mt-4 grid gap-3 sm:grid-cols-3 text-sm">
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Processed</p>
-                    <p className="text-white font-medium">{chromaprintResult.processed ?? 0}</p>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Stored</p>
-                    <p className="text-white font-medium">{chromaprintResult.stored ?? 0}</p>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Skipped</p>
-                    <p className="text-white font-medium">{chromaprintResult.skipped ?? 0}</p>
+                <div className="mt-4">
+                  <p className="text-xs text-gray-500 mb-3">
+                    Processed counts releases. Stored counts the Chromaprint catalog rows written for those releases.
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-3 text-sm">
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Processed</p>
+                      <p className="text-white font-medium">{chromaprintResult.processed ?? 0}</p>
+                    </div>
+                    {typeof chromaprintResult.batches === 'number' && (
+                      <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                        <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Batches</p>
+                        <p className="text-white font-medium">{chromaprintResult.batches}</p>
+                      </div>
+                    )}
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Stored</p>
+                      <p className="text-white font-medium">{chromaprintResult.stored ?? 0}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                      <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Skipped</p>
+                      <p className="text-white font-medium">{chromaprintResult.skipped ?? 0}</p>
+                    </div>
                   </div>
                 </div>
               )}

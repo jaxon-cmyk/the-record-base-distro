@@ -6,15 +6,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { 
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '../components/ui/select';
-import { 
+import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger
 } from '../components/ui/dialog';
 import {
-  Wallet, ArrowDownToLine, Loader2, Clock, CheckCircle2, 
-  XCircle, DollarSign, PiggyBank, Users, Upload
+  Wallet, ArrowDownToLine, Loader2, Clock, CheckCircle2,
+  XCircle, DollarSign, PiggyBank, Users, Upload, Download
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { getEffectivePlan } from '../lib/entitlements';
@@ -169,6 +169,24 @@ export default function Bank() {
     }
   };
 
+  const handleDownloadMonthlyCsv = async () => {
+    setError('');
+    try {
+      const { data } = await bankAPI.downloadMonthlyStatement();
+      const blob = new Blob([data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `bank-statement-${new Date().toISOString().slice(0, 7)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to download monthly CSV report.');
+    }
+  };
+
   if (!canAccessBank) {
     return (
       <Layout>
@@ -198,23 +216,33 @@ export default function Bank() {
               {canRequestPayout ? 'Manage your earnings and withdrawal requests' : 'Review your earnings and royalty history'}
             </p>
           </div>
-          {canSeePayoutAction && (
-            <Dialog open={withdrawOpen} onOpenChange={setWithdrawOpen}>
-              <DialogTrigger asChild>
-                <Button 
-                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                  disabled={complianceStatus !== 'VERIFIED' || (summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
-                  data-testid="withdraw-btn"
-                >
-                  <ArrowDownToLine className="w-4 h-4 mr-2" />
-                  Request Payout
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="bg-surface border-white/10">
-                <DialogHeader>
-                  <DialogTitle className="text-white">Request Payout</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-4 mt-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDownloadMonthlyCsv}
+              className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]"
+            >
+              <Download className="w-4 h-4 mr-2" />
+              Download Monthly CSV
+            </Button>
+            {canSeePayoutAction && (
+              <Dialog open={withdrawOpen} onOpenChange={setWithdrawOpen}>
+                <DialogTrigger asChild>
+                  <Button
+                    className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                    disabled={complianceStatus !== 'VERIFIED' || (summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
+                    data-testid="withdraw-btn"
+                  >
+                    <ArrowDownToLine className="w-4 h-4 mr-2" />
+                    Request Payout
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="bg-surface border-white/10">
+                  <DialogHeader>
+                    <DialogTitle className="text-white">Request Payout</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-4 mt-4">
                   {error && (
                     <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm">
                       {error}
@@ -301,10 +329,11 @@ export default function Bank() {
                       'Request Payout'
                     )}
                   </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+          </div>
         </div>
 
         <div className="mb-8 rounded-xl border border-white/10 bg-surface p-6">

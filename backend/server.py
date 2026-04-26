@@ -2474,6 +2474,106 @@ def summarize_bank_transactions(transactions: List[dict]) -> dict:
     }
 
 
+def _normalize_bank_statement_period(value: Optional[str] = None) -> str:
+    period = (value or "").strip()
+    if not period:
+        return datetime.now(timezone.utc).strftime("%Y-%m")
+    if re.fullmatch(r"\d{4}-\d{2}", period):
+        return period
+    try:
+        parsed = datetime.fromisoformat(period)
+        return parsed.strftime("%Y-%m")
+    except Exception:
+        return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def _transaction_matches_statement_period(entry: dict, period_label: str) -> bool:
+    entry_period = (entry.get("period") or "").strip()
+    if entry_period:
+        if entry_period == period_label:
+            return True
+        if entry_period.startswith(period_label):
+            return True
+
+    created_at = entry.get("created_at")
+    if not created_at:
+        return False
+    try:
+        return datetime.fromisoformat(created_at).strftime("%Y-%m") == period_label
+    except Exception:
+        return False
+
+
+async def _load_bank_statement_transactions(scope_user_ids: list[str]) -> list[dict]:
+    transaction_sources = []
+    seen_keys: set[str] = set()
+    for collection_name, limit in (("transactions", 500), ("transaction_history", 2000)):
+        collection = getattr(db, collection_name, None)
+        if collection is None or not hasattr(collection, "find"):
+            continue
+        try:
+            source_rows = await collection.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+        except Exception as exc:
+            logger.warning("Failed to load %s bank statement transactions: %s", collection_name, exc)
+            continue
+
+        for entry in source_rows:
+            entry_key = str(entry.get("id") or entry.get("_id") or hashlib.sha1(json.dumps(entry, sort_keys=True, default=str).encode("utf-8")).hexdigest())
+            if entry_key in seen_keys:
+                continue
+            seen_keys.add(entry_key)
+            transaction_sources.append(entry)
+
+    transaction_sources.sort(key=lambda entry: entry.get("created_at") or "", reverse=True)
+    return transaction_sources
+
+
+async def build_monthly_bank_statement_rows(user: dict, period: Optional[str] = None) -> tuple[list[dict], str]:
+    statement_period = _normalize_bank_statement_period(period)
+    scope_users = [user]
+    if should_scope_bank_to_label_team(user):
+        scoped_users = await get_label_bank_scope_users(user)
+        if scoped_users:
+            scope_users = scoped_users
+
+    scope_user_ids = collect_scope_user_identifiers(scope_users)
+    transactions = await _load_bank_statement_transactions(scope_user_ids)
+
+    filtered_transactions = [entry for entry in transactions if _transaction_matches_statement_period(entry, statement_period)]
+    pending_withdrawals = await db.withdrawals.find({"user_id": {"$in": scope_user_ids}, "status": "pending"}, {"_id": 0}).to_list(500)
+    pending_by_user = {}
+    for withdrawal in pending_withdrawals:
+        user_id = str(withdrawal.get("user_id"))
+        pending_by_user[user_id] = round(pending_by_user.get(user_id, 0.0) + float(withdrawal.get("amount", 0) or 0), 2)
+
+    rows = []
+    for member in scope_users:
+        member_id = str(member.get("_id"))
+        member_transactions = [entry for entry in filtered_transactions if str(entry.get("user_id")) == member_id]
+        credits = round(sum(float(entry.get("amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "Credit").lower() == "credit" and float(entry.get("amount", 0) or 0) > 0), 2)
+        debits = round(sum(abs(float(entry.get("amount", 0) or 0)) for entry in member_transactions if (entry.get("type") or "Credit").lower() != "credit" or float(entry.get("amount", 0) or 0) < 0), 2)
+        estimated_income = round(sum(float(entry.get("estimated_amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "").lower() == "estimate"), 2)
+        stream_count = int(sum(int(float(entry.get("stream_count", 0) or 0) or 0) for entry in member_transactions))
+        net_total = round(max(0.0, credits - debits), 2)
+        rows.append({
+            "period": statement_period,
+            "user_name": member.get("artist_name") or member.get("name") or member.get("email") or "Unnamed artist",
+            "email": member.get("email") or "",
+            "role": member.get("role") or "",
+            "credits": credits,
+            "debits": debits,
+            "net_total": net_total,
+            "estimated_income": estimated_income,
+            "stream_count": stream_count,
+            "pending_withdrawals": pending_by_user.get(member_id, 0.0),
+            "wallet_balance": round(float(member.get("wallet_balance", 0) or 0), 2),
+            "bank_balance": round(float(member.get("bank_balance", 0) or 0), 2),
+            "transaction_count": len(member_transactions),
+        })
+
+    return rows, statement_period
+
+
 async def build_release_titles_map(release_ids: set[str]) -> dict:
     if not release_ids:
         return {}
@@ -5769,7 +5869,7 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False, *, 
             skipped += 1
             failures.append(f"{release.get('id')}: {exc}")
             logger.warning("Failed to backfill Chromaprint catalog for %s: %s", release.get("id"), exc)
-    _chromaprint_reconciliation_cursor = oldest_marker
+    _chromaprint_reconciliation_cursor = oldest_marker if len(releases) >= batch_size else None
     return {
         "processed": processed,
         "stored": stored,
@@ -5777,6 +5877,36 @@ async def _backfill_chromaprint_catalog_entries(skip_existing: bool = False, *, 
         "failures": failures,
         "has_more": len(releases) >= batch_size,
         "batch_size": batch_size,
+    }
+
+
+async def _backfill_all_chromaprint_catalog_entries(skip_existing: bool = False, *, batch_size: int = CHROMAPRINT_RECONCILIATION_BATCH_SIZE) -> dict:
+    total_processed = 0
+    total_stored = 0
+    total_skipped = 0
+    failures: list[str] = []
+    batches = 0
+    has_more = True
+
+    while has_more:
+        summary = await _backfill_chromaprint_catalog_entries(skip_existing=skip_existing, batch_size=batch_size)
+        batches += 1
+        total_processed += int(summary.get("processed") or 0)
+        total_stored += int(summary.get("stored") or 0)
+        total_skipped += int(summary.get("skipped") or 0)
+        failures.extend(summary.get("failures") or [])
+        has_more = bool(summary.get("has_more"))
+        if not summary.get("processed") and not has_more:
+            break
+
+    return {
+        "processed": total_processed,
+        "stored": total_stored,
+        "skipped": total_skipped,
+        "failures": failures,
+        "has_more": False,
+        "batch_size": batch_size,
+        "batches": batches,
     }
 
 
@@ -7218,6 +7348,13 @@ async def get_current_user(request: Request) -> dict:
         user["active_paid_plan"] = subscription.get("plan") if subscription else None
         user["has_paid_subscription"] = bool(subscription)
         user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
+        trial_offer = get_trial_offer_state(user)
+        user["trial_offer_plan"] = trial_offer.get("plan") if trial_offer else user.get("trial_offer_plan")
+        user["trial_offer_status"] = trial_offer.get("status") if trial_offer else user.get("trial_offer_status")
+        user["trial_offer_expires_at"] = trial_offer.get("expires_at") if trial_offer else user.get("trial_offer_expires_at")
+        user["trial_offer_granted_at"] = trial_offer.get("granted_at") if trial_offer else user.get("trial_offer_granted_at")
+        user["trial_offer_dismissed_for_date"] = trial_offer.get("dismissed_for_date") if trial_offer else user.get("trial_offer_dismissed_for_date")
+        user["trial_offer_visible"] = bool(trial_offer and trial_offer.get("visible"))
         user["compliance_status"] = get_compliance_status(user)
         user["agreement_version_accepted"] = get_agreement_version_accepted(user)
         user.update(get_user_power_context(user))
@@ -7257,6 +7394,7 @@ ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
 SELF_SERVE_PAID_PLANS = {"label", "manager"}
+TRIAL_OFFER_DAYS = 7
 PAID_SUBSCRIPTION_DAYS = 365
 PAID_PLAN_UPGRADE_ORDER = {
     "manager": 0,
@@ -7503,9 +7641,29 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
     if not user_id:
         return None
 
+    user_plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
+    user_subscription_status = (user.get("subscription_status") or "").strip().lower()
+    user_subscription_period_end = parse_iso_datetime(user.get("subscription_current_period_end"))
+    if user_plan in SELF_SERVE_PAID_PLANS and user_subscription_status in {"active", "trialing", "canceling"}:
+        if user_subscription_status == "canceling" and not user_subscription_period_end:
+            return None
+        if not user_subscription_period_end:
+            fallback_days = TRIAL_OFFER_DAYS if user_subscription_status == "trialing" else PAID_SUBSCRIPTION_DAYS
+            user_subscription_period_end = datetime.now(timezone.utc) + timedelta(days=fallback_days)
+        if user_subscription_period_end <= datetime.now(timezone.utc) and user_subscription_status != "canceling":
+            return None
+        return {
+            "plan": user_plan,
+            "expires_at": user_subscription_period_end.isoformat(),
+            "subscription_id": user.get("subscription_id"),
+            "session_id": user.get("subscription_session_id"),
+            "payment_status": user.get("subscription_status"),
+            "subscription_status": user_subscription_status,
+        }
+
     canceled_at = parse_iso_datetime(user.get("subscription_canceled_at"))
-    subscription_status = (user.get("subscription_status") or "").strip().lower()
-    subscription_period_end = parse_iso_datetime(user.get("subscription_current_period_end"))
+    subscription_status = user_subscription_status
+    subscription_period_end = user_subscription_period_end
     if subscription_status == "canceled" and canceled_at and not subscription_period_end:
         return None
 
@@ -7537,6 +7695,35 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
         }
 
     return None
+
+
+def get_trial_offer_state(user: dict) -> Optional[dict]:
+    status = (user.get("trial_offer_status") or "").strip().lower()
+    plan = (user.get("trial_offer_plan") or "").strip().lower()
+    if status != "preselected" or plan not in SELF_SERVE_PAID_PLANS:
+        return None
+
+    current_subscription_status = (user.get("subscription_status") or "").strip().lower()
+    if user.get("has_paid_subscription") or current_subscription_status in {"active", "trialing", "canceling"}:
+        return None
+
+    expires_at = parse_iso_datetime(user.get("trial_offer_expires_at"))
+    if expires_at and expires_at <= datetime.now(timezone.utc):
+        return None
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    dismissed_for_date = (user.get("trial_offer_dismissed_for_date") or "").strip()
+    dismissed_today = dismissed_for_date == today
+    return {
+        "status": status,
+        "plan": plan,
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "granted_at": user.get("trial_offer_granted_at"),
+        "granted_by": user.get("trial_offer_granted_by"),
+        "dismissed_for_date": dismissed_for_date or None,
+        "visible": not dismissed_today,
+        "dismissed_today": dismissed_today,
+    }
 
 
 def parse_stripe_timestamp(value) -> Optional[datetime]:
@@ -7594,6 +7781,15 @@ async def update_billing_state_from_stripe_status(
         "stripe_event_type": normalized_event_type or None,
         "stripe_last_event_at": now,
     }
+
+    subscription_id = (txn.get("subscription_id") or "").strip() if txn else ""
+    session_id = (txn.get("session_id") or "").strip() if txn else ""
+    if subscription_id:
+        user_update["subscription_id"] = subscription_id
+        txn_update["subscription_id"] = subscription_id
+    if session_id:
+        user_update["subscription_session_id"] = session_id
+        txn_update["session_id"] = session_id
 
     if payment_status:
         txn_update["payment_status"] = payment_status
@@ -8090,6 +8286,171 @@ async def cancel_paid_subscription_for_user(user: dict, admin: dict, reason: Opt
         "canceled_at": canceled_at,
         "reason": cancel_reason,
         "previous_plan": current_subscription.get("plan"),
+    }
+
+
+async def send_trial_offer_email(*, to_email: str, user_name: Optional[str], plan: str, billing_url: str, expires_at: Optional[str]) -> Optional[dict]:
+    plan_label = plan.title()
+    safe_name = escape(user_name or "there")
+    safe_url = escape(billing_url)
+    safe_expires = escape(expires_at or "soon")
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 22px;">You have been preselected for a free trial</h2>
+        <p style="color: #9ca3af; font-size: 15px; line-height: 1.6; margin: 0 0 20px 0;">
+            Hi {safe_name}, your account has been selected for a 7-day free {escape(plan_label)} trial.
+            Open Billing Center to review the offer, dismiss it for today, or start the checkout flow when you are ready.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #ffffff; margin: 0 0 8px 0; font-size: 14px; font-weight: 600;">Trial details</p>
+            <p style="color: #9ca3af; margin: 0; font-size: 14px;">Plan: {escape(plan_label)}</p>
+            <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">Offer window ends: {safe_expires}</p>
+        </div>
+        <div style="text-align: center; margin: 24px 0;">
+            <a href="{safe_url}" style="display:inline-block;background:#0070f3;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:8px;font-weight:600;">
+                Open Billing Center
+            </a>
+        </div>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            If this was unexpected, you can ignore the email or dismiss the notice from your dashboard.
+        </p>
+    </div>
+    """
+    subject = f"You have been preselected for a {TRIAL_OFFER_DAYS}-day free {plan_label} trial"
+    return await send_notification_email(to_email, subject, html)
+
+
+async def grant_trial_offer_for_user(user: dict, admin: dict, *, plan: str, days: int = TRIAL_OFFER_DAYS) -> dict:
+    normalized_plan = (plan or "").strip().lower()
+    if normalized_plan not in SELF_SERVE_PAID_PLANS:
+        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Manager or Label plans")
+
+    current_subscription = await get_active_paid_subscription(user)
+    if current_subscription:
+        raise HTTPException(status_code=400, detail="This account already has an active paid subscription")
+
+    grant_days = max(1, min(int(days or TRIAL_OFFER_DAYS), 30))
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    expires_at = (now_dt + timedelta(days=grant_days)).isoformat()
+    update_fields = {
+        "trial_offer_status": "preselected",
+        "trial_offer_plan": normalized_plan,
+        "trial_offer_granted_at": now,
+        "trial_offer_granted_by": str(admin.get("_id") or ""),
+        "trial_offer_expires_at": expires_at,
+        "trial_offer_dismissed_for_date": None,
+        "trial_offer_dismissed_at": None,
+        "trial_offer_revoked_at": None,
+        "trial_offer_revoked_by": None,
+        "trial_offer_claimed_at": None,
+        "updated_at": now,
+    }
+    user_record_id = resolve_user_record_id(user.get("_id"))
+    await db.users.update_one({"_id": user_record_id}, {"$set": update_fields})
+
+    billing_url = f"{FRONTEND_URL}/billing"
+    email_result = None
+    if user.get("email"):
+        email_result = await send_trial_offer_email(
+            to_email=user["email"],
+            user_name=user.get("name") or user.get("artist_name") or user.get("label_name"),
+            plan=normalized_plan,
+            billing_url=billing_url,
+            expires_at=expires_at,
+        )
+
+    return {
+        "trial_offer_status": "preselected",
+        "trial_offer_plan": normalized_plan,
+        "trial_offer_granted_at": now,
+        "trial_offer_expires_at": expires_at,
+        "email_sent": bool(email_result),
+    }
+
+
+async def revoke_trial_offer_for_user(user: dict, admin: dict, reason: Optional[str] = None) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "trial_offer_status": "revoked",
+        "trial_offer_plan": None,
+        "trial_offer_granted_at": None,
+        "trial_offer_granted_by": None,
+        "trial_offer_expires_at": None,
+        "trial_offer_dismissed_for_date": None,
+        "trial_offer_dismissed_at": None,
+        "trial_offer_revoked_at": now,
+        "trial_offer_revoked_by": str(admin.get("_id") or ""),
+        "trial_offer_revoked_reason": (reason or "").strip() or "Revoked by admin",
+        "updated_at": now,
+    }
+    user_record_id = resolve_user_record_id(user.get("_id"))
+    await db.users.update_one({"_id": user_record_id}, {"$set": update_fields})
+    return {
+        "trial_offer_status": "revoked",
+        "revoked_at": now,
+        "reason": update_fields["trial_offer_revoked_reason"],
+    }
+
+
+async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Optional[str] = None) -> dict:
+    current_subscription = await get_active_paid_subscription(user)
+    if not current_subscription:
+        raise HTTPException(status_code=400, detail="This user does not have an active paid subscription")
+
+    plan = (current_subscription.get("plan") or "").strip().lower()
+    if plan not in SELF_SERVE_PAID_PLANS:
+        raise HTTPException(status_code=400, detail="This plan can only be canceled from the admin billing center")
+
+    subscription_id = (current_subscription.get("subscription_id") or "").strip() or await get_checkout_session_subscription_id(current_subscription.get("session_id"))
+    if not subscription_id:
+        raise HTTPException(status_code=400, detail="Unable to locate the Stripe subscription to cancel")
+
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe is not configured")
+
+    try:
+        subscription = await asyncio.to_thread(stripe.Subscription.modify, subscription_id, cancel_at_period_end=True)
+    except Exception as exc:
+        logger.exception("Failed to schedule Stripe subscription cancellation %s for user %s", subscription_id, user.get("email"))
+        raise HTTPException(status_code=502, detail=f"Stripe cancellation failed: {exc}") from exc
+
+    canceled_at = parse_stripe_timestamp(getattr(subscription, "canceled_at", None))
+    current_period_end = parse_stripe_timestamp(getattr(subscription, "current_period_end", None))
+    subscription_status = (getattr(subscription, "status", None) or current_subscription.get("subscription_status") or "active").strip().lower()
+    cancel_reason = (reason or "").strip() or "Canceled by user from account settings"
+
+    await update_billing_state_from_stripe_status(
+        user_id=str(user.get("_id") or ""),
+        txn=current_subscription,
+        event_type="customer.subscription.updated",
+        stripe_status=subscription_status,
+        cancel_at_period_end=True,
+        current_period_end=current_period_end,
+        canceled_at=canceled_at,
+        payment_status=current_subscription.get("payment_status"),
+    )
+
+    user_record_id = resolve_user_record_id(user.get("_id"))
+    await db.users.update_one(
+        {"_id": user_record_id},
+        {"$set": {
+            "subscription_status": "canceling",
+            "subscription_canceled_at": None,
+            "subscription_canceled_reason": cancel_reason,
+            "subscription_canceled_by": user.get("_id"),
+            "subscription_cancel_at_period_end": True,
+            "subscription_current_period_end": current_period_end.isoformat() if current_period_end else user.get("subscription_current_period_end"),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+    return {
+        "subscription_id": subscription_id,
+        "canceled_at": canceled_at.isoformat() if canceled_at else None,
+        "reason": cancel_reason,
+        "current_period_end": current_period_end.isoformat() if current_period_end else None,
+        "previous_plan": plan,
     }
 
 
@@ -8681,6 +9042,20 @@ class AdminBanUserRequest(BaseModel):
 
 
 class AdminCancelSubscriptionRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+class CancelMySubscriptionRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+class AdminTrialOfferRequest(BaseModel):
+    plan: str
+    days: int = 7
+    reason: Optional[str] = None
+
+
+class AdminTrialOfferRevokeRequest(BaseModel):
     reason: Optional[str] = None
 
 
@@ -10295,6 +10670,8 @@ async def create_checkout(request: Request):
         "plan": plan,
         "price_id": plan_config["price_id"],
     }
+    trial_offer = get_trial_offer_state(user)
+    trial_offer_active = bool(trial_offer and trial_offer.get("visible") and trial_offer.get("plan") == plan)
 
     current_subscription = await get_active_paid_subscription(user)
     if current_subscription:
@@ -10354,6 +10731,17 @@ async def create_checkout(request: Request):
         ],
         "metadata": metadata,
     }
+    if trial_offer_active:
+        session_kwargs["subscription_data"] = {
+            "trial_period_days": TRIAL_OFFER_DAYS,
+            "metadata": {
+                "trial_offer_status": trial_offer.get("status"),
+                "trial_offer_plan": trial_offer.get("plan"),
+                "trial_offer_granted_at": trial_offer.get("granted_at") or "",
+            },
+        }
+        metadata["trial_offer_applied"] = "true"
+        metadata["trial_offer_plan"] = plan
     if discounts:
         session_kwargs["discounts"] = discounts
     else:
@@ -10384,6 +10772,8 @@ async def create_checkout(request: Request):
         "upgrade_from_plan": metadata.get("upgrade_from_plan"),
         "upgrade_from_transaction_id": metadata.get("upgrade_from_transaction_id"),
         "upgrade_from_session_id": metadata.get("upgrade_from_session_id"),
+        "trial_offer_applied": trial_offer_active,
+        "trial_offer_plan": plan if trial_offer_active else None,
         "created_at": datetime.now(timezone.utc).isoformat()
     })
     
@@ -11004,6 +11394,7 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
 @api_router.get("/billing/summary")
 async def get_billing_summary(request: Request):
     user = await get_current_user(request)
+    trial_offer = get_trial_offer_state(user)
 
     transactions = await db.payment_transactions.find(
         {"user_id": user["_id"]},
@@ -11081,6 +11472,7 @@ async def get_billing_summary(request: Request):
         "subscription_status": subscription_status,
         "subscription_cancel_at_period_end": bool(user.get("subscription_cancel_at_period_end")),
         "subscription_current_period_end": user.get("subscription_current_period_end"),
+        "trial_offer": trial_offer,
         "subscription_last_stripe_event": user.get("subscription_last_stripe_event"),
         "subscription_last_stripe_event_at": user.get("subscription_last_stripe_event_at"),
         "billing_status": billing_status,
@@ -11109,6 +11501,50 @@ async def get_billing_summary(request: Request):
             for item in paid_transactions
         ],
         "recommended_upgrades": recommended_upgrades,
+    }
+
+
+@api_router.post("/billing/cancel-my-subscription")
+async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
+
+    current_subscription = await get_active_paid_subscription(user)
+    if not current_subscription:
+        raise HTTPException(status_code=400, detail="You do not have an active paid subscription")
+
+    plan = (current_subscription.get("plan") or "").strip().lower()
+    if plan not in SELF_SERVE_PAID_PLANS:
+        raise HTTPException(status_code=403, detail="This plan must be canceled from the admin billing center")
+
+    result = await cancel_paid_subscription_at_period_end_for_user(user, payload.reason)
+    return {
+        "message": "Subscription set to cancel at period end",
+        **result,
+    }
+
+
+@api_router.post("/billing/trial-offer/dismiss")
+async def dismiss_trial_offer(request: Request):
+    user = await get_current_user(request)
+    trial_offer = get_trial_offer_state(user)
+    if not trial_offer:
+        raise HTTPException(status_code=400, detail="No active trial offer to dismiss")
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user.get("_id"))},
+        {"$set": {
+            "trial_offer_dismissed_for_date": today,
+            "trial_offer_dismissed_at": now,
+            "updated_at": now,
+        }},
+    )
+    return {
+        "message": "Trial offer dismissed for today",
+        "dismissed_for_date": today,
     }
 
 @app.post("/api/webhook/stripe")
@@ -13667,8 +14103,8 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         query = get_release_scope_query(user)
     
     total_releases = await db.releases.count_documents(query)
-    approved_releases = await db.releases.count_documents({**query, "status": "approved"})
-    pending_releases = await db.releases.count_documents({**query, "status": "pending"})
+    approved_releases = await db.releases.count_documents({**query, "status": {"$in": ["approved", "distributed"]}})
+    pending_releases = await db.releases.count_documents({**query, "status": {"$in": ["draft", "owner_review", "pending", "processing"]}})
     owner_review_releases = await db.releases.count_documents({**query, "status": "owner_review"})
     roster_query = get_artist_profile_scope_query(user) if user["role"] not in INTERNAL_ROLES or owned_only else {}
     roster_total = await db.artist_profiles.count_documents(roster_query)
@@ -13682,14 +14118,6 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         {"$limit": 5},
     ]
     assigned_artists = await db.releases.aggregate(assigned_pipeline).to_list(5)
-    
-    # Aggregate streams and revenue
-    pipeline = [
-        {"$match": query},
-        {"$group": {"_id": None, "total_streams": {"$sum": "$streams"}, "total_revenue": {"$sum": "$revenue"}}}
-    ]
-    result = await db.releases.aggregate(pipeline).to_list(1)
-    totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
     
     # Build earnings and imported stream activity chart data from royalty transaction history
     transaction_history = await db.transaction_history.find(
@@ -13728,6 +14156,15 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     earnings_data = [{"label": label, "earnings": max(0.0, amount)} for label, amount in earnings_by_month.items()]
     stream_activity_data = [{"label": label, "streams": int(count)} for label, count in streams_by_month.items()]
     display_earnings = round(max(0.0, total_earnings), 2)
+    total_streams = sum(max(0, int(float(entry.get("stream_count", 0) or 0) or 0)) for entry in transaction_history)
+    if total_streams <= 0:
+        pipeline = [
+            {"$match": query},
+            {"$group": {"_id": None, "total_streams": {"$sum": {"$ifNull": ["$streams", 0]}}, "total_revenue": {"$sum": {"$ifNull": ["$revenue", 0]}}}}
+        ]
+        result = await db.releases.aggregate(pipeline).to_list(1)
+        totals = result[0] if result else {"total_streams": 0, "total_revenue": 0}
+        total_streams = int(totals.get("total_streams", 0) or 0)
     estimated_streams = sum(count for platform_name, count in platform_streams.items() if platform_name != "other")
 
     return {
@@ -13735,7 +14172,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "approved_releases": approved_releases,
         "pending_releases": pending_releases,
         "owner_review_releases": owner_review_releases,
-        "total_streams": totals.get("total_streams", 0),
+        "total_streams": total_streams,
         "total_revenue": display_earnings,
         "total_earnings": display_earnings,
         "wallet_balance": user.get("wallet_balance", 0),
@@ -13750,6 +14187,55 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "roster_active": roster_active,
         "assigned_artists": [{"name": entry.get("_id"), "count": entry.get("count", 0)} for entry in assigned_artists],
     }
+
+@api_router.get("/bank/monthly-statement.csv")
+async def download_bank_monthly_statement_csv(request: Request, period: Optional[str] = Query(None)):
+    user = await get_current_user(request)
+    if user["role"] == "viewer":
+        raise HTTPException(status_code=403, detail="Access denied to bank")
+
+    rows, statement_period = await build_monthly_bank_statement_rows(user, period=period)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "period",
+        "user_name",
+        "email",
+        "role",
+        "credits",
+        "debits",
+        "net_total",
+        "estimated_income",
+        "stream_count",
+        "pending_withdrawals",
+        "wallet_balance",
+        "bank_balance",
+        "transaction_count",
+    ])
+    for row in rows:
+        writer.writerow([
+            row["period"],
+            row["user_name"],
+            row["email"],
+            row["role"],
+            f'{row["credits"]:.2f}',
+            f'{row["debits"]:.2f}',
+            f'{row["net_total"]:.2f}',
+            f'{row["estimated_income"]:.2f}',
+            row["stream_count"],
+            f'{row["pending_withdrawals"]:.2f}',
+            f'{row["wallet_balance"]:.2f}',
+            f'{row["bank_balance"]:.2f}',
+            row["transaction_count"],
+        ])
+
+    output.seek(0)
+    filename = f"bank-statement-{statement_period}.csv"
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 # Bank/Wallet routes
 ALLOWED_PAYOUT_METHODS = {"bank_transfer", "venmo", "cash_app"}
@@ -16712,7 +17198,7 @@ async def fetch_boardroom_chromaprint_catalog(request: Request):
     user = await get_current_user(request)
     require_board_access(user)
 
-    summary = await _backfill_chromaprint_catalog_entries(skip_existing=True)
+    summary = await _backfill_all_chromaprint_catalog_entries(skip_existing=True)
     return {
         "message": "Chromaprint catalog fetch complete",
         **summary,
@@ -16918,6 +17404,40 @@ async def cancel_user_subscription(user_id: str, payload: AdminCancelSubscriptio
     result = await cancel_paid_subscription_for_user(target, admin, payload.reason)
     return {
         "message": "Subscription canceled and account moved to Artist",
+        **result,
+    }
+
+
+@api_router.post("/admin/users/{user_id}/trial-offer")
+async def grant_user_trial_offer(user_id: str, payload: AdminTrialOfferRequest, request: Request):
+    admin = await get_current_user(request)
+    if admin["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    result = await grant_trial_offer_for_user(target, admin, plan=payload.plan, days=payload.days)
+    return {
+        "message": "Trial offer granted",
+        **result,
+    }
+
+
+@api_router.post("/admin/users/{user_id}/trial-offer/revoke")
+async def revoke_user_trial_offer(user_id: str, payload: AdminTrialOfferRevokeRequest, request: Request):
+    admin = await get_current_user(request)
+    if admin["role"] not in ["owner", "admin"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    result = await revoke_trial_offer_for_user(target, admin, payload.reason)
+    return {
+        "message": "Trial offer revoked",
         **result,
     }
 

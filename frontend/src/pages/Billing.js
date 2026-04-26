@@ -5,9 +5,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
 import { toast } from '../components/ui/sonner';
+import TrialOfferBanner from '../components/TrialOfferBanner';
 
 export default function Billing() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
@@ -42,6 +43,12 @@ export default function Billing() {
     load();
   }, []);
 
+  useEffect(() => {
+    refreshUser().catch((err) => {
+      console.error('Failed to refresh billing user:', err);
+    });
+  }, [refreshUser]);
+
   const startCheckout = async (plan) => {
     setCheckoutPlan(plan);
     try {
@@ -64,6 +71,25 @@ export default function Billing() {
           <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Billing Center</h1>
           <p className="text-gray-400 mt-1">Track your plan, payment activity, and upgrade options in one place.</p>
         </div>
+
+        <TrialOfferBanner
+          trialOffer={summary?.trial_offer || (user?.trial_offer_visible ? {
+            plan: user.trial_offer_plan,
+            expires_at: user.trial_offer_expires_at,
+            visible: user.trial_offer_visible,
+          } : null)}
+          onDismiss={async () => {
+            try {
+              await billingAPI.dismissTrialOffer();
+              await refreshUser();
+              const { data } = await billingAPI.getSummary();
+              setSummary(data);
+            } catch (err) {
+              toast.error(err.response?.data?.detail || 'Could not dismiss the trial offer.');
+            }
+          }}
+          className="mb-6"
+        />
 
         {loading ? (
           <div className="flex items-center justify-center py-24">
@@ -148,28 +174,38 @@ export default function Billing() {
                     No paid upgrade is being recommended right now. If you need enterprise support, use the pricing page contact flow.
                   </div>
                 ) : (
-                  summary.recommended_upgrades.map((upgrade) => (
-                    <div key={upgrade.plan} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                      <div className="flex items-start justify-between gap-4">
-                        <div>
-                          <div className="flex items-center gap-2 mb-2">
-                            <Sparkles className="w-4 h-4 text-[#66a8ff]" />
-                            <p className="text-white font-semibold">{upgrade.label}</p>
+                  summary.recommended_upgrades.map((upgrade) => {
+                    const upgradeCtaLabel = summary?.trial_offer?.plan === upgrade.plan && summary?.trial_offer?.visible
+                      ? 'Start 7-Day Free Trial'
+                      : 'Upgrade';
+                    return (
+                      <div key={upgrade.plan} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <div className="flex items-center gap-2 mb-2">
+                              <Sparkles className="w-4 h-4 text-[#66a8ff]" />
+                              <p className="text-white font-semibold">{upgrade.label}</p>
+                            </div>
+                            <p className="text-sm text-gray-400 mb-2">{upgrade.description}</p>
+                            {summary?.trial_offer?.plan === upgrade.plan && summary?.trial_offer?.visible && (
+                              <p className="text-xs text-cyan-200 mb-2">
+                                You have a preselected 7-day free trial available for this plan.
+                              </p>
+                            )}
+                            {summary?.active_paid_plan === 'manager' && upgrade.plan === 'label' && (
+                              <p className="text-xs text-emerald-300 mb-2">
+                                Upgrading from Manager to Label automatically refunds the unused portion of your Manager plan.
+                              </p>
+                            )}
+                            <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>
                           </div>
-                          <p className="text-sm text-gray-400 mb-2">{upgrade.description}</p>
-                          {summary?.active_paid_plan === 'manager' && upgrade.plan === 'label' && (
-                            <p className="text-xs text-emerald-300 mb-2">
-                              Upgrading from Manager to Label automatically refunds the unused portion of your Manager plan.
-                            </p>
-                          )}
-                          <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>
+                          <Button onClick={() => startCheckout(upgrade.plan)} disabled={checkoutPlan === upgrade.plan} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                            {checkoutPlan === upgrade.plan ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Starting...</> : <>{upgradeCtaLabel}<ArrowRight className="w-4 h-4 ml-2" /></>}
+                          </Button>
                         </div>
-                        <Button onClick={() => startCheckout(upgrade.plan)} disabled={checkoutPlan === upgrade.plan} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                          {checkoutPlan === upgrade.plan ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Starting...</> : <>Upgrade<ArrowRight className="w-4 h-4 ml-2" /></>}
-                        </Button>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </section>
