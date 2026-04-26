@@ -87,6 +87,11 @@ PAID_PLAN_CONFIG = {
         "price_id": os.environ.get("STRIPE_MANAGER_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_MANAGER") or "price_1TK4Q7FsKFZProJ1xb8jo34Y",
         "display_name": "Artist+",
     },
+    "growth": {
+        "price_id": os.environ.get("STRIPE_GROWTH_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_GROWTH") or "price_1TQbBtFsKFZProJ1IQUNCIlR",
+        "product_id": os.environ.get("STRIPE_GROWTH_PRODUCT_ID") or os.environ.get("STRIPE_PRODUCT_ID_GROWTH") or "prod_UPQ1h5qTi7FvZC",
+        "display_name": "Growth",
+    },
     "label": {
         "price_id": os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL"),
         "display_name": "Label",
@@ -1426,7 +1431,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Tiers and Compensation",
-                "body": "Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Artist+ ($5): 90% royalties + light convenience tools. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+                "body": "Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Artist+ ($5): 90% royalties + light convenience tools. Growth ($7): more analytics and release control. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
             },
             {
                 "title": "Warranties and Indemnification",
@@ -7810,13 +7815,14 @@ EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
-SELF_SERVE_PAID_PLANS = {"label", "manager", "enterprise"}
+SELF_SERVE_PAID_PLANS = {"label", "manager", "growth", "enterprise"}
 TRIAL_OFFER_DAYS = 7
 PAID_SUBSCRIPTION_DAYS = 365
 PAID_PLAN_UPGRADE_ORDER = {
     "manager": 0,
-    "label": 1,
-    "enterprise": 2,
+    "growth": 1,
+    "label": 2,
+    "enterprise": 3,
 }
 BOARD_ACCESS_MIN_LEVEL = 8
 DEPT_HEAD_MIN_LEVEL = 7
@@ -7888,13 +7894,15 @@ ROLE_DEPARTMENTS = {
 ADMIN_PLAN_ORDER = {
     "enterprise": 0,
     "label": 1,
-    "manager": 2,
-    "partner": 3,
-    "artist": 4,
+    "growth": 2,
+    "manager": 3,
+    "partner": 4,
+    "artist": 5,
 }
 ADMIN_PLAN_LABELS = {
     "enterprise": "Enterprise",
     "label": "Label",
+    "growth": "Growth",
     "manager": "Artist+",
     "partner": "Partner",
     "artist": "Artist",
@@ -8743,7 +8751,7 @@ async def send_trial_offer_email(*, to_email: str, user_name: Optional[str], pla
 async def grant_trial_offer_for_user(user: dict, admin: dict, *, plan: str, days: int = TRIAL_OFFER_DAYS) -> dict:
     normalized_plan = (plan or "").strip().lower()
     if normalized_plan not in SELF_SERVE_PAID_PLANS:
-        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Artist+ or Label plans")
+        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Artist+, Growth, or Label plans")
 
     current_subscription = await get_active_paid_subscription(user)
     if current_subscription:
@@ -12249,18 +12257,24 @@ async def get_billing_summary(request: Request):
         else subscription_status
         if subscription_status in issue_states
         else "selected"
-        if selected_plan in {"manager", "label"} and not billing_user.get("has_paid_subscription")
+        if selected_plan in {"manager", "growth", "label"} and not billing_user.get("has_paid_subscription")
         else "free"
     )
     account_plan = active_paid_plan or "artist"
     recommended_upgrades = []
-    if account_plan not in {"manager", "label"}:
+    if account_plan not in {"manager", "growth", "label"}:
         recommended_upgrades.extend([
             {
                 "plan": "manager",
                 "label": "Artist+",
                 "price": "$5/year",
-                "description": "Multi-artist oversight, team workflows, and roster visibility.",
+                "description": "Light convenience tools, saved defaults, and reusable templates.",
+            },
+            {
+                "plan": "growth",
+                "label": "Growth",
+                "price": "$7/year",
+                "description": "More analytics, daily stats, and stronger release control.",
             },
             {
                 "plan": "label",
@@ -12270,6 +12284,19 @@ async def get_billing_summary(request: Request):
             },
         ])
     elif account_plan == "manager":
+        recommended_upgrades.append({
+            "plan": "growth",
+            "label": "Growth",
+            "price": "$7/year",
+            "description": "More analytics, daily stats, and stronger release control.",
+        })
+        recommended_upgrades.append({
+            "plan": "label",
+            "label": "Label",
+            "price": "$10/year",
+            "description": "Unlock custom branding, withdrawals, and stronger label controls.",
+        })
+    elif account_plan == "growth":
         recommended_upgrades.append({
             "plan": "label",
             "label": "Label",
@@ -12543,7 +12570,7 @@ async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
     # Artist and Label can be selected during onboarding. Other plans flow through pricing.
     if plan_data.plan not in ["artist", "label"]:
-        raise HTTPException(status_code=400, detail="Invalid onboarding plan. Use the pricing page for Partner, Manager, or Enterprise.")
+        raise HTTPException(status_code=400, detail="Invalid onboarding plan. Use the pricing page for Partner, Artist+, Growth, Label, or Enterprise.")
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": plan_data.plan}})
     return {"message": "Plan selected", "plan": plan_data.plan}
 
@@ -18451,7 +18478,7 @@ async def update_user(user_id: str, request: Request):
     body = await request.json()
     update_fields = {}
     
-    allowed_plans = ["artist", "partner", "manager", "label", "enterprise"]
+    allowed_plans = ["artist", "partner", "manager", "growth", "label", "enterprise"]
     allowed_roles = [
         "label_owner", "label_manager", "artist", "viewer",
         "owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco",
@@ -20690,7 +20717,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and delivery windows. Partner plan: faster queue priority for approved releases. Artist+, Label, and Enterprise plans: priority operations support with the fastest internal turnaround. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and delivery windows. Partner plan: faster queue priority for approved releases. Artist+, Growth, Label, and Enterprise plans: priority operations support with the fastest internal turnaround. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",

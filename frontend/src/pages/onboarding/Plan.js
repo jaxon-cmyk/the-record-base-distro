@@ -51,6 +51,18 @@ const plans = [
     ctaHref: '/pricing',
   },
   {
+    id: 'growth',
+    name: 'Growth',
+    icon: Users,
+    price: '$7/year',
+    description: 'A creator upgrade for deeper stats and more release control',
+    features: ['Enhanced analytics', 'Daily streaming stats', 'Saved release templates', 'Everything in Artist+'],
+    disabled: true,
+    disabledMessage: 'Buy from the Pricing page',
+    ctaLabel: 'Buy Growth Plan',
+    ctaHref: '/pricing',
+  },
+  {
     id: 'enterprise',
     name: 'Enterprise',
     icon: Building2,
@@ -78,7 +90,7 @@ export default function OnboardingPlan() {
       setError('Please select a plan');
       return;
     }
-    if (['label', 'manager', 'enterprise'].includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
+    if (['label', 'manager', 'growth', 'enterprise'].includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
       setError('Please complete payment from the Pricing page before selecting this plan.');
       return;
     }
@@ -140,11 +152,11 @@ export default function OnboardingPlan() {
             </div>
           )}
 
-          <div className="grid md:grid-cols-2 xl:grid-cols-5 gap-6 mb-8">
+          <div className="grid md:grid-cols-2 xl:grid-cols-6 gap-6 mb-8">
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
-              const requiresPaidAccess = ['label', 'manager', 'enterprise'].includes(plan.id) && !hasPaidAccess(plan.id);
+              const requiresPaidAccess = ['label', 'manager', 'growth', 'enterprise'].includes(plan.id) && !hasPaidAccess(plan.id);
               const isDisabled = requiresPaidAccess;
               
               return (

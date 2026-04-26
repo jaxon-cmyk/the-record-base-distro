@@ -15,10 +15,11 @@ import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
-const planComparisonOrder = ['artist', 'partner', 'manager', 'label', 'enterprise'];
+const planComparisonOrder = ['artist', 'partner', 'manager', 'growth', 'label', 'enterprise'];
 
 const planDisplayNames = {
   manager: 'Artist+',
+  growth: 'Growth',
 };
 
 function formatPlanName(planId) {
@@ -69,6 +70,24 @@ const planPerks = {
     'Basic priority support',
     'Smart links and pre-save pages',
     'Fan capture tools',
+    'Spotify for Artists access',
+    'Apple Music artist access',
+    'YouTube Official Artist Channel access',
+    'Bank withdrawals',
+    'Email support',
+  ],
+  growth: [
+    'Everything in Artist+',
+    'Enhanced analytics',
+    'Daily streaming stats',
+    'Saved release templates',
+    'Metadata reuse',
+    'Release reminders',
+    'Priority support',
+    'Priority store delivery',
+    'Smart links and pre-save pages',
+    'Fan capture tools',
+    'Profile customization',
     'Spotify for Artists access',
     'Apple Music artist access',
     'YouTube Official Artist Channel access',
@@ -168,6 +187,20 @@ const pricingShowcasePlans = [
     features: planPerks.manager,
   },
   {
+    id: 'growth',
+    name: 'Growth',
+    price: '$7',
+    period: '/year',
+    badge: 'Creator',
+    badgeTone: 'border-violet-500/30 text-violet-200 bg-violet-500/10',
+    surface: 'bg-[#0f1522]',
+    buttonClass: 'bg-violet-500 hover:bg-violet-400 text-black',
+    description: 'A step up for creators who want analytics, release control, and stronger support.',
+    cta: 'Start Growth',
+    ctaAction: 'growth_checkout',
+    features: planPerks.growth,
+  },
+  {
     id: 'label',
     name: 'Label',
     price: '$10',
@@ -211,51 +244,67 @@ const inquiryContent = {
 const pricingShowcaseFeatures = [
   {
     label: 'Unlimited releases',
-    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
+    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
     label: 'Unlimited lyrics',
-    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
+    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
     label: '150+ streaming platforms',
-    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
+    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
     label: 'Spotify, Apple Music, and YouTube artist access',
-    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
+    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
     label: 'Bank withdrawals',
-    values: { artist: true, partner: true, manager: true, label: true, enterprise: true },
+    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
     label: 'Priority store delivery',
-    values: { artist: false, partner: true, manager: false, label: true, enterprise: true },
+    values: { artist: false, partner: true, manager: false, growth: true, label: true, enterprise: true },
   },
   {
     label: 'Priority support',
-    values: { artist: false, partner: true, manager: true, label: true, enterprise: true },
+    values: { artist: false, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
     label: 'Multi-artist oversight',
-    values: { artist: false, partner: false, manager: true, label: true, enterprise: true },
+    values: { artist: false, partner: false, manager: true, growth: false, label: true, enterprise: true },
   },
   {
     label: 'Team collaboration tools',
-    values: { artist: false, partner: false, manager: true, label: true, enterprise: true },
+    values: { artist: false, partner: false, manager: true, growth: false, label: true, enterprise: true },
   },
   {
     label: 'Custom branding',
-    values: { artist: false, partner: false, manager: false, label: true, enterprise: true },
+    values: { artist: false, partner: false, manager: false, growth: false, label: true, enterprise: true },
   },
   {
     label: 'Royalty split tools',
-    values: { artist: false, partner: false, manager: false, label: true, enterprise: true },
+    values: { artist: false, partner: false, manager: false, growth: false, label: true, enterprise: true },
   },
   {
     label: 'Custom onboarding and migration',
-    values: { artist: false, partner: false, manager: false, label: false, enterprise: true },
+    values: { artist: false, partner: false, manager: false, growth: false, label: false, enterprise: true },
+  },
+  {
+    label: 'Daily streaming stats',
+    values: { artist: false, partner: false, manager: false, growth: true, label: true, enterprise: true },
+  },
+  {
+    label: 'Saved release templates',
+    values: { artist: false, partner: false, manager: true, growth: true, label: true, enterprise: true },
+  },
+  {
+    label: 'Release reminders',
+    values: { artist: false, partner: false, manager: true, growth: true, label: true, enterprise: true },
+  },
+  {
+    label: 'Profile customization',
+    values: { artist: false, partner: false, manager: true, growth: true, label: true, enterprise: true },
   },
 ];
 
@@ -283,6 +332,12 @@ const competitorComparisonRows = [
     typicalCompetitor: 'Usually reserved for higher tiers',
     patchworkStack: 'Managed manually by the team',
     theRecordBase: 'Available on Label and Enterprise',
+  },
+  {
+    label: 'Analytics and release control',
+    typicalCompetitor: 'Basic reports only',
+    patchworkStack: 'Limited visibility across apps',
+    theRecordBase: 'Growth, Label, and Enterprise ready',
   },
   {
     label: 'Royalty split tools',
@@ -315,6 +370,7 @@ function getPlanCtaAction(planId) {
     artist: 'signup',
     partner: 'partner',
     manager: 'manager_checkout',
+    growth: 'growth_checkout',
     label: 'label',
     enterprise: 'enterprise',
   }[planId] || 'signup';
@@ -392,15 +448,22 @@ export default function Pricing() {
         navigate(`/onboarding/enterprise${referralQuery}`);
         break;
       case 'manager_checkout':
+      case 'growth_checkout':
       case 'label':
         if (!user) {
-          navigate(`/signup${referralQuery}`, { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing', search: referralQuery } } });
+          navigate(`/signup${referralQuery}`, {
+            state: action === 'label'
+              ? { plan: 'label' }
+              : action === 'growth_checkout'
+                ? { plan: 'growth' }
+                : { from: { pathname: '/pricing', search: referralQuery } },
+          });
           return;
         }
-        setCheckoutPlan(action === 'label' ? 'label' : 'manager');
+        setCheckoutPlan(action === 'label' ? 'label' : action === 'growth_checkout' ? 'growth' : 'manager');
         try {
           const origin = window.location.origin;
-          const plan = action === 'label' ? 'label' : 'manager';
+          const plan = action === 'label' ? 'label' : action === 'growth_checkout' ? 'growth' : 'manager';
           const { data } = await paymentsAPI.createCheckout(origin, plan, referralSlug, promoCodeInput.trim());
           if (!data?.url) {
             throw new Error('Stripe checkout did not return a redirect URL.');
@@ -409,7 +472,13 @@ export default function Pricing() {
         } catch (err) {
           console.error('Checkout error:', err);
           if (err.response?.status === 401) {
-            navigate(`/signup${referralQuery}`, { state: action === 'label' ? { plan: 'label' } : { from: { pathname: '/pricing', search: referralQuery } } });
+            navigate(`/signup${referralQuery}`, {
+              state: action === 'label'
+                ? { plan: 'label' }
+                : action === 'growth_checkout'
+                  ? { plan: 'growth' }
+                  : { from: { pathname: '/pricing', search: referralQuery } },
+            });
             return;
           }
           toast.error(err.response?.data?.detail || err.message || 'We could not start Stripe checkout. Please try again.');
@@ -556,11 +625,11 @@ export default function Pricing() {
                 Choose your lineup.
               </h2>
               <p className="mx-auto mt-3 max-w-2xl text-sm sm:text-base text-gray-400">
-                A clean view of the plans artists, teams, and white-label clients start with, styled to feel like The Record Base.
+                A clean view of the plans artists, growth-focused creators, teams, and white-label clients start with, styled to feel like The Record Base.
               </p>
             </div>
 
-            <div className="grid gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-5 lg:gap-0 lg:px-0">
+            <div className="grid gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-6 lg:gap-0 lg:px-0">
                 {pricingShowcasePlans.map((plan, index) => (
                   <motion.div
                     key={plan.id}
@@ -612,7 +681,7 @@ export default function Pricing() {
               </div>
 
               <div className="border-t border-white/10">
-                <div className="grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
+                <div className="grid grid-cols-[1.4fr_repeat(6,minmax(0,1fr))] bg-black/20 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
                   <div className="px-4 py-4 sm:px-6">Recommended for</div>
                   {planComparisonOrder.map((planId) => (
                     <div
@@ -627,7 +696,7 @@ export default function Pricing() {
                 {pricingShowcaseFeatures.map((feature, index) => (
                   <div
                     key={feature.label}
-                    className={`grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] border-t border-white/10 ${
+                    className={`grid grid-cols-[1.4fr_repeat(6,minmax(0,1fr))] border-t border-white/10 ${
                       index % 2 === 0 ? 'bg-surface' : 'bg-surface-elevated/70'
                     }`}
                   >
@@ -713,13 +782,14 @@ export default function Pricing() {
                 Label and Enterprise carry more of the load, so lower tiers stay simple.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner stay light, Artist+ adds personal workflow upgrades, Label adds branding and split tools, and Enterprise stacks on migration help, custom implementation, and higher-touch support.
+                Artist and Partner stay light, Artist+ adds personal workflow upgrades, Growth adds analytics and release control, Label adds branding and split tools, and Enterprise stacks on migration help, custom implementation, and higher-touch support.
               </p>
               <div className="mt-6 space-y-3">
                 {[
                   'Artist keeps distribution simple and free.',
                   'Partner adds approval-based priority and a better royalty split.',
                   'Artist+ adds light convenience tools without turning into a team product.',
+                  'Growth adds more analytics and release control without jumping to a label stack.',
                   'Label adds the branding and split tools teams expect.',
                   'Enterprise adds the support and setup help larger operations need.',
                 ].map((item) => (
@@ -747,8 +817,8 @@ export default function Pricing() {
                 a: 'Yes. Artist is completely free and gives independent artists unlimited releases, standard delivery, 90% royalties, bank withdrawals, release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access.',
               },
               {
-                q: "What's the difference between Partner and Artist+?",
-                a: 'Partner is for established artists who want better royalties and faster release support. Artist+ is a light annual upgrade with convenience tools and profile extras. Higher tiers add branding, split tools, and custom support, while core artist access stays included on every plan.',
+                q: "What's the difference between Partner, Artist+, and Growth?",
+                a: 'Partner is for established artists who want better royalties and faster release support. Artist+ is a light annual upgrade with convenience tools and profile extras. Growth adds more analytics, release control, and priority support without jumping into full team tools. Higher tiers add branding, split tools, and custom support, while core artist access stays included on every plan.',
               },
               {
                 q: 'What does the Label plan include?',
@@ -760,7 +830,7 @@ export default function Pricing() {
               },
               {
                 q: 'Can I upgrade later?',
-                a: 'Yes. You can start on a lower tier and move into Artist+, Label, or Enterprise as your operation grows.',
+                a: 'Yes. You can start on a lower tier and move into Artist+, Growth, Label, or Enterprise as your operation grows.',
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>

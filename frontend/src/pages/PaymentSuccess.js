@@ -196,6 +196,8 @@ export default function PaymentSuccess() {
                 <p className="text-gray-400 mb-8">
                   {plan === 'manager'
                     ? 'Your account has been upgraded. You now have a light annual upgrade with extra convenience tools and profile perks.'
+                    : plan === 'growth'
+                    ? 'Your account has been upgraded. You now have stronger analytics, release control, and priority support for growing releases.'
                     : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and royalty split tools on top of the artist-access features included for every plan.'}
                 </p>
                 <Link to="/dashboard">

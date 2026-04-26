@@ -16,7 +16,8 @@ import { Loader2, Search, Crown, CreditCard, Users2, Check, RefreshCw, Ban, Shie
 const planOptions = [
   { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
   { value: 'partner', label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20' },
-  { value: 'manager', label: 'Manager', color: 'text-cyan-400', bg: 'bg-cyan-500/20' },
+  { value: 'manager', label: 'Artist+', color: 'text-cyan-400', bg: 'bg-cyan-500/20' },
+  { value: 'growth', label: 'Growth', color: 'text-violet-300', bg: 'bg-violet-500/20' },
   { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
   { value: 'enterprise', label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20' },
 ];
@@ -84,7 +85,7 @@ export default function AdminBilling() {
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
   const [selectedPlan, setSelectedPlan] = useState('enterprise');
-  const [selectedTrialPlan, setSelectedTrialPlan] = useState('manager');
+  const [selectedTrialPlan, setSelectedTrialPlan] = useState('growth');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -121,9 +122,9 @@ export default function AdminBilling() {
     setSelectedPlan((selectedUser.plan || 'artist').toLowerCase());
     setTeamAccessEnabled(Boolean(selectedUser.team_access_enabled));
     setSelectedTrialPlan(
-      ['manager', 'label'].includes((selectedUser.trial_offer_plan || '').toLowerCase())
+      ['manager', 'growth', 'label'].includes((selectedUser.trial_offer_plan || '').toLowerCase())
         ? (selectedUser.trial_offer_plan || '').toLowerCase()
-        : (['manager', 'label'].includes((selectedUser.plan || '').toLowerCase()) ? (selectedUser.plan || '').toLowerCase() : 'manager')
+        : (['manager', 'growth', 'label'].includes((selectedUser.plan || '').toLowerCase()) ? (selectedUser.plan || '').toLowerCase() : 'growth')
     );
   }, [selectedUser]);
 
@@ -148,7 +149,7 @@ export default function AdminBilling() {
       canceling: users.filter((user) => (user.subscription_status || '').toLowerCase() === 'canceling').length,
       issues: users.filter((user) => issueStatuses.has((user.subscription_status || '').toLowerCase())).length,
       enterprise: users.filter((user) => (user.plan || '').toLowerCase() === 'enterprise').length,
-      selected: users.filter((user) => ['manager', 'label'].includes((user.plan || '').toLowerCase()) && !user.has_paid_subscription).length,
+      selected: users.filter((user) => ['manager', 'growth', 'label'].includes((user.plan || '').toLowerCase()) && !user.has_paid_subscription).length,
     };
     return counts;
   }, [users]);
@@ -195,8 +196,8 @@ export default function AdminBilling() {
   const grantTrialOffer = async (user) => {
     if (!user) return;
     const plan = (selectedTrialPlan || '').toLowerCase();
-    if (!['manager', 'label'].includes(plan)) {
-      setError('Choose Manager or Label for the trial offer before granting it.');
+    if (!['manager', 'growth', 'label'].includes(plan)) {
+      setError('Choose Artist+, Growth, or Label for the trial offer before granting it.');
       return;
     }
     if (!window.confirm(`Grant a 7-day free ${plan} trial to ${user.name || user.email}?`)) return;
@@ -454,7 +455,8 @@ export default function AdminBilling() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="bg-surface border-white/10">
-                            <SelectItem value="manager" className="text-white hover:bg-white/10">Manager</SelectItem>
+                            <SelectItem value="manager" className="text-white hover:bg-white/10">Artist+</SelectItem>
+                            <SelectItem value="growth" className="text-white hover:bg-white/10">Growth</SelectItem>
                             <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
                           </SelectContent>
                         </Select>
@@ -462,7 +464,7 @@ export default function AdminBilling() {
                       <Button
                         type="button"
                         onClick={() => grantTrialOffer(selectedUser)}
-                        disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'label'].includes((selectedTrialPlan || '').toLowerCase())}
+                        disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'growth', 'label'].includes((selectedTrialPlan || '').toLowerCase())}
                         className="bg-cyan-600 hover:bg-cyan-500 text-white border-0"
                       >
                         {grantingTrialUserId === selectedUser?.id ? (
@@ -597,7 +599,7 @@ export default function AdminBilling() {
                                 onClick={() => persistUser(user, 'manager')}
                                 className="text-cyan-300 hover:bg-cyan-500/10"
                               >
-                                Manager
+                                Artist+
                               </Button>
                               <Button
                                 size="sm"

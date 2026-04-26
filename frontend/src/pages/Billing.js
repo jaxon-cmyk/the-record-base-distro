@@ -101,14 +101,20 @@ export default function Billing() {
                     ? 'You already have the full branded label workflow.'
                     : planStatus === 'active' && displayPlanSlug === 'manager'
                     ? 'You have a light annual upgrade with extra convenience tools.'
+                    : planStatus === 'active' && displayPlanSlug === 'growth'
+                    ? 'You have a creator growth plan with stronger analytics and release control.'
                     : planStatus === 'canceling' && displayPlanSlug === 'label'
                     ? 'Your Stripe cancellation is scheduled. You keep label access until the billing period ends.'
                     : planStatus === 'canceling' && displayPlanSlug === 'manager'
                     ? 'Your Stripe cancellation is scheduled. You keep Artist+ access until the billing period ends.'
+                    : planStatus === 'canceling' && displayPlanSlug === 'growth'
+                    ? 'Your Stripe cancellation is scheduled. You keep Growth access until the billing period ends.'
                     : planStatus === 'selected' && displayPlanSlug === 'label'
                     ? 'Label is selected for this account. Complete payment to activate team management and branding tools.'
                     : planStatus === 'selected' && displayPlanSlug === 'manager'
                     ? 'Artist+ is selected for this account. Complete payment to activate the light annual upgrade and convenience tools.'
+                    : planStatus === 'selected' && displayPlanSlug === 'growth'
+                    ? 'Growth is selected for this account. Complete payment to activate analytics, release control, and priority support.'
                     : 'You can upgrade here when you are ready for stronger collaboration and branding tools.'}
                 </p>
               </div>
@@ -177,9 +183,9 @@ export default function Billing() {
                                 You have a preselected 7-day free trial available for this plan.
                               </p>
                             )}
-                            {summary?.active_paid_plan === 'manager' && upgrade.plan === 'label' && (
+                            {['manager', 'growth'].includes((summary?.active_paid_plan || '').toLowerCase()) && upgrade.plan === 'label' && (
                               <p className="text-xs text-emerald-300 mb-2">
-                                Upgrading from Artist+ to Label automatically refunds the unused portion of your Artist+ plan.
+                                Upgrading from Artist+ or Growth to Label automatically refunds the unused portion of your current plan.
                               </p>
                             )}
                             <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>

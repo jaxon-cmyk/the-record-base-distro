@@ -588,6 +588,63 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
     assert server.db.payment_transactions.docs[0]["plan"] == "enterprise"
 
 
+def test_create_checkout_supports_growth_plan(monkeypatch):
+    class InsertCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    class FakeSession:
+        def __init__(self, url="https://stripe.test/session", session_id="cs_growth"):
+            self.url = url
+            self.id = session_id
+
+    captured = {}
+
+    async def fake_current_user(_request):
+        return {
+            "_id": "user-1",
+            "email": "growth@example.com",
+            "plan": "artist",
+            "trial_offer_status": None,
+            "trial_offer_plan": None,
+            "trial_offer_expires_at": None,
+        }
+
+    async def fake_get_active_paid_subscription(_user):
+        return None
+
+    def fake_get_paid_plan_config(plan):
+        assert plan == "growth"
+        return {"price_id": "price_growth", "display_name": "Growth"}
+
+    def fake_create_checkout_session(**kwargs):
+        captured.update(kwargs)
+        return FakeSession()
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_get_active_paid_subscription)
+    monkeypatch.setattr(server, "get_paid_plan_config", fake_get_paid_plan_config)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=InsertCollection(), affiliate_pages=SimpleNamespace(find_one=lambda *args, **kwargs: None)))
+
+    class FakeRequest:
+        async def json(self):
+            return {"origin_url": "https://therecordbase.com", "plan": "growth"}
+
+    result = asyncio.run(server.create_checkout(FakeRequest()))
+
+    assert result["session_id"] == "cs_growth"
+    assert captured["metadata"]["plan"] == "growth"
+    assert captured["metadata"]["price_id"] == "price_growth"
+    assert captured["line_items"][0]["price"] == "price_growth"
+    assert server.db.payment_transactions.docs[0]["plan"] == "growth"
+
+
 def test_create_artist_site_checkout_uses_one_time_payment(monkeypatch):
     class InsertCollection:
         def __init__(self):

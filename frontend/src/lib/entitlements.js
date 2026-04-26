@@ -1,8 +1,8 @@
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
-const SELF_SERVE_PAID_PLANS = new Set(['label', 'manager']);
+const SELF_SERVE_PAID_PLANS = new Set(['label', 'manager', 'growth']);
 const TEAM_ENABLED_PLANS = new Set(['label', 'manager', 'enterprise']);
 const BRANDING_ENABLED_PLANS = new Set(['label', 'partner', 'enterprise']);
-const PLAN_SORT_ORDER = ['enterprise', 'label', 'manager', 'partner', 'artist'];
+const PLAN_SORT_ORDER = ['enterprise', 'label', 'growth', 'manager', 'partner', 'artist'];
 
 export function getPlanSortRank(plan) {
   const normalized = (plan || '').toString().trim().toLowerCase();

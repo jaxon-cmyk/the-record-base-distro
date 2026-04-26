@@ -55,7 +55,7 @@ export default function Account() {
 
   const activePlan = (user?.active_paid_plan || user?.plan || '').toLowerCase();
   const subscriptionStatus = (user?.subscription_status || '').toLowerCase();
-  const canCancelPlan = Boolean(user?.has_paid_subscription && ['manager', 'label'].includes(activePlan) && !['canceling', 'canceled'].includes(subscriptionStatus));
+  const canCancelPlan = Boolean(user?.has_paid_subscription && ['manager', 'growth', 'label'].includes(activePlan) && !['canceling', 'canceled'].includes(subscriptionStatus));
   const activePlanLabel = formatPlanName(activePlan || 'artist');
   const isCanceling = subscriptionStatus === 'canceling' || Boolean(user?.subscription_cancel_at_period_end);
   const showPlanCancellation = canCancelPlan || isCanceling;
@@ -266,6 +266,8 @@ export default function Account() {
                   <p className="text-sm text-red-100">
                     {activePlan === 'manager'
                       ? 'Canceling your Artist+ plan will keep your convenience tools active until the end of the billing period.'
+                      : activePlan === 'growth'
+                      ? 'Canceling your Growth plan will keep your creator tools active until the end of the billing period.'
                       : 'Canceling your Label plan will keep your label tools active until the end of the billing period.'}
                   </p>
                   <p className="text-xs text-red-200/80 mt-2">

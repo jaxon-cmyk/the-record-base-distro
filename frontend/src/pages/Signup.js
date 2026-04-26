@@ -20,7 +20,7 @@ export default function Signup() {
   const initialPlan = location.state?.plan || '';
   const redirectFrom = location.state?.from;
   const redirectPath = redirectFrom?.pathname;
-  const paidPlans = new Set(['label', 'manager']);
+  const paidPlans = new Set(['label', 'manager', 'growth']);
   
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');

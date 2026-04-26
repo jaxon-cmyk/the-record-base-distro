@@ -22,7 +22,7 @@ function planBadge(plan, role) {
     return <span className="rounded-full bg-[#0070f3]/20 px-2.5 py-1 text-xs font-medium text-[#66a8ff]">Label</span>;
   }
   if (normalized === 'manager') {
-    return <span className="rounded-full bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300">Manager</span>;
+    return <span className="rounded-full bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300">Artist+</span>;
   }
   if (normalized === 'partner') {
     return <span className="rounded-full bg-purple-500/20 px-2.5 py-1 text-xs font-medium text-purple-300">Partner</span>;

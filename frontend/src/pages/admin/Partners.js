@@ -15,7 +15,7 @@ import { motion } from 'framer-motion';
 
 const planConfig = {
   partner: { label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20', icon: Users },
-  manager: { label: 'Manager', color: 'text-cyan-400', bg: 'bg-cyan-500/20', icon: Briefcase },
+  manager: { label: 'Artist+', color: 'text-cyan-400', bg: 'bg-cyan-500/20', icon: Briefcase },
   enterprise: { label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20', icon: Crown },
 };
 
@@ -320,7 +320,7 @@ export default function AdminPartners() {
                 Plan Applications
               </h1>
               <p className="text-gray-400 text-sm">
-                Review Partner, Manager, and Enterprise inquiries
+                Review Partner, Artist+, and Enterprise inquiries
               </p>
             </div>
           </div>
@@ -341,7 +341,7 @@ export default function AdminPartners() {
               <SelectContent className="bg-surface border-white/10">
                 <SelectItem value="all" className="text-white">All plans</SelectItem>
                 <SelectItem value="partner" className="text-white">Partner</SelectItem>
-                <SelectItem value="manager" className="text-white">Manager</SelectItem>
+                <SelectItem value="manager" className="text-white">Artist+</SelectItem>
                 <SelectItem value="enterprise" className="text-white">Enterprise</SelectItem>
               </SelectContent>
             </Select>
