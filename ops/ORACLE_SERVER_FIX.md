@@ -177,6 +177,20 @@ sudo apt-get install -y certbot python3-certbot-nginx
 sudo certbot --nginx -d therecordbase.com -d www.therecordbase.com -d portal.therecordbase.com -d admin.therecordbase.com
 ```
 
+If Certbot saves the certificate but cannot install it because nginx does not have a matching `server_name` block yet:
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+sudo certbot install --cert-name therecordbase.com
+```
+
+If the certificate still does not include the admin host, expand it explicitly:
+
+```bash
+sudo certbot --nginx --cert-name therecordbase.com --expand -d therecordbase.com -d www.therecordbase.com -d portal.therecordbase.com -d admin.therecordbase.com
+```
+
 If the certificate exists but nginx is misconfigured:
 
 ```bash
