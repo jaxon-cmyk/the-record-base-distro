@@ -21,10 +21,7 @@ const ADMIN_HOST_ROLES = new Set([
 
 export function getAdminLandingPath(user) {
   if (!user) return '/login';
-  if (user.role === 'support_agent') return '/admin/tickets';
-  if (user.role === 'qc_officer') return '/admin/queue';
-  if (['owner', 'admin'].includes(user.role) || Number(user.power_level || 0) >= 8) return '/admin/boardroom';
-  return '/admin/boardroom';
+  return '/admin/staff-menu';
 }
 
 export function hasAdminHostAccess(user) {
@@ -82,6 +79,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 }
 
 export const adminPanelRoles = {
+  home: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
   boardroom: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin'],
   queue: ['owner', 'admin', 'qc_officer'],
   releaseManager: ['owner', 'admin', 'qc_officer'],

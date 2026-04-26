@@ -87,6 +87,7 @@ import AdminCompliance from "./pages/admin/Compliance";
 import AdminBoardroom from "./pages/admin/Boardroom";
 import AdminOwnerVault from "./pages/admin/OwnerVault";
 import AdminEnterpriseAccess from "./pages/admin/EnterpriseAccess";
+import AdminStaffMenu from "./pages/admin/StaffMenu";
 
 function ScrollToTop() {
   const location = useLocation();
@@ -395,10 +396,15 @@ function App() {
 
           {/* Admin Routes */}
           <Route path="/admin" element={
-            <Navigate to="/admin/boardroom" replace />
+            <Navigate to="/admin/staff-menu" replace />
           } />
           <Route path="/admin/" element={
-            <Navigate to="/admin/boardroom" replace />
+            <Navigate to="/admin/staff-menu" replace />
+          } />
+          <Route path="/admin/staff-menu" element={
+            <AdminRoute>
+              <AdminStaffMenu />
+            </AdminRoute>
           } />
           <Route path="/admin/queue" element={
             <AdminRoute requiredRoles={adminPanelRoles.queue}>

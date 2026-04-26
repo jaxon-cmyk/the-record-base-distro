@@ -30,6 +30,7 @@ import { paymentsAPI } from '../lib/api';
 import { toast } from './ui/sonner';
 
 const adminNavItems = [
+  { path: '/admin/staff-menu', label: 'Staff Menu', roles: adminPanelRoles.home, icon: Menu, group: 'Home' },
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
   { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager, group: 'Operations' },
@@ -74,7 +75,7 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
-  const visibleAdminGroups = ['Overview', 'Operations', 'Finance', 'Enterprise', 'Publishing', 'People', 'Security'];
+  const visibleAdminGroups = ['Home', 'Overview', 'Operations', 'Finance', 'Enterprise', 'Publishing', 'People', 'Security'];
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
