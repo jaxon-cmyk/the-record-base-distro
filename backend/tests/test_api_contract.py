@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import os
+from types import SimpleNamespace
 
 
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
@@ -218,13 +219,98 @@ def test_run_audio_qc_check_allows_short_outro_silence(monkeypatch):
 
 def test_run_chromaprint_check_marks_missing_fpcalc_unavailable(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: None)
-
     result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
 
     assert result["passed"] is None
     assert result["available"] is False
     assert "fpcalc" in result["reason"].lower()
     assert "install" in result["support_action"].lower()
+
+
+class FakeCursor:
+    def __init__(self, items):
+        self.items = list(items)
+
+    def sort(self, field, direction):
+        reverse = direction == -1
+        self.items = sorted(self.items, key=lambda item: item.get(field) or "", reverse=reverse)
+        return self
+
+    async def to_list(self, _limit):
+        return list(self.items)
+
+
+class FakeCollection:
+    def __init__(self, docs):
+        self.docs = [dict(doc) for doc in docs]
+
+    def _matches(self, query, doc):
+        for key, value in query.items():
+            if key == "$or":
+                if not any(self._matches(clause, doc) for clause in value):
+                    return False
+                continue
+
+            doc_value = doc.get(key)
+            if isinstance(value, dict) and "$in" in value:
+                if not any(str(doc_value) == str(candidate) for candidate in value["$in"]):
+                    return False
+                continue
+
+            if str(doc_value) != str(value):
+                return False
+        return True
+
+    def find(self, query, projection=None):
+        return FakeCursor(doc for doc in self.docs if self._matches(query, doc))
+
+    async def find_one(self, query, projection=None):
+        for doc in self.docs:
+            if self._matches(query, doc):
+                return dict(doc)
+        return None
+
+
+def test_bank_summary_scopes_label_manager_to_team_earnings(monkeypatch):
+    manager = {"_id": "manager-1", "role": "label_manager", "team_id": "team-1", "wallet_balance": 0, "bank_balance": 0, "compliance_status": "VERIFIED"}
+    owner = {"_id": "team-1", "role": "label_owner", "name": "Owner", "email": "owner@example.com", "label_name": "Label One", "wallet_balance": 125, "bank_balance": 125}
+    artist = {"_id": "artist-1", "role": "artist", "team_id": "team-1", "name": "Artist One", "email": "artist@example.com", "wallet_balance": 75, "bank_balance": 75, "artist_name": "Artist One"}
+
+    transactions = [
+        {"id": "tx-owner", "user_id": "team-1", "release_id": "release-1", "amount": 125.0, "source": "Royalty", "type": "Credit", "status": "completed", "description": "Owner credit", "created_at": "2026-04-20T10:00:00+00:00"},
+        {"id": "tx-artist", "user_id": "artist-1", "release_id": "release-1", "amount": 75.0, "source": "Royalty", "type": "Credit", "status": "completed", "description": "Artist credit", "created_at": "2026-04-21T10:00:00+00:00"},
+    ]
+
+    releases = [{"id": "release-1", "title": "Team Release", "primary_artists": ["Artist One"]}]
+
+    fake_db = SimpleNamespace(
+        users=FakeCollection([manager, owner, artist]),
+        transactions=FakeCollection([]),
+        transaction_history=FakeCollection(transactions),
+        withdrawals=FakeCollection([
+            {"id": "wd-1", "user_id": "artist-1", "amount": 15.0, "status": "pending", "created_at": "2026-04-22T10:00:00+00:00"},
+        ]),
+        royalty_splits=FakeCollection([
+            {"id": "split-1", "owner_id": "team-1", "release_id": "release-1", "share_percent": 50},
+        ]),
+        releases=FakeCollection(releases),
+    )
+
+    async def fake_current_user(_request):
+        return dict(manager)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+
+    response = asyncio.run(server.get_bank_summary(SimpleNamespace()))
+
+    assert response["scope_type"] == "label_team"
+    assert response["bank_balance"] == 200.0
+    assert response["wallet_balance"] == 200.0
+    assert response["pending_withdrawals"] == 15.0
+    assert response["net_income"] == 200.0
+    assert [item["total_earnings"] for item in response["release_breakdown"]] == [200.0]
+    assert response["release_breakdown"][0]["release_title"] == "Team Release • Artist One"
 
 
 def test_run_chromaprint_check_passes_when_no_match(monkeypatch):

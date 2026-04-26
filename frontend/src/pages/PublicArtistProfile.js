@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
+import TrackList from '../components/TrackList';
 import {
   ExternalLink, Globe, Loader2, Mail, MapPin, Music, Radio, Send, Sparkles,
 } from 'lucide-react';
@@ -200,6 +201,11 @@ export default function PublicArtistProfilePage() {
                   <p className="text-sm uppercase tracking-[0.2em] text-gray-500 mb-2">Latest focus</p>
                   <h3 className="font-unbounded text-2xl text-white mb-2">{artist.featured_release.title}</h3>
                   <p className="text-gray-400 mb-4">{artist.featured_release.release_date || 'Release date TBA'}</p>
+                  {artist.featured_release.tracks?.length > 0 && (
+                    <div className="mb-4 max-w-xl">
+                      <TrackList tracks={artist.featured_release.tracks} title="Songs on this release" />
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-3">
                     {artist.featured_release.smart_link_url && (
                       <a href={artist.featured_release.smart_link_url} target="_blank" rel="noreferrer">
@@ -235,6 +241,11 @@ export default function PublicArtistProfilePage() {
                   <h3 className="font-semibold text-white text-lg mb-1">{release.title}</h3>
                   <p className="text-sm text-gray-400 mb-1">{release.release_date || 'Release date TBA'}</p>
                   {release.label_name && <p className="text-xs text-gray-500 mb-4">Released via {release.label_name}</p>}
+                  {release.tracks?.length > 0 && (
+                    <div className="mb-4">
+                      <TrackList tracks={release.tracks} title="Songs on this release" />
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-3">
                     {release.smart_link_url && (
                       <a href={release.smart_link_url} target="_blank" rel="noreferrer">

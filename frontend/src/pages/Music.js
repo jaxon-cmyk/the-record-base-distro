@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { hasVideoDistributionAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import TrackList from '../components/TrackList';
 import { 
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue 
 } from '../components/ui/select';
@@ -628,11 +629,11 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                     </div>
 
                     {/* Info */}
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-white truncate">{release.title}</h3>
-                      <p className="text-sm text-gray-400 truncate">
-                        {release.primary_artists?.join(', ')}
-                      </p>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-semibold text-white truncate">{release.title}</h3>
+                    <p className="text-sm text-gray-400 truncate">
+                      {release.primary_artists?.join(', ')}
+                    </p>
                       <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
                         <span className="flex items-center gap-1">
                           <Calendar className="w-3 h-3" />
@@ -773,6 +774,12 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                       )}
                     </div>
                   </div>
+
+                  {release.tracks?.length > 0 && (
+                    <div className="mt-4 border-t border-white/10 pt-4">
+                      <TrackList tracks={release.tracks} />
+                    </div>
+                  )}
 
                   {release.status === 'takedown_requested' && (
                     <div className="mt-3 p-3 rounded bg-amber-500/10 border border-amber-500/30">

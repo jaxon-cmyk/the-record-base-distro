@@ -42,10 +42,12 @@ export default function Bank() {
   const [complianceFeedback, setComplianceFeedback] = useState('');
 
   const canAccessBank = user?.role !== 'viewer';
-  const canSeePayoutAction = ['manager', 'label', 'enterprise'].includes(getEffectivePlan(user));
+  const canSeePayoutAction = ['manager', 'label', 'enterprise'].includes(getEffectivePlan(user))
+    || ['label_owner', 'label_manager'].includes(user?.role);
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction;
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
+  const isLabelTeamScope = summary?.scope_type === 'label_team';
   const savedPayoutProfile = summary?.payout_profile || null;
   const selectedMethod = payoutMethods.find((method) => method.value === paymentMethod);
   const displayPaymentMethod = paymentMethod || savedPayoutProfile?.payment_method || '';
@@ -509,6 +511,12 @@ export default function Bank() {
               </div>
             )}
 
+            {isLabelTeamScope && (
+              <div className="mb-6 rounded-lg border border-white/10 bg-white/5 p-4 text-sm text-gray-200">
+                This view is scoped to your label team, so the balance, releases, and payouts reflect the full earnings picture assigned by the owner.
+              </div>
+            )}
+
             {/* Balance Cards */}
             <div className="grid sm:grid-cols-3 gap-6 mb-8">
               <motion.div
@@ -636,7 +644,9 @@ export default function Bank() {
                 </div>
 
                 <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
-                  <h2 className="font-unbounded font-semibold text-white mb-6">Label Earnings Overview</h2>
+                  <h2 className="font-unbounded font-semibold text-white mb-6">
+                    {isLabelTeamScope ? 'Label Earnings Overview' : 'Earnings Overview'}
+                  </h2>
 
                   {(summary?.team_artist_breakdown || []).length === 0 ? (
                     <div className="text-center py-10">

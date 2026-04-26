@@ -5,6 +5,7 @@ import { adminAPI } from '../../lib/api';
 import { getPlanSortRank } from '../../lib/entitlements';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import TrackList from '../../components/TrackList';
 import { motion } from 'framer-motion';
 import { Building2, Disc3, Loader2, Pencil, Search, Users } from 'lucide-react';
 
@@ -244,6 +245,11 @@ export default function AdminReleases() {
                                   <span>Created: {release.created_at ? new Date(release.created_at).toLocaleDateString() : 'Unknown'}</span>
                                   {release.assigned_artist_name && <span>Assigned artist: {release.assigned_artist_name}</span>}
                                 </div>
+                                {release.tracks?.length > 0 && (
+                                  <div className="mt-4 max-w-2xl">
+                                    <TrackList tracks={release.tracks} title="Songs in this album" />
+                                  </div>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap gap-2">

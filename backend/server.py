@@ -2355,6 +2355,77 @@ def get_nonnegative_available_funds(user: dict) -> float:
     return round(max(0.0, get_user_available_funds(user)), 2)
 
 
+LABEL_BANK_ROLES = {"label_owner", "label_manager"}
+
+
+def should_scope_bank_to_label_team(user: dict) -> bool:
+    return user.get("role") in LABEL_BANK_ROLES and bool(get_effective_team_id(user))
+
+
+def collect_scope_user_identifiers(scope_users: List[dict]) -> list:
+    identifiers = []
+    seen = set()
+    for scope_user in scope_users:
+        user_id = scope_user.get("_id")
+        if user_id is None:
+            continue
+        for identifier in (user_id, str(user_id)):
+            key = str(identifier)
+            if key in seen:
+                continue
+            seen.add(key)
+            identifiers.append(identifier)
+    return identifiers
+
+
+async def get_label_bank_scope_users(user: dict) -> list[dict]:
+    if not should_scope_bank_to_label_team(user):
+        return [user]
+
+    effective_team_id = get_effective_team_id(user)
+    if not effective_team_id:
+        return [user]
+
+    projection = {
+        "_id": 1,
+        "name": 1,
+        "email": 1,
+        "role": 1,
+        "artist_name": 1,
+        "bank_balance": 1,
+        "wallet_balance": 1,
+    }
+    scope_users = []
+    seen_ids = set()
+
+    def add_user(doc: Optional[dict]) -> None:
+        if not doc or doc.get("_id") is None:
+            return
+        key = str(doc["_id"])
+        if key in seen_ids:
+            return
+        seen_ids.add(key)
+        scope_users.append(doc)
+
+    add_user(user)
+
+    owner = None
+    if ObjectId.is_valid(str(effective_team_id)):
+        owner = await db.users.find_one({"_id": ObjectId(str(effective_team_id))}, projection)
+    if not owner:
+        owner = await db.users.find_one({"_id": str(effective_team_id)}, projection)
+    add_user(owner)
+
+    team_members = await db.users.find(
+        {"team_id": effective_team_id, "role": {"$in": ["artist", "label_manager", "label_owner"]}},
+        projection,
+    ).to_list(100)
+    for member in team_members:
+        add_user(member)
+
+    return scope_users
+
+
 def summarize_bank_transactions(transactions: List[dict]) -> dict:
     net_income = 0.0
     release_earnings = {}
@@ -2414,25 +2485,20 @@ async def build_release_titles_map(release_ids: set[str]) -> dict:
 
 
 async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict]:
-    effective_team_id = get_effective_team_id(user)
-    if not effective_team_id:
+    if not should_scope_bank_to_label_team(user):
         return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
 
-    team_members = await db.users.find(
-        {"team_id": effective_team_id, "role": {"$in": ["artist", "label_manager", "label_owner"]}},
-        {"name": 1, "email": 1, "role": 1, "artist_name": 1, "bank_balance": 1, "wallet_balance": 1},
-    ).to_list(100)
-    if not team_members:
+    scope_users = await get_label_bank_scope_users(user)
+    if not scope_users:
         return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
 
-    member_ids = [str(member["_id"]) for member in team_members]
-    member_object_ids = [member["_id"] for member in team_members]
+    member_ids = collect_scope_user_identifiers(scope_users)
     transactions = await db.transaction_history.find(
-        {"user_id": {"$in": member_ids + member_object_ids}},
+        {"user_id": {"$in": member_ids}},
         {"_id": 0, "user_id": 1, "amount": 1, "estimated_amount": 1, "stream_count": 1, "source_platform": 1, "type": 1, "created_at": 1, "description": 1, "source": 1},
     ).sort("created_at", -1).to_list(2000)
     withdrawals = await db.withdrawals.find(
-        {"user_id": {"$in": member_ids + member_object_ids}},
+        {"user_id": {"$in": member_ids}},
         {"_id": 0, "user_id": 1, "amount": 1, "status": 1},
     ).to_list(500)
 
@@ -2464,7 +2530,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
     total_credited = 0.0
     total_debited = 0.0
     latest_activity = None
-    for member in team_members:
+    for member in scope_users:
         member_id = str(member["_id"])
         member_transactions = transactions_by_user.get(member_id, [])
         credited = round(sum(float(entry.get("amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "Credit").lower() == "credit" and float(entry.get("amount", 0) or 0) > 0), 2)
@@ -12620,6 +12686,7 @@ async def get_public_artist_profile(artist_ref: str):
             "smart_link_url": serialized.get("smart_link_url"),
             "pre_save_url": serialized.get("pre_save_url"),
             "label_name": serialized.get("label_name"),
+            "tracks": serialized.get("tracks") or [],
         })
 
     signup_count = await db.artist_profile_signups.count_documents({"artist_id": artist.get("id")})
@@ -13638,12 +13705,22 @@ async def get_bank_summary(request: Request):
     user = await get_current_user(request)
     if user["role"] in ["viewer"]:
         raise HTTPException(status_code=403, detail="Access denied to bank")
-    
-    withdrawals = await db.withdrawals.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(20)
-    splits = await db.royalty_splits.find({"owner_id": user["_id"]}, {"_id": 0}).to_list(50)
-    transactions = await db.transactions.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+
+    scope_type = "personal"
+    scope_users = [user]
+    if should_scope_bank_to_label_team(user):
+        scoped_users = await get_label_bank_scope_users(user)
+        if scoped_users:
+            scope_users = scoped_users
+            scope_type = "label_team"
+
+    scope_user_ids = collect_scope_user_identifiers(scope_users)
+
+    withdrawals = await db.withdrawals.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(20)
+    splits = await db.royalty_splits.find({"owner_id": {"$in": scope_user_ids}}, {"_id": 0}).to_list(50)
+    transactions = await db.transactions.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(100)
     if not transactions:
-        transactions = await db.transaction_history.find({"user_id": user["_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+        transactions = await db.transaction_history.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(100)
     transaction_summary = summarize_bank_transactions(transactions)
     release_titles = await build_release_titles_map(transaction_summary["release_ids"])
     for release_id, bucket in transaction_summary["release_earnings"].items():
@@ -13654,16 +13731,23 @@ async def get_bank_summary(request: Request):
     team_artist_breakdown, team_artist_totals = ([], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0})
     if can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES:
         team_artist_breakdown, team_artist_totals = await build_team_artist_bank_breakdown(user)
+
+    display_balance = get_nonnegative_available_funds(user)
+    if scope_type == "label_team":
+        display_balance = round(max(0.0, team_artist_totals.get("total_available_balance", display_balance)), 2)
     
     return {
-        "wallet_balance": get_nonnegative_available_funds(user),
-        "bank_balance": get_nonnegative_available_funds(user),
+        "scope_type": scope_type,
+        "wallet_balance": display_balance,
+        "bank_balance": display_balance,
         "can_request_payout": bool(
             user.get("role") in INTERNAL_ROLES
             or (can_manage_artist_earnings(user) and get_compliance_status(user) == "VERIFIED")
         ),
         "is_read_only": not can_manage_artist_earnings(user),
         "can_manage_artist_earnings": bool(can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES),
+        "personal_wallet_balance": user.get("wallet_balance", 0),
+        "personal_bank_balance": user.get("bank_balance", 0),
         "pending_withdrawals": sum(w["amount"] for w in withdrawals if w["status"] == "pending"),
         "withdrawals": withdrawals,
         "payout_profile": user.get("payout_profile"),
