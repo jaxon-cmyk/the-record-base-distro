@@ -97,9 +97,11 @@ export function hasVideoDistributionAccess(user) {
 
 export function hasEnterprisePortalAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
   const plan = getEffectivePlan(user);
-  return plan === 'enterprise' || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
+  if (plan === 'enterprise') return true;
+  const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
+    .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
+  return explicitEnterprise || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
 }
 
 export function hasFreeArtistWebsiteAccess(user) {
@@ -107,6 +109,9 @@ export function hasFreeArtistWebsiteAccess(user) {
   if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
   const plan = getEffectivePlan(user);
   if (plan === 'label' || plan === 'enterprise') return true;
+  const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
+    .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
+  if (explicitEnterprise) return true;
   return Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
 }
 

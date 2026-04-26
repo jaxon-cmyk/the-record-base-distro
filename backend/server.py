@@ -894,10 +894,11 @@ def has_team_access(user: dict) -> bool:
 def has_enterprise_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
-        return True
     plan = get_user_plan(user)
-    if plan == "enterprise":
+    if plan == "enterprise" or any(
+        str(user.get(field) or "").strip().lower() == "enterprise"
+        for field in ("plan", "active_paid_plan", "current_plan", "subscription_plan", "plan_type")
+    ):
         return True
     return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
 
@@ -921,7 +922,14 @@ def has_free_artist_site_access(user: dict) -> bool:
     if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
         return True
     plan = get_user_plan(user)
-    return plan in {"label", "enterprise"} or bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
+    if plan in {"label", "enterprise"}:
+        return True
+    if any(
+        str(user.get(field) or "").strip().lower() == "enterprise"
+        for field in ("plan", "active_paid_plan", "current_plan", "subscription_plan", "plan_type")
+    ):
+        return True
+    return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
 
 
 def can_manage_team_members(user: dict) -> bool:

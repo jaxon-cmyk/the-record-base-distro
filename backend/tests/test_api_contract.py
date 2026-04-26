@@ -61,11 +61,12 @@ def test_admin_ai_summary_route_exposes_get_and_post():
 def test_enterprise_portal_access_allows_label_scoped_team_access():
     assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
-    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is True
-    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is True
+    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is False
+    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is False
     assert server.has_team_access({"role": "label_owner"}) is True
     assert server.has_team_access({"role": "label_manager"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True
+    assert server.has_enterprise_portal_access({"plan": "enterprise", "active_paid_plan": "manager"}) is True
     assert server.has_artist_site_access({"plan": "artist"}) is True
 
 
