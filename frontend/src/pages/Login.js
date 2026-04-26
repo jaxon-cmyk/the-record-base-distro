@@ -30,6 +30,8 @@ export default function Login() {
       const user = await login(email, password);
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
+      } else if (location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise') {
+        navigate('/pricing?start=enterprise');
       } else if (redirectPath) {
         navigate(redirectPath);
       } else if (user.role === 'support_agent') {
@@ -49,6 +51,10 @@ export default function Login() {
       setLoading(false);
     }
   };
+
+  const signupState = location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise'
+    ? { plan: 'enterprise' }
+    : undefined;
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
@@ -147,7 +153,12 @@ export default function Login() {
 
             <p className="mt-6 text-center text-gray-400">
               Don't have an account?{' '}
-              <Link to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"} className="text-[#0070f3] hover:text-[#328bf6]" data-testid="login-signup-link">
+              <Link
+                to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"}
+                state={signupState}
+                className="text-[#0070f3] hover:text-[#328bf6]"
+                data-testid="login-signup-link"
+              >
                 Sign up
               </Link>
             </p>

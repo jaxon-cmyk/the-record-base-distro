@@ -92,7 +92,8 @@ PAID_PLAN_CONFIG = {
         "display_name": "Label",
     },
     "enterprise": {
-        "price_id": os.environ.get("STRIPE_ENTERPRISE_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_ENTERPRISE"),
+        "price_id": os.environ.get("STRIPE_ENTERPRISE_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_ENTERPRISE") or "price_1TQXxUFsKFZProJ19ncBN39y",
+        "product_id": os.environ.get("STRIPE_ENTERPRISE_PRODUCT_ID") or os.environ.get("STRIPE_PRODUCT_ID_ENTERPRISE") or "prod_UPMgIqI148EDIm",
         "display_name": "Enterprise",
     },
 }

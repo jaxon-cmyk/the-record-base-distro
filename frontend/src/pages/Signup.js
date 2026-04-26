@@ -105,6 +105,8 @@ export default function Signup() {
       });
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
+      } else if (initialPlan === 'enterprise') {
+        navigate(`/pricing${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}&start=enterprise` : '?start=enterprise'}`);
       } else if (redirectPath) {
         navigate(`${redirectPath}${redirectFrom?.search || ''}`);
       } else if (paidPlans.has(initialPlan)) {
