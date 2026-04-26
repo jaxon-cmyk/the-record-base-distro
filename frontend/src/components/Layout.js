@@ -551,7 +551,7 @@ export function Layout({ children }) {
           </DialogHeader>
           <div className="text-center py-4">
             <p className="text-gray-400 mb-6">
-              Collaborate with your crew. Invite Managers and Artists to your roster with <span className="text-[#0070f3] font-semibold">Label, Manager, or Enterprise</span> access.
+              Collaborate with your crew. Invite Managers and Artists to your roster with <span className="text-[#0070f3] font-semibold">Label, Artist+, or Enterprise</span> access.
             </p>
             <div className="space-y-3">
               <div className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-elevated border border-white/5">

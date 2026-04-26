@@ -6,6 +6,10 @@ import { motion } from 'framer-motion';
 import { paymentsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
+const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
+  ? 'Artist+'
+  : (plan || '').charAt(0).toUpperCase() + (plan || '').slice(1));
+
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
   const sessionId = searchParams.get('session_id');
@@ -188,10 +192,10 @@ export default function PaymentSuccess() {
               </>
             ) : (
               <>
-                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to {plan === 'manager' ? 'Manager' : 'Label'} Plan</h1>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to {formatPlanName(plan)} Plan</h1>
                 <p className="text-gray-400 mb-8">
                   {plan === 'manager'
-                    ? 'Your account has been upgraded. You now have manager-grade collaboration features, roster workflow support, and team access for coordinating artist releases.'
+                    ? 'Your account has been upgraded. You now have a light annual upgrade with extra convenience tools and profile perks.'
                     : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and royalty split tools on top of the artist-access features included for every plan.'}
                 </p>
                 <Link to="/dashboard">

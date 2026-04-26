@@ -85,7 +85,7 @@ def require_stripe_checkout() -> None:
 PAID_PLAN_CONFIG = {
     "manager": {
         "price_id": os.environ.get("STRIPE_MANAGER_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_MANAGER") or "price_1TK4Q7FsKFZProJ1xb8jo34Y",
-        "display_name": "Manager",
+        "display_name": "Artist+",
     },
     "label": {
         "price_id": os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL"),
@@ -1426,7 +1426,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Tiers and Compensation",
-                "body": "Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Manager ($5): 90% royalties + multi-artist tools. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+                "body": "Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Artist+ ($5): 90% royalties + light convenience tools. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
             },
             {
                 "title": "Warranties and Indemnification",
@@ -3951,11 +3951,11 @@ def get_affiliate_plan_recommendation(plan: Optional[str]) -> dict:
             "highlights": ["95% royalties", "Priority store handling", "Priority support"],
         },
         "manager": {
-            "label": "Manager",
+            "label": "Artist+",
             "price": "$5/year",
-            "best_for": "Managers and small teams",
-            "summary": "Built for multi-artist oversight, roster coordination, and team workflows.",
-            "highlights": ["Multi-artist oversight", "Team collaboration tools", "Roster workflow"],
+            "best_for": "Artists who want a few extra conveniences",
+            "summary": "A light annual upgrade for saved defaults, reusable templates, and quick workflow wins.",
+            "highlights": ["Saved upload defaults", "Reusable templates", "Basic priority support"],
         },
         "label": {
             "label": "Label",
@@ -7859,7 +7859,7 @@ ROLE_SEAT_TITLES = {
     "support_agent": "Support Agent",
     "label_owner": "Label Owner",
     "label_manager": "Label Manager",
-    "manager": "Manager",
+    "manager": "Artist+",
     "partner": "Partner",
     "artist": "Artist",
     "viewer": "Viewer",
@@ -7895,7 +7895,7 @@ ADMIN_PLAN_ORDER = {
 ADMIN_PLAN_LABELS = {
     "enterprise": "Enterprise",
     "label": "Label",
-    "manager": "Manager",
+    "manager": "Artist+",
     "partner": "Partner",
     "artist": "Artist",
 }
@@ -8743,7 +8743,7 @@ async def send_trial_offer_email(*, to_email: str, user_name: Optional[str], pla
 async def grant_trial_offer_for_user(user: dict, admin: dict, *, plan: str, days: int = TRIAL_OFFER_DAYS) -> dict:
     normalized_plan = (plan or "").strip().lower()
     if normalized_plan not in SELF_SERVE_PAID_PLANS:
-        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Manager or Label plans")
+        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Artist+ or Label plans")
 
     current_subscription = await get_active_paid_subscription(user)
     if current_subscription:
@@ -8912,7 +8912,7 @@ def classify_release_admin_bucket(owner: dict, release: dict) -> tuple[str, str]
     plan = (owner.get("plan") or "").strip().lower()
     role = (owner.get("role") or "").strip().lower()
     if plan == "manager" or release.get("assigned_artist_name"):
-        title = owner.get("label_name") or owner.get("name") or owner.get("email") or "Manager Account"
+        title = owner.get("label_name") or owner.get("name") or owner.get("email") or "Artist+ Account"
         return "manager_managed", title
     if plan in {"label", "enterprise", "partner"} or role in {"label_owner", "label_manager"} or owner.get("label_name"):
         title = owner.get("label_name") or owner.get("name") or owner.get("email") or "Label Account"
@@ -12258,7 +12258,7 @@ async def get_billing_summary(request: Request):
         recommended_upgrades.extend([
             {
                 "plan": "manager",
-                "label": "Manager",
+                "label": "Artist+",
                 "price": "$5/year",
                 "description": "Multi-artist oversight, team workflows, and roster visibility.",
             },
@@ -14104,7 +14104,7 @@ async def subscribe_to_public_artist_profile(artist_ref: str, payload: ArtistPro
 async def get_enterprise_artists(request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
 
     artists = await db.artist_profiles.find(
         get_artist_profile_scope_query(user),
@@ -14160,7 +14160,7 @@ async def get_enterprise_artists(request: Request):
 async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
 
     name = artist_data.name.strip()
     if not name:
@@ -14210,7 +14210,7 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
 async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpdate, request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
 
     existing = await db.artist_profiles.find_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]})
     if not existing:
@@ -14270,7 +14270,7 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
 async def import_enterprise_artists(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
 
     filename = (file.filename or "").lower()
     if not filename.endswith(".csv"):
@@ -14342,7 +14342,7 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
 async def delete_enterprise_artist(artist_id: str, request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Manager, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
 
     result = await db.artist_profiles.delete_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]})
     if result.deleted_count == 0:
@@ -20690,7 +20690,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and delivery windows. Partner plan: faster queue priority for approved releases. Manager, Label, and Enterprise plans: priority operations support with the fastest internal turnaround. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and delivery windows. Partner plan: faster queue priority for approved releases. Artist+, Label, and Enterprise plans: priority operations support with the fastest internal turnaround. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",

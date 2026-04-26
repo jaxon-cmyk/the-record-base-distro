@@ -4,7 +4,7 @@ import { ArrowRight, Sparkles, X } from 'lucide-react';
 export default function TrialOfferBanner({ trialOffer, onDismiss, onStartTrial, isStartingTrial = false, className = '' }) {
   if (!trialOffer?.visible) return null;
 
-  const planLabel = (trialOffer.plan || 'manager').toLowerCase() === 'label' ? 'Label' : 'Manager';
+  const planLabel = (trialOffer.plan || 'manager').toLowerCase() === 'label' ? 'Label' : 'Artist+';
   const expiresAt = trialOffer.expires_at ? new Date(trialOffer.expires_at).toLocaleDateString() : 'soon';
 
   return (

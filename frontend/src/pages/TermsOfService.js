@@ -23,7 +23,7 @@ const defaultPage = {
     },
     {
       title: 'Tiers and Compensation',
-      body: 'Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Manager ($5): 90% royalties + multi-artist tools. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.',
+      body: 'Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Artist+ ($5): 90% royalties + light convenience tools. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.',
     },
     {
       title: 'Warranties and Indemnification',

@@ -6,12 +6,17 @@ import { Button } from '../components/ui/button';
 import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
 import { toast } from '../components/ui/sonner';
 
+const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
+  ? 'Artist+'
+  : (plan || '').charAt(0).toUpperCase() + (plan || '').slice(1));
+
 export default function Billing() {
   const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
-  const displayPlan = summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist';
+  const displayPlanSlug = (summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist').toLowerCase();
+  const displayPlan = formatPlanName(displayPlanSlug);
   const planStatus = (summary?.billing_status || summary?.subscription_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
   const statusLabels = {
     active: 'Active',
@@ -92,18 +97,18 @@ export default function Billing() {
                 <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">{planStatusLabel}</p>
                 <h3 className="font-unbounded text-3xl text-white capitalize">{displayPlan}</h3>
                 <p className="text-sm text-blue-100 mt-3">
-                  {planStatus === 'active' && displayPlan === 'label'
+                  {planStatus === 'active' && displayPlanSlug === 'label'
                     ? 'You already have the full branded label workflow.'
-                    : planStatus === 'active' && displayPlan === 'manager'
-                    ? 'You have team-friendly oversight and roster workflow support.'
-                    : planStatus === 'canceling' && displayPlan === 'label'
+                    : planStatus === 'active' && displayPlanSlug === 'manager'
+                    ? 'You have a light annual upgrade with extra convenience tools.'
+                    : planStatus === 'canceling' && displayPlanSlug === 'label'
                     ? 'Your Stripe cancellation is scheduled. You keep label access until the billing period ends.'
-                    : planStatus === 'canceling' && displayPlan === 'manager'
-                    ? 'Your Stripe cancellation is scheduled. You keep manager access until the billing period ends.'
-                    : planStatus === 'selected' && displayPlan === 'label'
+                    : planStatus === 'canceling' && displayPlanSlug === 'manager'
+                    ? 'Your Stripe cancellation is scheduled. You keep Artist+ access until the billing period ends.'
+                    : planStatus === 'selected' && displayPlanSlug === 'label'
                     ? 'Label is selected for this account. Complete payment to activate team management and branding tools.'
-                    : planStatus === 'selected' && displayPlan === 'manager'
-                    ? 'Manager is selected for this account. Complete payment to activate roster workflow and team access.'
+                    : planStatus === 'selected' && displayPlanSlug === 'manager'
+                    ? 'Artist+ is selected for this account. Complete payment to activate the light annual upgrade and convenience tools.'
                     : 'You can upgrade here when you are ready for stronger collaboration and branding tools.'}
                 </p>
               </div>
@@ -174,7 +179,7 @@ export default function Billing() {
                             )}
                             {summary?.active_paid_plan === 'manager' && upgrade.plan === 'label' && (
                               <p className="text-xs text-emerald-300 mb-2">
-                                Upgrading from Manager to Label automatically refunds the unused portion of your Manager plan.
+                                Upgrading from Artist+ to Label automatically refunds the unused portion of your Artist+ plan.
                               </p>
                             )}
                             <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>
@@ -206,7 +211,7 @@ export default function Billing() {
                   <p className="text-xs uppercase tracking-[0.18em] text-emerald-300/80 mb-2">Latest Paid Invoice</p>
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <p className="text-white font-medium capitalize">{summary.latest_paid_transaction.plan} subscription</p>
+                      <p className="text-white font-medium capitalize">{formatPlanName(summary.latest_paid_transaction.plan)} subscription</p>
                       <p className="text-sm text-gray-400">{summary.latest_paid_transaction.created_at ? new Date(summary.latest_paid_transaction.created_at).toLocaleString() : 'Paid recently'}</p>
                     </div>
                     <p className="font-unbounded text-2xl text-white">

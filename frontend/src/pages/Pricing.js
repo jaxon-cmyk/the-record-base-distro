@@ -17,6 +17,14 @@ import { useAuth } from '../contexts/AuthContext';
 
 const planComparisonOrder = ['artist', 'partner', 'manager', 'label', 'enterprise'];
 
+const planDisplayNames = {
+  manager: 'Artist+',
+};
+
+function formatPlanName(planId) {
+  return planDisplayNames[planId] || planId.charAt(0).toUpperCase() + planId.slice(1);
+}
+
 const planPerks = {
   artist: [
     'Unlimited releases',
@@ -53,14 +61,12 @@ const planPerks = {
   ],
   manager: [
     'Everything in Artist',
-    'Multi-artist oversight',
-    'Team collaboration tools',
-    'Shared release workflow',
-    'Centralized catalog visibility',
-    'Roster coordination tools',
-    'Manager-first onboarding',
-    'Priority support',
-    'Release scheduling',
+    'Custom artist page styling',
+    'Saved upload defaults',
+    'Reusable release templates',
+    'Metadata reuse',
+    'Release reminders',
+    'Basic priority support',
     'Smart links and pre-save pages',
     'Fan capture tools',
     'Spotify for Artists access',
@@ -70,7 +76,7 @@ const planPerks = {
     'Email support',
   ],
   label: [
-    'Everything in Manager',
+    'Everything in Artist+',
     '100% royalties',
     'Custom label branding (℗ & ©)',
     'Team management for staff and artists',
@@ -149,15 +155,15 @@ const pricingShowcasePlans = [
   },
   {
     id: 'manager',
-    name: 'Manager',
+    name: 'Artist+',
     price: '$5',
     period: '/year',
-    badge: 'Roster Ready',
+    badge: 'Light Upgrade',
     badgeTone: 'border-sky-500/30 text-sky-200 bg-sky-500/10',
     surface: 'bg-surface-elevated',
     buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Built for managers handling multiple artists, releases, and team coordination.',
-    cta: 'Start Manager',
+    description: 'A light annual upgrade for artists who want a few extra conveniences.',
+    cta: 'Start Artist+',
     ctaAction: 'manager_checkout',
     features: planPerks.manager,
   },
@@ -270,7 +276,7 @@ const competitorComparisonRows = [
     label: 'Team collaboration',
     typicalCompetitor: 'Limited or paid extra',
     patchworkStack: 'Manual coordination across apps',
-    theRecordBase: 'Manager, Label, and Enterprise ready',
+    theRecordBase: 'Artist+, Label, and Enterprise ready',
   },
   {
     label: 'Custom branding',
@@ -613,7 +619,7 @@ export default function Pricing() {
                       key={planId}
                       className={`px-4 py-4 text-center sm:px-6 ${planId === 'label' ? 'bg-[#0070f3]/10 text-[#c7ddff]' : ''} ${planId === 'enterprise' ? 'text-amber-200' : ''}`}
                     >
-                      {planId.charAt(0).toUpperCase() + planId.slice(1)}
+                      {formatPlanName(planId)}
                     </div>
                   ))}
                 </div>
@@ -707,13 +713,13 @@ export default function Pricing() {
                 Label and Enterprise carry more of the load, so lower tiers stay simple.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner stay light, Manager adds roster coordination, Label adds branding and split tools, and Enterprise stacks on migration help, custom implementation, and higher-touch support.
+                Artist and Partner stay light, Artist+ adds personal workflow upgrades, Label adds branding and split tools, and Enterprise stacks on migration help, custom implementation, and higher-touch support.
               </p>
               <div className="mt-6 space-y-3">
                 {[
                   'Artist keeps distribution simple and free.',
                   'Partner adds approval-based priority and a better royalty split.',
-                  'Manager adds the team workflow needed for multi-artist operations.',
+                  'Artist+ adds light convenience tools without turning into a team product.',
                   'Label adds the branding and split tools teams expect.',
                   'Enterprise adds the support and setup help larger operations need.',
                 ].map((item) => (
@@ -741,8 +747,8 @@ export default function Pricing() {
                 a: 'Yes. Artist is completely free and gives independent artists unlimited releases, standard delivery, 90% royalties, bank withdrawals, release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access.',
               },
               {
-                q: "What's the difference between Partner and Manager?",
-                a: 'Partner is for established artists who want better royalties and faster release support. Manager is for people overseeing multiple artists and team workflows. Higher tiers add roster coordination, branding, split tools, and custom support, while core artist access stays included on every plan.',
+                q: "What's the difference between Partner and Artist+?",
+                a: 'Partner is for established artists who want better royalties and faster release support. Artist+ is a light annual upgrade with convenience tools and profile extras. Higher tiers add branding, split tools, and custom support, while core artist access stays included on every plan.',
               },
               {
                 q: 'What does the Label plan include?',
@@ -754,7 +760,7 @@ export default function Pricing() {
               },
               {
                 q: 'Can I upgrade later?',
-                a: 'Yes. You can start on a lower tier and move into Label, Manager, or Enterprise as your operation grows.',
+                a: 'Yes. You can start on a lower tier and move into Artist+, Label, or Enterprise as your operation grows.',
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>

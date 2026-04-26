@@ -683,8 +683,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const nextUnlocks = {
-    artist: ['Smooth release setup with Partner', 'Team tools with Manager', 'Custom branding with Label'],
-    partner: ['Team collaboration with Manager', 'Artist roster tools', '100% royalties with Label'],
+    artist: ['Smooth release setup with Partner', 'Light workflow upgrades with Artist+', 'Custom branding with Label'],
+    partner: ['Light workflow upgrades with Artist+', 'Artist roster tools', '100% royalties with Label'],
     manager: ['Custom label branding with Label', 'Royalty split tools with Label', 'Enterprise onboarding support'],
     label: ['Enterprise onboarding support', 'Priority release handling', 'Larger roster support'],
     enterprise: ['Enterprise onboarding support', 'Priority release handling', 'Larger roster support'],

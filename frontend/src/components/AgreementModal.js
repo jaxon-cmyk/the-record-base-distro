@@ -15,7 +15,7 @@ const agreementSections = [
   },
   {
     title: '3. TIERS AND COMPENSATION',
-    body: 'a. Plans:\n- Artist ($0): 90% royalties.\n- Partner (Apply): 95% royalties.\n- Manager ($5): 90% royalties + multi-artist tools.\n- Label ($10): 100% royalties + custom branding.\n\nb. Payment Terms: We pay 100% of what we receive from stores, minus your plan\'s respective split and third-party processing fees.\n\nc. Tax Compliance: No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified. Royalties will be held in escrow until compliance is met.',
+    body: 'a. Plans:\n- Artist ($0): 90% royalties.\n- Partner (Apply): 95% royalties.\n- Artist+ ($5): 90% royalties + light convenience tools.\n- Label ($10): 100% royalties + custom branding.\n\nb. Payment Terms: We pay 100% of what we receive from stores, minus your plan\'s respective split and third-party processing fees.\n\nc. Tax Compliance: No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified. Royalties will be held in escrow until compliance is met.',
   },
   {
     title: '4. WARRANTIES AND INDEMNIFICATION (THE “SHIELD”)',

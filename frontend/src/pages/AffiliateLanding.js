@@ -21,10 +21,10 @@ const planCards = {
     bullets: ['95% royalties', 'Priority store handling', 'Priority support'],
   },
   manager: {
-    label: 'Manager',
+    label: 'Artist+',
     price: '$5/year',
-    note: 'Best for managers and teams',
-    bullets: ['Multi-artist oversight', 'Team collaboration', 'Roster workflow'],
+    note: 'Best for artists who want a little more convenience',
+    bullets: ['Saved upload defaults', 'Reusable templates', 'Basic priority support'],
   },
   label: {
     label: 'Label',
@@ -127,7 +127,7 @@ export default function AffiliateLanding() {
   const recommendation = page.recommended_plan_details || planCards[page.recommended_plan] || planCards.artist;
   const siteHighlights = [
     { icon: Music2, title: 'Distribution that stays clear', body: 'Release to 150+ platforms, keep your catalog organized, and track the result in one place.' },
-    { icon: Users, title: 'Built for real teams', body: 'Manager, label, and enterprise access all stay readable as your roster grows.' },
+    { icon: Users, title: 'Built for real teams', body: 'Artist+, label, and enterprise access all stay readable as your roster grows.' },
     { icon: Wallet, title: 'Royalties and bank tools', body: 'Payouts, earnings, and split tools are designed for creators who want fewer spreadsheets.' },
   ];
 

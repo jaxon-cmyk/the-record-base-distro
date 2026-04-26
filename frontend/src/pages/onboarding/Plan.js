@@ -40,14 +40,14 @@ const plans = [
   },
   {
     id: 'manager',
-    name: 'Manager',
+    name: 'Artist+',
     icon: Users,
     price: '$5/year',
-    description: 'For artist managers and collaborative teams',
-    features: ['Multi-artist oversight', 'Bank withdrawals', 'Priority support', 'Everything in Artist'],
+    description: 'A light annual upgrade for artists who want extra convenience',
+    features: ['Saved upload defaults', 'Reusable templates', 'Basic priority support', 'Everything in Artist'],
     disabled: true,
     disabledMessage: 'Buy from the Pricing page',
-    ctaLabel: 'Buy Manager Plan',
+    ctaLabel: 'Buy Artist+ Plan',
     ctaHref: '/pricing',
   },
   {
