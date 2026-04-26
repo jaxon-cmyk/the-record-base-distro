@@ -10,8 +10,8 @@ import { Textarea } from '../../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle
 } from '../../components/ui/dialog';
-import { 
-  ClipboardList, Search, Loader2, CheckCircle2, XCircle, 
+import {
+  ClipboardList, Search, Loader2, CheckCircle2, XCircle,
   Music, Trash2, Flag, Play, Sparkles, RefreshCw
 } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -22,6 +22,102 @@ const sanitizeDisplayCode = (value) => {
 };
 
 const formatPlanLabel = (plan) => (plan || 'unknown').replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+
+const truncateReason = (value, maxLength = 140) => {
+  const text = (value || '').toString().replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+};
+
+const getQueueRejectTracks = (release) => {
+  const moderationTracks = Array.isArray(release?.moderation_details?.tracks) ? release.moderation_details.tracks : [];
+  const releaseTracks = Array.isArray(release?.tracks) ? release.tracks : [];
+  const sourceTracks = moderationTracks.length > 0 ? moderationTracks : releaseTracks;
+  if (sourceTracks.length > 0) {
+    return sourceTracks.map((track, index) => ({
+      ...track,
+      track_number: track?.track_number || index + 1,
+    }));
+  }
+  return [{
+    track_number: 1,
+    title: release?.title || 'Track 1',
+    free_ai: release?.moderation_details?.free_ai,
+    audio_qc: release?.moderation_details?.audio_qc,
+    metadata_match: release?.moderation_details?.metadata_match,
+    acoustid: release?.moderation_details?.chromaprint || release?.moderation_details?.acoustid,
+  }];
+};
+
+const hasTrackIssue = (track) => Boolean(
+  track?.free_ai?.passed === false
+  || track?.audio_qc?.passed === false
+  || track?.metadata_match?.passed === false
+  || track?.acoustid?.passed === false
+  || track?.free_ai?.available === false
+  || track?.audio_qc?.available === false
+  || track?.metadata_match?.available === false
+  || track?.acoustid?.available === false
+);
+
+const getRejectTrackIndex = (release) => {
+  const tracks = getQueueRejectTracks(release);
+  const flaggedIndex = tracks.findIndex((track) => hasTrackIssue(track));
+  return flaggedIndex >= 0 ? flaggedIndex : 0;
+};
+
+const getQueueRejectReasonPresets = (release, track) => {
+  const trackNumber = track?.track_number || 1;
+  const trackTitle = track?.title || `Track ${trackNumber}`;
+  const releaseTitle = release?.title || 'this release';
+  const aiSummary = truncateReason(release?.admin_ai_summary, 120);
+  const presets = [];
+
+  if (track?.audio_qc?.passed === false) {
+    presets.push(`Track ${trackNumber} ("${trackTitle}") needs audio cleanup before approval. ${truncateReason(track.audio_qc.reason || 'Audio QC found a playback or mastering issue.', 100)}`.trim());
+  }
+
+  if (track?.metadata_match?.passed === false) {
+    presets.push(`Track ${trackNumber} ("${trackTitle}") needs metadata correction before approval. ${truncateReason(track.metadata_match.reason || 'Metadata does not match approved catalog references.', 100)}`.trim());
+  }
+
+  if (track?.acoustid?.passed === false) {
+    presets.push(`Track ${trackNumber} ("${trackTitle}") appears to match an existing fingerprint and needs rights review. ${truncateReason(track.acoustid.reason || 'Fingerprint review is required before this release can move forward.', 100)}`.trim());
+  }
+
+  if (track?.free_ai?.passed === false) {
+    presets.push(`Track ${trackNumber} ("${trackTitle}") needs more complete metadata or rights detail before approval. ${truncateReason(track.free_ai.reason || 'The automated review found missing or risky release details.', 100)}`.trim());
+  }
+
+  if (release?.moderation_reason) {
+    presets.push(truncateReason(release.moderation_reason));
+  }
+
+  const crossTrack = Array.isArray(release?.moderation_details?.cross_track_findings) ? release.moderation_details.cross_track_findings[0] : '';
+  if (crossTrack) {
+    presets.push(`Cross-track review needs attention on "${releaseTitle}": ${truncateReason(crossTrack, 100)}`);
+  }
+
+  if (aiSummary) {
+    presets.push(`AI review summary for "${releaseTitle}": ${aiSummary}`);
+  }
+
+  if (presets.length === 0) {
+    presets.push(`"${releaseTitle}" needs additional review before approval.`);
+    presets.push(`Track ${trackNumber} ("${trackTitle}") is not ready for release yet.`);
+  }
+
+  const unique = [];
+  const seen = new Set();
+  for (const preset of presets) {
+    const text = (preset || '').trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    unique.push(text);
+  }
+  return unique.slice(0, 4);
+};
 
 const moderationConfig = {
   CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
@@ -40,6 +136,7 @@ export default function AdminQueue() {
   const [search, setSearch] = useState('');
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectTrackIndex, setRejectTrackIndex] = useState(0);
   const [actionLoading, setActionLoading] = useState(false);
   const [vevoActionLoading, setVevoActionLoading] = useState('');
   const [queueDrafts, setQueueDrafts] = useState({});
@@ -107,6 +204,12 @@ export default function AdminQueue() {
     }
   };
 
+  const openRejectDialog = (release) => {
+    setSelectedRelease(release);
+    setRejectTrackIndex(getRejectTrackIndex(release));
+    setRejectReason('');
+  };
+
   const handleReject = async () => {
     if (!rejectReason.trim() || !selectedRelease) return;
     
@@ -115,6 +218,7 @@ export default function AdminQueue() {
       await adminAPI.rejectRelease(selectedRelease.id, rejectReason);
       setSelectedRelease(null);
       setRejectReason('');
+      setRejectTrackIndex(0);
       loadQueue();
     } catch (err) {
       console.error('Failed to reject:', err);
@@ -513,6 +617,13 @@ export default function AdminQueue() {
       </div>
     );
   };
+
+  const selectedRejectTracks = useMemo(() => getQueueRejectTracks(selectedRelease), [selectedRelease]);
+  const activeRejectTrack = selectedRejectTracks[rejectTrackIndex] || selectedRejectTracks[0] || null;
+  const rejectReasonPresets = useMemo(
+    () => getQueueRejectReasonPresets(selectedRelease, activeRejectTrack),
+    [selectedRelease, activeRejectTrack],
+  );
 
   const renderVevoChannelReview = (release) => {
     const reviewStatus = (release.review_status || 'pending').toUpperCase();
@@ -954,7 +1065,7 @@ export default function AdminQueue() {
                     {release.moderation_status === 'FLAGGED' ? (
                       <>
                         <Button
-                          onClick={() => setSelectedRelease(release)}
+                          onClick={() => openRejectDialog(release)}
                           disabled={actionLoading}
                           variant="outline"
                           className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
@@ -989,7 +1100,7 @@ export default function AdminQueue() {
                       </>
                     ) : (
                       <Button
-                        onClick={() => setSelectedRelease(release)}
+                        onClick={() => openRejectDialog(release)}
                         disabled={actionLoading}
                         variant="outline"
                         className="flex-1 lg:flex-none border-red-500/50 text-red-400 hover:bg-red-500/10"
@@ -1018,7 +1129,16 @@ export default function AdminQueue() {
         )}
 
         {/* Reject Dialog */}
-        <Dialog open={!!selectedRelease} onOpenChange={() => setSelectedRelease(null)}>
+        <Dialog
+          open={!!selectedRelease}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedRelease(null);
+              setRejectReason('');
+              setRejectTrackIndex(0);
+            }
+          }}
+        >
           <DialogContent className="bg-surface border-white/10">
             <DialogHeader>
               <DialogTitle className="text-white">Reject Release</DialogTitle>
@@ -1027,16 +1147,60 @@ export default function AdminQueue() {
               <p className="text-gray-400 mb-4">
                 Provide a reason for rejecting "{selectedRelease?.title}"
               </p>
-              <Input
+              <div className="mb-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">AI-assisted presets</p>
+                {selectedRejectTracks.length > 1 && (
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {selectedRejectTracks.map((track, index) => (
+                      <button
+                        key={track.id || `${track.track_number || index + 1}-${track.title || 'track'}`}
+                        type="button"
+                        onClick={() => setRejectTrackIndex(index)}
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          rejectTrackIndex === index
+                            ? 'border-[#0070f3]/40 bg-[#0070f3]/10 text-[#66a8ff]'
+                            : 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
+                        }`}
+                      >
+                        Track {track.track_number || index + 1}{track.title ? ` • ${track.title}` : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {rejectReasonPresets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRejectReason(preset)}
+                      className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-left text-xs text-gray-300 transition-colors hover:border-[#0070f3]/30 hover:bg-[#0070f3]/10 hover:text-white"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                {activeRejectTrack && (
+                  <p className="mt-3 text-xs text-gray-500">
+                    Suggestions are based on Track {activeRejectTrack.track_number || 1}
+                    {activeRejectTrack.title ? ` • ${activeRejectTrack.title}` : ''}
+                    {selectedRelease?.admin_ai_summary ? ' and the admin AI summary.' : ' and moderation checks.'}
+                  </p>
+                )}
+              </div>
+              <Textarea
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
                 placeholder="Rejection reason..."
-                className="bg-surface-elevated border-white/10 text-white"
+                className="bg-surface-elevated border-white/10 text-white min-h-28"
                 data-testid="reject-reason"
               />
               <div className="flex gap-3 mt-4">
                 <Button
-                  onClick={() => setSelectedRelease(null)}
+                  onClick={() => {
+                    setSelectedRelease(null);
+                    setRejectReason('');
+                    setRejectTrackIndex(0);
+                  }}
                   variant="ghost"
                   className="flex-1 text-gray-400"
                 >

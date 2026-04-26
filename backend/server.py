@@ -154,6 +154,10 @@ FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 CATALOG_RECONCILIATION_INTERVAL_SECONDS = max(120, int(os.environ.get("CATALOG_RECONCILIATION_INTERVAL_SECONDS", "120")))
 CHROMAPRINT_RECONCILIATION_BATCH_SIZE = max(1, int(os.environ.get("CHROMAPRINT_RECONCILIATION_BATCH_SIZE", "25")))
+CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO_RECONCILIATION", "true").strip().lower() in {"1", "true", "yes", "on"}
+CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
+CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPCALC_TIMEOUT_SECONDS", "45")))
+CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
@@ -5338,12 +5342,16 @@ def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_t
 
 
 def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
-    process = subprocess.run(
-        [fpcalc_path, "-json", audio_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
+    try:
+        process = subprocess.run(
+            [fpcalc_path, "-json", audio_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"fpcalc timed out after {CHROMAPRINT_FPCALC_TIMEOUT_SECONDS} seconds.") from exc
     if process.returncode != 0:
         raise RuntimeError(process.stderr.decode(errors="ignore").strip() or "fpcalc failed.")
 
@@ -5357,14 +5365,18 @@ def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
     if not fingerprint or duration in {None, ""}:
         raise RuntimeError("fpcalc returned incomplete fingerprint data.")
 
-    raw_process = subprocess.run(
-        [fpcalc_path, "-json", "-raw", audio_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
+    try:
+        raw_process = subprocess.run(
+            [fpcalc_path, "-json", "-raw", audio_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raw_process = None
     raw_fingerprint = []
-    if raw_process.returncode == 0:
+    if raw_process is not None and raw_process.returncode == 0:
         try:
             raw_payload = json.loads(raw_process.stdout.decode().strip() or "{}")
         except json.JSONDecodeError:
@@ -5379,6 +5391,13 @@ def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
         "raw_fingerprint": raw_fingerprint,
         "raw": payload,
     }
+
+
+async def _run_fpcalc_json_async(audio_path: str, fpcalc_path: str) -> dict:
+    return await asyncio.wait_for(
+        asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path),
+        timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS + 5,
+    )
 
 
 def _get_chromaprint_catalog_collection():
@@ -5578,7 +5597,7 @@ async def _process_chromaprint_import_package(csv_file: UploadFile, archive_file
                     handle.write(archive.read(archive_member))
 
                 try:
-                    fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, str(target_path), fpcalc_path)
+                    fpcalc_result = await _run_fpcalc_json_async(str(target_path), fpcalc_path)
                 except Exception as exc:
                     skipped += 1
                     preview_items.append({
@@ -5778,9 +5797,21 @@ async def _reconcile_approved_catalogs() -> dict:
 
 async def _catalog_reconciliation_loop() -> None:
     try:
+        try:
+            await asyncio.wait_for(
+                _catalog_reconciliation_stop.wait(),
+                timeout=CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS,
+            )
+            return
+        except asyncio.TimeoutError:
+            pass
+
         while not _catalog_reconciliation_stop.is_set():
             try:
-                summary = await _reconcile_approved_catalogs()
+                summary = await asyncio.wait_for(
+                    _reconcile_approved_catalogs(),
+                    timeout=CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS,
+                )
                 logger.info(
                     "Approved catalog reconciliation run complete: internal=%s approved releases, chromaprint=%s approved releases.",
                     summary["internal"]["processed"],
@@ -5794,6 +5825,11 @@ async def _catalog_reconciliation_loop() -> None:
                     )
             except asyncio.CancelledError:
                 raise
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Approved catalog reconciliation timed out after %s seconds; continuing in the background.",
+                    CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS,
+                )
             except Exception as exc:
                 logger.exception("Approved catalog reconciliation loop failed: %s", exc)
 
@@ -5875,11 +5911,33 @@ async def _store_chromaprint_catalog_entries(release: dict) -> dict:
         }
 
     records = []
+    release_title = release.get("title") or "Unknown release"
+    release_artists = ", ".join(extract_artist_names(release))
+    if len(audio_targets) > 1:
+        records.append({
+            "id": str(uuid.uuid4()),
+            "release_id": release["id"],
+            "track_id": release.get("id"),
+            "track_number": None,
+            "track_title": release_title,
+            "artist_text": release_artists or "Unknown artist",
+            "release_title": release_title,
+            "track_count": len(audio_targets),
+            "entry_type": "album",
+            "normalized_track_title": normalize_catalog_text(release_title),
+            "normalized_artist_text": normalize_catalog_text(release_artists or "Unknown artist"),
+            "normalized_release_title": normalize_catalog_text(release_title),
+            "status": "approved",
+            "approved_at": release.get("approved_at"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+
     for target in audio_targets:
         if not Path(target["audio_path"]).exists():
             continue
         try:
-            fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, target["audio_path"], fpcalc_path)
+            fpcalc_result = await _run_fpcalc_json_async(target["audio_path"], fpcalc_path)
         except Exception as exc:
             logger.warning("Chromaprint fingerprinting failed for %s: %s", target["audio_path"], exc)
             continue
@@ -5891,11 +5949,12 @@ async def _store_chromaprint_catalog_entries(release: dict) -> dict:
             "track_number": target["track_number"],
             "track_title": target["title"],
             "artist_text": ", ".join(extract_artist_names(release)),
-            "release_title": release.get("title") or "Unknown release",
+            "release_title": release_title,
             "fingerprint": fpcalc_result["fingerprint"],
             "raw_fingerprint": fpcalc_result.get("raw_fingerprint") or [],
             "duration": fpcalc_result["duration"],
             "audio_path": target["audio_path"],
+            "entry_type": "track",
             "status": "approved",
             "approved_at": release.get("approved_at"),
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -5909,6 +5968,15 @@ async def _store_chromaprint_catalog_entries(release: dict) -> dict:
     await catalog.delete_many({"release_id": release["id"]})
     await catalog.insert_many(records)
     return {"stored": len(records), "available": True}
+
+
+async def _store_chromaprint_catalog_entries_background(release: dict) -> None:
+    try:
+        chromaprint_result = await _store_chromaprint_catalog_entries(release)
+        if chromaprint_result.get("available") is False:
+            logger.warning("Chromaprint catalog unavailable while processing %s: %s", release.get("id"), chromaprint_result.get("reason"))
+    except Exception as exc:
+        logger.exception("Chromaprint catalog indexing failed for %s: %s", release.get("id"), exc)
 
 
 async def _delete_chromaprint_catalog_entries(release_id: str) -> dict:
@@ -5928,7 +5996,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         }
 
     try:
-        fpcalc_result = await asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path)
+        fpcalc_result = await _run_fpcalc_json_async(audio_path, fpcalc_path)
     except Exception as exc:
         logger.warning("Chromaprint fingerprinting failed: %s", exc)
         return {"passed": None, "available": False, "reason": str(exc)}
@@ -5958,20 +6026,12 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         {"status": {"$in": ["approved", "distributed"]}},
         {"_id": 0, "raw_fingerprint": 1, "duration": 1, "audio_path": 1, "track_title": 1, "artist_text": 1, "release_title": 1, "fingerprint": 1},
     )
-    if hasattr(candidate_cursor, "to_list"):
-        candidates = await candidate_cursor.to_list(5000)
-    else:
-        candidates = []
-        async for candidate in candidate_cursor:
-            candidates.append(candidate)
 
-    best_alignment = None
-    best_match = None
-    for candidate in candidates:
+    async for candidate in candidate_cursor:
         candidate_hashes = _normalize_chromaprint_hashes(candidate.get("raw_fingerprint"))
         if not candidate_hashes and candidate.get("audio_path"):
             try:
-                candidate_fpcalc = await asyncio.to_thread(_run_fpcalc_json, candidate["audio_path"], fpcalc_path)
+                candidate_fpcalc = await _run_fpcalc_json_async(candidate["audio_path"], fpcalc_path)
                 candidate_hashes = _normalize_chromaprint_hashes(candidate_fpcalc.get("raw_fingerprint"))
                 if candidate_hashes:
                     candidate = {**candidate, "raw_fingerprint": candidate_hashes, "duration": candidate_fpcalc.get("duration") or candidate.get("duration")}
@@ -5981,14 +6041,8 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         if not candidate_hashes:
             continue
         alignment = _find_best_chromaprint_alignment(query_hashes, candidate_hashes)
-        if not alignment:
-            continue
-        if best_alignment is None or alignment["match_hashes"] > best_alignment["match_hashes"]:
-            best_alignment = alignment
-            best_match = candidate
-
-    if best_match and best_alignment:
-        return _build_chromaprint_match_result(fpcalc_result, best_match, match_type="partial", alignment=best_alignment)
+        if alignment:
+            return _build_chromaprint_match_result(fpcalc_result, candidate, match_type="partial", alignment=alignment)
 
     return {
         "passed": True,
@@ -15807,9 +15861,7 @@ async def approve_release(release_id: str, request: Request):
     internal_catalog_result = await _store_internal_approved_catalog_entries(updated_release)
     if internal_catalog_result.get("available") is False:
         logger.warning("Internal approved catalog unavailable while approving %s: %s", release_id, internal_catalog_result.get("reason"))
-    chromaprint_result = await _store_chromaprint_catalog_entries(updated_release)
-    if chromaprint_result.get("available") is False:
-        logger.warning("Chromaprint catalog unavailable while approving %s: %s", release_id, chromaprint_result.get("reason"))
+    asyncio.create_task(_store_chromaprint_catalog_entries_background(updated_release))
 
     release_owner = await get_release_owner(release)
     if release_owner and release_owner.get("email"):
@@ -19011,23 +19063,10 @@ async def startup():
     )
     await seed_admin()
     await seed_help_articles()
-    reconciliation_summary = await _reconcile_approved_catalogs()
-    if reconciliation_summary["internal"]["processed"] or reconciliation_summary["chromaprint"]["processed"]:
-        logger.info(
-            "Backfilled approved catalogs for %s internal releases (%s tracks) and %s chromaprint releases (%s tracks).",
-            reconciliation_summary["internal"]["processed"],
-            reconciliation_summary["internal"]["stored"],
-            reconciliation_summary["chromaprint"]["processed"],
-            reconciliation_summary["chromaprint"]["stored"],
-        )
-    if reconciliation_summary["internal"]["failures"] or reconciliation_summary["chromaprint"]["failures"]:
-        logger.warning(
-            "Approved catalog backfill completed with %s internal failures and %s chromaprint failures.",
-            len(reconciliation_summary["internal"]["failures"]),
-            len(reconciliation_summary["chromaprint"]["failures"]),
-        )
-    if _catalog_reconciliation_task is None or _catalog_reconciliation_task.done():
+    if CHROMAPRINT_ENABLE_AUTO_RECONCILIATION and (_catalog_reconciliation_task is None or _catalog_reconciliation_task.done()):
         _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
+    elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
+        logger.info("Chromaprint auto reconciliation is disabled by configuration.")
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")

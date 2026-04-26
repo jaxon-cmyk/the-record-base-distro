@@ -904,13 +904,13 @@ export default function AdminBoardroom() {
               <div className="flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between mb-4">
                 <div>
                   <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Chromaprint Catalog</p>
-                  <h2 className="font-unbounded text-xl text-white">Approved and distributed songs</h2>
+                  <h2 className="font-unbounded text-xl text-white">Approved and distributed songs and albums</h2>
                   <p className="text-sm text-gray-400">
-                    These are the approved and distributed release tracks currently stored in Chromaprint.
+                    These are the approved and distributed release tracks and album summaries currently stored in Chromaprint.
                   </p>
                 </div>
                 <p className="text-sm text-gray-300">
-                  {chromaprintCatalog.length} track{chromaprintCatalog.length === 1 ? '' : 's'}
+                  {chromaprintCatalog.length} item{chromaprintCatalog.length === 1 ? '' : 's'}
                 </p>
               </div>
 
@@ -932,13 +932,19 @@ export default function AdminBoardroom() {
                           <p className="text-white font-medium flex items-center gap-2">
                             <Disc3 className="w-4 h-4 text-[#66a8ff]" />
                             {item.track_title || `Track ${item.track_number || 1}`}
+                            {item.entry_type === 'album' && (
+                              <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.18em] text-[#9cc7ff]">
+                                Album
+                              </span>
+                            )}
                           </p>
                           <p className="text-sm text-gray-400">
                             {item.artist_text || 'Unknown artist'} • {item.release_title || 'Unknown release'}
+                            {item.entry_type === 'album' && item.track_count ? ` • ${item.track_count} tracks` : ''}
                           </p>
                         </div>
                         <div className="text-xs text-gray-500 lg:text-right">
-                          <p>Track {item.track_number || '—'}</p>
+                          <p>{item.entry_type === 'album' ? 'Album summary' : `Track ${item.track_number || '—'}`}</p>
                           <p className="capitalize">{item.status || 'unknown'}</p>
                           <p>{item.approved_at ? new Date(item.approved_at).toLocaleString() : 'Approved track'}</p>
                         </div>

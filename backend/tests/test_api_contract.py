@@ -99,6 +99,53 @@ def test_build_cors_allow_origins_normalizes_and_deduplicates(monkeypatch):
     assert "" not in origins
 
 
+def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
+    class FakeCollection:
+        async def create_index(self, *args, **kwargs):
+            return None
+
+        async def update_many(self, *args, **kwargs):
+            return None
+
+    fake_db = SimpleNamespace(
+        users=FakeCollection(),
+        login_attempts=FakeCollection(),
+        releases=FakeCollection(),
+        help_articles=FakeCollection(),
+        news_posts=FakeCollection(),
+        site_settings=FakeCollection(),
+        career_applications=FakeCollection(),
+    )
+    calls = {"reconcile": 0, "task": 0}
+
+    async def fake_seed_admin():
+        return None
+
+    async def fake_seed_help_articles():
+        return None
+
+    async def fake_reconcile_approved_catalogs():
+        calls["reconcile"] += 1
+        raise AssertionError("startup should not await Chromaprint reconciliation")
+
+    def fake_create_task(coro):
+        calls["task"] += 1
+        coro.close()
+        return SimpleNamespace(done=lambda: True, cancel=lambda: None)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "ensure_upload_dirs", lambda: None)
+    monkeypatch.setattr(server, "seed_admin", fake_seed_admin)
+    monkeypatch.setattr(server, "seed_help_articles", fake_seed_help_articles)
+    monkeypatch.setattr(server, "_reconcile_approved_catalogs", fake_reconcile_approved_catalogs)
+    monkeypatch.setattr(server.asyncio, "create_task", fake_create_task)
+
+    asyncio.run(server.startup())
+
+    assert calls["reconcile"] == 0
+    assert calls["task"] == 1
+
+
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
 
@@ -230,11 +277,23 @@ def test_run_chromaprint_check_marks_missing_fpcalc_unavailable(monkeypatch):
 class FakeCursor:
     def __init__(self, items):
         self.items = list(items)
+        self._index = 0
 
     def sort(self, field, direction):
         reverse = direction == -1
         self.items = sorted(self.items, key=lambda item: item.get(field) or "", reverse=reverse)
         return self
+
+    def __aiter__(self):
+        self._index = 0
+        return self
+
+    async def __anext__(self):
+        if self._index >= len(self.items):
+            raise StopAsyncIteration
+        item = self.items[self._index]
+        self._index += 1
+        return item
 
     async def to_list(self, _limit):
         return list(self.items)
@@ -313,6 +372,58 @@ def test_bank_summary_scopes_label_manager_to_team_earnings(monkeypatch):
     assert response["release_breakdown"][0]["release_title"] == "Team Release • Artist One"
 
 
+def test_store_chromaprint_catalog_entries_adds_album_summary_for_multitrack_releases(monkeypatch, tmp_path):
+    track_one = tmp_path / "track-1.wav"
+    track_two = tmp_path / "track-2.wav"
+    track_one.write_bytes(b"track-one")
+    track_two.write_bytes(b"track-two")
+
+    release = {
+        "id": "release-1",
+        "title": "Album One",
+        "approved_at": "2026-04-22T10:00:00+00:00",
+        "primary_artists": ["Artist One"],
+        "tracks": [
+            {"track_number": 1, "title": "Song One", "audio_path": str(track_one), "isrc": "ISRC001"},
+            {"track_number": 2, "title": "Song Two", "audio_path": str(track_two), "isrc": "ISRC002"},
+        ],
+    }
+
+    class FakeCatalog:
+        def __init__(self):
+            self.docs = []
+
+        async def delete_many(self, query):
+            self.docs = [doc for doc in self.docs if doc.get("release_id") != query.get("release_id")]
+            return SimpleNamespace(deleted_count=0)
+
+        async def insert_many(self, docs):
+            self.docs.extend(docs)
+            return SimpleNamespace(inserted_ids=[doc["id"] for doc in docs])
+
+    fake_db = SimpleNamespace(chromaprint_catalog=FakeCatalog())
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
+    monkeypatch.setattr(server, "_run_fpcalc_json", lambda audio_path, *_args, **_kwargs: {
+        "fingerprint": f"fp-{Path(audio_path).stem}",
+        "duration": 12.0,
+        "raw_fingerprint": [1, 2, 3],
+        "raw": {"fingerprint": f"fp-{Path(audio_path).stem}", "duration": 12.0},
+    })
+
+    result = asyncio.run(server._store_chromaprint_catalog_entries(release))
+
+    assert result["available"] is True
+    assert result["stored"] == 3
+    assert len(fake_db.chromaprint_catalog.docs) == 3
+    album_entry = next(doc for doc in fake_db.chromaprint_catalog.docs if doc.get("entry_type") == "album")
+    track_entries = [doc for doc in fake_db.chromaprint_catalog.docs if doc.get("entry_type") == "track"]
+    assert album_entry["track_title"] == "Album One"
+    assert album_entry["track_count"] == 2
+    assert len(track_entries) == 2
+    assert {entry["track_title"] for entry in track_entries} == {"Song One", "Song Two"}
+
+
 def test_run_chromaprint_check_passes_when_no_match(monkeypatch):
     class FakeCatalog:
         async def find_one(self, *args, **kwargs):
@@ -378,6 +489,18 @@ def test_run_chromaprint_check_flags_partial_catalog_match_with_timeline(monkeyp
     class FakeCursor:
         def __init__(self, items):
             self.items = items
+            self._index = 0
+
+        def __aiter__(self):
+            self._index = 0
+            return self
+
+        async def __anext__(self):
+            if self._index >= len(self.items):
+                raise StopAsyncIteration
+            item = self.items[self._index]
+            self._index += 1
+            return item
 
         async def to_list(self, limit):
             return self.items[:limit]
@@ -425,6 +548,18 @@ def test_run_chromaprint_check_rebuilds_missing_raw_fingerprint_for_short_instru
     class FakeCursor:
         def __init__(self, items):
             self.items = items
+            self._index = 0
+
+        def __aiter__(self):
+            self._index = 0
+            return self
+
+        async def __anext__(self):
+            if self._index >= len(self.items):
+                raise StopAsyncIteration
+            item = self.items[self._index]
+            self._index += 1
+            return item
 
         async def to_list(self, limit):
             return self.items[:limit]

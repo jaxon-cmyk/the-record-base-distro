@@ -1039,11 +1039,19 @@ def test_approve_release_indexes_chromaprint_catalog(monkeypatch):
     async def fake_store_catalog(release):
         captured["release_id"] = release["id"]
         captured["approved_at"] = release["approved_at"]
-        return {"stored": 1, "available": True}
+        return None
+
+    def fake_create_task(coro):
+        try:
+            coro.send(None)
+        except StopIteration:
+            pass
+        return SimpleNamespace(done=lambda: True, cancel=lambda: None)
 
     monkeypatch.setattr(server, "get_current_user", fake_user)
     monkeypatch.setattr(server, "_store_internal_approved_catalog_entries", fake_store_internal_catalog)
-    monkeypatch.setattr(server, "_store_chromaprint_catalog_entries", fake_store_catalog)
+    monkeypatch.setattr(server, "_store_chromaprint_catalog_entries_background", fake_store_catalog)
+    monkeypatch.setattr(server.asyncio, "create_task", fake_create_task)
 
     response = run(server.approve_release("release-6a", make_request()))
 
