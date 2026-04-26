@@ -48,11 +48,18 @@ export default function Contact() {
               </div>
               <h2 className="mt-4 font-unbounded text-xl text-white">Corporate Inquiries</h2>
               <p className="mt-2 text-sm leading-6 text-gray-400">
-                Best for business development, enterprise setups, and company-wide questions.
+                Best for business development, white-label enterprise setups, and company-wide questions.
               </p>
               <a href="mailto:corporate@therecordbase.com" className="mt-4 inline-flex text-sm font-medium text-white hover:text-[#66a8ff]">
                 corporate@therecordbase.com
               </a>
+              <div className="mt-5">
+                <Link to="/pricing">
+                  <Button className="bg-amber-500 text-black hover:bg-amber-400">
+                    Start Enterprise
+                  </Button>
+                </Link>
+              </div>
             </div>
           </div>
 

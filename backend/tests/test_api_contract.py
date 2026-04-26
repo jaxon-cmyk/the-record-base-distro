@@ -509,6 +509,65 @@ def test_create_checkout_applies_trial_offer_to_subscription_session(monkeypatch
     assert server.db.payment_transactions.docs[0]["trial_offer_applied"] is True
 
 
+def test_create_checkout_supports_enterprise_plan(monkeypatch):
+    class InsertCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    class FakeSession:
+        def __init__(self, url="https://stripe.test/session", session_id="cs_enterprise"):
+            self.url = url
+            self.id = session_id
+
+    captured = {}
+
+    async def fake_current_user(_request):
+        return {
+            "_id": "user-1",
+            "email": "enterprise@example.com",
+            "plan": "artist",
+            "trial_offer_status": None,
+            "trial_offer_plan": None,
+            "trial_offer_expires_at": None,
+        }
+
+    async def fake_get_active_paid_subscription(_user):
+        return None
+
+    def fake_get_paid_plan_config(plan):
+        assert plan == "enterprise"
+        return {"price_id": "price_enterprise", "display_name": "Enterprise"}
+
+    def fake_create_checkout_session(**kwargs):
+        captured.update(kwargs)
+        return FakeSession()
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_get_active_paid_subscription)
+    monkeypatch.setattr(server, "get_paid_plan_config", fake_get_paid_plan_config)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=InsertCollection(), affiliate_pages=SimpleNamespace(find_one=lambda *args, **kwargs: None)))
+
+    class FakeRequest:
+        async def json(self):
+            return {"origin_url": "https://therecordbase.com", "plan": "enterprise"}
+
+    result = asyncio.run(server.create_checkout(FakeRequest()))
+
+    assert result["session_id"] == "cs_enterprise"
+    assert captured["line_items"][0]["price"] == "price_enterprise"
+    assert captured["metadata"]["plan"] == "enterprise"
+    assert captured["metadata"]["price_id"] == "price_enterprise"
+    assert "subscription_data" not in captured
+    assert captured["allow_promotion_codes"] is True
+    assert server.db.payment_transactions.docs[0]["plan"] == "enterprise"
+
+
 def test_active_trialing_subscription_grants_access(monkeypatch):
     user = {
         "_id": "user-1",

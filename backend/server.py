@@ -91,6 +91,10 @@ PAID_PLAN_CONFIG = {
         "price_id": os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL"),
         "display_name": "Label",
     },
+    "enterprise": {
+        "price_id": os.environ.get("STRIPE_ENTERPRISE_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_ENTERPRISE"),
+        "display_name": "Enterprise",
+    },
 }
 
 VIDEO_DISTRIBUTION_CONFIG = {
@@ -7439,12 +7443,13 @@ EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
 TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
-SELF_SERVE_PAID_PLANS = {"label", "manager"}
+SELF_SERVE_PAID_PLANS = {"label", "manager", "enterprise"}
 TRIAL_OFFER_DAYS = 7
 PAID_SUBSCRIPTION_DAYS = 365
 PAID_PLAN_UPGRADE_ORDER = {
     "manager": 0,
     "label": 1,
+    "enterprise": 2,
 }
 BOARD_ACCESS_MIN_LEVEL = 8
 DEPT_HEAD_MIN_LEVEL = 7

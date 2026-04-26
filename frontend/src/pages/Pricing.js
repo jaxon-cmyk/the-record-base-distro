@@ -178,15 +178,15 @@ const pricingShowcasePlans = [
   {
     id: 'enterprise',
     name: 'Enterprise',
-    price: 'Custom',
-    period: '',
-    badge: 'Contact Sales',
+    price: '$100',
+    period: '/month',
+    badge: 'White-Label',
     badgeTone: 'border-amber-500/30 text-amber-200 bg-amber-500/10',
     surface: 'bg-surface-elevated',
     buttonClass: 'bg-amber-500 hover:bg-amber-400 text-black',
-    description: 'For labels, agencies, and organizations that need custom support and scale.',
-    cta: 'Contact Sales',
-    ctaAction: 'enterprise',
+    description: 'For labels and agencies that want a white-label portal, migration support, and a private branded experience.',
+    cta: 'Start Now',
+    ctaAction: 'enterprise_checkout',
     features: planPerks.enterprise,
   },
 ];
@@ -200,14 +200,6 @@ const inquiryContent = {
     successTitle: 'Application Submitted',
     successText: "We'll review your Partner application and follow up by email.",
   },
-  enterprise: {
-    title: 'Contact Sales',
-    intro: 'Tell us about your organization, roster, and workflow needs. We’ll shape an Enterprise setup around your operation.',
-    icon: Building2,
-    submitLabel: 'Send Enterprise Inquiry',
-    successTitle: 'Enterprise Inquiry Sent',
-    successText: "Our team will review your needs and follow up with a tailored plan.",
-  }
 };
 
 const pricingShowcaseFeatures = [
@@ -384,8 +376,31 @@ export default function Pricing() {
         navigate(`/signup${referralQuery}`, { state: { plan: 'artist' } });
         break;
       case 'partner':
-      case 'enterprise':
         openInquiry(action);
+        break;
+      case 'enterprise_checkout':
+        if (!user) {
+          navigate(`/signup${referralQuery}`, { state: { plan: 'enterprise' } });
+          return;
+        }
+        setCheckoutPlan('enterprise');
+        try {
+          const origin = window.location.origin;
+          const { data } = await paymentsAPI.createCheckout(origin, 'enterprise', referralSlug, promoCodeInput.trim());
+          if (!data?.url) {
+            throw new Error('Stripe checkout did not return a redirect URL.');
+          }
+          window.location.href = data.url;
+        } catch (err) {
+          console.error('Enterprise checkout error:', err);
+          if (err.response?.status === 401) {
+            navigate(`/signup${referralQuery}`, { state: { plan: 'enterprise' } });
+            return;
+          }
+          toast.error(err.response?.data?.detail || err.message || 'We could not start Enterprise checkout. Please try again.');
+        } finally {
+          setCheckoutPlan('');
+        }
         break;
       case 'manager_checkout':
       case 'label':
@@ -535,8 +550,8 @@ export default function Pricing() {
             <h1 className="font-unbounded text-4xl sm:text-5xl font-black text-white tracking-tight mb-4" data-testid="pricing-title">
               Pricing For Every Stage Of Growth
             </h1>
-            <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-              Start free, upgrade into structured team workflows, and scale into custom support when your roster demands it.
+              <p className="text-lg text-gray-400 max-w-3xl mx-auto">
+              Start free, upgrade into structured team workflows, and scale into a white-label Enterprise portal when your roster demands it.
             </p>
           </motion.div>
         </div>
@@ -552,7 +567,7 @@ export default function Pricing() {
                 Choose your lineup.
               </h2>
               <p className="mx-auto mt-3 max-w-2xl text-sm sm:text-base text-gray-400">
-                A clean view of the plans most artists and teams start with, styled to feel like The Record Base.
+                A clean view of the plans artists, teams, and white-label clients start with, styled to feel like The Record Base.
               </p>
             </div>
 
@@ -752,7 +767,7 @@ export default function Pricing() {
               },
               {
                 q: 'How does Enterprise work?',
-                a: 'Enterprise is a tailored setup for labels, agencies, and roster-heavy operations that need custom support, onboarding, migration help, and workflow planning.',
+                a: 'Enterprise is a white-label subscription for labels, agencies, and roster-heavy operations that need a branded portal, onboarding, migration help, and workflow planning.',
               },
               {
                 q: 'Can I upgrade later?',

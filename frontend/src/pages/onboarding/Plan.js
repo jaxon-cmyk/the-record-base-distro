@@ -54,12 +54,11 @@ const plans = [
     id: 'enterprise',
     name: 'Enterprise',
     icon: Building2,
-    price: 'Custom',
-    description: 'For agencies and labels at scale',
-    features: ['Everything in Label', 'YouTube OAC access', 'Custom onboarding', 'Dedicated help'],
-    disabled: true,
-    disabledMessage: 'Contact sales from the Pricing page',
-    ctaLabel: 'Contact Sales',
+    price: '$100/month',
+    description: 'White-label service for agencies and labels at scale',
+    features: ['Everything in Label', 'YouTube OAC access', 'White-label portal', 'Dedicated onboarding'],
+    disabledMessage: 'Start Enterprise from the Pricing page',
+    ctaLabel: 'Start Enterprise',
     ctaHref: '/pricing',
   }
 ];
@@ -79,7 +78,7 @@ export default function OnboardingPlan() {
       setError('Please select a plan');
       return;
     }
-    if (['label', 'manager'].includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
+    if (['label', 'manager', 'enterprise'].includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
       setError('Please complete payment from the Pricing page before selecting this plan.');
       return;
     }
@@ -145,8 +144,8 @@ export default function OnboardingPlan() {
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
-              const requiresPaidAccess = ['label', 'manager'].includes(plan.id) && !hasPaidAccess(plan.id);
-              const isDisabled = !!plan.disabled || requiresPaidAccess;
+              const requiresPaidAccess = ['label', 'manager', 'enterprise'].includes(plan.id) && !hasPaidAccess(plan.id);
+              const isDisabled = requiresPaidAccess;
               
               return (
                 <div
@@ -200,7 +199,7 @@ export default function OnboardingPlan() {
                           type="button"
                           className="w-full bg-amber-500 text-black hover:bg-amber-400 font-semibold"
                         >
-                          {requiresPaidAccess ? 'Go to Pricing' : plan.ctaLabel}
+                          {plan.id === 'enterprise' ? 'Start Enterprise' : requiresPaidAccess ? 'Go to Pricing' : plan.ctaLabel}
                         </Button>
                       </Link>
                     ) : (
