@@ -1,9 +1,10 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { getBackendBaseUrl } from '../lib/backendUrl';
 
 const AuthContext = createContext(null);
 
-const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+const backendBaseUrl = getBackendBaseUrl();
 const API = `${backendBaseUrl}/api`;
 const USER_CACHE_KEY = 'auth_user';
 

@@ -1,6 +1,7 @@
 import axios from 'axios';
+import { getBackendBaseUrl } from './backendUrl';
 
-const backendBaseUrl = (process.env.REACT_APP_BACKEND_URL || window.location.origin).replace(/\/$/, '');
+const backendBaseUrl = getBackendBaseUrl();
 const API_URL = `${backendBaseUrl}/api`;
 
 const api = axios.create({
