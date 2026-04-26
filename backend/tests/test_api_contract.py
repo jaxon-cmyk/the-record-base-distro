@@ -657,6 +657,127 @@ def test_create_artist_site_checkout_uses_one_time_payment(monkeypatch):
     assert server.db.payment_transactions.docs[0]["purpose"] == "artist_site_purchase"
 
 
+def test_create_priority_release_checkout_uses_one_time_payment(monkeypatch):
+    class InsertCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    class UpdateCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def find_one(self, query, projection=None):
+            return {
+                "id": "release-priority-1",
+                "title": "Priority Release",
+                "distribution_mode": "video",
+                "primary_artists": ["Artist One"],
+                "admin_priority": "normal",
+                "priority_release_payment_status": "unpaid",
+                "user_id": "user-1",
+            }
+
+        async def update_one(self, query, update, upsert=False):
+            self.docs.append((query, update, upsert))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    class FakeSession:
+        def __init__(self, url="https://stripe.test/session", session_id="cs_priority"):
+            self.url = url
+            self.id = session_id
+
+    captured = {}
+
+    async def fake_current_user(_request):
+        return {
+            "_id": "user-1",
+            "email": "artist@example.com",
+            "plan": "artist",
+            "role": "artist",
+            "artist_name": "Artist Name",
+        }
+
+    def fake_create_checkout_session(**kwargs):
+        captured.update(kwargs)
+        return FakeSession()
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=InsertCollection(), releases=UpdateCollection()))
+
+    class FakeRequest:
+        async def json(self):
+            return {"origin_url": "https://therecordbase.com", "release_id": "release-priority-1"}
+
+    result = asyncio.run(server.create_priority_release_checkout(FakeRequest()))
+
+    assert result["session_id"] == "cs_priority"
+    assert result["distribution_mode"] == "video"
+    assert captured["mode"] == "payment"
+    assert captured["line_items"][0]["price_data"]["unit_amount"] == 100
+    assert captured["metadata"]["purpose"] == "priority_release"
+    assert captured["metadata"]["release_id"] == "release-priority-1"
+    assert server.db.payment_transactions.docs[0]["purpose"] == "priority_release"
+    assert server.db.releases.docs[0][1]["$set"]["priority_release_payment_status"] == "pending"
+
+
+def test_priority_release_alert_email_uses_admin_inbox(monkeypatch):
+    class PaymentTransactionsCollection:
+        def __init__(self):
+            self.updated = []
+
+        async def find_one_and_update(self, query, update, return_document=None):
+            return {
+                "id": "tx-priority-1",
+                "release_id": "release-priority-1",
+                "user_email": "artist@example.com",
+                "amount_total": 100,
+                "currency": "usd",
+                "purpose": "priority_release",
+                "session_id": "cs_priority",
+            }
+
+        async def update_one(self, query, update):
+            self.updated.append((query, update))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    class ReleasesCollection:
+        async def find_one(self, query, projection=None):
+            return {
+                "id": "release-priority-1",
+                "title": "Priority Release",
+                "distribution_mode": "music",
+                "primary_artists": ["Artist One"],
+            }
+
+    sent = {}
+
+    async def fake_send_notification_email(to_email, subject, html):
+        sent["to_email"] = to_email
+        sent["subject"] = subject
+        sent["html"] = html
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+    monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=PaymentTransactionsCollection(), releases=ReleasesCollection()))
+
+    result = asyncio.run(server.send_priority_release_alert_email_for_transaction({
+        "id": "tx-priority-1",
+        "release_id": "release-priority-1",
+        "user_email": "artist@example.com",
+    }))
+
+    assert result == {"sent": True}
+    assert sent["to_email"] == "jaxon@therecordbase.com"
+    assert "Priority release paid" in sent["subject"]
+    assert "Priority Release" in sent["html"]
+
+
 def test_enterprise_approval_sends_checkout_email(monkeypatch):
     class AppCollection:
         def __init__(self):

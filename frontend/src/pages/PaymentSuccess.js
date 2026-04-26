@@ -13,6 +13,7 @@ export default function PaymentSuccess() {
   const [attempts, setAttempts] = useState(0);
   const [plan, setPlan] = useState('label');
   const [releaseId, setReleaseId] = useState('');
+  const [distributionMode, setDistributionMode] = useState('music');
   const [flow, setFlow] = useState('');
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
@@ -27,6 +28,7 @@ export default function PaymentSuccess() {
         if (data.payment_status === 'paid') {
           setPlan(data.plan || 'label');
           setReleaseId(data.release_id || '');
+          setDistributionMode(data.distribution_mode || 'music');
           await refreshUser();
           setStatus('success');
           if ((searchParams.get('flow') || '') === 'artist_site' || data.purpose === 'artist_site_purchase') {
@@ -55,6 +57,17 @@ export default function PaymentSuccess() {
                 replace: true,
                 state: {
                   successMessage: 'Vevo channel setup payment is complete. Finish the signup form below.',
+                },
+              });
+            }, 1200);
+            return;
+          }
+          if ((searchParams.get('flow') || '') === 'priority_release' || data.purpose === 'priority_release') {
+            setTimeout(() => {
+              navigate(data.distribution_mode === 'video' ? '/videos' : '/music', {
+                replace: true,
+                state: {
+                  successMessage: 'Priority release payment complete. Your submission is now flagged urgent and awaiting review.',
                 },
               });
             }, 1200);
@@ -153,6 +166,23 @@ export default function PaymentSuccess() {
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-artist-site">
                     Open Artist Site
+                  </Button>
+                </Link>
+              </>
+            ) : flow === 'priority_release' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Priority Release Activated</h1>
+                <p className="text-gray-400 mb-8">
+                  Your $1 priority add-on is confirmed. We marked the release urgent and sent the approval alert to Jaxon.
+                </p>
+                <Link
+                  to={distributionMode === 'video' ? '/videos' : '/music'}
+                  state={{
+                    successMessage: 'Priority release payment complete.',
+                  }}
+                >
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-priority-queue">
+                    Open Queue
                   </Button>
                 </Link>
               </>

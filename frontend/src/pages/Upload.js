@@ -26,7 +26,7 @@ import {
   ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { releasesAPI } from '../lib/api';
+import { paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
@@ -482,6 +482,7 @@ export default function Upload({ enterpriseMode = false }) {
   const [vevoChannelAction, setVevoChannelAction] = useState(() => (searchParams.get('vevoAction') === 'create' ? 'create' : 'existing'));
   const [vevoChannelReference, setVevoChannelReference] = useState('');
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
+  const [priorityReleaseRequested, setPriorityReleaseRequested] = useState(false);
   const currentVevoChannelAction = (
     (existingRelease?.vevo_channel_action || vevoChannelAction || '').trim().toLowerCase()
   );
@@ -499,6 +500,9 @@ export default function Upload({ enterpriseMode = false }) {
         ? ((currentVevoChannelReviewStatus === 'approved' && (existingRelease?.vevo_channel_payment_status || '').trim().toLowerCase() === 'paid') || currentUserVevoChannelReady)
         : currentUserVevoChannelReady;
   const videoUploadUnlocked = canAccessVideoDistribution && videoDistributionPaid && vevoChannelReady;
+  const priorityReleaseActive = (existingRelease?.admin_priority || '').trim().toLowerCase() === 'urgent'
+    || (existingRelease?.priority_release_payment_status || '').trim().toLowerCase() === 'paid';
+  const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
   const videoUploadLockedMessage = !vevoChannelReady
     ? currentVevoChannelAction === 'create'
       ? currentVevoChannelReviewStatus === 'rejected'
@@ -1497,6 +1501,22 @@ export default function Upload({ enterpriseMode = false }) {
       setUploadPhase('Submitting release...');
       setUploadProgress(90);
       await releasesAPI.submit(releaseId);
+
+      if (priorityReleaseSelected && !priorityReleaseActive) {
+        setUploadPhase('Starting priority checkout...');
+        setUploadProgress(95);
+        try {
+          const { data: priorityCheckout } = await paymentsAPI.createPriorityReleaseCheckout(window.location.origin, releaseId);
+          if (!priorityCheckout?.url) {
+            throw new Error('Stripe checkout did not return a redirect URL.');
+          }
+          window.location.href = priorityCheckout.url;
+          return;
+        } catch (priorityErr) {
+          console.error('Failed to start priority checkout:', priorityErr);
+          setErrorMessage(priorityErr.response?.data?.detail || priorityErr.message || 'Your release was submitted, but the $1 priority checkout could not start.');
+        }
+      }
       
       setUploadPhase('Submission successful');
       setUploadProgress(100);
@@ -3090,6 +3110,39 @@ export default function Upload({ enterpriseMode = false }) {
                 </div>
               </div>
             )}
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div className="max-w-2xl">
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Queue priority</p>
+                  <h3 className="mt-2 font-semibold text-white">Priority release add-on</h3>
+                  <p className="mt-2 text-sm text-gray-400 leading-6">
+                    Add $1 to flag this submission as urgent. Once the Stripe checkout clears, we mark the release as priority, move it to the top of the review queue, and email Jaxon for approval.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                  <div className="text-right">
+                    <p className="text-sm font-medium text-white">$1 add-on</p>
+                    <p className="text-xs text-gray-500">Moves to the top of queue</p>
+                  </div>
+                  <Switch
+                    checked={priorityReleaseSelected}
+                    onCheckedChange={(checked) => setPriorityReleaseRequested(Boolean(checked))}
+                    disabled={priorityReleaseActive}
+                    data-testid="priority-release-toggle"
+                  />
+                </div>
+              </div>
+              {priorityReleaseActive ? (
+                <p className="mt-3 text-xs text-emerald-300">
+                  Priority is already active on this release.
+                </p>
+              ) : (
+                <p className="mt-3 text-xs text-gray-500">
+                  You will be sent to Stripe after submission. If you cancel the checkout, the release still stays in the normal queue.
+                </p>
+              )}
+            </div>
 
             {/* Branding Preview */}
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">

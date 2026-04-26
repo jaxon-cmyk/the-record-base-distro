@@ -109,6 +109,12 @@ VEVO_CHANNEL_CREATION_CONFIG = {
     "display_name": "Vevo Channel Creation",
 }
 
+PRIORITY_RELEASE_CONFIG = {
+    "amount_cents": max(100, int(os.environ.get("STRIPE_PRIORITY_RELEASE_AMOUNT_CENTS", "100") or 100)),
+    "display_name": (os.environ.get("STRIPE_PRIORITY_RELEASE_DISPLAY_NAME") or "Priority Release").strip() or "Priority Release",
+    "alert_email": (os.environ.get("PRIORITY_RELEASE_ALERT_EMAIL") or "jaxon@therecordbase.com").strip() or "jaxon@therecordbase.com",
+}
+
 
 def get_paid_plan_config(plan: str) -> dict:
     config = PAID_PLAN_CONFIG.get(plan)
@@ -129,6 +135,10 @@ def get_vevo_channel_creation_config() -> dict:
     if not VEVO_CHANNEL_CREATION_CONFIG.get("price_id"):
         raise HTTPException(status_code=500, detail="Stripe price is not configured for Vevo channel creation")
     return VEVO_CHANNEL_CREATION_CONFIG
+
+
+def get_priority_release_config() -> dict:
+    return PRIORITY_RELEASE_CONFIG
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -1078,6 +1088,21 @@ async def has_paid_vevo_channel_transaction(release_id: str) -> bool:
         {
             "release_id": release_id,
             "purpose": "vevo_channel_creation",
+            "payment_status": "paid",
+        },
+        {"_id": 0},
+    )
+    return bool(txn)
+
+
+async def has_paid_priority_release_transaction(release_id: str) -> bool:
+    release_id = (release_id or "").strip()
+    if not release_id:
+        return False
+    txn = await db.payment_transactions.find_one(
+        {
+            "release_id": release_id,
+            "purpose": "priority_release",
             "payment_status": "paid",
         },
         {"_id": 0},
@@ -7001,9 +7026,175 @@ def get_payment_receipt_item_label(transaction: dict) -> str:
         return "Vevo Channel Creation"
     if purpose == "vevo_channel_signup":
         return "Vevo Setup Fee"
+    if purpose == "priority_release":
+        return "Priority Release"
     if plan in {"label", "manager"}:
         return f"{plan.title()} Plan Subscription"
     return "Subscription Payment"
+
+
+def render_priority_release_alert_html(*, release_title: str, artist_names: str, release_id: str, distribution_mode: str, user_email: str, amount_total: Optional[int], payment_session_id: str) -> str:
+    safe_title = escape(release_title or "Untitled release")
+    safe_artists = escape(artist_names or "Unknown artist")
+    safe_release_id = escape(release_id or "N/A")
+    safe_user_email = escape(user_email or "Unknown")
+    safe_mode = escape((distribution_mode or "music").strip().lower())
+    amount_label = "$1.00" if amount_total is None else f"${(amount_total / 100):,.2f}"
+    safe_session_id = escape(payment_session_id or "N/A")
+    queue_link = f"{FRONTEND_URL}/admin/queue{'?type=video' if safe_mode == 'video' else ''}"
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #f59e0b; width: 44px; height: 44px; border-radius: 10px; line-height: 44px; color: #111827; font-weight: bold; font-size: 20px;">!</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 22px;">Priority release paid</h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            This release should be reviewed near the top of the queue.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Release</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{safe_title}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Artist</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{safe_artists}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Mode</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{safe_mode}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">User</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{safe_user_email}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Amount</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{escape(amount_label)} USD</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Release ID</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-family: monospace;">{safe_release_id}</td></tr>
+                <tr><td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Session</td><td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-family: monospace;">{safe_session_id}</td></tr>
+            </table>
+        </div>
+        <div style="text-align: center; margin-bottom: 10px;">
+            <a href="{queue_link}" style="display: inline-block; background: #0070f3; color: white; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Queue</a>
+        </div>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            Queue priority was updated automatically after payment.
+        </p>
+    </div>
+    """
+
+
+async def send_priority_release_alert_email_for_transaction(transaction: dict) -> Optional[dict]:
+    txn_id = (transaction.get("id") or "").strip()
+    if not txn_id:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    locked_transaction = await db.payment_transactions.find_one_and_update(
+        {
+            "id": txn_id,
+            "purpose": "priority_release",
+            "$or": [
+                {"priority_release_email_status": {"$exists": False}},
+                {"priority_release_email_status": None},
+                {"priority_release_email_status": {"$in": ["failed"]}},
+            ],
+        },
+        {"$set": {
+            "priority_release_email_status": "processing",
+            "priority_release_email_attempted_at": now,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not locked_transaction:
+        return None
+
+    release_id = (locked_transaction.get("release_id") or transaction.get("release_id") or "").strip()
+    if not release_id:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "priority_release_email_status": "failed",
+                "priority_release_email_error": "Missing release id",
+                "updated_at": now,
+            }},
+        )
+        return None
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0}) or {}
+    release_title = (release.get("title") or locked_transaction.get("release_title") or transaction.get("release_title") or "Untitled release").strip()
+    artists = release.get("primary_artists") or locked_transaction.get("primary_artists") or transaction.get("primary_artists") or []
+    if isinstance(artists, list):
+        artist_names = ", ".join(
+            [str(artist.get("name") if isinstance(artist, dict) else artist).strip() for artist in artists if str(artist.get("name") if isinstance(artist, dict) else artist).strip()]
+        )
+    else:
+        artist_names = str(artists or "").strip()
+
+    distribution_mode = (release.get("distribution_mode") or locked_transaction.get("distribution_mode") or transaction.get("distribution_mode") or "music").strip().lower()
+    user_email = (locked_transaction.get("user_email") or transaction.get("user_email") or "").strip()
+    amount_total = locked_transaction.get("amount_total")
+    payment_session_id = (locked_transaction.get("session_id") or txn_id).strip()
+
+    subject = f"Priority release paid - {release_title}"
+    html = render_priority_release_alert_html(
+        release_title=release_title,
+        artist_names=artist_names,
+        release_id=release_id,
+        distribution_mode=distribution_mode,
+        user_email=user_email,
+        amount_total=amount_total if isinstance(amount_total, int) else None,
+        payment_session_id=payment_session_id,
+    )
+
+    try:
+        email_result = await send_notification_email(PRIORITY_RELEASE_CONFIG["alert_email"], subject, html)
+    except Exception as exc:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "priority_release_email_status": "failed",
+                "priority_release_email_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        logger.exception("Failed to send priority release alert email for %s", txn_id)
+        return None
+
+    if not email_result:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "priority_release_email_status": "failed",
+                "priority_release_email_error": "Email delivery not configured or failed",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return None
+
+    await db.payment_transactions.update_one(
+        {"id": txn_id},
+        {"$set": {
+            "priority_release_email_status": "sent",
+            "priority_release_email_sent_at": datetime.now(timezone.utc).isoformat(),
+            "priority_release_email_error": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    return email_result
+
+
+async def apply_priority_release_checkout(transaction: dict, *, amount_total: Optional[int], currency: Optional[str], session_id: str) -> None:
+    release_id = (transaction.get("release_id") or "").strip()
+    if not release_id:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        return
+
+    update_doc = {
+        "admin_priority": "urgent",
+        "priority_release_payment_status": "paid",
+        "priority_release_paid_at": now,
+        "priority_release_checkout_session_id": session_id,
+        "priority_release_amount_total": amount_total,
+        "priority_release_currency": currency,
+        "updated_at": now,
+    }
+    if not (release.get("priority_release_requested_at") or "").strip():
+        update_doc["priority_release_requested_at"] = now
+    await db.releases.update_one({"id": release_id}, {"$set": update_doc})
 
 
 def render_payment_receipt_html(*, recipient_name: str, item_label: str, amount_total: Optional[int], currency: str, paid_at: str, transaction_id: str, status_label: str) -> str:
@@ -11632,6 +11823,121 @@ async def create_artist_site_checkout(request: Request):
 
     return {"url": session.url, "session_id": session.id, "artist_site_id": site.get("id"), "artist_site_slug": site.get("slug")}
 
+
+@api_router.post("/payments/create-priority-release-checkout")
+async def create_priority_release_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    release_id = (body.get("release_id") or "").strip()
+
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release ID required")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if (release.get("admin_priority") or "").strip().lower() == "urgent" or (release.get("priority_release_payment_status") or "").strip().lower() == "paid":
+        raise HTTPException(status_code=400, detail="Priority release is already active for this submission")
+
+    priority_config = get_priority_release_config()
+    distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
+    release_title = (release.get("title") or "Untitled release").strip()
+    primary_artists = release.get("primary_artists") or []
+    artist_names = ", ".join(
+        [
+            str(artist.get("name") if isinstance(artist, dict) else artist).strip()
+            for artist in primary_artists
+            if str(artist.get("name") if isinstance(artist, dict) else artist).strip()
+        ]
+    )
+
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=priority_release"
+    cancel_path = "/videos" if distribution_mode == "video" else "/music"
+    cancel_url = f"{origin_url}{cancel_path}"
+
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "priority_release",
+        "release_id": release_id,
+        "release_title": release_title,
+        "distribution_mode": distribution_mode,
+    }
+
+    session_kwargs = {
+        "mode": "payment",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [
+            {
+                "price_data": {
+                    "currency": "usd",
+                    "unit_amount": priority_config["amount_cents"],
+                    "product_data": {
+                        "name": priority_config["display_name"],
+                        "description": "Move this release to the top of the queue and alert the approval team.",
+                    },
+                },
+                "quantity": 1,
+            }
+        ],
+        "metadata": metadata,
+    }
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for priority release %s", release_id)
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": priority_config["amount_cents"] / 100,
+        "amount_total": None,
+        "currency": "usd",
+        "purpose": "priority_release",
+        "release_id": release_id,
+        "release_title": release_title,
+        "primary_artists": primary_artists,
+        "distribution_mode": distribution_mode,
+        "price_id": None,
+        "payment_status": "pending",
+        "status": "open",
+        "created_at": now,
+    })
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "priority_release_payment_status": "pending",
+            "priority_release_checkout_session_id": session.id,
+            "priority_release_price_amount": priority_config["amount_cents"],
+            "priority_release_requested_at": now,
+            "updated_at": now,
+        }},
+    )
+
+    return {
+        "url": session.url,
+        "session_id": session.id,
+        "release_id": release_id,
+        "distribution_mode": distribution_mode,
+        "release_title": release_title,
+        "artist_names": artist_names,
+    }
+
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
     user = await get_current_user(request)
@@ -11726,6 +12032,13 @@ async def check_payment_status(session_id: str, request: Request):
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }},
                     )
+            elif purpose == "priority_release":
+                await apply_priority_release_checkout(
+                    txn,
+                    amount_total=amount_total,
+                    currency=currency,
+                    session_id=session_id,
+                )
             else:
                 # Upgrade user to label plan if paid (only once)
                 plan = (txn.get("plan") or "label").strip().lower()
@@ -11756,6 +12069,18 @@ async def check_payment_status(session_id: str, request: Request):
                             "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
                         },
                     )
+            if purpose == "priority_release":
+                await send_priority_release_alert_email_for_transaction(
+                    {
+                        **txn,
+                        "amount_total": amount_total,
+                        "currency": currency,
+                        "payment_status": payment_status,
+                        "status": status,
+                        "payment_intent": payment_intent_id,
+                        "subscription_id": subscription_id,
+                    }
+                )
     if txn and payment_status == "paid":
         await send_payment_receipt_email_for_transaction(
             {
@@ -11778,6 +12103,7 @@ async def check_payment_status(session_id: str, request: Request):
         "purpose": txn.get("purpose") if txn else None,
         "release_id": txn.get("release_id") if txn else None,
         "signup_id": txn.get("signup_id") if txn else None,
+        "distribution_mode": txn.get("distribution_mode") if txn else None,
         "artist_site_slug": txn.get("artist_site_slug") if txn else None,
     }
 
@@ -12132,6 +12458,26 @@ async def stripe_webhook(request: Request):
                             "checkout_session_id": webhook_response.session_id,
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }},
+                    )
+            elif purpose == "priority_release":
+                txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
+                if txn:
+                    await apply_priority_release_checkout(
+                        txn,
+                        amount_total=getattr(webhook_response, "amount_total", None),
+                        currency=getattr(webhook_response, "currency", None),
+                        session_id=webhook_response.session_id,
+                    )
+                    await send_priority_release_alert_email_for_transaction(
+                        {
+                            **txn,
+                            "amount_total": getattr(webhook_response, "amount_total", None),
+                            "currency": getattr(webhook_response, "currency", None),
+                            "payment_status": "paid",
+                            "status": getattr(webhook_response, "status", None),
+                            "payment_intent": payment_intent_id,
+                            "subscription_id": subscription_id,
+                        }
                     )
             else:
                 if plan not in SELF_SERVE_PAID_PLANS:
@@ -16730,8 +17076,8 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
     releases.sort(
         key=lambda release: (
-            owner_map.get(release.get("user_id"), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
             priority_rank.get((release.get("admin_priority") or "normal").lower(), 2),
+            owner_map.get(release.get("user_id"), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
             release.get("release_date") or "9999-12-31",
             release.get("created_at") or "",
         )

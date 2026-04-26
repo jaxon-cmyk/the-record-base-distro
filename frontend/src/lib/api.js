@@ -176,6 +176,10 @@ export const paymentsAPI = {
     release_id: releaseId,
     promo_code: promoCode || undefined,
   }),
+  createPriorityReleaseCheckout: (originUrl, releaseId) => api.post('/payments/create-priority-release-checkout', {
+    origin_url: originUrl,
+    release_id: releaseId,
+  }),
   createVevoChannelCheckout: (originUrl, releaseId, promoCode = '') => api.post('/payments/create-vevo-channel-checkout', {
     origin_url: originUrl,
     release_id: releaseId,

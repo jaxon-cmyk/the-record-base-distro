@@ -347,13 +347,13 @@ export default function AdminQueue() {
           release.label_name?.toLowerCase().includes(query);
       })
       .sort((left, right) => {
-        const leftRank = getPlanSortRank(left.owner?.plan);
-        const rightRank = getPlanSortRank(right.owner?.plan);
-        if (leftRank !== rightRank) return leftRank - rightRank;
-
         const leftPriority = priorityRank[(left.admin_priority || 'normal').toLowerCase()] ?? 2;
         const rightPriority = priorityRank[(right.admin_priority || 'normal').toLowerCase()] ?? 2;
         if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+
+        const leftRank = getPlanSortRank(left.owner?.plan);
+        const rightRank = getPlanSortRank(right.owner?.plan);
+        if (leftRank !== rightRank) return leftRank - rightRank;
 
         const leftReleaseDate = left.release_date || '9999-12-31';
         const rightReleaseDate = right.release_date || '9999-12-31';
