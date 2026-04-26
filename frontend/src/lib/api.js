@@ -138,11 +138,12 @@ export const careersAPI = {
 };
 
 export const paymentsAPI = {
-  createCheckout: (originUrl, plan = 'label', referralSlug = '', promoCode = '') => api.post('/payments/create-checkout', {
+  createCheckout: (originUrl, plan = 'label', referralSlug = '', promoCode = '', applicationId = '') => api.post('/payments/create-checkout', {
     origin_url: originUrl,
     plan,
     referral_slug: referralSlug || undefined,
     promo_code: promoCode || undefined,
+    application_id: applicationId || undefined,
   }),
   createVideoCheckout: (originUrl, releaseId, promoCode = '') => api.post('/payments/create-video-checkout', {
     origin_url: originUrl,

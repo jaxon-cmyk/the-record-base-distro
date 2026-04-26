@@ -222,7 +222,7 @@ export default function AdminPartners() {
                               ) : (
                                 <>
                                   <CheckCircle2 className="w-4 h-4 mr-2" />
-                                  Approve
+                                  {app.plan_type === 'enterprise' ? 'Send Checkout Email' : 'Approve'}
                                 </>
                               )}
                             </Button>
@@ -269,7 +269,7 @@ export default function AdminPartners() {
                             <p className="text-xs text-gray-400">{app.user_email}</p>
                           </div>
                           <span className={`px-3 py-1 rounded-full text-xs ${
-                            app.status === 'approved'
+                            ['approved', 'approved_pending_payment', 'paid'].includes(app.status)
                               ? 'bg-emerald-500/20 text-emerald-400'
                               : 'bg-red-500/20 text-red-400'
                           }`}>

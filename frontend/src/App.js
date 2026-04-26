@@ -36,6 +36,7 @@ import Maintenance from "./pages/Maintenance";
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
 import OnboardingProfile from "./pages/onboarding/Profile";
+import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 
 // Portal Pages
 import Dashboard from "./pages/Dashboard";
@@ -194,6 +195,11 @@ function App() {
           <Route path="/onboarding/plan" element={
             <ProtectedRoute>
               <OnboardingPlan />
+            </ProtectedRoute>
+          } />
+          <Route path="/onboarding/enterprise" element={
+            <ProtectedRoute>
+              <OnboardingEnterprise />
             </ProtectedRoute>
           } />
           <Route path="/onboarding/profile" element={

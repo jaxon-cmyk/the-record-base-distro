@@ -700,11 +700,21 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
         "user_name": (user.get("name") or user_email or "Anonymous") if user else "Anonymous",
         "company_name": inquiry.company_name,
         "website": inquiry.website,
+        "primary_genre": inquiry.primary_genre,
+        "top_artist_link": inquiry.top_artist_link,
         "team_size": inquiry.team_size,
         "roster_size": inquiry.roster_size,
+        "catalog_size": inquiry.catalog_size,
         "instagram": inquiry.instagram,
         "spotify": inquiry.spotify,
         "youtube": inquiry.youtube,
+        "admin_1_name": inquiry.admin_1_name,
+        "admin_1_email": inquiry.admin_1_email,
+        "admin_2_name": inquiry.admin_2_name,
+        "admin_2_email": inquiry.admin_2_email,
+        "admin_3_name": inquiry.admin_3_name,
+        "admin_3_email": inquiry.admin_3_email,
+        "terms_accepted": inquiry.terms_accepted,
         "monthly_listeners": inquiry.monthly_listeners,
         "description": inquiry.description,
         "status": "pending",
@@ -712,6 +722,27 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
     }
     await db.partner_applications.insert_one(app_doc)
     return app_doc
+
+
+async def get_approved_enterprise_application_for_user(user: dict, application_id: Optional[str] = None) -> Optional[dict]:
+    user_id = user.get("_id")
+    user_email = (user.get("email") or "").lower().strip()
+    query: dict = {"plan_type": "enterprise", "status": {"$in": ["approved", "approved_pending_payment"]}}
+    if application_id:
+        query["id"] = application_id
+    else:
+        if user_id:
+            query["$or"] = [{"user_id": user_id}, {"user_email": user_email}] if user_email else [{"user_id": user_id}]
+        elif user_email:
+            query["user_email"] = user_email
+    app = await db.partner_applications.find_one(query)
+    if not app:
+        return None
+    if user_id and app.get("user_id") and app.get("user_id") != user_id:
+        return None
+    if user_email and (app.get("user_email") or "").lower().strip() != user_email:
+        return None
+    return app
 
 
 def serialize_career_listing(listing: dict) -> dict:
@@ -8081,6 +8112,11 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
                     "updated_at": now,
                 }},
             )
+            if (plan or (txn.get("plan") or "").strip().lower()) == "enterprise" and txn.get("enterprise_application_id"):
+                await db.partner_applications.update_one(
+                    {"id": txn["enterprise_application_id"]},
+                    {"$set": {"status": "paid", "paid_at": now, "processed_at": now}},
+                )
         return txn
 
     return txn
@@ -10080,12 +10116,22 @@ class PlanInquiryCreate(BaseModel):
     plan_type: str
     company_name: Optional[str] = None
     website: Optional[str] = None
+    primary_genre: Optional[str] = None
+    top_artist_link: Optional[str] = None
     team_size: Optional[int] = None
     roster_size: Optional[int] = None
+    catalog_size: Optional[int] = None
     monthly_listeners: Optional[int] = None
     instagram: Optional[str] = None
     spotify: Optional[str] = None
     youtube: Optional[str] = None
+    admin_1_name: Optional[str] = None
+    admin_1_email: Optional[EmailStr] = None
+    admin_2_name: Optional[str] = None
+    admin_2_email: Optional[EmailStr] = None
+    admin_3_name: Optional[str] = None
+    admin_3_email: Optional[EmailStr] = None
+    terms_accepted: Optional[bool] = None
     description: str
 
 
@@ -10701,6 +10747,7 @@ async def create_checkout(request: Request):
     plan = body.get("plan", "label")
     referral_slug = (body.get("referral_slug") or "").strip().lower()
     promo_code_input = (body.get("promo_code") or "").strip()
+    application_id = (body.get("application_id") or "").strip()
     
     if not origin_url:
         raise HTTPException(status_code=400, detail="Origin URL required")
@@ -10708,6 +10755,14 @@ async def create_checkout(request: Request):
     plan_config = get_paid_plan_config(plan)
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe not configured")
+    enterprise_application = None
+    if plan == "enterprise":
+        enterprise_application = await get_approved_enterprise_application_for_user(user, application_id or None)
+        if not enterprise_application:
+            raise HTTPException(
+                status_code=403,
+                detail="Enterprise checkout is only available after CAO approval. Please wait for the approval email.",
+            )
     
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}"
     cancel_url = f"{origin_url}/pricing"
@@ -10719,6 +10774,8 @@ async def create_checkout(request: Request):
         "plan": plan,
         "price_id": plan_config["price_id"],
     }
+    if enterprise_application:
+        metadata["enterprise_application_id"] = enterprise_application.get("id")
     trial_offer = get_trial_offer_state(user)
     trial_offer_active = bool(trial_offer and trial_offer.get("visible") and trial_offer.get("plan") == plan)
 
@@ -10821,6 +10878,7 @@ async def create_checkout(request: Request):
         "upgrade_from_plan": metadata.get("upgrade_from_plan"),
         "upgrade_from_transaction_id": metadata.get("upgrade_from_transaction_id"),
         "upgrade_from_session_id": metadata.get("upgrade_from_session_id"),
+        "enterprise_application_id": metadata.get("enterprise_application_id"),
         "trial_offer_applied": trial_offer_active,
         "trial_offer_plan": plan if trial_offer_active else None,
         "created_at": datetime.now(timezone.utc).isoformat()
@@ -16670,11 +16728,51 @@ async def approve_partner(app_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Application not found")
     
     approved_plan = app.get("plan_type", "partner")
-    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved", "processed_at": datetime.now(timezone.utc).isoformat()}})
-    await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": approved_plan}})
-    
-    # Send approval email
     user_email = app.get("user_email")
+    processed_at = datetime.now(timezone.utc).isoformat()
+
+    if approved_plan == "enterprise":
+        await db.partner_applications.update_one(
+            {"id": app_id},
+            {"$set": {"status": "approved_pending_payment", "approved_at": processed_at, "processed_at": processed_at}},
+        )
+        if user_email:
+            checkout_link = f"{FRONTEND_URL}/onboarding/enterprise?checkout=1&application_id={quote_plus(app_id)}"
+            html = f"""
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+                <div style="text-align: center; margin-bottom: 24px;">
+                    <div style="display: inline-block; background: #f59e0b; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+                </div>
+                <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                    Your Enterprise Application Is Approved
+                </h2>
+                <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                    CAO approved your white-label application. Click below to continue to Stripe and activate your enterprise plan.
+                </p>
+                <div style="text-align: center; margin-bottom: 24px;">
+                    <a href="{checkout_link}" style="display: inline-block; background: #f59e0b; color: #111111; text-decoration: none; padding: 12px 32px; border-radius: 8px; font-weight: 700; font-size: 14px;">
+                        Proceed to Stripe
+                    </a>
+                </div>
+                <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                    This link opens the enterprise application page and unlocks checkout for your approved account.
+                </p>
+                <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
+                    The Record Base &mdash; White-label service for labels and agencies.
+                </p>
+            </div>
+            """
+            await send_notification_email(
+                to_email=user_email,
+                subject="Enterprise application approved - The Record Base",
+                html=html,
+            )
+        return {"message": "Enterprise application approved and checkout email sent", "email_sent": bool(user_email)}
+
+    await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved", "processed_at": processed_at}})
+    await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": approved_plan}})
+
+    # Send approval email
     if user_email:
         plan_label = approved_plan.title()
         royalty_line = {

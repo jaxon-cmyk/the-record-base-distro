@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
@@ -325,10 +325,8 @@ export default function Pricing() {
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [form, setForm] = useState(initialInquiryState);
-  const enterpriseAutoStartRef = useRef(false);
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
   const referralQuery = referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : '';
-  const autoStartPlan = (searchParams.get('start') || '').trim().toLowerCase();
 
   const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
   const InquiryIcon = inquiryMeta?.icon;
@@ -348,12 +346,6 @@ export default function Pricing() {
 
     loadReferral();
   }, [referralSlug]);
-
-  useEffect(() => {
-    if (autoStartPlan !== 'enterprise' || !user || enterpriseAutoStartRef.current) return;
-    enterpriseAutoStartRef.current = true;
-    handleCTA('enterprise_checkout');
-  }, [autoStartPlan, user]);
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -391,24 +383,7 @@ export default function Pricing() {
           navigate(`/signup${referralQuery}`, { state: { plan: 'enterprise' } });
           return;
         }
-        setCheckoutPlan('enterprise');
-        try {
-          const origin = window.location.origin;
-          const { data } = await paymentsAPI.createCheckout(origin, 'enterprise', referralSlug, promoCodeInput.trim());
-          if (!data?.url) {
-            throw new Error('Stripe checkout did not return a redirect URL.');
-          }
-          window.location.href = data.url;
-        } catch (err) {
-          console.error('Enterprise checkout error:', err);
-          if (err.response?.status === 401) {
-            navigate(`/signup${referralQuery}`, { state: { plan: 'enterprise' } });
-            return;
-          }
-          toast.error(err.response?.data?.detail || err.message || 'We could not start Enterprise checkout. Please try again.');
-        } finally {
-          setCheckoutPlan('');
-        }
+        navigate(`/onboarding/enterprise${referralQuery}`);
         break;
       case 'manager_checkout':
       case 'label':

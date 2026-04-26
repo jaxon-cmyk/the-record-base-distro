@@ -57,9 +57,9 @@ const plans = [
     price: '$100/month',
     description: 'White-label service for agencies and labels at scale',
     features: ['Everything in Label', 'YouTube OAC access', 'White-label portal', 'Dedicated onboarding'],
-    disabledMessage: 'Start Enterprise from the Pricing page',
+    disabledMessage: 'Start the enterprise application to continue',
     ctaLabel: 'Start Enterprise',
-    ctaHref: '/pricing',
+    ctaHref: '/onboarding/enterprise',
   }
 ];
 

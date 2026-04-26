@@ -12,7 +12,9 @@ export default function Login() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const inviteId = searchParams.get('invite');
-  const redirectPath = location.state?.from?.pathname;
+  const redirectFrom = location.state?.from;
+  const redirectPath = redirectFrom?.pathname;
+  const redirectSearch = redirectFrom?.search || '';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,9 +33,9 @@ export default function Login() {
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
       } else if (location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise') {
-        navigate('/pricing?start=enterprise');
+        navigate('/onboarding/enterprise');
       } else if (redirectPath) {
-        navigate(redirectPath);
+        navigate(`${redirectPath}${redirectSearch}`);
       } else if (user.role === 'support_agent') {
         navigate('/admin/tickets');
       } else if (Number(user.power_level || 0) >= 8) {

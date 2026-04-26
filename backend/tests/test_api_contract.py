@@ -542,6 +542,17 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
         assert plan == "enterprise"
         return {"price_id": "price_enterprise", "display_name": "Enterprise"}
 
+    async def fake_get_approved_enterprise_application_for_user(user, application_id=None):
+        assert user["email"] == "enterprise@example.com"
+        assert application_id == "app-enterprise-1"
+        return {
+            "id": "app-enterprise-1",
+            "plan_type": "enterprise",
+            "status": "approved",
+            "user_id": "user-1",
+            "user_email": "enterprise@example.com",
+        }
+
     def fake_create_checkout_session(**kwargs):
         captured.update(kwargs)
         return FakeSession()
@@ -549,13 +560,14 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "get_active_paid_subscription", fake_get_active_paid_subscription)
     monkeypatch.setattr(server, "get_paid_plan_config", fake_get_paid_plan_config)
+    monkeypatch.setattr(server, "get_approved_enterprise_application_for_user", fake_get_approved_enterprise_application_for_user)
     monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
     monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
     monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=InsertCollection(), affiliate_pages=SimpleNamespace(find_one=lambda *args, **kwargs: None)))
 
     class FakeRequest:
         async def json(self):
-            return {"origin_url": "https://therecordbase.com", "plan": "enterprise"}
+            return {"origin_url": "https://therecordbase.com", "plan": "enterprise", "application_id": "app-enterprise-1"}
 
     result = asyncio.run(server.create_checkout(FakeRequest()))
 
@@ -563,9 +575,62 @@ def test_create_checkout_supports_enterprise_plan(monkeypatch):
     assert captured["line_items"][0]["price"] == "price_enterprise"
     assert captured["metadata"]["plan"] == "enterprise"
     assert captured["metadata"]["price_id"] == "price_enterprise"
+    assert captured["metadata"]["enterprise_application_id"] == "app-enterprise-1"
     assert "subscription_data" not in captured
     assert captured["allow_promotion_codes"] is True
     assert server.db.payment_transactions.docs[0]["plan"] == "enterprise"
+
+
+def test_enterprise_approval_sends_checkout_email(monkeypatch):
+    class AppCollection:
+        def __init__(self):
+            self.updated = []
+            self.docs = [{"id": "app-enterprise-1", "plan_type": "enterprise", "status": "pending", "user_id": "user-1", "user_email": "enterprise@example.com"}]
+
+        async def find_one(self, query):
+            for doc in self.docs:
+                if all(doc.get(k) == v for k, v in query.items() if k != "_id"):
+                    return doc
+            return None
+
+        async def update_one(self, query, update):
+            self.updated.append((query, update))
+            for doc in self.docs:
+                if doc["id"] == query["id"]:
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    class UserCollection:
+        def __init__(self):
+            self.updated = []
+
+        async def update_one(self, query, update):
+            self.updated.append((query, update))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    sent = {}
+
+    async def fake_get_current_user(_request):
+        return {"_id": "admin-1", "role": "admin"}
+
+    async def fake_send_notification_email(*, to_email, subject, html):
+        sent["to_email"] = to_email
+        sent["subject"] = subject
+        sent["html"] = html
+        return {"ok": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
+    monkeypatch.setattr(server, "db", SimpleNamespace(partner_applications=AppCollection(), users=UserCollection()))
+
+    result = asyncio.run(server.approve_partner("app-enterprise-1", None))
+
+    assert result["email_sent"] is True
+    assert sent["subject"] == "Enterprise application approved - The Record Base"
+    assert "Proceed to Stripe" in sent["html"]
+    assert server.db.partner_applications.docs[0]["status"] == "approved_pending_payment"
 
 
 def test_active_trialing_subscription_grants_access(monkeypatch):
@@ -1520,3 +1585,51 @@ def test_create_plan_inquiry_allows_anonymous_submission(monkeypatch):
     assert result["user_id"] is None
     assert result["user_name"] == "Anonymous"
     assert fake_partner_applications.inserted_docs[0]["plan_type"] == "enterprise"
+
+
+def test_create_enterprise_plan_inquiry_persists_application_fields(monkeypatch):
+    class FakePartnerApplications:
+        def __init__(self):
+            self.inserted_docs = []
+
+        async def find_one(self, query):
+            return None
+
+        async def insert_one(self, doc):
+            self.inserted_docs.append(doc)
+
+    fake_partner_applications = FakePartnerApplications()
+    monkeypatch.setattr(server.db, "partner_applications", fake_partner_applications)
+
+    user = {
+        "_id": "user-1",
+        "email": "enterprise@example.com",
+        "name": "Enterprise Lead",
+    }
+    inquiry = server.PlanInquiryCreate(
+        plan_type="enterprise",
+        company_name="The Record Base",
+        website="https://example.com",
+        primary_genre="Hip-Hop",
+        top_artist_link="https://spotify.com/artist/abc",
+        catalog_size=42,
+        team_size=5,
+        roster_size=20,
+        admin_1_name="Jane One",
+        admin_1_email="jane1@example.com",
+        admin_2_name="Jane Two",
+        admin_2_email="jane2@example.com",
+        admin_3_name="Jane Three",
+        admin_3_email="jane3@example.com",
+        terms_accepted=True,
+        description="Need white-label onboarding and migration help.",
+    )
+
+    result = asyncio.run(server.create_plan_inquiry(user, inquiry))
+
+    assert result["plan_type"] == "enterprise"
+    assert fake_partner_applications.inserted_docs[0]["primary_genre"] == "Hip-Hop"
+    assert fake_partner_applications.inserted_docs[0]["top_artist_link"] == "https://spotify.com/artist/abc"
+    assert fake_partner_applications.inserted_docs[0]["catalog_size"] == 42
+    assert fake_partner_applications.inserted_docs[0]["admin_1_email"] == "jane1@example.com"
+    assert fake_partner_applications.inserted_docs[0]["terms_accepted"] is True
