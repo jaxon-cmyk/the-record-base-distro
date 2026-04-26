@@ -101,3 +101,9 @@ export function hasEnterprisePortalAccess(user) {
   const plan = getEffectivePlan(user);
   return plan === 'enterprise' || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
 }
+
+export function hasArtistWebsiteAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role)) return true;
+  const plan = getEffectivePlan(user);
+  return plan === 'artist' || user?.role === 'artist';
+}

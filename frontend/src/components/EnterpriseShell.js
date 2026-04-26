@@ -3,7 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
-import { Building2, DollarSign, FileVideo, LogOut, Music2, PlaySquare, ShieldCheck, UploadCloud, Users } from 'lucide-react';
+import { Building2, DollarSign, FileVideo, Globe, LogOut, Music2, PlaySquare, ShieldCheck, UploadCloud, Users } from 'lucide-react';
 
 const enterpriseNavItems = [
   { href: '/overview', label: 'Dashboard', icon: Building2, exact: true },
@@ -12,6 +12,7 @@ const enterpriseNavItems = [
   { href: '/vevo', label: 'VEVO', icon: FileVideo },
   { href: '/enterprise/artists', label: 'Artists', icon: Users },
   { href: '/enterprise/dashboard/team', label: 'Team', icon: Users },
+  { href: '/website', label: 'Website', icon: Globe },
   { href: '/finance', label: 'Finance', icon: DollarSign },
   { href: '/oac-request', label: 'Tools', icon: PlaySquare },
 ];

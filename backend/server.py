@@ -883,6 +883,12 @@ def has_enterprise_portal_access(user: dict) -> bool:
     return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
 
 
+def has_artist_site_access(user: dict) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    return get_user_plan(user) == "artist" or user.get("role") == "artist"
+
+
 def can_manage_team_members(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
@@ -3682,6 +3688,73 @@ def serialize_affiliate_page(page: dict) -> dict:
     serialized["stripe_sync_status"] = serialized.get("stripe_sync_status") or ("active" if serialized.get("stripe_promotion_code_id") else "pending")
     serialized["public_url"] = f"{FRONTEND_URL}/{serialized.get('slug')}" if serialized.get("slug") else None
     serialized["checkout_url"] = f"{FRONTEND_URL}/pricing?ref={quote_plus(serialized.get('slug') or '')}" if serialized.get("slug") else None
+    return serialized
+
+
+def normalize_label_site_slug(value: Optional[str], label_name: str = "") -> str:
+    slug = slugify_text(value or label_name or "")
+    return slug or f"label-{uuid.uuid4().hex[:8]}"
+
+
+def serialize_label_site(site: dict) -> dict:
+    serialized = dict(site)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    if serialized.get("owner_user_id") is not None:
+        serialized["owner_user_id"] = str(serialized["owner_user_id"])
+    if serialized.get("owner_team_id") is not None:
+        serialized["owner_team_id"] = str(serialized["owner_team_id"])
+    serialized["slug"] = normalize_label_site_slug(serialized.get("slug"), serialized.get("label_name") or "")
+    serialized["active"] = bool(serialized.get("active", True))
+    serialized["staff"] = sorted(
+        [
+            {
+                "name": (entry.get("name") or "").strip(),
+                "title": (entry.get("title") or "").strip(),
+                "image_url": resolve_site_staff_image_url(entry.get("image_url")) or entry.get("image_url"),
+                "description": (entry.get("description") or "").strip() or None,
+                "order_index": int(entry.get("order_index") or 0),
+            }
+            for entry in (serialized.get("staff") or [])
+            if (entry.get("name") or "").strip() or (entry.get("title") or "").strip()
+        ],
+        key=lambda entry: (entry.get("order_index") or 0, entry.get("name") or ""),
+    )
+    serialized["artists"] = sorted(
+        [
+            {
+                "name": (entry.get("name") or "").strip(),
+                "headline": (entry.get("headline") or "").strip() or None,
+                "image_url": resolve_site_staff_image_url(entry.get("image_url")) or entry.get("image_url"),
+                "public_slug": (entry.get("public_slug") or "").strip() or None,
+                "order_index": int(entry.get("order_index") or 0),
+            }
+            for entry in (serialized.get("artists") or [])
+            if (entry.get("name") or "").strip()
+        ],
+        key=lambda entry: (entry.get("order_index") or 0, entry.get("name") or ""),
+    )
+    serialized["public_url"] = f"{FRONTEND_URL}/{serialized['slug']}" if serialized.get("slug") else None
+    return serialized
+
+
+def normalize_artist_site_slug(value: Optional[str], artist_name: str = "") -> str:
+    slug = slugify_text(value or artist_name or "")
+    return slug or f"artist-{uuid.uuid4().hex[:8]}"
+
+
+def serialize_artist_site(site: dict) -> dict:
+    serialized = dict(site)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    if serialized.get("owner_user_id") is not None:
+        serialized["owner_user_id"] = str(serialized["owner_user_id"])
+    if serialized.get("owner_team_id") is not None:
+        serialized["owner_team_id"] = str(serialized["owner_team_id"])
+    serialized["slug"] = normalize_artist_site_slug(serialized.get("slug"), serialized.get("artist_name") or "")
+    serialized["active"] = bool(serialized.get("active", True))
+    serialized["payment_status"] = (serialized.get("payment_status") or "unpaid").strip().lower()
+    serialized["public_url"] = f"{FRONTEND_URL}/{serialized['slug']}" if serialized.get("slug") else None
     return serialized
 
 
@@ -9973,6 +10046,88 @@ class AffiliatePageUpdate(BaseModel):
     order_index: Optional[int] = None
 
 
+class LabelSiteStaffEntry(BaseModel):
+    name: str
+    title: str
+    image_url: Optional[str] = None
+    description: Optional[str] = None
+    order_index: int = 0
+
+
+class LabelSiteArtistEntry(BaseModel):
+    name: str
+    headline: Optional[str] = None
+    image_url: Optional[str] = None
+    public_slug: Optional[str] = None
+    order_index: int = 0
+
+
+class LabelSiteCreate(BaseModel):
+    slug: Optional[str] = None
+    label_name: str
+    headline: str
+    about: str
+    hero_image_url: Optional[str] = None
+    website_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
+    active: bool = True
+    staff: List[LabelSiteStaffEntry] = Field(default_factory=list)
+    artists: List[LabelSiteArtistEntry] = Field(default_factory=list)
+
+
+class LabelSiteUpdate(BaseModel):
+    slug: Optional[str] = None
+    label_name: Optional[str] = None
+    headline: Optional[str] = None
+    about: Optional[str] = None
+    hero_image_url: Optional[str] = None
+    website_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
+    active: Optional[bool] = None
+    staff: Optional[List[LabelSiteStaffEntry]] = None
+    artists: Optional[List[LabelSiteArtistEntry]] = None
+
+
+class ArtistSiteCreate(BaseModel):
+    slug: Optional[str] = None
+    artist_name: str
+    headline: str
+    about: str
+    hero_image_url: Optional[str] = None
+    website_url: Optional[str] = None
+    spotify_url: Optional[str] = None
+    apple_music_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    tiktok_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
+    cta_label: Optional[str] = None
+    cta_url: Optional[str] = None
+    active: bool = True
+
+
+class ArtistSiteUpdate(BaseModel):
+    slug: Optional[str] = None
+    artist_name: Optional[str] = None
+    headline: Optional[str] = None
+    about: Optional[str] = None
+    hero_image_url: Optional[str] = None
+    website_url: Optional[str] = None
+    spotify_url: Optional[str] = None
+    apple_music_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    tiktok_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
+    cta_label: Optional[str] = None
+    cta_url: Optional[str] = None
+    active: Optional[bool] = None
+
+
 DEFAULT_SITE_STAFF_CARDS = [
     {
         "slot_key": "leadership-jaxon",
@@ -11303,6 +11458,94 @@ async def create_vevo_channel_signup_checkout(request: Request):
 
     return {"url": session.url, "session_id": session.id, "signup_id": signup_id}
 
+
+@api_router.post("/payments/create-artist-site-checkout")
+async def create_artist_site_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    site_slug = (body.get("site_slug") or "").strip().lower()
+
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    require_artist_site_plan(user)
+
+    site = await load_artist_site_for_user(user)
+    if site_slug and site.get("slug") != site_slug:
+        raise HTTPException(status_code=400, detail="Artist site slug does not match the current draft")
+
+    if (site.get("payment_status") or "").strip().lower() == "paid":
+        raise HTTPException(status_code=400, detail="This artist website is already unlocked")
+
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=artist_site"
+    cancel_url = f"{origin_url}/artist-site"
+
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "artist_site_purchase",
+        "artist_site_id": site.get("id"),
+        "artist_site_slug": site.get("slug"),
+        "amount": "1.00",
+    }
+
+    session_kwargs = {
+        "mode": "payment",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [
+            {
+                "price_data": {
+                    "currency": "usd",
+                    "unit_amount": 100,
+                    "product_data": {
+                        "name": "Artist Website Forever",
+                        "description": "One-time purchase for a public artist website on The Record Base",
+                    },
+                },
+                "quantity": 1,
+            }
+        ],
+        "metadata": metadata,
+    }
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for artist site %s", site.get("slug"))
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    transaction_doc = {
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": 1.0,
+        "amount_total": None,
+        "currency": "usd",
+        "purpose": "artist_site_purchase",
+        "artist_site_id": site.get("id"),
+        "artist_site_slug": site.get("slug"),
+        "payment_status": "pending",
+        "status": "open",
+        "created_at": now,
+    }
+    await db.payment_transactions.insert_one(transaction_doc)
+    await db.artist_sites.update_one(
+        {"owner_key": resolve_artist_site_owner(user)},
+        {"$set": {
+            "payment_status": "pending",
+            "checkout_session_id": session.id,
+            "updated_at": now,
+        }},
+        upsert=True,
+    )
+
+    return {"url": session.url, "session_id": session.id, "artist_site_id": site.get("id"), "artist_site_slug": site.get("slug")}
+
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
     user = await get_current_user(request)
@@ -11380,6 +11623,23 @@ async def check_payment_status(session_id: str, request: Request):
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }},
                     )
+            elif purpose == "artist_site_purchase":
+                site_id = (txn.get("artist_site_id") or "").strip()
+                site_slug = (txn.get("artist_site_slug") or "").strip()
+                site_query = {"id": site_id} if site_id else {"slug": site_slug}
+                if site_query:
+                    await db.artist_sites.update_one(
+                        site_query,
+                        {"$set": {
+                            "payment_status": "paid",
+                            "active": True,
+                            "paid_at": datetime.now(timezone.utc).isoformat(),
+                            "checkout_session_id": session_id,
+                            "payment_amount": amount_total,
+                            "payment_currency": currency,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }},
+                    )
             else:
                 # Upgrade user to label plan if paid (only once)
                 plan = (txn.get("plan") or "label").strip().lower()
@@ -11432,6 +11692,7 @@ async def check_payment_status(session_id: str, request: Request):
         "purpose": txn.get("purpose") if txn else None,
         "release_id": txn.get("release_id") if txn else None,
         "signup_id": txn.get("signup_id") if txn else None,
+        "artist_site_slug": txn.get("artist_site_slug") if txn else None,
     }
 
 
@@ -14901,9 +15162,210 @@ async def get_public_site_staff():
     return cards
 
 
+def resolve_label_site_owner(user: dict) -> str:
+    team_id = get_effective_team_id(user)
+    if team_id:
+        return str(team_id)
+    return str(user.get("_id") or "")
+
+
+async def load_label_site_for_user(user: dict) -> dict:
+    owner_key = resolve_label_site_owner(user)
+    query = {"owner_key": owner_key}
+    site = await db.label_sites.find_one(query, {"_id": 0})
+    if site:
+        return serialize_label_site(site)
+    label_name = user.get("label_name") or user.get("artist_name") or user.get("name") or "Label Website"
+    return serialize_label_site({
+        "id": str(uuid.uuid4()),
+        "slug": normalize_label_site_slug(None, label_name),
+        "label_name": label_name,
+        "headline": f"{label_name} on The Record Base",
+        "about": "Build your label home page, roster page, and about page from one place.",
+        "hero_image_url": None,
+        "website_url": None,
+        "instagram_url": None,
+        "youtube_url": None,
+        "contact_email": user.get("email"),
+        "active": True,
+        "staff": [],
+        "artists": [],
+        "owner_key": owner_key,
+        "created_at": None,
+        "updated_at": None,
+    })
+
+
+def resolve_artist_site_owner(user: dict) -> str:
+    return str(user.get("_id") or "")
+
+
+async def load_artist_site_for_user(user: dict) -> dict:
+    owner_key = resolve_artist_site_owner(user)
+    query = {"owner_key": owner_key}
+    site = await db.artist_sites.find_one(query, {"_id": 0})
+    if site:
+        return serialize_artist_site(site)
+    artist_name = user.get("artist_name") or user.get("name") or "Artist Website"
+    return serialize_artist_site({
+        "id": str(uuid.uuid4()),
+        "slug": normalize_artist_site_slug(None, artist_name),
+        "artist_name": artist_name,
+        "headline": f"Official site for {artist_name}",
+        "about": "Use this page to introduce your music, story, and links. Unlock the live site for a one-time $1 payment.",
+        "hero_image_url": None,
+        "website_url": None,
+        "spotify_url": None,
+        "apple_music_url": None,
+        "instagram_url": None,
+        "tiktok_url": None,
+        "youtube_url": None,
+        "contact_email": user.get("email"),
+        "cta_label": "Listen Now",
+        "cta_url": None,
+        "active": False,
+        "payment_status": "unpaid",
+        "owner_key": owner_key,
+        "owner_user_id": str(user.get("_id") or ""),
+        "owner_team_id": None,
+        "created_at": None,
+        "updated_at": None,
+    })
+
+
+def require_artist_site_plan(user: dict) -> None:
+    if not has_artist_site_access(user):
+        raise HTTPException(status_code=403, detail="Artist websites are available on the Artist plan")
+
+
+@api_router.get("/public/label-sites/{slug}")
+async def get_public_label_site(slug: str):
+    site = await db.label_sites.find_one({"slug": normalize_label_site_slug(slug)}, {"_id": 0})
+    if not site or not site.get("active", True):
+        raise HTTPException(status_code=404, detail="Label site not found")
+    return serialize_label_site(site)
+
+
+@api_router.get("/label-site/me")
+async def get_my_label_site(request: Request):
+    user = await get_current_user(request)
+    if not has_team_access(user):
+        raise HTTPException(status_code=403, detail="Label site access is required")
+    return await load_label_site_for_user(user)
+
+
+@api_router.put("/label-site/me")
+async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: Request):
+    user = await get_current_user(request)
+    if not has_team_access(user):
+        raise HTTPException(status_code=403, detail="Label site access is required")
+
+    owner_key = resolve_label_site_owner(user)
+    existing = await db.label_sites.find_one({"owner_key": owner_key}, {"_id": 0})
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {key: value for key, value in site.model_dump().items() if value is not None}
+    slug = normalize_label_site_slug(payload.get("slug") or (existing or {}).get("slug"), payload.get("label_name") or (existing or {}).get("label_name") or user.get("label_name") or user.get("artist_name") or user.get("name") or "")
+    slug_conflict = await db.label_sites.find_one({"slug": slug, "owner_key": {"$ne": owner_key}}, {"_id": 0})
+    if slug_conflict:
+        raise HTTPException(status_code=409, detail="That label site slug is already in use")
+
+    merged = {
+        **(existing or {}),
+        **payload,
+        "slug": slug,
+        "owner_key": owner_key,
+        "owner_user_id": str(user.get("_id") or ""),
+        "owner_team_id": str(get_effective_team_id(user)) if get_effective_team_id(user) else None,
+        "label_name": (payload.get("label_name") or (existing or {}).get("label_name") or user.get("label_name") or user.get("artist_name") or user.get("name") or "Label").strip(),
+        "headline": (payload.get("headline") or (existing or {}).get("headline") or f"{user.get('label_name') or user.get('artist_name') or user.get('name') or 'Label'} on The Record Base").strip(),
+        "about": (payload.get("about") or (existing or {}).get("about") or "Use this page to introduce the label, its staff, and its artists.").strip(),
+        "hero_image_url": (payload.get("hero_image_url") or (existing or {}).get("hero_image_url") or None),
+        "website_url": (payload.get("website_url") or (existing or {}).get("website_url") or None),
+        "instagram_url": (payload.get("instagram_url") or (existing or {}).get("instagram_url") or None),
+        "youtube_url": (payload.get("youtube_url") or (existing or {}).get("youtube_url") or None),
+        "contact_email": (payload.get("contact_email") or (existing or {}).get("contact_email") or user.get("email")),
+        "active": bool(payload.get("active") if "active" in payload else (existing or {}).get("active", True)),
+        "staff": payload.get("staff") if "staff" in payload else (existing or {}).get("staff", []),
+        "artists": payload.get("artists") if "artists" in payload else (existing or {}).get("artists", []),
+        "updated_at": now,
+        "created_at": (existing or {}).get("created_at") or now,
+    }
+    if not existing:
+        merged["id"] = str(uuid.uuid4())
+    await db.label_sites.update_one({"owner_key": owner_key}, {"$set": merged}, upsert=True)
+    return serialize_label_site(merged)
+
+
 @api_router.post("/public/music-note-badge-check")
 async def check_music_note_badge(payload: BadgeEligibilityCheckCreate):
     return evaluate_music_note_badge_eligibility(payload.youtube_url)
+
+
+@api_router.get("/public/artist-sites/{slug}")
+async def get_public_artist_site(slug: str):
+    site = await db.artist_sites.find_one({"slug": normalize_artist_site_slug(slug)}, {"_id": 0})
+    if not site or not site.get("active", True) or (site.get("payment_status") or "").strip().lower() != "paid":
+        raise HTTPException(status_code=404, detail="Artist site not found")
+    return serialize_artist_site(site)
+
+
+@api_router.get("/artist-site/me")
+async def get_my_artist_site(request: Request):
+    user = await get_current_user(request)
+    require_artist_site_plan(user)
+    return await load_artist_site_for_user(user)
+
+
+@api_router.put("/artist-site/me")
+async def save_my_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request: Request):
+    user = await get_current_user(request)
+    require_artist_site_plan(user)
+
+    owner_key = resolve_artist_site_owner(user)
+    existing = await db.artist_sites.find_one({"owner_key": owner_key}, {"_id": 0})
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {key: value for key, value in site.model_dump().items() if value is not None}
+    slug = normalize_artist_site_slug(
+        payload.get("slug") or (existing or {}).get("slug"),
+        payload.get("artist_name") or (existing or {}).get("artist_name") or user.get("artist_name") or user.get("name") or "",
+    )
+    slug_conflict = await db.artist_sites.find_one({"slug": slug, "owner_key": {"$ne": owner_key}}, {"_id": 0})
+    if slug_conflict:
+        raise HTTPException(status_code=409, detail="That artist site slug is already in use")
+
+    merged = {
+        **(existing or {}),
+        **payload,
+        "slug": slug,
+        "owner_key": owner_key,
+        "owner_user_id": str(user.get("_id") or ""),
+        "owner_team_id": str(get_effective_team_id(user)) if get_effective_team_id(user) else None,
+        "artist_name": (payload.get("artist_name") or (existing or {}).get("artist_name") or user.get("artist_name") or user.get("name") or "Artist").strip(),
+        "headline": (payload.get("headline") or (existing or {}).get("headline") or f"Official site for {user.get('artist_name') or user.get('name') or 'this artist'}").strip(),
+        "about": (payload.get("about") or (existing or {}).get("about") or "Introduce your music, links, and story on a simple public site.").strip(),
+        "hero_image_url": (payload.get("hero_image_url") or (existing or {}).get("hero_image_url") or None),
+        "website_url": (payload.get("website_url") or (existing or {}).get("website_url") or None),
+        "spotify_url": (payload.get("spotify_url") or (existing or {}).get("spotify_url") or None),
+        "apple_music_url": (payload.get("apple_music_url") or (existing or {}).get("apple_music_url") or None),
+        "instagram_url": (payload.get("instagram_url") or (existing or {}).get("instagram_url") or None),
+        "tiktok_url": (payload.get("tiktok_url") or (existing or {}).get("tiktok_url") or None),
+        "youtube_url": (payload.get("youtube_url") or (existing or {}).get("youtube_url") or None),
+        "contact_email": (payload.get("contact_email") or (existing or {}).get("contact_email") or user.get("email")),
+        "cta_label": (payload.get("cta_label") or (existing or {}).get("cta_label") or "Listen Now"),
+        "cta_url": (payload.get("cta_url") or (existing or {}).get("cta_url") or None),
+        "active": bool(payload.get("active") if "active" in payload else (existing or {}).get("active", False)),
+        "payment_status": (existing or {}).get("payment_status") or "unpaid",
+        "payment_amount": (existing or {}).get("payment_amount"),
+        "payment_currency": (existing or {}).get("payment_currency"),
+        "checkout_session_id": (existing or {}).get("checkout_session_id"),
+        "paid_at": (existing or {}).get("paid_at"),
+        "updated_at": now,
+        "created_at": (existing or {}).get("created_at") or now,
+    }
+    if not existing:
+        merged["id"] = str(uuid.uuid4())
+    await db.artist_sites.update_one({"owner_key": owner_key}, {"$set": merged}, upsert=True)
+    return serialize_artist_site(merged)
 
 
 @api_router.get("/admin/site-staff")

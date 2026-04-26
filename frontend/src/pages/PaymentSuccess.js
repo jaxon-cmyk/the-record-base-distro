@@ -29,6 +29,17 @@ export default function PaymentSuccess() {
           setReleaseId(data.release_id || '');
           await refreshUser();
           setStatus('success');
+          if ((searchParams.get('flow') || '') === 'artist_site' || data.purpose === 'artist_site_purchase') {
+            setTimeout(() => {
+              navigate('/artist-site', {
+                replace: true,
+                state: {
+                  successMessage: 'Artist website payment complete. Your public site is unlocked.',
+                },
+              });
+            }, 1200);
+            return;
+          }
           if ((searchParams.get('flow') || '') === 'video' && data.release_id) {
             setTimeout(() => {
                 navigate(`/upload?mode=video&releaseId=${encodeURIComponent(data.release_id)}`, {
@@ -125,6 +136,23 @@ export default function PaymentSuccess() {
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-vevo-dashboard">
                     Open VEVO Dashboard
+                  </Button>
+                </Link>
+              </>
+            ) : flow === 'artist_site' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Artist Website Unlocked</h1>
+                <p className="text-gray-400 mb-8">
+                  Your one-time $1 artist website purchase is confirmed. We’re sending you back to the artist site dashboard so you can finish publishing your page.
+                </p>
+                <Link
+                  to="/artist-site"
+                  state={{
+                    successMessage: 'Artist website payment complete.',
+                  }}
+                >
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-artist-site">
+                    Open Artist Site
                   </Button>
                 </Link>
               </>

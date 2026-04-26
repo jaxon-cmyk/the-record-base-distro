@@ -110,12 +110,24 @@ export const publicAPI = {
   getSiteAnnouncement: () => api.get('/public/site-announcement'),
   getLegalPage: (slug) => api.get(`/public/legal-pages/${slug}`),
   getSiteStaff: () => api.get('/public/site-staff'),
+  getLabelSite: (slug) => api.get(`/public/label-sites/${slug}`),
+  getArtistSite: (slug) => api.get(`/public/artist-sites/${slug}`),
   getAffiliatePage: (slug) => api.get(`/public/affiliates/${slug}`),
   trackAffiliateClick: (slug) => api.post(`/public/affiliates/${slug}/click`),
   getNewsPosts: () => api.get('/public/news'),
   getNewsPost: (slug) => api.get(`/public/news/${slug}`),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
+};
+
+export const labelSiteAPI = {
+  getMine: () => api.get('/label-site/me'),
+  saveMine: (data) => api.put('/label-site/me', data),
+};
+
+export const artistSiteAPI = {
+  getMine: () => api.get('/artist-site/me'),
+  saveMine: (data) => api.put('/artist-site/me', data),
 };
 
 export const careersAPI = {
@@ -158,6 +170,10 @@ export const paymentsAPI = {
   createVevoChannelSignupCheckout: (originUrl, promoCode = '') => api.post('/payments/create-vevo-channel-signup-checkout', {
     origin_url: originUrl,
     promo_code: promoCode || undefined,
+  }),
+  createArtistSiteCheckout: (originUrl, siteSlug = '') => api.post('/payments/create-artist-site-checkout', {
+    origin_url: originUrl,
+    site_slug: siteSlug || undefined,
   }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };

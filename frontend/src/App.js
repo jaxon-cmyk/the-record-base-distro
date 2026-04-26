@@ -24,7 +24,7 @@ import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import Careers from "./pages/Careers";
 import News from "./pages/News";
 import NewsArticle from "./pages/NewsArticle";
-import AffiliateLanding from "./pages/AffiliateLanding";
+import PublicSlugLanding from "./pages/PublicSlugLanding";
 import Contact from "./pages/Contact";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
@@ -60,6 +60,8 @@ import BulkUpload from "./pages/BulkUpload";
 import ReleaseCommandCenter from "./pages/ReleaseCommandCenter";
 import EnterpriseDashboard from "./pages/EnterpriseDashboard";
 import EnterpriseAccessDenied from "./pages/EnterpriseAccessDenied";
+import LabelWebsite from "./pages/LabelWebsite";
+import ArtistWebsite from "./pages/ArtistWebsite";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -189,7 +191,7 @@ function App() {
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
-          <Route path="/:affiliateSlug" element={<AffiliateLanding />} />
+          <Route path="/:affiliateSlug" element={<PublicSlugLanding />} />
 
           {/* Onboarding Routes */}
           <Route path="/onboarding/plan" element={
@@ -301,6 +303,16 @@ function App() {
           <Route path="/enterprise/dashboard/team" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
               <EnterpriseDashboard section="team" />
+            </ProtectedRoute>
+          } />
+          <Route path="/website" element={
+            <ProtectedRoute requiredAccess="team_management">
+              <LabelWebsite />
+            </ProtectedRoute>
+          } />
+          <Route path="/artist-site" element={
+            <ProtectedRoute>
+              <ArtistWebsite />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/dashboard/catalog" element={
