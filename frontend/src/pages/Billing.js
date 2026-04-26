@@ -5,7 +5,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
 import { toast } from '../components/ui/sonner';
-import TrialOfferBanner from '../components/TrialOfferBanner';
 
 export default function Billing() {
   const { user, refreshUser } = useAuth();
@@ -71,27 +70,6 @@ export default function Billing() {
           <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Billing Center</h1>
           <p className="text-gray-400 mt-1">Track your plan, payment activity, and upgrade options in one place.</p>
         </div>
-
-        <TrialOfferBanner
-          trialOffer={summary?.trial_offer || (user?.trial_offer_visible ? {
-            plan: user.trial_offer_plan,
-            expires_at: user.trial_offer_expires_at,
-            visible: user.trial_offer_visible,
-          } : null)}
-          onStartTrial={() => startCheckout((summary?.trial_offer?.plan || user?.trial_offer_plan || 'manager').toLowerCase())}
-          isStartingTrial={checkoutPlan === (summary?.trial_offer?.plan || user?.trial_offer_plan || '').toLowerCase()}
-          onDismiss={async () => {
-            try {
-              await billingAPI.dismissTrialOffer();
-              await refreshUser();
-              const { data } = await billingAPI.getSummary();
-              setSummary(data);
-            } catch (err) {
-              toast.error(err.response?.data?.detail || 'Could not dismiss the trial offer.');
-            }
-          }}
-          className="mb-6"
-        />
 
         {loading ? (
           <div className="flex items-center justify-center py-24">

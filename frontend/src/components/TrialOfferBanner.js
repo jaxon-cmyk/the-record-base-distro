@@ -20,7 +20,8 @@ export default function TrialOfferBanner({ trialOffer, onDismiss, onStartTrial, 
               You have been preselected for a 7-day free {planLabel} trial.
             </h3>
             <p className="text-sm text-cyan-50/90 mt-2">
-              Start it now to launch the Stripe checkout for your preselected plan, or dismiss this notice for today if you want to come back later.
+              Start it now to launch the Stripe checkout for your preselected plan.
+              {onDismiss ? ' You can also dismiss this notice for today if you want to come back later.' : ''}
             </p>
             <p className="text-xs text-cyan-100/75 mt-2">
               Offer window ends on {expiresAt}.

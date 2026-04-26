@@ -525,7 +525,7 @@ def test_active_trialing_subscription_grants_access(monkeypatch):
     assert result["subscription_status"] == "trialing"
 
 
-def test_dismiss_trial_offer_hides_it_for_the_rest_of_the_day(monkeypatch):
+def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):
             for doc in self.docs:
@@ -554,6 +554,7 @@ def test_dismiss_trial_offer_hides_it_for_the_rest_of_the_day(monkeypatch):
     assert response["message"] == "Trial offer dismissed for today"
     assert fake_db.users.docs[0]["trial_offer_dismissed_for_date"] == today
     assert fake_db.users.docs[0]["trial_offer_dismissed_at"]
+    assert server.get_trial_offer_state(fake_db.users.docs[0])["visible"] is True
 
 
 def test_cancel_my_subscription_schedules_period_end_cancellation(monkeypatch):

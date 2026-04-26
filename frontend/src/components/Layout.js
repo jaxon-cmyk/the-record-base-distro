@@ -23,8 +23,11 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { AnnouncementBanner } from './AnnouncementBanner';
+import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
 import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
+import { paymentsAPI } from '../lib/api';
+import { toast } from './ui/sonner';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
@@ -66,6 +69,7 @@ export function Layout({ children }) {
   const [notificationsUnreadCount, setNotificationsUnreadCount] = useState(0);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
+  const [startingTrial, setStartingTrial] = useState(false);
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -147,6 +151,24 @@ export function Layout({ children }) {
   const handleLogout = async () => {
     await logout();
     navigate('/');
+  };
+
+  const handleStartTrial = async () => {
+    const trialPlan = (user?.trial_offer_plan || '').toLowerCase();
+    if (!['manager', 'label'].includes(trialPlan)) return;
+
+    setStartingTrial(true);
+    try {
+      const { data } = await paymentsAPI.createCheckout(window.location.origin, trialPlan);
+      if (!data?.url) {
+        throw new Error('Stripe checkout did not return a redirect URL.');
+      }
+      window.location.href = data.url;
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Could not start the free trial checkout.');
+    } finally {
+      setStartingTrial(false);
+    }
   };
 
   const handleNotificationClick = async (notification) => {
@@ -498,6 +520,19 @@ export function Layout({ children }) {
 
       {/* Main Content */}
       <main className="pt-16 min-h-screen">
+        {user?.trial_offer_visible && (
+          <div className="px-4 sm:px-6 lg:px-8 pt-6">
+            <TrialOfferBanner
+              trialOffer={{
+                plan: user.trial_offer_plan,
+                expires_at: user.trial_offer_expires_at,
+                visible: user.trial_offer_visible,
+              }}
+              onStartTrial={handleStartTrial}
+              isStartingTrial={startingTrial}
+            />
+          </div>
+        )}
         <AnnouncementBanner />
         {children}
       </main>

@@ -7711,18 +7711,15 @@ def get_trial_offer_state(user: dict) -> Optional[dict]:
     if expires_at and expires_at <= datetime.now(timezone.utc):
         return None
 
-    today = datetime.now(timezone.utc).date().isoformat()
-    dismissed_for_date = (user.get("trial_offer_dismissed_for_date") or "").strip()
-    dismissed_today = dismissed_for_date == today
     return {
         "status": status,
         "plan": plan,
         "expires_at": expires_at.isoformat() if expires_at else None,
         "granted_at": user.get("trial_offer_granted_at"),
         "granted_by": user.get("trial_offer_granted_by"),
-        "dismissed_for_date": dismissed_for_date or None,
-        "visible": not dismissed_today,
-        "dismissed_today": dismissed_today,
+        "dismissed_for_date": (user.get("trial_offer_dismissed_for_date") or "").strip() or None,
+        "visible": True,
+        "dismissed_today": False,
     }
 
 
