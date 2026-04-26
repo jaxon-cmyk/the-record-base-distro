@@ -172,6 +172,11 @@ GOOGLE_DRIVE_VERIFIED_FOLDER_NAME = "Verified_Archives"
 ROYALTY_REPORT_SAMPLE_PATH = Path(__file__).resolve().parent.parent / "test_reports" / "jaxon_fake_earnings_report.csv"
 PUBLIC_API_BASE_URL = os.environ.get("PUBLIC_API_BASE_URL", "https://api.therecordbase.com").rstrip("/")
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://therecordbase.com").rstrip("/")
+ADMIN_FRONTEND_URL = os.environ.get("ADMIN_FRONTEND_URL", "https://admin.therecordbase.com").rstrip("/")
+COOKIE_SECURE = os.environ.get(
+    "COOKIE_SECURE",
+    "true" if FRONTEND_URL.startswith("https://") or ADMIN_FRONTEND_URL.startswith("https://") else "false",
+).strip().lower() in {"1", "true", "yes", "on"}
 FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 CATALOG_RECONCILIATION_INTERVAL_SECONDS = max(120, int(os.environ.get("CATALOG_RECONCILIATION_INTERVAL_SECONDS", "120")))
@@ -206,6 +211,7 @@ DEFAULT_CORS_ORIGINS = (
     "https://therecordbase.com",
     "https://www.therecordbase.com",
     "https://portal.therecordbase.com",
+    "https://admin.therecordbase.com",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 )
@@ -7054,7 +7060,7 @@ def render_priority_release_alert_html(*, release_title: str, artist_names: str,
     safe_mode = escape((distribution_mode or "music").strip().lower())
     amount_label = "$1.00" if amount_total is None else f"${(amount_total / 100):,.2f}"
     safe_session_id = escape(payment_session_id or "N/A")
-    queue_link = f"{FRONTEND_URL}/admin/queue{'?type=video' if safe_mode == 'video' else ''}"
+    queue_link = f"{ADMIN_FRONTEND_URL}/admin/queue{'?type=video' if safe_mode == 'video' else ''}"
     return f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
         <div style="text-align: center; margin-bottom: 24px;">
@@ -7701,7 +7707,7 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
 
 
 async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_recipient: bool = False) -> None:
-    ticket_link = f"{FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support"
+    ticket_link = f"{ADMIN_FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support"
     subject = f"New reply on your ticket #{ticket.get('id')}"
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
@@ -7745,7 +7751,7 @@ def create_refresh_token(user_id: str) -> str:
 def set_auth_cookies(response: Response, access_token: str, refresh_token: Optional[str] = None) -> None:
     cookie_kwargs = {
         "httponly": True,
-        "secure": False,
+        "secure": COOKIE_SECURE,
         "samesite": "lax",
         "path": "/",
         "max_age": AUTH_COOKIE_MAX_AGE,
@@ -18179,7 +18185,7 @@ async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Respons
         raise HTTPException(status_code=401, detail="Invalid owner vault password")
 
     access_token = create_owner_vault_token(str(user.get("_id") or ""))
-    response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=False, samesite="lax", path="/")
+    response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/")
     return {
         "message": "Owner vault unlocked",
         "password_configured": True,
@@ -18210,7 +18216,7 @@ async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, respons
         raise HTTPException(status_code=401, detail="Invalid owner vault file password")
 
     file_access_token = create_owner_vault_file_token(str(user.get("_id") or ""))
-    response.set_cookie(key=OWNER_VAULT_FILE_ACCESS_COOKIE, value=file_access_token, httponly=True, secure=False, samesite="lax", path="/")
+    response.set_cookie(key=OWNER_VAULT_FILE_ACCESS_COOKIE, value=file_access_token, httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/")
     return {
         "message": "Owner vault files unlocked",
         "password_configured": True,

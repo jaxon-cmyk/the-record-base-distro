@@ -70,7 +70,7 @@ const sectionMeta = {
   catalog: {
     eyebrow: 'Catalog',
     title: 'Catalog Manager',
-    subtitle: 'A high-density view of the release library, built for serious day-to-day operations.',
+    subtitle: 'A full view of the release library, built for serious day-to-day operations.',
   },
   vevo: {
     eyebrow: 'Video',
@@ -1617,8 +1617,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
         <PortalPanel>
           <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Library Snapshot</p>
-            <h3 className="mt-2 font-unbounded text-xl text-white">Newest releases</h3>
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Full Library</p>
+            <h3 className="mt-2 font-unbounded text-xl text-white">All releases</h3>
           </div>
           <div className="overflow-hidden">
             <Table>
@@ -1632,11 +1632,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {releaseOptions.slice(0, 6).length === 0 ? (
+                {releaseOptions.length === 0 ? (
                   <TableRow className="border-[#1f1f1f]">
                     <TableCell colSpan={5} className="py-16 text-center text-white/50">No catalog items yet.</TableCell>
                   </TableRow>
-                ) : releaseOptions.slice(0, 6).map((release) => {
+                ) : releaseOptions.map((release) => {
                   const status = deriveQueueStatus(release);
                   return (
                     <TableRow key={release.id} className="border-[#1f1f1f] hover:bg-white/[0.03]">

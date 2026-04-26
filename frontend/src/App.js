@@ -106,6 +106,28 @@ function HomeRoute() {
   return isPortalHost ? <Navigate to="/overview" replace /> : <Home />;
 }
 
+function HostGate({ children }) {
+  const location = useLocation();
+  const isAdminHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('admin.');
+
+  if (isAdminHost) {
+    const allowed =
+      location.pathname === '/login' ||
+      location.pathname === '/forgot-password' ||
+      location.pathname === '/reset-password' ||
+      location.pathname === '/admin' ||
+      location.pathname.startsWith('/admin/');
+
+    if (!allowed) {
+      return <Navigate to="/login" replace />;
+    }
+  }
+
+  return children;
+}
+
 const APP_VERSION_STORAGE_KEY = 'therecordbase:app-version';
 
 function forceVersionReload(version) {
@@ -161,7 +183,8 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <ScrollToTop />
-        <Routes>
+        <HostGate>
+          <Routes>
           {/* Public Routes */}
           <Route path="/" element={<HomeRoute />} />
           <Route path="/pricing" element={<Pricing />} />
@@ -371,6 +394,12 @@ function App() {
           } />
 
           {/* Admin Routes */}
+          <Route path="/admin" element={
+            <Navigate to="/admin/boardroom" replace />
+          } />
+          <Route path="/admin/" element={
+            <Navigate to="/admin/boardroom" replace />
+          } />
           <Route path="/admin/queue" element={
             <AdminRoute requiredRoles={adminPanelRoles.queue}>
               <AdminQueue />
@@ -489,7 +518,8 @@ function App() {
 
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+          </Routes>
+        </HostGate>
         <AgreementModal />
       </BrowserRouter>
       <Toaster position="top-right" />

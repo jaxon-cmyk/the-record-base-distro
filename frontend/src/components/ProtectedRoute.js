@@ -3,9 +3,38 @@ import { useAuth } from '../contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
 import { hasArtistRosterAccess, hasEnterprisePortalAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 
+const ADMIN_HOST_ROLES = new Set([
+  'owner',
+  'coo',
+  'cao',
+  'aceo',
+  'acoo',
+  'cmo',
+  'cto',
+  'cfo',
+  'cro',
+  'cco',
+  'admin',
+  'qc_officer',
+  'support_agent',
+]);
+
+export function getAdminLandingPath(user) {
+  if (!user) return '/login';
+  if (user.role === 'support_agent') return '/admin/tickets';
+  if (user.role === 'qc_officer') return '/admin/queue';
+  if (['owner', 'admin'].includes(user.role) || Number(user.power_level || 0) >= 8) return '/admin/boardroom';
+  return '/admin/boardroom';
+}
+
+export function hasAdminHostAccess(user) {
+  return Boolean(user) && (ADMIN_HOST_ROLES.has(user.role) || Number(user.power_level || 0) >= 8);
+}
+
 export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   const { user, loading } = useAuth();
   const location = useLocation();
+  const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
 
   if (loading) {
     return (
@@ -29,7 +58,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   // Check role requirements
   if (requiredRoles && requiredRoles.length > 0) {
     if (!requiredRoles.includes(user.role)) {
-      return <Navigate to="/dashboard" replace />;
+      return <Navigate to={isAdminHost ? (hasAdminHostAccess(user) ? getAdminLandingPath(user) : '/login') : "/dashboard"} replace />;
     }
   }
 

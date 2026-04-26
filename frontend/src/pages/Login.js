@@ -7,6 +7,7 @@ import { Label } from '../components/ui/label';
 import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
 
 export default function Login() {
   const location = useLocation();
@@ -20,8 +21,9 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const { login } = useAuth();
+  const { login, logout } = useAuth();
   const navigate = useNavigate();
+  const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -30,10 +32,21 @@ export default function Login() {
 
     try {
       const user = await login(email, password);
+      if (isAdminHost && !hasAdminHostAccess(user)) {
+        await logout();
+        setError('Admin access required. Please sign in with an admin account.');
+        return;
+      }
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
       } else if (location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise') {
         navigate('/onboarding/enterprise');
+      } else if (isAdminHost) {
+        if (redirectPath?.startsWith('/admin')) {
+          navigate(`${redirectPath}${redirectSearch}`);
+        } else {
+          navigate(getAdminLandingPath(user));
+        }
       } else if (redirectPath) {
         navigate(`${redirectPath}${redirectSearch}`);
       } else if (user.role === 'support_agent') {
@@ -57,6 +70,7 @@ export default function Login() {
   const signupState = location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise'
     ? { plan: 'enterprise' }
     : undefined;
+  const logoTarget = isAdminHost ? '/login' : '/';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
@@ -70,20 +84,20 @@ export default function Login() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
           >
-            <Link to="/" className="flex items-center gap-2 mb-8" data-testid="login-logo">
+            <Link to={logoTarget} className="flex items-center gap-2 mb-8" data-testid="login-logo">
               <div className="w-10 h-10 rounded bg-[#0070f3] flex items-center justify-center">
                 <Music className="w-6 h-6 text-white" />
               </div>
               <span className="font-unbounded font-bold text-white text-xl">
-                The Record Base
+                {isAdminHost ? 'The Record Base Admin' : 'The Record Base'}
               </span>
             </Link>
 
             <h1 className="font-unbounded text-2xl font-bold text-white mb-2" data-testid="login-title">
-              Welcome back
+              {isAdminHost ? 'Admin sign in' : 'Welcome back'}
             </h1>
             <p className="text-gray-400 mb-8">
-              Sign in to your account to continue
+              {isAdminHost ? 'Sign in with an admin account to access the boardroom.' : 'Sign in to your account to continue'}
             </p>
 
             <form onSubmit={handleSubmit} className="space-y-6">
@@ -153,17 +167,19 @@ export default function Login() {
               </Link>
             </div>
 
-            <p className="mt-6 text-center text-gray-400">
-              Don't have an account?{' '}
-              <Link
-                to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"}
-                state={signupState}
-                className="text-[#0070f3] hover:text-[#328bf6]"
-                data-testid="login-signup-link"
-              >
-                Sign up
-              </Link>
-            </p>
+            {!isAdminHost && (
+              <p className="mt-6 text-center text-gray-400">
+                Don't have an account?{' '}
+                <Link
+                  to={inviteId ? `/signup?invite=${encodeURIComponent(inviteId)}` : "/signup"}
+                  state={signupState}
+                  className="text-[#0070f3] hover:text-[#328bf6]"
+                  data-testid="login-signup-link"
+                >
+                  Sign up
+                </Link>
+              </p>
+            )}
           </motion.div>
         </div>
 

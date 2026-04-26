@@ -56,8 +56,9 @@ MONGO_URL=<your mongo connection string>
 DB_NAME=<your database name>
 JWT_SECRET=<your jwt secret>
 FRONTEND_URL=https://therecordbase.com
+ADMIN_FRONTEND_URL=https://admin.therecordbase.com
 PUBLIC_API_BASE_URL=https://therecordbase.com
-CORS_ORIGINS=https://therecordbase.com,https://www.therecordbase.com,https://portal.therecordbase.com
+CORS_ORIGINS=https://therecordbase.com,https://www.therecordbase.com,https://portal.therecordbase.com,https://admin.therecordbase.com
 UPLOADS_DIR=/home/ubuntu/the-record-base-distro/uploads
 ADMIN_EMAIL=jaxon@therecordbase.com
 ADMIN_PASSWORD=<set a strong password>
@@ -173,7 +174,7 @@ If the certificate is not already present:
 ```bash
 sudo apt-get update
 sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d therecordbase.com -d www.therecordbase.com -d portal.therecordbase.com
+sudo certbot --nginx -d therecordbase.com -d www.therecordbase.com -d portal.therecordbase.com -d admin.therecordbase.com
 ```
 
 If the certificate exists but nginx is misconfigured:
@@ -190,8 +191,9 @@ sudo systemctl reload nginx
 curl -I https://therecordbase.com
 curl -I https://www.therecordbase.com
 curl -I https://portal.therecordbase.com
+curl -I https://admin.therecordbase.com
 curl -I https://therecordbase.com/api/
-openssl s_client -connect portal.therecordbase.com:443 -servername portal.therecordbase.com </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates
+openssl s_client -connect admin.therecordbase.com:443 -servername admin.therecordbase.com </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates
 ```
 
 ## OCI network checks
@@ -223,7 +225,7 @@ There must be a route:
 
 ## Expected final state
 
-- `therecordbase.com`, `www.therecordbase.com`, and `portal.therecordbase.com` terminate TLS in nginx
+- `therecordbase.com`, `www.therecordbase.com`, `portal.therecordbase.com`, and `admin.therecordbase.com` terminate TLS in nginx
 - nginx serves the SPA from `frontend/build`
 - nginx proxies `/api` and `/uploads` to `127.0.0.1:8001`
 - the backend runs persistently under systemd

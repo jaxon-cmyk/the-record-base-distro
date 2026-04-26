@@ -84,6 +84,7 @@ def test_build_cors_allow_origins_includes_portal_defaults(monkeypatch):
     assert "https://therecordbase.com" in origins
     assert "https://www.therecordbase.com" in origins
     assert "https://portal.therecordbase.com" in origins
+    assert "https://admin.therecordbase.com" in origins
     assert "" not in origins
 
 
@@ -91,12 +92,13 @@ def test_build_cors_allow_origins_normalizes_and_deduplicates(monkeypatch):
     monkeypatch.setattr(server, "FRONTEND_URL", "https://portal.therecordbase.com/")
     monkeypatch.setenv(
         "CORS_ORIGINS",
-        " https://portal.therecordbase.com/ , https://custom.therecordbase.com , , https://custom.therecordbase.com ",
+        " https://portal.therecordbase.com/ , https://admin.therecordbase.com/ , https://custom.therecordbase.com , , https://custom.therecordbase.com ",
     )
 
     origins = server.build_cors_allow_origins()
 
     assert origins.count("https://portal.therecordbase.com") == 1
+    assert origins.count("https://admin.therecordbase.com") == 1
     assert origins.count("https://custom.therecordbase.com") == 1
     assert all(origin == origin.rstrip("/") for origin in origins)
     assert "" not in origins

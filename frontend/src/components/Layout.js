@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { adminAPI, notificationsAPI } from '../lib/api';
-import { adminPanelRoles } from './ProtectedRoute';
+import { adminPanelRoles, getAdminLandingPath } from './ProtectedRoute';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video
@@ -70,6 +70,7 @@ export function Layout({ children }) {
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
   const [startingTrial, setStartingTrial] = useState(false);
+  const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -153,6 +154,11 @@ export function Layout({ children }) {
     navigate('/');
   };
 
+  const handleAdminLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
   const handleStartTrial = async () => {
     const trialPlan = (user?.trial_offer_plan || '').toLowerCase();
     if (!['manager', 'label'].includes(trialPlan)) return;
@@ -225,6 +231,106 @@ export function Layout({ children }) {
     }
     return true;
   };
+
+  if (isAdminHost) {
+    const adminTitle = user?.name || 'Admin Workspace';
+    const adminHomePath = getAdminLandingPath(user);
+    return (
+      <div className="min-h-screen bg-[#050505] text-white">
+        <header className="sticky top-0 z-50 border-b border-white/10 bg-black/90 backdrop-blur">
+          <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
+            <div className="flex h-16 items-center gap-4">
+              <Link to={adminHomePath} className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3">
+                <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5 text-white" />
+                </div>
+                <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
+                  The Record Base Admin
+                </span>
+              </Link>
+
+              <div className="hidden lg:flex min-w-0 flex-1 items-center gap-4 overflow-x-auto overflow-y-hidden">
+                {visibleAdminGroups.map((group) => {
+                  const groupItems = visibleAdminNavItems.filter((item) => item.group === group);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={group} className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                      <span className="text-[10px] uppercase tracking-[0.22em] text-white/35">{group}</span>
+                      {groupItems.map((item) => {
+                        const Icon = item.icon;
+                        const active = location.pathname === item.path;
+                        return (
+                          <Link
+                            key={item.path}
+                            to={item.path}
+                            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                              active
+                                ? 'border-[#0070f3]/30 bg-[#0070f3]/15 text-[#66a8ff]'
+                                : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.06] hover:text-white'
+                            }`}
+                          >
+                            {Icon ? <Icon className="h-3.5 w-3.5" /> : null}
+                            {item.label}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="ml-auto flex items-center gap-3 shrink-0">
+                <div className="hidden md:block text-right leading-tight">
+                  <p className="text-[10px] uppercase tracking-[0.24em] text-white/35">Signed in as</p>
+                  <p className="text-sm text-white/85 truncate max-w-[220px]">{adminTitle}</p>
+                </div>
+                <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hidden sm:inline-flex">
+                  <ShieldCheck className="mr-2 h-3.5 w-3.5" />
+                  Admin Only
+                </Badge>
+                <Button
+                  onClick={handleAdminLogout}
+                  variant="ghost"
+                  className="relative flex h-10 w-10 items-center justify-center rounded-full p-0 text-gray-300 hover:bg-white/5 hover:text-white"
+                >
+                  <LogOut className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="pt-16 min-h-screen">
+          <div className="border-b border-white/10 bg-black/80 px-4 py-3 backdrop-blur">
+            <div className="max-w-[1680px] mx-auto flex gap-2 overflow-x-auto pb-1 sm:px-1">
+              {visibleAdminNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = location.pathname === item.path;
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    className={`whitespace-nowrap rounded-full border px-4 py-2 text-sm transition-colors flex items-center gap-2 ${
+                      active
+                        ? 'border-white/15 bg-white text-black'
+                        : 'border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    {Icon ? <Icon className="h-4 w-4" /> : null}
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
+            {children}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
