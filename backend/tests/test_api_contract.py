@@ -714,6 +714,37 @@ def test_create_artist_site_checkout_uses_one_time_payment(monkeypatch):
     assert server.db.payment_transactions.docs[0]["purpose"] == "artist_site_purchase"
 
 
+def test_artist_site_editor_requires_payment(monkeypatch):
+    async def fake_current_user(_request):
+        return {
+            "_id": "user-artist-1",
+            "email": "artist@example.com",
+            "plan": "artist",
+            "role": "artist",
+            "artist_name": "Artist Name",
+        }
+
+    async def fake_load_artist_site_for_user(user):
+        assert user["email"] == "artist@example.com"
+        return {
+            "id": "site-artist-1",
+            "slug": "artistname",
+            "artist_name": "Artist Name",
+            "payment_status": "unpaid",
+        }
+
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "load_artist_site_for_user", fake_load_artist_site_for_user)
+
+    class FakeRequest:
+        pass
+
+    with pytest.raises(server.HTTPException) as exc:
+        asyncio.run(server.get_my_artist_site(FakeRequest()))
+
+    assert exc.value.status_code == 402
+
+
 def test_create_priority_release_checkout_uses_one_time_payment(monkeypatch):
     class InsertCollection:
         def __init__(self):

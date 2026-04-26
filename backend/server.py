@@ -15712,6 +15712,15 @@ def require_artist_site_plan(user: dict) -> None:
         raise HTTPException(status_code=403, detail="Artist websites are available on the Artist plan")
 
 
+async def require_artist_site_editor_access(user: dict) -> dict:
+    site = await load_artist_site_for_user(user)
+    if has_free_artist_site_access(user):
+        return site
+    if (site.get("payment_status") or "").strip().lower() == "paid":
+        return site
+    raise HTTPException(status_code=402, detail="Unlock the artist website for $1 to access this page")
+
+
 @api_router.get("/public/label-sites/{slug}")
 async def get_public_label_site(slug: str):
     site = await db.label_sites.find_one({"slug": normalize_label_site_slug(slug)}, {"_id": 0})
@@ -15795,14 +15804,13 @@ async def get_public_artist_site(slug: str):
 @api_router.get("/artist-site/me")
 async def get_my_artist_site(request: Request):
     user = await get_current_user(request)
-    require_artist_site_plan(user)
-    return await load_artist_site_for_user(user)
+    return await require_artist_site_editor_access(user)
 
 
 @api_router.put("/artist-site/me")
 async def save_my_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request: Request):
     user = await get_current_user(request)
-    require_artist_site_plan(user)
+    await require_artist_site_editor_access(user)
 
     owner_key = resolve_artist_site_owner(user)
     existing = await db.artist_sites.find_one({"owner_key": owner_key}, {"_id": 0})
@@ -15859,7 +15867,7 @@ async def save_my_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request
 @api_router.post("/artist-site/me/upload-image")
 async def upload_artist_site_image(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
-    require_artist_site_plan(user)
+    await require_artist_site_editor_access(user)
     return await upload_image_file(file, upload_dir=ARTIST_SITE_UPLOAD_DIR, url_prefix="/uploads/artist-sites")
 
 

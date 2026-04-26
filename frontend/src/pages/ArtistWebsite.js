@@ -41,6 +41,7 @@ export default function ArtistWebsite() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [site, setSite] = useState(null);
+  const [siteLocked, setSiteLocked] = useState(false);
   const plan = getEffectivePlan(user);
   const hasFreeAccess = hasFreeArtistWebsiteAccess(user);
 
@@ -53,6 +54,7 @@ export default function ArtistWebsite() {
         const { data } = await artistSiteAPI.getMine();
         if (!active) return;
         setSite(data);
+        setSiteLocked(false);
         setForm({
           slug: data?.slug || '',
           artist_name: data?.artist_name || user?.artist_name || user?.name || '',
@@ -72,7 +74,13 @@ export default function ArtistWebsite() {
         });
       } catch (err) {
         if (!active) return;
-        setError(err.response?.data?.detail || 'Failed to load your artist website.');
+        const status = err.response?.status;
+        if (status === 402 || status === 403) {
+          setSiteLocked(true);
+          setError('');
+        } else {
+          setError(err.response?.data?.detail || 'Failed to load your artist website.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -170,15 +178,11 @@ export default function ArtistWebsite() {
   const unlockSite = async () => {
     setPurchasing(true);
     try {
-      const saved = await saveDraft();
-      if (!saved) {
-        return;
-      }
       if (hasFreeAccess) {
         toast.success('Artist site is included on your plan.');
         return;
       }
-      const siteSlug = (saved?.slug || form.slug || site?.slug || '').trim();
+      const siteSlug = websiteIsPaid ? (site?.slug || form.slug || '').trim() : '';
       const { data } = await paymentsAPI.createArtistSiteCheckout(window.location.origin, siteSlug);
       if (!data?.url) {
         throw new Error('Stripe checkout did not return a redirect URL.');
@@ -194,7 +198,8 @@ export default function ArtistWebsite() {
   };
 
   const websiteIsPaid = hasFreeAccess || (site?.payment_status || '').toLowerCase() === 'paid';
-  const canPurchase = plan === 'artist' && !hasFreeAccess;
+  const canPurchase = plan === 'artist' && !hasFreeAccess && !websiteIsPaid;
+  const shouldLockEditor = siteLocked || (!websiteIsPaid && !hasFreeAccess);
 
   return (
     <Layout>
@@ -214,17 +219,31 @@ export default function ArtistWebsite() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {publicUrl && (
-              <a href={publicUrl} target="_blank" rel="noreferrer">
-                <Button variant="outline" className="border-white/10 bg-surface text-white hover:bg-white/5">
-                  Open public page
+            {shouldLockEditor ? (
+              <Button
+                type="button"
+                onClick={unlockSite}
+                disabled={purchasing || loading}
+                className="bg-emerald-500 text-white hover:bg-emerald-600"
+              >
+                {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                Unlock for $1
+              </Button>
+            ) : (
+              <>
+                {publicUrl && (
+                  <a href={publicUrl} target="_blank" rel="noreferrer">
+                    <Button variant="outline" className="border-white/10 bg-surface text-white hover:bg-white/5">
+                      Open public page
+                    </Button>
+                  </a>
+                )}
+                <Button onClick={saveDraft} disabled={saving || loading} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                  Save draft
                 </Button>
-              </a>
+              </>
             )}
-            <Button onClick={saveDraft} disabled={saving || loading} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-              Save draft
-            </Button>
           </div>
         </motion.div>
 
@@ -234,12 +253,54 @@ export default function ArtistWebsite() {
           </div>
         )}
 
-        {!hasFreeAccess && !canPurchase && (
-          <div className="mb-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 text-amber-100">
-            Artist sites are available on the Artist plan. You can still edit the draft, but checkout is only available once the account is on the Artist plan.
-          </div>
-        )}
+        {!hasFreeAccess && shouldLockEditor ? (
+          <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
+            <div className="rounded-3xl border border-white/10 bg-surface p-8 shadow-2xl shadow-black/20">
+              <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">Public page</p>
+              <h2 className="mt-3 font-unbounded text-3xl text-white">Unlock your artist website</h2>
+              <p className="mt-3 max-w-xl text-sm text-gray-400">
+                This page is locked until the one-time $1 purchase is complete. Once unlocked, you can edit your public site, save drafts, and publish the page at your chosen slug.
+              </p>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  onClick={unlockSite}
+                  disabled={purchasing || loading}
+                  className="bg-emerald-500 text-white hover:bg-emerald-600"
+                >
+                  {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                  Unlock for $1
+                </Button>
+                {publicUrl && (
+                  <Button variant="outline" className="border-white/10 bg-surface text-white hover:bg-white/5" disabled>
+                    Open public page
+                  </Button>
+                )}
+              </div>
+              <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
+                Pay once and keep access forever. After checkout, this editor opens automatically on your next visit.
+              </div>
+            </div>
 
+            <div className="rounded-3xl border border-white/10 bg-surface p-6">
+              <div className="mb-4 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <h3 className="font-unbounded text-lg text-white">What the unlock includes</h3>
+                  <p className="text-sm text-gray-400">A one-time payment to open the artist site builder.</p>
+                </div>
+              </div>
+              <div className="space-y-3 text-sm text-gray-300">
+                <div className="flex items-center gap-2"><Music2 className="h-4 w-4 text-[#66a8ff]" /> Edit your artist page</div>
+                <div className="flex items-center gap-2"><Globe className="h-4 w-4 text-[#66a8ff]" /> Publish on your own slug</div>
+                <div className="flex items-center gap-2"><Instagram className="h-4 w-4 text-[#66a8ff]" /> Add links and socials</div>
+                <div className="flex items-center gap-2"><Youtube className="h-4 w-4 text-[#66a8ff]" /> Keep the page live forever</div>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
           <div className="rounded-3xl border border-white/10 bg-surface p-6 shadow-2xl shadow-black/20">
             <div className="mb-6 flex items-center justify-between gap-3">
@@ -406,6 +467,7 @@ export default function ArtistWebsite() {
             </div>
           </div>
         </div>
+        )}
       </div>
     </Layout>
   );
