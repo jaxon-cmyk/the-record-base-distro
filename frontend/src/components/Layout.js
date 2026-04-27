@@ -52,6 +52,7 @@ const adminNavItems = [
   { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets, group: 'People' },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users, group: 'People' },
   { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield, group: 'Security' },
+  { path: '/admin/content-id', label: 'Content ID', roles: adminPanelRoles.contentId, icon: Video, group: 'Security' },
   { path: '/admin/owner-vault', label: 'Owner Area', roles: adminPanelRoles.ownerVault, icon: Crown, group: 'Security' },
   { path: '/admin/enterprise-access', label: 'Enterprise Access', roles: adminPanelRoles.enterpriseAccess, icon: Building2, group: 'Enterprise' },
 ];

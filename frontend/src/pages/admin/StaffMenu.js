@@ -19,6 +19,7 @@ import {
   Megaphone,
   ShieldCheck,
   Users,
+  Video,
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminPanelRoles } from '../../components/ProtectedRoute';
@@ -44,6 +45,13 @@ const sections = [
       { label: 'Billing', href: '/admin/billing', icon: BarChart3, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.billing },
       { label: 'Compliance', href: '/admin/compliance', icon: ShieldCheck, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.compliance },
       { label: 'Owner Vault', href: '/admin/owner-vault', icon: KeyRound, tone: 'from-stone-500/20 to-neutral-400/10', roles: adminPanelRoles.ownerVault },
+    ],
+  },
+  {
+    title: 'Security',
+    description: 'Claims, compliance, and rights-clearance tooling.',
+    items: [
+      { label: 'Content ID', href: '/admin/content-id', icon: Video, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.contentId },
     ],
   },
   {

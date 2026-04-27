@@ -107,6 +107,7 @@ export const adminPanelRoles = {
   compliance: ['owner', 'admin'],
   ownerVault: ['owner'],
   enterpriseAccess: ['owner', 'admin'],
+  contentId: ['owner', 'cao', 'cco', 'admin', 'qc_officer', 'support_agent'],
 };
 
 export function AdminRoute({ children, requiredRoles }) {

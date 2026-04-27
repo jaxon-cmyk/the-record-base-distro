@@ -485,6 +485,12 @@ export const adminAPI = {
   createSiteStaff: (data) => api.post('/admin/site-staff', data),
   updateSiteStaff: (id, data) => api.patch(`/admin/site-staff/${id}`, data),
   deleteSiteStaff: (id) => api.delete(`/admin/site-staff/${id}`),
+  getYoutubeResolutionCenter: () => api.get('/admin/youtube-resolution'),
+  getYoutubeReleaseOptions: () => api.get('/admin/youtube-resolution/releases'),
+  createYoutubeWhitelistRequest: (data) => api.post('/admin/youtube-resolution/whitelist', data),
+  createYoutubeDisputeRequest: (data) => api.post('/admin/youtube-resolution/disputes', data),
+  generateYoutubeReleaseOfClaim: (caseId) => api.post(`/admin/youtube-resolution/${caseId}/release-of-claim`),
+  resolveYoutubeResolutionCase: (caseId, data) => api.post(`/admin/youtube-resolution/${caseId}/resolve`, data),
   uploadSiteStaffImage: (file) => {
     const formData = new FormData();
     formData.append('file', file);

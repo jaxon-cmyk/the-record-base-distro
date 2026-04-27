@@ -8921,6 +8921,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "marketing": {"owner", "admin"},
     "compliance": {"owner", "admin"},
     "affiliates": {"owner"},
+    "content_id": {"owner", "cao", "cco", "admin", "qc_officer", "support_agent"},
 }
 
 
@@ -9245,6 +9246,229 @@ async def log_audit_event(
         }
     )
     logger.info(log_line)
+
+
+YOUTUBE_RESOLUTION_STATUS_LABELS = {
+    "CLEARING": "Clearing",
+    "WHITELISTED": "Whitelisted",
+    "DISPUTE_RESOLVED": "Dispute Resolved",
+}
+
+YOUTUBE_RESOLUTION_TYPE_LABELS = {
+    "whitelist": "Whitelist Request",
+    "dispute": "Dispute",
+}
+
+YOUTUBE_CONTENT_ID_PARTNER_EMAIL = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_EMAIL") or "").strip() or None
+YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK") or "").strip() or None
+
+
+def normalize_youtube_resolution_status(value: Optional[str], default: str = "CLEARING") -> str:
+    normalized = (value or default).strip().upper().replace(" ", "_")
+    if normalized == "RESOLVED":
+        return "DISPUTE_RESOLVED"
+    return normalized if normalized in YOUTUBE_RESOLUTION_STATUS_LABELS else default
+
+
+def normalize_youtube_resolution_type(value: Optional[str]) -> str:
+    normalized = (value or "").strip().lower()
+    return normalized if normalized in YOUTUBE_RESOLUTION_TYPE_LABELS else "dispute"
+
+
+def get_youtube_resolution_status_label(status: Optional[str]) -> str:
+    normalized = normalize_youtube_resolution_status(status)
+    return YOUTUBE_RESOLUTION_STATUS_LABELS.get(normalized, "Clearing")
+
+
+async def _resolve_release_details_for_content_id(release_id: Optional[str]) -> tuple[Optional[dict], Optional[dict]]:
+    if not release_id:
+        return None, None
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        return None, None
+
+    owner = None
+    owner_id = release.get("user_id")
+    if owner_id:
+        try:
+            owner = await db.users.find_one({"_id": ObjectId(owner_id)}, {"password_hash": 0})
+        except Exception:
+            owner = None
+
+    return release, owner
+
+
+def serialize_youtube_resolution_case(case_doc: dict) -> dict:
+    release = case_doc.get("release") or {}
+    return {
+        "id": case_doc.get("id"),
+        "type": case_doc.get("type"),
+        "type_label": YOUTUBE_RESOLUTION_TYPE_LABELS.get((case_doc.get("type") or "").strip().lower(), "Dispute"),
+        "status": case_doc.get("status") or "CLEARING",
+        "status_label": get_youtube_resolution_status_label(case_doc.get("status")),
+        "channel_url": case_doc.get("channel_url"),
+        "video_url": case_doc.get("video_url"),
+        "claim_id": case_doc.get("claim_id"),
+        "processing_target": case_doc.get("processing_target"),
+        "notes": case_doc.get("notes"),
+        "release_id": case_doc.get("release_id"),
+        "release_title": case_doc.get("release_title") or release.get("title"),
+        "release_of_claim_generated_at": case_doc.get("release_of_claim_generated_at"),
+        "release_of_claim_generated_by": case_doc.get("release_of_claim_generated_by"),
+        "resolved_at": case_doc.get("resolved_at"),
+        "resolved_by_name": case_doc.get("resolved_by_name"),
+        "resolved_by_email": case_doc.get("resolved_by_email"),
+        "resolution_notes": case_doc.get("resolution_notes"),
+        "label_name": case_doc.get("label_name"),
+        "label_email": case_doc.get("label_email"),
+        "created_by_name": case_doc.get("created_by_name"),
+        "created_by_email": case_doc.get("created_by_email"),
+        "created_at": case_doc.get("created_at"),
+        "updated_at": case_doc.get("updated_at"),
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": release.get("owner_name"),
+            "owner_email": release.get("owner_email"),
+        } if release else None,
+    }
+
+
+def render_youtube_release_packet(case_doc: dict) -> dict:
+    release = case_doc.get("release") or {}
+    release_title = (release.get("title") or case_doc.get("release_title") or "Untitled release").strip()
+    owner_name = (release.get("owner_name") or case_doc.get("label_name") or release.get("label_name") or "The Record Base label").strip()
+    owner_email = (release.get("owner_email") or case_doc.get("label_email") or "").strip()
+    channel_url = (case_doc.get("channel_url") or "").strip()
+    video_url = (case_doc.get("video_url") or "").strip()
+    claim_id = (case_doc.get("claim_id") or "").strip()
+    body_lines = [
+        "Hello YouTube Rights Team,",
+        "",
+        "Please release the claim for the following content:",
+        f"Release: {release_title}",
+        f"Claim ID: {claim_id or 'N/A'}",
+        f"Claimed Video: {video_url or 'N/A'}",
+        f"Whitelisted Channel: {channel_url or 'N/A'}",
+        f"Label/Owner: {owner_name}",
+    ]
+    if owner_email:
+        body_lines.append(f"Contact Email: {owner_email}")
+    body_lines.extend([
+        "",
+        "The Record Base Compliance Team has reviewed this case and approved the claim release.",
+        "",
+        "Thank you,",
+        "The Record Base Compliance Team",
+    ])
+    body = "\n".join(body_lines)
+    subject = f"Release of Claim - {release_title}"
+    return {
+        "subject": subject,
+        "body": body,
+        "mailto_url": f"mailto:copyright@youtube.com?subject={quote_plus(subject)}&body={quote_plus(body)}",
+        "api_payload": {
+            "claim_id": claim_id,
+            "video_url": video_url,
+            "release_title": release_title,
+            "whitelisted_channel_url": channel_url or None,
+            "owner_name": owner_name,
+            "owner_email": owner_email or None,
+        },
+    }
+
+
+def render_youtube_silver_resolution_email_html(case_doc: dict) -> str:
+    release = case_doc.get("release") or {}
+    release_title = escape((release.get("title") or case_doc.get("release_title") or "your release").strip())
+    claim_id = escape((case_doc.get("claim_id") or "N/A").strip())
+    video_url = escape((case_doc.get("video_url") or "N/A").strip())
+    channel_url = escape((case_doc.get("channel_url") or "N/A").strip())
+    resolved_at = escape((case_doc.get("resolved_at") or datetime.now(timezone.utc).isoformat()).replace("T", " ").split("+")[0])
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: linear-gradient(180deg, #f8fafc 0%, #e5e7eb 100%); padding: 24px; border-radius: 20px; border: 1px solid rgba(148,163,184,0.35);">
+      <div style="background: linear-gradient(135deg, #d1d5db 0%, #ffffff 50%, #cbd5e1 100%); border-radius: 16px; padding: 24px; border: 1px solid rgba(255,255,255,0.8); box-shadow: 0 10px 30px rgba(15,23,42,0.12);">
+        <div style="display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; background: rgba(17,24,39,0.06); color: #111827; font-size: 12px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;">
+          The Record Base Compliance Team
+        </div>
+        <h2 style="color: #111827; margin: 18px 0 10px; font-size: 24px; line-height: 1.2;">Your YouTube claim has been successfully cleared</h2>
+        <p style="color: #374151; font-size: 15px; line-height: 1.7; margin: 0 0 18px;">
+          The Record Base Compliance Team has resolved the claim for <strong>{release_title}</strong>.
+        </p>
+        <div style="border-radius: 14px; border: 1px solid rgba(17,24,39,0.08); background: rgba(255,255,255,0.72); padding: 18px; color: #111827;">
+          <p style="margin: 0 0 8px;"><strong>Claim ID:</strong> {claim_id}</p>
+          <p style="margin: 0 0 8px;"><strong>Video:</strong> {video_url}</p>
+          <p style="margin: 0 0 8px;"><strong>Channel:</strong> {channel_url}</p>
+          <p style="margin: 0;"><strong>Resolved:</strong> {resolved_at}</p>
+        </div>
+        <p style="color: #4b5563; font-size: 13px; line-height: 1.6; margin: 18px 0 0;">
+          If anything changes, reply to this email and our team can review the case again.
+        </p>
+      </div>
+    </div>
+    """
+
+
+async def _send_youtube_content_id_partner_task(case_doc: dict) -> None:
+    release_packet = render_youtube_release_packet(case_doc)
+    release_title = (case_doc.get("release_title") or case_doc.get("release", {}).get("title") or "Untitled release").strip()
+    subject = f"Content ID Whitelist Request - {release_title}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 620px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px; color: #f3f4f6;">
+      <h2 style="margin: 0 0 16px 0; font-size: 20px; color: #ffffff;">Content ID Whitelist Request</h2>
+      <p style="margin: 0 0 8px 0; color: #d1d5db;">Channel URL: <strong>{escape(case_doc.get('channel_url') or 'N/A')}</strong></p>
+      <p style="margin: 0 0 8px 0; color: #d1d5db;">Processing target: <strong>{escape((case_doc.get('processing_target') or 'manual_admin_hub').replace('_', ' ').title())}</strong></p>
+      <p style="margin: 0 0 8px 0; color: #d1d5db;">Release: <strong>{escape(release_title)}</strong></p>
+      <p style="margin: 0; color: #d1d5db;">Release packet preview is attached to the admin queue for review.</p>
+      <pre style="margin-top: 20px; white-space: pre-wrap; background: rgba(255,255,255,0.05); padding: 16px; border-radius: 10px; color: #e5e7eb;">{escape(release_packet['body'])}</pre>
+    </div>
+    """
+
+    if YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK:
+        payload = {
+            "case_id": case_doc.get("id"),
+            "type": case_doc.get("type"),
+            "status": case_doc.get("status"),
+            "channel_url": case_doc.get("channel_url"),
+            "release": case_doc.get("release"),
+            "notes": case_doc.get("notes"),
+            "created_at": case_doc.get("created_at"),
+        }
+
+        def _post_webhook():
+            requests.post(YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK, json=payload, timeout=30)
+
+        try:
+            await asyncio.to_thread(_post_webhook)
+            return
+        except Exception as exc:
+            logger.error(f"Failed to send YouTube Content ID webhook: {exc}")
+
+    if YOUTUBE_CONTENT_ID_PARTNER_EMAIL:
+        try:
+            await send_notification_email(YOUTUBE_CONTENT_ID_PARTNER_EMAIL, subject, html)
+            return
+        except Exception as exc:
+            logger.error(f"Failed to send YouTube Content ID partner email: {exc}")
+
+    await send_admin_alert_email(
+        subject=f"Content ID whitelist request queued: {release_title}",
+        html=html,
+    )
+
+
+async def send_youtube_resolution_email_to_label(case_doc: dict) -> None:
+    recipient_email = (case_doc.get("label_email") or case_doc.get("release", {}).get("owner_email") or "").strip()
+    if not recipient_email:
+        return
+    await send_notification_email(
+        recipient_email,
+        "Your YouTube claim has been successfully cleared by The Record Base Compliance Team",
+        render_youtube_silver_resolution_email_html(case_doc),
+    )
 
 
 def get_plan_compliance_rules(plan: Optional[str]) -> dict:
@@ -16668,6 +16892,29 @@ class SpotifyVerificationRequest(BaseModel):
     spotify_uri: str
     release_id: str
 
+
+class YoutubeWhitelistCreateRequest(BaseModel):
+    channel_url: str
+    label_name: Optional[str] = None
+    label_email: Optional[EmailStr] = None
+    release_id: Optional[str] = None
+    notes: Optional[str] = None
+    processing_target: Optional[str] = None
+
+
+class YoutubeDisputeCreateRequest(BaseModel):
+    video_url: str
+    claim_id: str
+    release_id: str
+    evidence_notes: Optional[str] = None
+    label_name: Optional[str] = None
+    label_email: Optional[EmailStr] = None
+
+
+class YoutubeResolutionUpdateRequest(BaseModel):
+    status: str
+    notes: Optional[str] = None
+
 @api_router.post("/tools/youtube-oac-request")
 async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     user = await get_current_user(request)
@@ -16995,6 +17242,281 @@ async def get_vault(request: Request):
     return [serialize_release(release) for release in releases]
 
 # Admin routes
+@api_router.get("/admin/youtube-resolution")
+async def get_youtube_resolution_center(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    cases = await db.youtube_content_id_cases.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    serialized_cases = [serialize_youtube_resolution_case(case) for case in cases]
+    recent_logs = await db.audit_logs.find(
+        {"department": "Content ID"},
+        {"_id": 0},
+    ).sort("occurred_at", -1).to_list(20)
+
+    pending_count = sum(1 for case in serialized_cases if (case.get("status") or "").upper() == "CLEARING")
+    whitelist_count = sum(1 for case in serialized_cases if case.get("type") == "whitelist")
+    dispute_count = sum(1 for case in serialized_cases if case.get("type") == "dispute")
+
+    return {
+        "items": serialized_cases,
+        "count": len(serialized_cases),
+        "pending_count": pending_count,
+        "whitelist_count": whitelist_count,
+        "dispute_count": dispute_count,
+        "audit_log": recent_logs,
+    }
+
+
+@api_router.post("/admin/youtube-resolution/whitelist")
+async def create_youtube_whitelist_request(
+    data: YoutubeWhitelistCreateRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    normalized_url, error = _normalize_youtube_link(data.channel_url)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
+    parsed_url = urlparse(normalized_url)
+    if _youtube_link_type(parsed_url) != "channel":
+        raise HTTPException(status_code=400, detail="Please provide a YouTube channel URL.")
+
+    channel_url = _youtube_channel_url(parsed_url)
+    release, owner = await _resolve_release_details_for_content_id(data.release_id)
+    now = datetime.now(timezone.utc).isoformat()
+    case_doc = {
+        "id": str(uuid.uuid4()),
+        "type": "whitelist",
+        "status": "CLEARING",
+        "channel_url": channel_url,
+        "input_channel_url": (data.channel_url or "").strip(),
+        "label_name": (data.label_name or (owner or {}).get("label_name") or "").strip() or None,
+        "label_email": (data.label_email or (owner or {}).get("email") or "").strip() or None,
+        "release_id": (data.release_id or "").strip() or None,
+        "release_title": (release or {}).get("title"),
+        "notes": (data.notes or "").strip() or None,
+        "processing_target": (data.processing_target or "manual_admin_hub").strip() or "manual_admin_hub",
+        "release": {
+            "id": (release or {}).get("id"),
+            "title": (release or {}).get("title"),
+            "artist_name": (release or {}).get("artist_name"),
+            "label_name": (release or {}).get("label_name"),
+            "owner_name": (owner or {}).get("name"),
+            "owner_email": (owner or {}).get("email"),
+        } if release else None,
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": (user.get("name") or user.get("email") or "Admin").strip(),
+        "created_by_email": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.youtube_content_id_cases.insert_one(case_doc)
+    background_tasks.add_task(_send_youtube_content_id_partner_task, case_doc)
+    await log_audit_event(
+        actor_user=user,
+        action="CREATE_WHITELIST_REQUEST",
+        subject=f"YouTube whitelist request for {channel_url}",
+        note=f"Target: {case_doc['processing_target']}",
+        department="Content ID",
+    )
+    return {
+        "message": "Whitelist request added to the Content ID queue",
+        "item": serialize_youtube_resolution_case(case_doc),
+    }
+
+
+@api_router.post("/admin/youtube-resolution/disputes")
+async def create_youtube_dispute_request(data: YoutubeDisputeCreateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    normalized_video_url, error = _normalize_youtube_link(data.video_url)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
+    parsed_video_url = urlparse(normalized_video_url)
+    if _youtube_link_type(parsed_video_url) != "video":
+        raise HTTPException(status_code=400, detail="Please provide the claimed YouTube video link.")
+    claim_id = (data.claim_id or "").strip()
+    if not claim_id:
+        raise HTTPException(status_code=400, detail="Claim ID is required.")
+    release_id = (data.release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Evidence release is required.")
+
+    release, owner = await _resolve_release_details_for_content_id(release_id)
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    case_doc = {
+        "id": str(uuid.uuid4()),
+        "type": "dispute",
+        "status": "CLEARING",
+        "video_url": normalized_video_url,
+        "claim_id": claim_id,
+        "label_name": (data.label_name or (owner or {}).get("label_name") or "").strip() or None,
+        "label_email": (data.label_email or (owner or {}).get("email") or "").strip() or None,
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "notes": (data.evidence_notes or "").strip() or None,
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": (owner or {}).get("name"),
+            "owner_email": (owner or {}).get("email"),
+        },
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": (user.get("name") or user.get("email") or "Admin").strip(),
+        "created_by_email": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.youtube_content_id_cases.insert_one(case_doc)
+    await log_audit_event(
+        actor_user=user,
+        action="CREATE_DISPUTE",
+        subject=f"YouTube dispute for {release.get('title')}",
+        note=f"Claim {case_doc['claim_id']}",
+        department="Content ID",
+    )
+    return {
+        "message": "Dispute request added to the Content ID queue",
+        "item": serialize_youtube_resolution_case(case_doc),
+    }
+
+
+@api_router.post("/admin/youtube-resolution/{case_id}/release-of-claim")
+async def generate_youtube_release_of_claim(case_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_doc = await db.youtube_content_id_cases.find_one({"id": case_id}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID case not found")
+
+    packet = render_youtube_release_packet(case_doc)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.youtube_content_id_cases.update_one(
+        {"id": case_id},
+        {
+            "$set": {
+                "release_of_claim_generated_at": now,
+                "release_of_claim_generated_by": (user.get("name") or user.get("email") or "Admin").strip(),
+                "updated_at": now,
+            }
+        },
+    )
+    await log_audit_event(
+        actor_user=user,
+        action="GENERATE_RELEASE_PACKET",
+        subject=f"YouTube release packet for {(case_doc.get('release_title') or case_doc.get('release', {}).get('title') or 'release')}",
+        note=f"Claim {case_doc.get('claim_id') or 'N/A'}",
+        department="Content ID",
+    )
+    return {
+        "message": "Release packet generated",
+        "packet": packet,
+    }
+
+
+@api_router.post("/admin/youtube-resolution/{case_id}/resolve")
+async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionUpdateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_doc = await db.youtube_content_id_cases.find_one({"id": case_id}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID case not found")
+
+    normalized_status = normalize_youtube_resolution_status(data.status)
+    if case_doc.get("type") == "whitelist" and normalized_status != "WHITELISTED":
+        raise HTTPException(status_code=400, detail="Whitelist requests can only be marked Whitelisted.")
+    if case_doc.get("type") == "dispute" and normalized_status != "DISPUTE_RESOLVED":
+        raise HTTPException(status_code=400, detail="Disputes can only be marked Dispute Resolved.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    resolved_by_name = (user.get("name") or user.get("email") or "Admin").strip()
+    update_doc = {
+        "status": normalized_status,
+        "resolution_notes": (data.notes or "").strip() or None,
+        "resolved_at": now,
+        "resolved_by_name": resolved_by_name,
+        "resolved_by_email": user.get("email"),
+        "updated_at": now,
+    }
+    await db.youtube_content_id_cases.update_one({"id": case_id}, {"$set": update_doc})
+
+    updated_case = {**case_doc, **update_doc}
+    await log_audit_event(
+        actor_user=user,
+        action="RESOLVE_WHITELIST" if case_doc.get("type") == "whitelist" else "RESOLVE_DISPUTE",
+        subject=f"YouTube {case_doc.get('type')} case for {(case_doc.get('release_title') or case_doc.get('release', {}).get('title') or case_doc.get('channel_url') or 'case')}",
+        note=data.notes,
+        department="Content ID",
+    )
+
+    if case_doc.get("type") == "dispute":
+        try:
+            await send_youtube_resolution_email_to_label(updated_case)
+        except Exception as exc:
+            logger.error(f"Failed to send YouTube resolution email: {exc}")
+
+    return {
+        "message": "Content ID case resolved",
+        "item": serialize_youtube_resolution_case(updated_case),
+    }
+
+
+@api_router.get("/admin/youtube-resolution/releases")
+async def get_youtube_resolution_release_options(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    releases = await db.releases.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
+    owners = []
+    for user_id in user_ids:
+        try:
+            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+        except Exception:
+            continue
+
+    owner_map = {}
+    for owner in owners:
+        if not owner:
+            continue
+        owner_map[str(owner["_id"])] = {
+            "id": str(owner["_id"]),
+            "email": owner.get("email"),
+            "name": owner.get("name"),
+            "artist_name": owner.get("artist_name"),
+            "label_name": owner.get("label_name"),
+            "role": owner.get("role"),
+        }
+
+    options = []
+    for release in releases:
+        owner = owner_map.get(release.get("user_id"), {})
+        options.append({
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": owner.get("name"),
+            "owner_email": owner.get("email"),
+            "created_at": release.get("created_at"),
+        })
+
+    return {"items": options, "count": len(options)}
+
+
 @api_router.get("/admin/releases/library")
 async def get_admin_release_library(request: Request):
     user = await get_current_user(request)
