@@ -24,6 +24,10 @@ export function getAdminLandingPath(user) {
   return '/admin/staff-menu';
 }
 
+export function getAdminHomeLabel() {
+  return 'The Record Base';
+}
+
 export function hasAdminHostAccess(user) {
   return Boolean(user) && (ADMIN_HOST_ROLES.has(user.role) || Number(user.power_level || 0) >= 8);
 }

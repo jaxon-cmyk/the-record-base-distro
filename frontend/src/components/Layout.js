@@ -1,11 +1,11 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { adminAPI, notificationsAPI } from '../lib/api';
-import { adminPanelRoles, getAdminLandingPath } from './ProtectedRoute';
+import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Sparkles
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -31,7 +31,6 @@ import { paymentsAPI } from '../lib/api';
 import { toast } from './ui/sonner';
 
 const adminNavItems = [
-  { path: '/admin/staff-menu', label: 'Staff Menu', roles: adminPanelRoles.home, icon: Menu, group: 'Home' },
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
   { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager, group: 'Operations' },
@@ -76,13 +75,22 @@ export function Layout({ children }) {
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
-  const visibleAdminGroups = ['Home', 'Overview', 'Operations', 'Finance', 'Enterprise', 'Publishing', 'People', 'Security'];
+  const visibleAdminGroups = ['Overview', 'Operations', 'Finance', 'Enterprise', 'Publishing', 'People', 'Security'];
   const isViewer = user?.role === 'viewer';
   const canAccessBank = user?.role !== 'viewer';
   const displayPlan = getEffectivePlan(user) || user?.role?.replace('_', ' ');
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
   const canAccessTeamManagement = isLabelPlan;
   const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
+
+  useEffect(() => {
+    if (!isAdminHost || typeof document === 'undefined') return undefined;
+    const previousTitle = document.title;
+    document.title = 'The Record Base';
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [isAdminHost]);
 
   useEffect(() => {
     if (!isAdmin) {
@@ -237,17 +245,18 @@ export function Layout({ children }) {
   if (isAdminHost) {
     const adminTitle = user?.name || 'Admin Workspace';
     const adminHomePath = getAdminLandingPath(user);
+    const adminHomeLabel = getAdminHomeLabel();
     return (
       <div className="min-h-screen bg-[#050505] text-white">
         <header className="sticky top-0 z-50 border-b border-white/10 bg-black/90 backdrop-blur">
           <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
             <div className="flex h-16 items-center gap-4">
               <Link to={adminHomePath} className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3">
-                <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
-                  <Shield className="w-5 h-5 text-white" />
+                <div className="w-8 h-8 rounded bg-[linear-gradient(135deg,#0070f3,#66a8ff)] flex items-center justify-center shrink-0 shadow-lg shadow-[#0070f3]/25">
+                  <Sparkles className="w-4 h-4 text-white" />
                 </div>
                 <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
-                  The Record Base Admin
+                  {adminHomeLabel}
                 </span>
               </Link>
 

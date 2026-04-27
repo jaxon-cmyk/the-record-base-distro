@@ -125,10 +125,10 @@ export default function AdminStaffMenu() {
           className="relative"
         >
           <div className="flex flex-wrap items-center gap-3">
-            <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-300">Staff Menu</Badge>
+            <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-300">Admin Hub</Badge>
             <Badge className="border-white/10 bg-white/[0.04] text-white/70">{totalItems} tools</Badge>
           </div>
-          <h1 className="mt-4 font-unbounded text-3xl font-bold text-white sm:text-4xl">Admin Staff Menu</h1>
+          <h1 className="mt-4 font-unbounded text-3xl font-bold text-white sm:text-4xl">Admin Hub</h1>
           <p className="mt-4 max-w-3xl text-sm leading-7 text-white/70 sm:text-base">
             This is the main internal landing page for staff. Pick a tool below to jump into reviews, finance, publishing,
             people, or enterprise operations.
