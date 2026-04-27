@@ -1,0 +1,276 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { ShieldCheck, Activity, CircleCheckBig, Clock3, LifeBuoy, Lock, Sparkles, ArrowRight } from 'lucide-react';
+import { Button } from '../components/ui/button';
+import { statusAPI } from '../lib/api';
+import { SiteFooter } from '../components/SiteFooter';
+
+const toneStyles = {
+  success: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
+  warning: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
+};
+
+const componentToneStyles = {
+  operational: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
+  degraded: 'border-amber-500/20 bg-amber-500/10 text-amber-200',
+};
+
+function formatStatusLabel(status) {
+  return (status || 'operational').replace(/_/g, ' ');
+}
+
+export default function Status() {
+  const [statusData, setStatusData] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const loadStatus = async () => {
+      try {
+        const { data } = await statusAPI.getSiteStatus();
+        if (!active) return;
+        setStatusData(data || null);
+      } catch (err) {
+        console.error('Failed to load status data:', err);
+        if (active) {
+          setStatusData(null);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadStatus();
+    const timer = window.setInterval(loadStatus, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const overview = statusData?.overview || {};
+  const overallTone = toneStyles[overview.tone] || toneStyles.success;
+  const components = Array.isArray(overview.components) ? overview.components : [];
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] text-white">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.22),rgba(10,10,10,0.96)_50%)]" />
+      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#66a8ff]/60 to-transparent" />
+      <div className="relative">
+        <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+            <Link to="/" className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0070f3] shadow-[0_0_30px_rgba(0,112,243,0.35)]">
+                <ShieldCheck className="h-5 w-5 text-white" />
+              </div>
+              <div>
+                <span className="font-unbounded text-base font-bold text-white">The Record Base</span>
+                <p className="text-[11px] uppercase tracking-[0.22em] text-gray-500">Public status</p>
+              </div>
+            </Link>
+            <div className="flex items-center gap-3">
+              <Link to="/support" className="text-sm text-gray-400 transition-colors hover:text-white">
+                Support
+              </Link>
+              <Link to="/contact" className="text-sm text-gray-400 transition-colors hover:text-white">
+                Contact
+              </Link>
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+          <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+            <div className="rounded-3xl border border-white/10 bg-surface p-8 shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
+              <div className={`mb-5 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] ${overallTone}`}>
+                <Activity className="h-3.5 w-3.5" />
+                {loading ? 'Checking status' : formatStatusLabel(overview.tone || 'operational')}
+              </div>
+              <h1 className="font-unbounded text-3xl font-black tracking-tight sm:text-5xl">
+                Service status for The Record Base
+              </h1>
+              <p className="mt-4 max-w-3xl text-base leading-7 text-gray-300 sm:text-lg">
+                {overview.summary || 'Current platform status, automated overview, and the safest path into support.'}
+              </p>
+
+              <div className="mt-8 grid gap-4 sm:grid-cols-3">
+                {[
+                  {
+                    label: 'Platform',
+                    value: statusData?.maintenance_mode ? 'Maintenance' : 'Live',
+                    icon: statusData?.maintenance_mode ? Clock3 : CircleCheckBig,
+                  },
+                  {
+                    label: 'Support docs',
+                    value: `${statusData?.help_articles_count ?? 0}`,
+                    icon: LifeBuoy,
+                  },
+                  {
+                    label: 'Version',
+                    value: statusData?.version || 'dev',
+                    icon: Sparkles,
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div key={item.label} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                      <div className="flex items-center gap-2 text-gray-400">
+                        <Icon className="h-4 w-4 text-[#66a8ff]" />
+                        <span className="text-xs uppercase tracking-[0.18em]">{item.label}</span>
+                      </div>
+                      <p className="mt-2 font-unbounded text-lg text-white">{item.value}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-surface p-8">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]/15">
+                  <Sparkles className="h-5 w-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Automatic overview</p>
+                  <h2 className="font-unbounded text-xl text-white">What is working right now</h2>
+                </div>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-white/10 bg-surface-elevated p-5">
+                <p className="text-sm text-gray-400">AI-style summary</p>
+                <p className="mt-2 text-base leading-7 text-gray-200">
+                  {overview.summary || 'We are gathering the latest status signals.'}
+                </p>
+              </div>
+
+              <div className="mt-5">
+                <p className="text-sm font-semibold text-white">Working now</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {(overview.working || []).map((item) => (
+                    <span key={item} className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
+                      {item}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-5">
+                <p className="text-sm font-semibold text-white">What to watch</p>
+                <ul className="mt-3 space-y-2 text-sm text-gray-300">
+                  {(overview.watchouts || []).map((item) => (
+                    <li key={item} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mt-6 rounded-2xl border border-white/10 bg-[#0070f3]/10 p-4 text-sm text-gray-200">
+                <p className="flex items-center gap-2 font-semibold text-white">
+                  <Lock className="h-4 w-4 text-[#9cc7ff]" />
+                  Security note
+                </p>
+                <p className="mt-2 leading-6 text-gray-300">
+                  Public status is sanitized. Private ticket threads, compliance files, and owner-only areas stay locked behind authenticated portals.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="mt-8">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Component map</p>
+                <h2 className="font-unbounded text-xl text-white">Service surfaces</h2>
+              </div>
+              <p className="text-sm text-gray-400">
+                Updated {statusData?.overview?.generated_at ? new Date(statusData.overview.generated_at).toLocaleString() : 'just now'}
+              </p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {components.map((component, index) => (
+                <motion.div
+                  key={component.key}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, delay: index * 0.05 }}
+                  className="rounded-2xl border border-white/10 bg-surface p-5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">{component.key}</p>
+                      <h3 className="mt-1 font-unbounded text-lg text-white">{component.label}</h3>
+                    </div>
+                    <span className={`rounded-full border px-3 py-1 text-xs font-medium ${componentToneStyles[component.status] || componentToneStyles.operational}`}>
+                      {formatStatusLabel(component.status)}
+                    </span>
+                  </div>
+                  <p className="mt-3 text-sm leading-6 text-gray-300">{component.description}</p>
+                </motion.div>
+              ))}
+            </div>
+          </section>
+
+          <section className="mt-8 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
+            <div className="rounded-3xl border border-white/10 bg-surface p-8">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15">
+                  <LifeBuoy className="h-5 w-5 text-emerald-300" />
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-emerald-300">Need help?</p>
+                  <h2 className="font-unbounded text-xl text-white">Support portal</h2>
+                </div>
+              </div>
+              <p className="mt-4 text-sm leading-7 text-gray-300">
+                Open the secure support portal for tickets, articles, and account-specific help. Private threads stay attached to your login.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Link to="/support">
+                  <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                    Open Support
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                </Link>
+                <Link to="/contact">
+                  <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                    Contact Us
+                  </Button>
+                </Link>
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-surface p-8">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0070f3]/15">
+                  <Lock className="h-5 w-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Secure by default</p>
+                  <h2 className="font-unbounded text-xl text-white">Protected operations</h2>
+                </div>
+              </div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                {[
+                  'Compliance files are encrypted and access-controlled.',
+                  'Owner-only tools stay behind authenticated admin routes.',
+                  'Status output is sanitized for public viewing.',
+                  'Support tickets remain private to the signed-in account.',
+                ].map((item) => (
+                  <div key={item} className="rounded-2xl border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
+                    {item}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <SiteFooter />
+    </div>
+  );
+}

@@ -211,6 +211,8 @@ DEFAULT_CORS_ORIGINS = (
     "https://therecordbase.com",
     "https://www.therecordbase.com",
     "https://portal.therecordbase.com",
+    "https://support.therecordbase.com",
+    "https://status.therecordbase.com",
     "https://admin.therecordbase.com",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -1386,6 +1388,90 @@ def serialize_announcement_banner(banner: Optional[dict]) -> dict:
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
     return serialized
+
+
+def build_public_status_components(*, maintenance_mode: bool, help_articles_count: int) -> list[dict]:
+    if maintenance_mode:
+        base_status = "degraded"
+    else:
+        base_status = "operational"
+
+    return [
+        {
+            "key": "portal",
+            "label": "Customer Portal",
+            "status": base_status,
+            "description": "Artist and label workspace for releases, uploads, and account tools.",
+        },
+        {
+            "key": "support",
+            "label": "Support Center",
+            "status": "operational",
+            "description": f"{help_articles_count} help article{'s' if help_articles_count != 1 else ''} published for guided self-service.",
+        },
+        {
+            "key": "billing",
+            "label": "Billing",
+            "status": base_status,
+            "description": "Subscriptions, checkout, and payment handling for paid plans.",
+        },
+        {
+            "key": "public",
+            "label": "Public Pages",
+            "status": "operational",
+            "description": "Marketing pages, artist pages, and legal content remain publicly reachable.",
+        },
+        {
+            "key": "secure-storage",
+            "label": "Secure Storage",
+            "status": "operational",
+            "description": "Compliance documents remain encrypted and access controlled.",
+        },
+    ]
+
+
+def build_public_status_overview(*, maintenance_mode: bool, version: str, help_articles_count: int, announcement: dict) -> dict:
+    components = build_public_status_components(
+        maintenance_mode=maintenance_mode,
+        help_articles_count=help_articles_count,
+    )
+    operational_components = [component for component in components if component["status"] == "operational"]
+    degraded_components = [component for component in components if component["status"] != "operational"]
+
+    if maintenance_mode:
+        headline = "Maintenance mode is active"
+        summary = "The platform is intentionally paused for maintenance. Public pages may still load, but account actions should be treated as limited until the maintenance banner clears."
+        watchouts = [
+            "Interactive account actions may be paused during maintenance.",
+            "Please refresh the status page after the maintenance banner clears.",
+        ]
+    elif degraded_components:
+        headline = "Some services need attention"
+        summary = "Most of the platform is available, but a few surfaces are not fully green yet."
+        watchouts = [
+            f"{component['label']} is currently {component['status']}."
+            for component in degraded_components
+        ]
+    else:
+        headline = "Everything looks healthy"
+        summary = "The portal, support center, billing, public pages, and secure storage are all operating normally."
+        watchouts = [
+            "No active service issues are known right now.",
+        ]
+
+    if announcement.get("enabled"):
+        watchouts.append((announcement.get("title") or "Announcement").strip() or "Announcement")
+
+    return {
+        "headline": headline,
+        "summary": summary,
+        "working": [component["label"] for component in operational_components],
+        "watchouts": watchouts[:4],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "version": version,
+        "tone": "warning" if maintenance_mode or degraded_components else "success",
+        "components": components,
+    }
 
 
 LEGAL_PAGE_ORDER = ["privacy", "terms", "copyright", "dmca", "trust"]
@@ -21178,10 +21264,23 @@ async def root():
 
 @api_router.get("/public/site-status")
 async def get_public_site_status():
+    help_articles_count = await db.help_articles.count_documents({"published": True})
+    announcement = serialize_announcement_banner(
+        await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
+    )
+    overview = build_public_status_overview(
+        maintenance_mode=MAINTENANCE_MODE,
+        version=APP_VERSION,
+        help_articles_count=help_articles_count,
+        announcement=announcement,
+    )
     return {
         "maintenance_mode": MAINTENANCE_MODE,
         "message": MAINTENANCE_MESSAGE if MAINTENANCE_MODE else None,
         "version": APP_VERSION,
+        "help_articles_count": help_articles_count,
+        "announcement": announcement,
+        "overview": overview,
     }
 
 # Include router

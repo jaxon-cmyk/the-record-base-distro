@@ -9,7 +9,12 @@ const api = axios.create({
   withCredentials: true,
 });
 
-const AGREEMENT_ALLOWLIST = ['/auth/', '/user/accept-agreement'];
+const AGREEMENT_ALLOWLIST = [
+  '/auth/',
+  '/user/accept-agreement',
+  '/help/articles',
+  '/public/site-status',
+];
 
 function getCachedAuthUser() {
   try {
@@ -119,6 +124,10 @@ export const publicAPI = {
   getNewsPost: (slug) => api.get(`/public/news/${slug}`),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
+};
+
+export const statusAPI = {
+  getSiteStatus: () => api.get('/public/site-status', { params: { _ts: Date.now() } }),
 };
 
 export const labelSiteAPI = {

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../components/Layout';
-import { publicAPI, ticketsAPI } from '../lib/api';
+import { publicAPI, statusAPI, ticketsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import {
-  AlertCircle, BookOpen, CheckCircle2, Clock, HelpCircle, MessageSquare, Plus, Sparkles
+  AlertCircle, BookOpen, CheckCircle2, Clock, HelpCircle, MessageSquare, Plus, ShieldCheck, Sparkles, ArrowRight
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -29,7 +29,9 @@ export default function Support() {
   const isViewer = user?.role === 'viewer';
   const [tickets, setTickets] = useState([]);
   const [articles, setArticles] = useState([]);
+  const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [ticketLoadError, setTicketLoadError] = useState('');
   const ticketCounts = tickets.reduce((acc, ticket) => {
     acc[ticket.status || 'open'] = (acc[ticket.status || 'open'] || 0) + 1;
     return acc;
@@ -37,12 +39,29 @@ export default function Support() {
 
   const loadSupportData = useCallback(async () => {
     try {
-      const [{ data: ticketData }, { data: articleData }] = await Promise.all([
+      const [ticketResult, articleResult, statusResult] = await Promise.allSettled([
         ticketsAPI.getAll(),
         publicAPI.getHelpArticles(),
+        statusAPI.getSiteStatus(),
       ]);
-      setTickets(Array.isArray(ticketData) ? ticketData : []);
-      setArticles(Array.isArray(articleData) ? articleData : []);
+
+      if (ticketResult.status === 'fulfilled') {
+        setTickets(Array.isArray(ticketResult.value.data) ? ticketResult.value.data : []);
+        setTicketLoadError('');
+      } else {
+        setTickets([]);
+        setTicketLoadError(ticketResult.reason?.response?.data?.detail || 'Ticket access is temporarily unavailable.');
+      }
+
+      if (articleResult.status === 'fulfilled') {
+        setArticles(Array.isArray(articleResult.value.data) ? articleResult.value.data : []);
+      } else {
+        setArticles([]);
+      }
+
+      if (statusResult.status === 'fulfilled') {
+        setStatusData(statusResult.value.data || null);
+      }
     } catch (err) {
       console.error('Failed to load support center:', err);
     } finally {
@@ -78,7 +97,7 @@ export default function Support() {
               Support Center
             </h1>
             <p className="text-gray-400 mt-1">
-              Open tickets in their own workspace and read help articles in dedicated views.
+              Open tickets in a private workspace, read help articles, and check live service status in one place.
             </p>
           </div>
           <Link to="/support/new">
@@ -88,6 +107,79 @@ export default function Support() {
             </Button>
           </Link>
         </div>
+
+        <section className="rounded-xl border border-white/10 bg-surface p-6 mb-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Secure support
+              </div>
+              <h2 className="font-unbounded text-xl text-white mt-3">Private tickets and public help docs</h2>
+              <p className="text-sm text-gray-400 mt-2 max-w-3xl">
+                This portal keeps your ticket threads tied to your signed-in account, while the public status page stays sanitized for everyone else.
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {[
+                { label: 'Articles', value: articles.length },
+                { label: 'Open', value: ticketCounts.open || 0 },
+                { label: 'Resolved', value: ticketCounts.resolved || 0 },
+              ].map((item) => (
+                <div key={item.label} className="rounded-lg border border-white/10 bg-surface-elevated p-3 min-w-0">
+                  <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500 mb-1">{item.label}</p>
+                  <p className="font-unbounded text-xl text-white">{item.value}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-white/10 bg-surface p-6 mb-6">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
+              <Sparkles className="w-5 h-5 text-[#66a8ff]" />
+            </div>
+            <div>
+              <h2 className="font-unbounded text-lg text-white">Current service snapshot</h2>
+              <p className="text-sm text-gray-400">Pulled from the live status feed.</p>
+            </div>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+            <div className="rounded-xl border border-white/10 bg-surface-elevated p-5">
+              <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff] mb-2">AI overview</p>
+              <h3 className="font-unbounded text-2xl text-white">{statusData?.overview?.headline || 'Checking status'}</h3>
+              <p className="mt-3 text-sm leading-7 text-gray-300">
+                {statusData?.overview?.summary || 'We are gathering live service details.'}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {(statusData?.overview?.working || []).slice(0, 4).map((item) => (
+                  <span key={item} className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
+                    {item}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-surface-elevated p-5">
+              <p className="text-sm font-semibold text-white">Security posture</p>
+              <div className="mt-3 space-y-3 text-sm text-gray-300">
+                {[
+                  'Support threads stay private to the signed-in account.',
+                  'Compliance docs remain encrypted and access-controlled.',
+                  'Status output is sanitized for public viewing.',
+                ].map((item) => (
+                  <div key={item} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+                    {item}
+                  </div>
+                ))}
+              </div>
+              <Link to="/status" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-[#66a8ff] hover:text-white">
+                Open public status page
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          </div>
+        </section>
 
         <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr] mb-6">
           <section className="rounded-xl border border-white/10 bg-surface p-6">
@@ -209,7 +301,9 @@ export default function Support() {
             ) : tickets.length === 0 ? (
               <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
                 <h3 className="text-white font-semibold mb-2">No support tickets yet</h3>
-                <p className="text-sm text-gray-400 mb-4">Open a dedicated ticket window for account, release, or payout help.</p>
+                <p className="text-sm text-gray-400 mb-4">
+                  {ticketLoadError || 'Open a dedicated ticket window for account, release, or payout help.'}
+                </p>
                 <Link to="/support/new">
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                     <Plus className="w-4 h-4 mr-2" />

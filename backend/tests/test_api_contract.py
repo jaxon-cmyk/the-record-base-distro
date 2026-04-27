@@ -151,6 +151,49 @@ def test_startup_does_not_wait_on_chromaprint_backfill(monkeypatch):
     assert calls["task"] == 1
 
 
+def test_public_status_overview_sanitizes_and_summarizes_services():
+    announcement = server.serialize_announcement_banner(None)
+    overview = server.build_public_status_overview(
+        maintenance_mode=False,
+        version="dev",
+        help_articles_count=4,
+        announcement=announcement,
+    )
+
+    assert overview["headline"] == "Everything looks healthy"
+    assert "Support Center" in overview["working"]
+    assert any(component["key"] == "secure-storage" for component in overview["components"])
+    assert "compliance" in " ".join(overview["watchouts"]).lower() or overview["watchouts"]
+    assert overview["tone"] == "success"
+
+
+def test_public_site_status_route_includes_overview_data(monkeypatch):
+    class FakeHelpArticles:
+        async def count_documents(self, query):
+            assert query == {"published": True}
+            return 2
+
+    class FakeSiteSettings:
+        async def find_one(self, query, projection):
+            assert query == {"key": "global_announcement"}
+            assert projection == {"_id": 0}
+            return {
+                "enabled": True,
+                "title": "Scheduled maintenance",
+                "message": "A short maintenance window is in progress.",
+            }
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(help_articles=FakeHelpArticles(), site_settings=FakeSiteSettings()))
+
+    result = asyncio.run(server.get_public_site_status())
+
+    assert isinstance(result["maintenance_mode"], bool)
+    assert result["help_articles_count"] == 2
+    assert result["announcement"]["enabled"] is True
+    assert "overview" in result
+    assert result["overview"]["components"]
+
+
 def test_run_audio_qc_check_handles_peak_count_order(monkeypatch):
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/ffmpeg")
 

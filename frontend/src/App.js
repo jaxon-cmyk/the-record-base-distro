@@ -53,6 +53,7 @@ import Support from "./pages/Support";
 import SupportArticle from "./pages/SupportArticle";
 import SupportNewTicket from "./pages/SupportNewTicket";
 import SupportTicket from "./pages/SupportTicket";
+import Status from "./pages/Status";
 import VerificationPortal from "./pages/VerificationPortal";
 import Account from "./pages/Account";
 import Fans from "./pages/Fans";
@@ -104,8 +105,17 @@ function HomeRoute() {
   const isPortalHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('portal.');
+  const isSupportHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('support.');
+  const isStatusHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('status.');
 
-  return isPortalHost ? <Navigate to="/overview" replace /> : <Home />;
+  if (isPortalHost) return <Navigate to="/overview" replace />;
+  if (isSupportHost) return <Navigate to="/support" replace />;
+  if (isStatusHost) return <Navigate to="/status" replace />;
+  return <Home />;
 }
 
 function HostGate({ children }) {
@@ -374,6 +384,7 @@ function App() {
               <SupportTicket />
             </ProtectedRoute>
           } />
+          <Route path="/status" element={<Status />} />
           <Route path="/verification/:releaseId" element={
             <ProtectedRoute>
               <VerificationPortal />
