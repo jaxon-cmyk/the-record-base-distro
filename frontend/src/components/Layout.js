@@ -18,6 +18,11 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from './ui/popover';
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -70,6 +75,8 @@ export function Layout({ children }) {
   const [notifications, setNotifications] = useState([]);
   const [notificationsUnreadCount, setNotificationsUnreadCount] = useState(0);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsLastLoadedAt, setNotificationsLastLoadedAt] = useState(0);
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
   const [startingTrial, setStartingTrial] = useState(false);
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
@@ -120,6 +127,9 @@ export function Layout({ children }) {
     if (!user) {
       setNotifications([]);
       setNotificationsUnreadCount(0);
+      setNotificationsOpen(false);
+      setNotificationsLoading(false);
+      setNotificationsLastLoadedAt(0);
       return;
     }
 
@@ -129,6 +139,7 @@ export function Layout({ children }) {
         const { data } = await notificationsAPI.getAll(20);
         setNotifications(data?.items || []);
         setNotificationsUnreadCount(data?.unread_count || 0);
+        setNotificationsLastLoadedAt(Date.now());
       } catch (err) {
         console.error('Failed to load notifications:', err);
       } finally {
@@ -137,7 +148,30 @@ export function Layout({ children }) {
     };
 
     loadNotifications();
-  }, [user, location.pathname]);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || !notificationsOpen) return;
+
+    const isStale = !notificationsLastLoadedAt || Date.now() - notificationsLastLoadedAt > 60000;
+    if (!isStale || notificationsLoading) return;
+
+    const loadNotifications = async () => {
+      setNotificationsLoading(true);
+      try {
+        const { data } = await notificationsAPI.getAll(20);
+        setNotifications(data?.items || []);
+        setNotificationsUnreadCount(data?.unread_count || 0);
+        setNotificationsLastLoadedAt(Date.now());
+      } catch (err) {
+        console.error('Failed to load notifications:', err);
+      } finally {
+        setNotificationsLoading(false);
+      }
+    };
+
+    loadNotifications();
+  }, [notificationsOpen, notificationsLastLoadedAt, notificationsLoading, user]);
 
   // Nav items with conditional team access
   const getNavItems = () => {
@@ -202,6 +236,7 @@ export function Layout({ children }) {
       console.error('Failed to mark notification as read:', err);
     }
 
+    setNotificationsOpen(false);
     if (notification.link) {
       navigate(notification.link);
     }
@@ -393,8 +428,8 @@ export function Layout({ children }) {
 
             {/* User Menu */}
             <div className="ml-auto flex items-center gap-3 shrink-0 pl-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
+              <Popover open={notificationsOpen} onOpenChange={setNotificationsOpen}>
+                <PopoverTrigger asChild>
                   <Button
                     variant="ghost"
                     className="relative flex h-10 w-10 items-center justify-center rounded-full p-0 text-gray-300 hover:bg-white/5 hover:text-white"
@@ -407,8 +442,13 @@ export function Layout({ children }) {
                       </span>
                     )}
                   </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-[360px] bg-surface border-white/10 p-0">
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  sideOffset={10}
+                  onOpenAutoFocus={(event) => event.preventDefault()}
+                  className="w-[380px] overflow-hidden border-white/10 bg-surface p-0 shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
+                >
                   <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
                     <div>
                       <p className="text-sm font-semibold text-white">Notifications</p>
@@ -455,8 +495,8 @@ export function Layout({ children }) {
                       ))
                     )}
                   </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                </PopoverContent>
+              </Popover>
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
