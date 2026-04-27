@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { ticketsAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -21,11 +22,56 @@ const categories = [
 
 export default function SupportNewTicket() {
   const navigate = useNavigate();
+  const { user, loading: authLoading } = useAuth();
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [category, setCategory] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  if (authLoading) {
+    return (
+      <Layout>
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="rounded-xl border border-white/10 bg-surface p-8 text-gray-400">Loading support options...</div>
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Layout>
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <Link to="/support">
+            <Button variant="ghost" className="text-gray-400 hover:text-white mb-6">
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back To Support
+            </Button>
+          </Link>
+
+          <div className="rounded-xl border border-white/10 bg-surface p-8">
+            <h1 className="font-unbounded text-3xl text-white mb-2">Open A New Ticket</h1>
+            <p className="text-gray-400 mb-6">
+              Public support is available without logging in. For a private ticket thread tied to your account, sign in first.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <a href="mailto:support@therecordbase.com">
+                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                  Email Support
+                </Button>
+              </a>
+              <Link to="/login">
+                <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                  Sign In
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   const handleCreate = async () => {
     setError('');

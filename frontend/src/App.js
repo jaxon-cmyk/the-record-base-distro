@@ -365,25 +365,11 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/support" element={
-            <ProtectedRoute>
-              <Support />
-            </ProtectedRoute>
+            <Support />
           } />
-          <Route path="/support/new" element={
-            <ProtectedRoute>
-              <SupportNewTicket />
-            </ProtectedRoute>
-          } />
-          <Route path="/support/articles/:slug" element={
-            <ProtectedRoute>
-              <SupportArticle />
-            </ProtectedRoute>
-          } />
-          <Route path="/support/tickets/:ticketId" element={
-            <ProtectedRoute>
-              <SupportTicket />
-            </ProtectedRoute>
-          } />
+          <Route path="/support/new" element={<SupportNewTicket />} />
+          <Route path="/support/articles/:slug" element={<SupportArticle />} />
+          <Route path="/support/tickets/:ticketId" element={<SupportTicket />} />
           <Route path="/status" element={<Status />} />
           <Route path="/verification/:releaseId" element={
             <ProtectedRoute>

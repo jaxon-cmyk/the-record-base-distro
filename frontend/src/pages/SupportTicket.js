@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { ticketsAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
 import { ArrowLeft, CheckCircle2, Clock3, Loader2, MessageSquare, Send, ShieldAlert } from 'lucide-react';
@@ -45,6 +46,7 @@ function timelineMeta(event) {
 
 export default function SupportTicket() {
   const { ticketId } = useParams();
+  const { user, loading: authLoading } = useAuth();
   const [ticket, setTicket] = useState(null);
   const [loading, setLoading] = useState(true);
   const [replyMessage, setReplyMessage] = useState('');
@@ -52,6 +54,10 @@ export default function SupportTicket() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!user) {
+      setLoading(false);
+      return undefined;
+    }
     const loadTicket = async () => {
       try {
         const { data } = await ticketsAPI.getOne(ticketId);
@@ -65,7 +71,7 @@ export default function SupportTicket() {
     };
 
     loadTicket();
-  }, [ticketId]);
+  }, [ticketId, user]);
 
   const handleReply = async () => {
     if (!ticket || !replyMessage.trim()) return;
@@ -92,7 +98,28 @@ export default function SupportTicket() {
           </Button>
         </Link>
 
-        {loading ? (
+        {authLoading ? (
+          <div className="rounded-xl border border-white/10 bg-surface p-8 text-gray-400">Loading ticket...</div>
+        ) : !user ? (
+          <div className="rounded-xl border border-white/10 bg-surface p-8">
+            <h1 className="font-unbounded text-2xl text-white mb-2">Private Ticket Thread</h1>
+            <p className="text-gray-400 mb-4">
+              This thread is private. Public support is available without logging in, but account-specific ticket history requires sign-in.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <a href="mailto:support@therecordbase.com">
+                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                  Email Support
+                </Button>
+              </a>
+              <Link to="/login">
+                <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                  Sign In
+                </Button>
+              </Link>
+            </div>
+          </div>
+        ) : loading ? (
           <div className="rounded-xl border border-white/10 bg-surface p-8 text-gray-400">Loading ticket...</div>
         ) : !ticket ? (
           <div className="rounded-xl border border-white/10 bg-surface p-8">
