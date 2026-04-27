@@ -99,8 +99,8 @@ function MenuCard({ item }) {
         <CardContent className="p-5">
           <div className="flex items-center justify-between gap-3">
             <Badge className="border-white/10 bg-white/[0.04] text-white/75">Admin tool</Badge>
-            <Button asChild size="sm" className="bg-white text-black hover:bg-white/90">
-              <Link to={item.href}>Open</Link>
+            <Button size="sm" className="bg-white text-black hover:bg-white/90">
+              Open
             </Button>
           </div>
         </CardContent>
