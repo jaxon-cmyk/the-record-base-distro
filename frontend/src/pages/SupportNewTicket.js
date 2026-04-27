@@ -1,171 +1,58 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Layout } from '../components/Layout';
-import { ticketsAPI } from '../lib/api';
-import { useAuth } from '../contexts/AuthContext';
+import { Link } from 'react-router-dom';
+import { ArrowLeft, Mail, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Textarea } from '../components/ui/textarea';
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
-} from '../components/ui/select';
-import { ArrowLeft, Loader2 } from 'lucide-react';
-
-const categories = [
-  { value: 'general', label: 'General Question' },
-  { value: 'distribution', label: 'Distribution Issue' },
-  { value: 'payment', label: 'Payment/Royalties' },
-  { value: 'technical', label: 'Technical Problem' },
-  { value: 'account', label: 'Account Issue' }
-];
+import { SiteFooter } from '../components/SiteFooter';
 
 export default function SupportNewTicket() {
-  const navigate = useNavigate();
-  const { user, loading: authLoading } = useAuth();
-  const [subject, setSubject] = useState('');
-  const [message, setMessage] = useState('');
-  const [category, setCategory] = useState('');
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] text-white">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.18),rgba(10,10,10,0.96)_52%)]" />
+      <div className="relative">
+        <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+            <Link to="/support" className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0070f3]">
+                <ShieldCheck className="h-5 w-5 text-white" />
+              </div>
+              <div>
+                <span className="font-unbounded text-base font-bold text-white">Support Center</span>
+                <p className="text-[11px] uppercase tracking-[0.22em] text-gray-500">Contact</p>
+              </div>
+            </Link>
+            <Link to="/support">
+              <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                <ArrowLeft className="mr-2 h-4 w-4" />
+                Back to Support
+              </Button>
+            </Link>
+          </div>
+        </header>
 
-  if (authLoading) {
-    return (
-      <Layout>
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div className="rounded-xl border border-white/10 bg-surface p-8 text-gray-400">Loading support options...</div>
-        </div>
-      </Layout>
-    );
-  }
-
-  if (!user) {
-    return (
-      <Layout>
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <Link to="/support">
-            <Button variant="ghost" className="text-gray-400 hover:text-white mb-6">
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              Back To Support
-            </Button>
-          </Link>
-
-          <div className="rounded-xl border border-white/10 bg-surface p-8">
-            <h1 className="font-unbounded text-3xl text-white mb-2">Open A New Ticket</h1>
-            <p className="text-gray-400 mb-6">
-              Public support is available without logging in. For a private ticket thread tied to your account, sign in first.
+        <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+          <div className="rounded-3xl border border-white/10 bg-surface p-8 shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
+            <h1 className="font-unbounded text-3xl text-white mb-3">Open A New Ticket</h1>
+            <p className="text-gray-300 leading-7">
+              Public support is available without logging in. The fastest way to reach us is by email, and we can route the request from there.
             </p>
-            <div className="flex flex-wrap gap-3">
+
+            <div className="mt-8 flex flex-wrap gap-3">
               <a href="mailto:support@therecordbase.com">
-                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  <Mail className="mr-2 h-4 w-4" />
                   Email Support
                 </Button>
               </a>
-              <Link to="/login">
+              <Link to="/support">
                 <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                  Sign In
+                  Browse Articles
                 </Button>
               </Link>
             </div>
           </div>
-        </div>
-      </Layout>
-    );
-  }
-
-  const handleCreate = async () => {
-    setError('');
-    if (!subject.trim() || !message.trim() || !category) {
-      setError('All fields are required');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const { data } = await ticketsAPI.create({
-        subject: subject.trim(),
-        message: message.trim(),
-        category,
-      });
-      navigate(`/support/tickets/${data.id}`);
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to create ticket');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <Layout>
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <Link to="/support">
-          <Button variant="ghost" className="text-gray-400 hover:text-white mb-6">
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            Back To Support
-          </Button>
-        </Link>
-
-        <div className="rounded-xl border border-white/10 bg-surface p-8">
-          <h1 className="font-unbounded text-3xl text-white mb-2">Open A New Ticket</h1>
-          <p className="text-gray-400 mb-8">This opens as its own support thread so you can come back to it anytime.</p>
-
-          {error && (
-            <div className="p-3 rounded bg-red-500/10 border border-red-500/50 text-red-400 text-sm mb-6">
-              {error}
-            </div>
-          )}
-
-          <div className="space-y-5">
-            <div>
-              <Label className="text-gray-300">Category</Label>
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
-                  <SelectValue placeholder="Select category" />
-                </SelectTrigger>
-                <SelectContent className="bg-surface border-white/10">
-                  {categories.map((cat) => (
-                    <SelectItem key={cat.value} value={cat.value} className="text-white">
-                      {cat.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label className="text-gray-300">Subject</Label>
-              <Input
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="Brief description of your issue"
-                className="mt-1 bg-surface-elevated border-white/10 text-white"
-              />
-            </div>
-
-            <div>
-              <Label className="text-gray-300">Message</Label>
-              <Textarea
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="Describe your issue in detail..."
-                rows={8}
-                className="mt-1 bg-surface-elevated border-white/10 text-white resize-none"
-              />
-            </div>
-
-            <Button onClick={handleCreate} disabled={submitting} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-              {submitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Opening Ticket...
-                </>
-              ) : (
-                'Create Ticket'
-              )}
-            </Button>
-          </div>
-        </div>
+        </main>
       </div>
-    </Layout>
+
+      <SiteFooter />
+    </div>
   );
 }
