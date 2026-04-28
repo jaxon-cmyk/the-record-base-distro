@@ -399,6 +399,7 @@ export const adminAPI = {
   approveRelease: (id, force = false) => api.post(`/admin/releases/${id}/approve`, null, {
     params: force ? { force: true } : undefined,
   }),
+  rescanReleaseModeration: (id) => api.post(`/admin/releases/${id}/rescan-moderation`),
   requestVerification: (id) => api.post(`/admin/releases/${id}/request-verification`),
   acceptVerification: (id) => api.post(`/admin/releases/${id}/accept-verification`),
   rejectRelease: (id, reason) => api.post(`/admin/releases/${id}/reject?reason=${encodeURIComponent(reason)}`),

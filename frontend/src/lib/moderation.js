@@ -45,7 +45,6 @@ function formatCheckSummary(result, fallback) {
 
 export function getModerationChecks(release) {
   const details = release?.moderation_details || {};
-  const scanDecision = details.scan_decision || null;
   const crossTrackFindings = Array.isArray(details.cross_track_findings) ? details.cross_track_findings : [];
   const isVideoDistribution = (release?.distribution_mode || '').toLowerCase() === 'video';
   const tracks = Array.isArray(details.tracks) && details.tracks.length > 0
@@ -58,21 +57,6 @@ export function getModerationChecks(release) {
       acoustid: details.chromaprint || details.acoustid,
       metadata_match: details.metadata_match,
     }];
-
-  const scanDecisionCheck = scanDecision
-    ? [{
-      key: 'audio-source-verification',
-      label: 'Audio Source Verification',
-      status: scanDecision.scan_status === 'source_mismatch' || scanDecision.scan_status === 'flagged'
-        ? 'flagged'
-        : scanDecision.scan_status === 'provider_unavailable'
-          ? 'unavailable'
-          : scanDecision.scan_status === 'auto_cleared'
-            ? 'passed'
-            : 'pending',
-      summary: `${scanDecision.reason || 'Audio verification completed.'}${typeof scanDecision.confidence === 'number' ? ` Confidence ${scanDecision.confidence.toFixed(2)}.` : ''}${Array.isArray(scanDecision.sources_checked) && scanDecision.sources_checked.length > 0 ? ` Sources checked: ${scanDecision.sources_checked.join(', ')}.` : ''}${Array.isArray(scanDecision.evidence) && scanDecision.evidence.length > 0 ? ` Evidence items: ${scanDecision.evidence.length}.` : ''}`,
-    }]
-    : [];
 
   if (isVideoDistribution) {
     const videoChecks = [
@@ -101,7 +85,7 @@ export function getModerationChecks(release) {
       },
     ];
 
-    return videoChecks.concat(scanDecisionCheck).concat(
+    return videoChecks.concat(
       crossTrackFindings.length > 0
         ? [{
           key: 'cross-track-similarity',
@@ -138,7 +122,7 @@ export function getModerationChecks(release) {
       status: formatCheckStatus(track.acoustid),
       summary: formatCheckSummary(track.acoustid, 'Fingerprint scan passed.'),
     },
-  ])).concat(scanDecisionCheck).concat(
+  ])).concat(
     crossTrackFindings.length > 0
       ? [{
         key: 'cross-track-similarity',

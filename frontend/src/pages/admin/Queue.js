@@ -312,6 +312,18 @@ export default function AdminQueue() {
     }
   };
 
+  const handleRescanModeration = async (releaseId) => {
+    setActionLoading(true);
+    try {
+      await adminAPI.rescanReleaseModeration(releaseId);
+      await loadQueue();
+    } catch (err) {
+      console.error('Failed to rescan moderation:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const updateQueueDraft = (releaseId, field, value) => {
     setQueueDrafts((current) => ({
       ...current,
@@ -389,21 +401,6 @@ export default function AdminQueue() {
     if (!acoustIdInsight) {
       return null;
     }
-
-    const renderEvidenceItems = (items) => {
-      if (!Array.isArray(items) || items.length === 0) return null;
-      return (
-        <ul className="mt-2 space-y-1 text-xs text-gray-300">
-          {items.slice(0, 5).map((item, index) => (
-            <li key={`${item.track_number || 'item'}-${index}`} className="whitespace-pre-wrap break-words">
-              • {item.track_number ? `Track ${item.track_number}` : 'Item'}{item.track_title ? ` • ${item.track_title}` : ''}
-              {item.evidence_type ? ` · ${item.evidence_type.replace(/_/g, ' ')}` : ''}
-              {item.reason ? ` · ${item.reason}` : ''}
-            </li>
-          ))}
-        </ul>
-      );
-    };
 
     return (
       <div className="mb-4 rounded-lg border border-white/10 bg-surface-elevated p-3">
@@ -577,35 +574,6 @@ export default function AdminQueue() {
             <p className="text-sm text-white">Cross-track duplicate or similarity risk was detected.</p>
             <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
           </>
-        ) : acoustIdInsight.source === 'pipeline' ? (
-          <>
-            <p className="text-sm text-white">
-              {acoustIdInsight.status === 'auto_cleared'
-                ? 'Audio verification auto-cleared this release.'
-                : acoustIdInsight.status === 'provider_unavailable'
-                  ? 'Audio verification needs manual review because one or more sources were unavailable.'
-                  : acoustIdInsight.status === 'source_mismatch'
-                    ? 'Audio verification found likely duplicate or reuse evidence.'
-                    : 'Audio verification needs manual review.'}
-            </p>
-            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
-              acoustIdInsight.status === 'source_mismatch'
-                ? 'text-red-300'
-                : acoustIdInsight.status === 'auto_cleared'
-                  ? 'text-emerald-300'
-                  : 'text-amber-200'
-            }`}>
-              {acoustIdInsight.reason || acoustIdInsight.error || 'Audio verification completed.'}
-            </p>
-            <p className="text-xs text-gray-400 mt-2">
-              {typeof acoustIdInsight.confidence === 'number' ? `Confidence: ${acoustIdInsight.confidence.toFixed(2)}` : 'Confidence unavailable'}
-              {Array.isArray(acoustIdInsight.sources_checked) && acoustIdInsight.sources_checked.length > 0 ? ` • Sources: ${acoustIdInsight.sources_checked.join(', ')}` : ''}
-            </p>
-            {acoustIdInsight.evidence_label && (
-              <p className="text-xs text-gray-400 mt-2">{acoustIdInsight.evidence_label}</p>
-            )}
-            {renderEvidenceItems(acoustIdInsight.evidence)}
-          </>
         ) : acoustIdInsight.source === 'video_qc' ? (
           <>
             <p className="text-sm text-white">
@@ -647,11 +615,25 @@ export default function AdminQueue() {
         <p className="text-xs text-gray-500 mb-2 uppercase tracking-[0.2em]">Moderation Checks</p>
         {scanDecision && (
           <div className="mb-3 rounded border border-[#0070f3]/20 bg-[#0070f3]/5 p-3">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Audio Source Decision</p>
               <span className="text-[11px] uppercase tracking-[0.18em] text-gray-300">
                 {formatScanDecisionStatus(scanDecision.scan_status)}
               </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => handleRescanModeration(release.id)}
+                disabled={actionLoading}
+                className="h-7 px-2 text-xs text-gray-300 hover:text-white hover:bg-white/5"
+                title="Refresh moderation evidence"
+              >
+                <RefreshCw className="w-3.5 h-3.5 mr-1" />
+                Rescan
+              </Button>
             </div>
             <p className="text-sm text-white mt-2">{scanDecision.reason || 'Audio verification completed.'}</p>
             <p className="text-xs text-gray-400 mt-1">

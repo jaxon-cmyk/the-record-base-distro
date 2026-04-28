@@ -187,6 +187,13 @@ CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPC
 CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
 MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
+WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+WEB_EVIDENCE_TIMEOUT_SECONDS = max(5, int(os.environ.get("WEB_EVIDENCE_TIMEOUT_SECONDS", "15") or 15))
+WEB_EVIDENCE_SEARCH_LIMIT = max(1, int(os.environ.get("WEB_EVIDENCE_SEARCH_LIMIT", "5") or 5))
+WEB_EVIDENCE_USER_AGENT = os.environ.get(
+    "WEB_EVIDENCE_USER_AGENT",
+    "TheRecordBaseModeration/1.0 (+https://therecordbase.com)",
+).strip()
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
@@ -1847,6 +1854,211 @@ async def apple_music_get_json(url: str) -> dict:
     except URLError as exc:
         logger.error(f"Apple Music GET failed ({url}): {exc}")
         raise HTTPException(status_code=502, detail="Apple Music request failed")
+
+
+async def _public_web_get_json(url: str, provider_name: str) -> dict:
+    headers = {
+        "User-Agent": WEB_EVIDENCE_USER_AGENT,
+        "Accept": "application/json",
+    }
+
+    def _send():
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=WEB_EVIDENCE_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    try:
+        return await asyncio.to_thread(_send)
+    except requests.HTTPError as exc:
+        response = getattr(exc, "response", None)
+        body = (response.text if response is not None else str(exc)) or ""
+        logger.error(f"{provider_name} GET failed ({url}): {getattr(response, 'status_code', 'error')} {body}")
+        raise HTTPException(status_code=502, detail=f"{provider_name} request failed")
+    except requests.RequestException as exc:
+        logger.error(f"{provider_name} GET failed ({url}): {exc}")
+        raise HTTPException(status_code=502, detail=f"{provider_name} request failed")
+
+
+def _musicbrainz_artist_text(item: dict) -> str:
+    artist_credit = item.get("artist-credit") or item.get("artist_credit") or []
+    artist_names = []
+    for artist in artist_credit:
+        if not isinstance(artist, dict):
+            continue
+        name = (artist.get("name") or artist.get("artist", {}).get("name") or "").strip()
+        if name:
+            artist_names.append(name)
+    if artist_names:
+        return ", ".join(artist_names)
+    return (item.get("artist") or item.get("artist_name") or "").strip()
+
+
+def _musicbrainz_release_title(item: dict) -> str:
+    return (item.get("title") or item.get("release") or item.get("releasegroup") or "").strip()
+
+
+async def musicbrainz_find_recording_by_isrc(isrc: Optional[str]) -> Optional[dict]:
+    normalized_isrc = sanitize_export_code(isrc)
+    if not WEB_EVIDENCE_ENABLED or not normalized_isrc:
+        return None
+
+    query = quote_plus(f"isrc:{normalized_isrc}")
+    result = await _public_web_get_json(
+        f"https://musicbrainz.org/ws/2/recording?query={query}&fmt=json&limit={WEB_EVIDENCE_SEARCH_LIMIT}",
+        "MusicBrainz",
+    )
+    recordings = (result or {}).get("recordings") or []
+    if not recordings:
+        return None
+
+    recording = recordings[0]
+    artist_text = _musicbrainz_artist_text(recording)
+    title = (recording.get("title") or "").strip()
+    release_title = None
+    release_list = recording.get("releases") or []
+    if release_list and isinstance(release_list[0], dict):
+        release_title = _musicbrainz_release_title(release_list[0]) or None
+
+    return {
+        "id": recording.get("id"),
+        "url": f"https://musicbrainz.org/recording/{recording.get('id')}",
+        "name": title,
+        "artist_text": artist_text,
+        "release_title": release_title,
+        "isrc": normalized_isrc,
+    }
+
+
+async def musicbrainz_find_release_by_upc(upc: Optional[str]) -> Optional[dict]:
+    normalized_upc = sanitize_export_code(upc)
+    if not WEB_EVIDENCE_ENABLED or not normalized_upc:
+        return None
+
+    query = quote_plus(f"barcode:{normalized_upc}")
+    result = await _public_web_get_json(
+        f"https://musicbrainz.org/ws/2/release?query={query}&fmt=json&limit={WEB_EVIDENCE_SEARCH_LIMIT}",
+        "MusicBrainz",
+    )
+    releases = (result or {}).get("releases") or []
+    if not releases:
+        return None
+
+    release = releases[0]
+    artist_text = _musicbrainz_artist_text(release)
+    title = _musicbrainz_release_title(release)
+    return {
+        "id": release.get("id"),
+        "url": f"https://musicbrainz.org/release/{release.get('id')}",
+        "name": title,
+        "artist_text": artist_text,
+        "upc": normalized_upc,
+    }
+
+
+async def musicbrainz_search_recording_by_title_artist(title: Optional[str], artist_text: Optional[str]) -> Optional[dict]:
+    normalized_title = (title or "").strip()
+    normalized_artist = (artist_text or "").strip()
+    if not WEB_EVIDENCE_ENABLED or not normalized_title:
+        return None
+
+    query_parts = [f'recording:"{normalized_title}"']
+    if normalized_artist:
+        query_parts.append(f'artist:"{normalized_artist}"')
+    query = quote_plus(" AND ".join(query_parts))
+    result = await _public_web_get_json(
+        f"https://musicbrainz.org/ws/2/recording?query={query}&fmt=json&limit={WEB_EVIDENCE_SEARCH_LIMIT}",
+        "MusicBrainz",
+    )
+    recordings = (result or {}).get("recordings") or []
+    if not recordings:
+        return None
+
+    for recording in recordings:
+        candidate_title = (recording.get("title") or "").strip()
+        candidate_artist_text = _musicbrainz_artist_text(recording)
+        if normalize_catalog_text(candidate_title) == normalize_catalog_text(normalized_title) and (
+            catalog_artist_overlap(candidate_artist_text, split_catalog_artists(normalized_artist)) or not normalized_artist
+        ):
+            return {
+                "id": recording.get("id"),
+                "url": f"https://musicbrainz.org/recording/{recording.get('id')}",
+                "name": candidate_title,
+                "artist_text": candidate_artist_text,
+                "release_title": _musicbrainz_release_title((recording.get("releases") or [{}])[0]) if recording.get("releases") else None,
+            }
+    return None
+
+
+async def musicbrainz_search_release_by_title_artist(title: Optional[str], artist_text: Optional[str]) -> Optional[dict]:
+    normalized_title = (title or "").strip()
+    normalized_artist = (artist_text or "").strip()
+    if not WEB_EVIDENCE_ENABLED or not normalized_title:
+        return None
+
+    query_parts = [f'release:"{normalized_title}"']
+    if normalized_artist:
+        query_parts.append(f'artist:"{normalized_artist}"')
+    query = quote_plus(" AND ".join(query_parts))
+    result = await _public_web_get_json(
+        f"https://musicbrainz.org/ws/2/release?query={query}&fmt=json&limit={WEB_EVIDENCE_SEARCH_LIMIT}",
+        "MusicBrainz",
+    )
+    releases = (result or {}).get("releases") or []
+    if not releases:
+        return None
+
+    for release in releases:
+        candidate_title = _musicbrainz_release_title(release)
+        candidate_artist_text = _musicbrainz_artist_text(release)
+        if normalize_catalog_text(candidate_title) == normalize_catalog_text(normalized_title) and (
+            catalog_artist_overlap(candidate_artist_text, split_catalog_artists(normalized_artist)) or not normalized_artist
+        ):
+            return {
+                "id": release.get("id"),
+                "url": f"https://musicbrainz.org/release/{release.get('id')}",
+                "name": candidate_title,
+                "artist_text": candidate_artist_text,
+            }
+    return None
+
+
+async def wikipedia_search_page_by_title_artist(title: Optional[str], artist_text: Optional[str]) -> Optional[dict]:
+    normalized_title = (title or "").strip()
+    normalized_artist = (artist_text or "").strip()
+    if not WEB_EVIDENCE_ENABLED or not normalized_title:
+        return None
+
+    query = normalized_title
+    if normalized_artist:
+        query = f"{normalized_title} {normalized_artist}"
+    params = {
+        "action": "opensearch",
+        "search": query,
+        "namespace": "0",
+        "limit": str(WEB_EVIDENCE_SEARCH_LIMIT),
+        "format": "json",
+    }
+    search_url = f"https://en.wikipedia.org/w/api.php?{urlencode(params)}"
+    result = await _public_web_get_json(search_url, "Wikipedia")
+    titles = result[1] if isinstance(result, list) and len(result) > 1 else []
+    urls = result[3] if isinstance(result, list) and len(result) > 3 else []
+    if not titles or not urls:
+        return None
+
+    for index, candidate_title in enumerate(titles):
+        candidate_url = urls[index] if index < len(urls) else None
+        if normalize_catalog_text(candidate_title) == normalize_catalog_text(normalized_title):
+            return {
+                "id": candidate_url,
+                "url": candidate_url,
+                "name": candidate_title,
+                "artist_text": normalized_artist or None,
+            }
+    return None
 
 
 async def spotify_find_album_by_upc(upc: Optional[str]) -> Optional[dict]:
@@ -4135,8 +4347,20 @@ async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
     return scan
 
 
-def _build_metadata_match_result(*, provider: str, match_type: str, title: str, artist_text: str, link: Optional[str] = None, release_title: Optional[str] = None, score: float = 1.0, raw_query: Optional[dict] = None, raw_match: Optional[dict] = None) -> dict:
-    evidence_type = "direct_reupload"
+def _build_metadata_match_result(
+    *,
+    provider: str,
+    match_type: str,
+    title: str,
+    artist_text: str,
+    link: Optional[str] = None,
+    release_title: Optional[str] = None,
+    score: float = 1.0,
+    raw_query: Optional[dict] = None,
+    raw_match: Optional[dict] = None,
+    evidence_type: str = "direct_reupload",
+    evidence_label: Optional[str] = None,
+) -> dict:
     return {
         "passed": False,
         "reason": f'{provider[:1].upper()}{provider[1:]} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
@@ -4144,7 +4368,11 @@ def _build_metadata_match_result(*, provider: str, match_type: str, title: str, 
         "provider": provider,
         "match_type": match_type,
         "evidence_type": evidence_type,
-        "evidence_label": "Likely direct reupload or duplicate release",
+        "evidence_label": evidence_label or (
+            "Likely direct reupload or duplicate release"
+            if evidence_type == "direct_reupload"
+            else "Likely sample, reuse, or catalog reference"
+        ),
         "raw": {
             "provider": provider,
             "query": raw_query or {},
@@ -4279,6 +4507,7 @@ def _finalize_audio_source_scan_result(
     confidence = _score_audio_source_scan(source_results, query)
     sources_checked = [result.get("provider") for result in source_results if result.get("available", True) and result.get("provider")]
     available_results = [result for result in source_results if result.get("available", True) and result.get("status") != "unavailable"]
+    providers_checked = list(dict.fromkeys(provider_names))
 
     if match_result:
         raw_match = (match_result.get("raw") or {}).get("match") or {}
@@ -4286,7 +4515,7 @@ def _finalize_audio_source_scan_result(
             **match_result,
             "scan_status": "source_mismatch",
             "confidence": float(match_result.get("confidence") or 1.0),
-            "providers_checked": provider_names,
+            "providers_checked": providers_checked,
             "sources_checked": sources_checked,
             "warnings": list(dict.fromkeys([*(match_result.get("warnings") or []), *provider_errors])),
             "raw": {
@@ -4304,7 +4533,7 @@ def _finalize_audio_source_scan_result(
             "reason": "Audio source verification is unavailable right now.",
             "confidence": confidence,
             "evidence_type": "provider_unavailable",
-            "providers_checked": provider_names,
+            "providers_checked": providers_checked,
             "sources_checked": sources_checked,
             "warnings": provider_errors,
             "raw": {
@@ -4325,7 +4554,7 @@ def _finalize_audio_source_scan_result(
         ),
         "confidence": confidence,
         "evidence_type": "verified_original" if auto_clear else "inconclusive",
-        "providers_checked": provider_names,
+        "providers_checked": providers_checked,
         "sources_checked": sources_checked,
         "warnings": provider_errors,
         "raw": {
@@ -4414,6 +4643,208 @@ async def run_audio_source_scan(release: dict, track_target: dict) -> dict:
         "reason": "No internal approved catalog match detected.",
         "confidence": 0.6,
     })
+
+    if WEB_EVIDENCE_ENABLED:
+        if context["track_title"]:
+            provider_names.append("wikipedia")
+            wiki_page = await _attempt("wikipedia", wikipedia_search_page_by_title_artist(context["track_title"], context["track_artist_text"]))
+            if wiki_page:
+                source_results.append({
+                    "provider": "wikipedia",
+                    "status": "passed",
+                    "available": True,
+                    "reason": f'Wikipedia search found a likely reference page: "{wiki_page.get("name")}".',
+                    "confidence": 0.62,
+                    "evidence_type": "inconclusive",
+                    "raw": {
+                        "provider": "wikipedia",
+                        "query": {
+                            "title": context["track_title"],
+                            "artist_text": context["track_artist_text"],
+                        },
+                        "match": wiki_page,
+                    },
+                    "link": wiki_page.get("url"),
+                })
+            else:
+                source_results.append({
+                    "provider": "wikipedia",
+                    "status": "passed",
+                    "available": True,
+                    "reason": "No Wikipedia reference page detected.",
+                    "confidence": 0.45,
+                })
+
+        if context["track_isrc"]:
+            provider_names.append("musicbrainz")
+            mb_recording = await _attempt("musicbrainz", musicbrainz_find_recording_by_isrc(context["track_isrc"]))
+            if mb_recording:
+                candidate_title = mb_recording.get("name") or context["track_title"]
+                candidate_artist_text = mb_recording.get("artist_text") or ""
+                if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
+                    catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
+                ):
+                    result = _build_metadata_match_result(
+                        provider="musicbrainz",
+                        match_type="isrc",
+                        title=candidate_title,
+                        artist_text=candidate_artist_text,
+                        link=mb_recording.get("url"),
+                        release_title=mb_recording.get("release_title"),
+                        score=0.95,
+                        raw_query={"isrc": context["track_isrc"]},
+                        raw_match=mb_recording,
+                    )
+                    source_results.append({
+                        "provider": "musicbrainz",
+                        "passed": False,
+                        "status": "matched",
+                        "available": True,
+                        "reason": result["reason"],
+                        "confidence": 0.95,
+                        "match_type": "isrc",
+                        "evidence_type": result.get("evidence_type"),
+                        "raw": result["raw"],
+                        "link": mb_recording.get("url"),
+                    })
+                    return _finalize_audio_source_scan_result(
+                        source_results=source_results,
+                        provider_names=provider_names,
+                        provider_errors=provider_errors,
+                        query=query,
+                    )
+            source_results.append({
+                "provider": "musicbrainz",
+                "status": "passed",
+                "available": True,
+                "reason": "No MusicBrainz ISRC match detected.",
+                "confidence": 0.72,
+            })
+
+        if context["release_upc"] and (track_target.get("track_number") in {1, None}):
+            mb_release = await _attempt("musicbrainz", musicbrainz_find_release_by_upc(context["release_upc"]))
+            if mb_release:
+                candidate_title = mb_release.get("name") or context["release_title"] or context["track_title"]
+                candidate_artist_text = mb_release.get("artist_text") or context["release_artist_text"]
+                result = _build_metadata_match_result(
+                    provider="musicbrainz",
+                    match_type="upc",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=mb_release.get("url"),
+                    release_title=mb_release.get("name"),
+                    score=0.94,
+                    raw_query={"upc": context["release_upc"]},
+                    raw_match=mb_release,
+                )
+                source_results.append({
+                    "provider": "musicbrainz",
+                    "passed": False,
+                    "status": "matched",
+                    "available": True,
+                    "reason": result["reason"],
+                    "confidence": 0.94,
+                    "match_type": "upc",
+                    "evidence_type": result.get("evidence_type"),
+                    "raw": result["raw"],
+                    "link": mb_release.get("url"),
+                })
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
+            source_results.append({
+                "provider": "musicbrainz",
+                "status": "passed",
+                "available": True,
+                "reason": "No MusicBrainz UPC match detected.",
+                "confidence": 0.72,
+            })
+
+        if context["track_title"]:
+            mb_recording = await _attempt("musicbrainz", musicbrainz_search_recording_by_title_artist(context["track_title"], context["track_artist_text"]))
+            if mb_recording:
+                candidate_title = mb_recording.get("name") or context["track_title"]
+                candidate_artist_text = mb_recording.get("artist_text") or ""
+                result = _build_metadata_match_result(
+                    provider="musicbrainz",
+                    match_type="search",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=mb_recording.get("url"),
+                    release_title=mb_recording.get("release_title"),
+                    score=0.88,
+                    raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
+                    raw_match=mb_recording,
+                )
+                source_results.append({
+                    "provider": "musicbrainz",
+                    "passed": False,
+                    "status": "matched",
+                    "available": True,
+                    "reason": result["reason"],
+                    "confidence": 0.88,
+                    "match_type": "search",
+                    "evidence_type": result.get("evidence_type"),
+                    "raw": result["raw"],
+                    "link": mb_recording.get("url"),
+                })
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
+            source_results.append({
+                "provider": "musicbrainz",
+                "status": "passed",
+                "available": True,
+                "reason": "No MusicBrainz search match detected.",
+                "confidence": 0.72,
+            })
+
+            mb_release = await _attempt("musicbrainz", musicbrainz_search_release_by_title_artist(context["release_title"], context["release_artist_text"]))
+            if mb_release:
+                candidate_title = mb_release.get("name") or context["release_title"] or context["track_title"]
+                candidate_artist_text = mb_release.get("artist_text") or context["release_artist_text"]
+                result = _build_metadata_match_result(
+                    provider="musicbrainz",
+                    match_type="search",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=mb_release.get("url"),
+                    release_title=mb_release.get("name"),
+                    score=0.88,
+                    raw_query={"title": context["release_title"], "artist_text": context["release_artist_text"]},
+                    raw_match=mb_release,
+                )
+                source_results.append({
+                    "provider": "musicbrainz",
+                    "passed": False,
+                    "status": "matched",
+                    "available": True,
+                    "reason": result["reason"],
+                    "confidence": 0.88,
+                    "match_type": "search",
+                    "evidence_type": result.get("evidence_type"),
+                    "raw": result["raw"],
+                    "link": mb_release.get("url"),
+                })
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
+            source_results.append({
+                "provider": "musicbrainz",
+                "status": "passed",
+                "available": True,
+                "reason": "No MusicBrainz release search match detected.",
+                "confidence": 0.72,
+            })
 
     if spotify_is_configured():
         provider_names.append("spotify")
@@ -18633,6 +19064,22 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
             metadata={"release_id": release_id},
         )
     return {"message": "Release approved"}
+
+
+@api_router.post("/admin/releases/{release_id}/rescan-moderation")
+async def rescan_release_moderation(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    await run_release_moderation_pipeline(release_id)
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not updated_release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    return serialize_release(updated_release)
 
 @api_router.post("/admin/releases/{release_id}/reject")
 async def reject_release(release_id: str, request: Request, reason: str = Query(...)):

@@ -1611,6 +1611,179 @@ def test_run_metadata_match_check_auto_clears_with_multiple_sources(monkeypatch)
     assert len(result["sources_checked"]) >= server.MODERATION_AUTO_CLEAR_MIN_SOURCES
 
 
+def test_musicbrainz_find_recording_by_isrc_uses_public_web_search(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", True)
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "recordings": [
+                    {
+                        "id": "musicbrainz-recording-1",
+                        "title": "Blank Space",
+                        "artist-credit": [
+                            {
+                                "name": "Taylor Swift",
+                                "artist": {"name": "Taylor Swift"},
+                            }
+                        ],
+                        "releases": [
+                            {
+                                "id": "musicbrainz-release-1",
+                                "title": "1989",
+                                "artist-credit": [
+                                    {
+                                        "name": "Taylor Swift",
+                                        "artist": {"name": "Taylor Swift"},
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+
+    def fake_get(url, headers=None, timeout=None):
+        assert "musicbrainz.org/ws/2/recording" in url
+        assert headers["User-Agent"] == server.WEB_EVIDENCE_USER_AGENT
+        assert timeout == server.WEB_EVIDENCE_TIMEOUT_SECONDS
+        return FakeResponse()
+
+    monkeypatch.setattr(server.requests, "get", fake_get)
+
+    result = asyncio.run(server.musicbrainz_find_recording_by_isrc("USUG12345678"))
+
+    assert result["id"] == "musicbrainz-recording-1"
+    assert result["url"] == "https://musicbrainz.org/recording/musicbrainz-recording-1"
+    assert result["name"] == "Blank Space"
+    assert result["artist_text"] == "Taylor Swift"
+    assert result["release_title"] == "1989"
+
+
+def test_wikipedia_search_page_by_title_artist_returns_exact_page(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", True)
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return ["Blank Space", ["Blank Space"], ["https://en.wikipedia.org/wiki/Blank_Space"], [""]]
+
+    def fake_get(url, headers=None, timeout=None):
+        assert "wikipedia.org/w/api.php" in url
+        return FakeResponse()
+
+    monkeypatch.setattr(server.requests, "get", fake_get)
+
+    result = asyncio.run(server.wikipedia_search_page_by_title_artist("Blank Space", "Taylor Swift"))
+
+    assert result["name"] == "Blank Space"
+    assert result["url"] == "https://en.wikipedia.org/wiki/Blank_Space"
+
+
+def test_run_metadata_match_check_uses_web_evidence(monkeypatch):
+    monkeypatch.setattr(server, "WEB_EVIDENCE_ENABLED", True)
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: False)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: False)
+
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+        def find(self, *args, **kwargs):
+            class _Cursor:
+                async def to_list(self, limit):
+                    return []
+
+            return _Cursor()
+
+    async def fake_musicbrainz_find_recording_by_isrc(isrc):
+        assert isrc == "USUG12345678"
+        return {
+            "id": "musicbrainz-recording-1",
+            "url": "https://musicbrainz.org/recording/musicbrainz-recording-1",
+            "name": "Blank Space",
+            "artist_text": "Taylor Swift",
+            "release_title": "1989",
+        }
+
+    async def fake_wikipedia_search_page_by_title_artist(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(server.db, "approved_release_catalog", FakeCatalog(), raising=False)
+    monkeypatch.setattr(server, "musicbrainz_find_recording_by_isrc", fake_musicbrainz_find_recording_by_isrc)
+    monkeypatch.setattr(server, "wikipedia_search_page_by_title_artist", fake_wikipedia_search_page_by_title_artist)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Blank Space",
+                "upc": "123456789012",
+                "primary_artists": ["Taylor Swift"],
+                "primary_artists_full": [{"name": "Taylor Swift"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Blank Space",
+                "isrc": "USUG12345678",
+                "primary_artists": [{"name": "Taylor Swift"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    assert result["passed"] is False
+    assert result["provider"] == "musicbrainz"
+    assert result["match_type"] == "isrc"
+    assert "MusicBrainz metadata match found" in result["reason"]
+
+
+def test_admin_rescan_moderation_route_triggers_pipeline(monkeypatch):
+    class FakeReleases:
+        def __init__(self):
+            self.release = {
+                "id": "release-1",
+                "title": "Blank Space",
+                "tracks": [],
+            }
+
+        async def find_one(self, query, projection=None):
+            if query.get("id") == "release-1":
+                return self.release
+            return None
+
+    fake_releases = FakeReleases()
+    called = {"pipeline": 0}
+
+    async def fake_get_current_user(request):
+        return {"_id": "user-1", "role": "admin"}
+
+    def fake_require_admin_panel_access(user, section):
+        return None
+
+    async def fake_run_release_moderation_pipeline(release_id):
+        called["pipeline"] += 1
+        assert release_id == "release-1"
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", fake_require_admin_panel_access)
+    monkeypatch.setattr(server, "run_release_moderation_pipeline", fake_run_release_moderation_pipeline)
+    monkeypatch.setattr(server.db, "releases", fake_releases, raising=False)
+
+    result = asyncio.run(server.rescan_release_moderation("release-1", SimpleNamespace()))
+
+    assert called["pipeline"] == 1
+    assert result["id"] == "release-1"
+
+
 def test_build_release_moderation_insight_prefers_metadata_match(monkeypatch):
     release = {
         "distribution_mode": "music",
