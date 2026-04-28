@@ -299,10 +299,12 @@ export default function Billing() {
                 <Button
                   onClick={cancelSubscription}
                   disabled={!hasActivePaidSubscription || planStatus === 'canceling' || hasBillingActionInFlight}
-                  className="border border-white/10 bg-white/5 text-white hover:bg-white/10"
+                  className={planStatus === 'canceling'
+                    ? 'border border-white/10 bg-white/5 text-white'
+                    : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
                 >
                   {cancelingSubscription
-                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Canceling...</>
+                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Working...</>
                     : planStatus === 'canceling'
                     ? 'Cancellation Scheduled'
                     : 'Cancel Subscription'}
