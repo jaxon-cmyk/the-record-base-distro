@@ -67,6 +67,55 @@ const songMetadataImportTemplateRow = [
   'Replace with release notes if needed',
 ];
 
+const isrcCatalogTemplateHeaders = [
+  'User Email',
+  'Release ID',
+  'Catalog Number',
+  'UPC',
+  'Primary Artist',
+  'Release Title',
+  'Release Date',
+  'Track Listing',
+  'Track ID',
+  'Track Title',
+  'Track Version',
+  'ISRC',
+  'Release Link',
+];
+
+const isrcCatalogTemplateRows = [
+  [
+    'artist@example.com',
+    '1052564',
+    'TOOLOST3001052564',
+    '672896051864',
+    'Daniel Mennenga',
+    'Hard Times (Faith)',
+    '2026-04-10',
+    '1',
+    '1977403778',
+    'Hard Times (Faith)',
+    '',
+    'QZTB32668768',
+    'https://too.fm/96pamze',
+  ],
+  [
+    'artist@example.com',
+    '1052564',
+    'TOOLOST3001052564',
+    '672896051864',
+    'Daniel Mennenga',
+    'Hard Times (Faith)',
+    '2026-04-10',
+    '2',
+    '1977403779',
+    'No Good In The Head',
+    '',
+    'Not Assigned',
+    'https://too.fm/96pamze',
+  ],
+];
+
 const royaltyImportTemplateHeaders = [
   'period',
   'description',
@@ -166,6 +215,23 @@ function downloadSongMetadataTemplate() {
   URL.revokeObjectURL(url);
 }
 
+function downloadIsrcCatalogTemplate() {
+  const rows = [
+    isrcCatalogTemplateHeaders,
+    ...isrcCatalogTemplateRows,
+  ];
+  const csv = rows.map((row) => row.map(csvEscape).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', 'isrc-catalog-sync-template.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 function downloadRoyaltyImportTemplate() {
   const rows = [
     royaltyImportTemplateHeaders,
@@ -219,6 +285,11 @@ export default function AdminBoardroom() {
   const [metadataImportLoading, setMetadataImportLoading] = useState(false);
   const [metadataImportPreviewLoading, setMetadataImportPreviewLoading] = useState(false);
   const [metadataImportError, setMetadataImportError] = useState('');
+  const [isrcImportFile, setIsrcImportFile] = useState(null);
+  const [isrcImportPreview, setIsrcImportPreview] = useState(null);
+  const [isrcImportLoading, setIsrcImportLoading] = useState(false);
+  const [isrcImportPreviewLoading, setIsrcImportPreviewLoading] = useState(false);
+  const [isrcImportError, setIsrcImportError] = useState('');
   const [royaltyImportFile, setRoyaltyImportFile] = useState(null);
   const [royaltyImportResult, setRoyaltyImportResult] = useState(null);
   const [royaltyImportLoading, setRoyaltyImportLoading] = useState(false);
@@ -376,6 +447,39 @@ export default function AdminBoardroom() {
         setMetadataImportLoading(false);
       } else {
         setMetadataImportPreviewLoading(false);
+      }
+    }
+  };
+
+  const runIsrcCatalogImport = async (applyUpdates = false) => {
+    if (!isrcImportFile) {
+      setIsrcImportError('Choose a CSV file first.');
+      return;
+    }
+    if (isrcImportFile.name && !isrcImportFile.name.toLowerCase().endsWith('.csv')) {
+      setIsrcImportError('Export the catalog file as CSV first.');
+      return;
+    }
+
+    if (applyUpdates) {
+      setIsrcImportLoading(true);
+    } else {
+      setIsrcImportPreviewLoading(true);
+    }
+    setIsrcImportError('');
+
+    try {
+      const { data } = applyUpdates
+        ? await adminAPI.importBoardroomIsrcCatalog(isrcImportFile)
+        : await adminAPI.previewBoardroomIsrcImport(isrcImportFile);
+      setIsrcImportPreview(data);
+    } catch (err) {
+      setIsrcImportError(err.response?.data?.detail || 'Failed to process the ISRC catalog sync.');
+    } finally {
+      if (applyUpdates) {
+        setIsrcImportLoading(false);
+      } else {
+        setIsrcImportPreviewLoading(false);
       }
     }
   };
@@ -793,6 +897,137 @@ export default function AdminBoardroom() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-surface p-5 mb-8">
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between mb-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">ISRC Catalog Sync</p>
+                  <h2 className="font-unbounded text-xl text-white">Wire distributor ISRCs onto the catalog</h2>
+                  <p className="text-sm text-gray-400">
+                    Upload a catalog overview CSV like the Too Lost export to match by release ID, catalog number, track ID, UPC, and title so ISRCs land on the right tracks.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    onClick={downloadIsrcCatalogTemplate}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download ISRC Template
+                  </Button>
+                  <Button
+                    onClick={() => runIsrcCatalogImport(false)}
+                    disabled={isrcImportPreviewLoading || isrcImportLoading}
+                    variant="outline"
+                    className="border-white/10 text-white hover:bg-white/5"
+                  >
+                    {isrcImportPreviewLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
+                    Preview ISRC Sync
+                  </Button>
+                  <Button
+                    onClick={() => runIsrcCatalogImport(true)}
+                    disabled={isrcImportLoading || isrcImportPreviewLoading}
+                    className="bg-[#0070f3] text-white hover:bg-[#005fce] shadow-lg shadow-[#0070f3]/20"
+                  >
+                    {isrcImportLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    Apply ISRC Sync
+                  </Button>
+                </div>
+              </div>
+
+              {isrcImportError && (
+                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                  {isrcImportError}
+                </div>
+              )}
+
+              <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
+                <label className="rounded-lg border border-dashed border-white/15 bg-black/20 p-4 flex flex-col gap-2">
+                  <span className="text-xs uppercase tracking-[0.2em] text-gray-500">Catalog CSV</span>
+                  <Input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(event) => setIsrcImportFile(event.target.files?.[0] || null)}
+                    className="bg-transparent border-white/10 text-white"
+                  />
+                  <span className="text-xs text-gray-500">
+                    Best results come from files with `Release ID`, `Catalog Number`, `Track ID`, `Track Listing`, `UPC`, `Track Title`, and `ISRC`.
+                  </span>
+                </label>
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Matching Rules</p>
+                  <ul className="mt-3 space-y-2 text-sm text-gray-300">
+                    <li>Release ID first, then catalog number and release link</li>
+                    <li>Track ID and track listing before title-based track matching</li>
+                    <li>`Not Assigned` values stay blank and will not overwrite real ISRCs</li>
+                    <li>Only UPC, release ISRC, and track ISRC fields are touched</li>
+                  </ul>
+                </div>
+              </div>
+
+              {isrcImportPreview && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-6 text-sm">
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Rows</p>
+                    <p className="text-white font-medium">{isrcImportPreview.rows_processed ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Matched</p>
+                    <p className="text-white font-medium">{isrcImportPreview.rows_matched ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Updated</p>
+                    <p className="text-white font-medium">{isrcImportPreview.releases_updated ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">UPC Updates</p>
+                    <p className="text-white font-medium">{isrcImportPreview.upc_updates ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">ISRC Updates</p>
+                    <p className="text-white font-medium">{isrcImportPreview.isrc_updates ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                    <p className="text-gray-500 uppercase tracking-[0.2em] text-[10px] mb-1">Track Updates</p>
+                    <p className="text-white font-medium">{isrcImportPreview.track_updates ?? 0}</p>
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(isrcImportPreview?.updated_releases) && isrcImportPreview.updated_releases.length > 0 && (
+                <div className="mt-4 space-y-2 max-h-72 overflow-auto pr-1">
+                  {isrcImportPreview.updated_releases.map((item) => (
+                    <div key={`${item.release_id}-${item.title}`} className="rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-white font-medium">{item.title || 'Untitled release'}</p>
+                          <p className="text-gray-400">{item.release_id}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="capitalize text-gray-300">{item.match_source || 'unknown'}</p>
+                          <p className="text-gray-500">{(item.updated_fields || []).join(', ') || 'No changes'}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {Array.isArray(isrcImportPreview?.skipped_rows) && isrcImportPreview.skipped_rows.length > 0 && (
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Skipped Rows</p>
+                  <div className="mt-3 space-y-2 max-h-48 overflow-auto pr-1 text-sm">
+                    {isrcImportPreview.skipped_rows.map((item) => (
+                      <div key={`skip-${item.row_number}-${item.reason}`} className="flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-surface-elevated px-3 py-2">
+                        <p className="text-white">Row {item.row_number}</p>
+                        <p className="text-gray-400">{item.reason}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

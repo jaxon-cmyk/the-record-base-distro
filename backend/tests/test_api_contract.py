@@ -124,6 +124,76 @@ def test_song_metadata_import_keeps_not_assigned_rows_from_overwriting_isrc(monk
     assert updated_release["tracks"][1]["isrc"] is None
 
 
+def test_catalog_isrc_import_matches_by_release_id_and_track_id(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query, projection=None):
+            return FakeCursor(self.docs)
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Track Listing,Track ID,Track Title,Track Version,ISRC,Release Link",
+        "jaxon@therecordbase.com,release-1,CAT-1,672896051864,Daniel Mennenga,Hard Times (Faith),2026-04-10,1,1977403778,Hard Times (Faith),,QZTB32668768,https://too.fm/96pamze",
+        "jaxon@therecordbase.com,release-1,CAT-1,672896051864,Daniel Mennenga,Hard Times (Faith),2026-04-10,2,1977403779,No Good In The Head,,Not Assigned,https://too.fm/96pamze",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([
+            {
+                "id": "release-1",
+                "catalog_number": "CAT-1",
+                "title": "Hard Times (Faith)",
+                "release_date": "2026-04-10",
+                "upc": None,
+                "isrc": None,
+                "primary_artists": ["Daniel Mennenga"],
+                "tracks": [
+                    {"id": "1977403778", "title": "Hard Times (Faith)", "isrc": None},
+                    {"id": "1977403779", "title": "No Good In The Head", "isrc": None},
+                ],
+            }
+        ]),
+    )
+
+    class FakeUploadFile:
+        filename = "catalog-overview.csv"
+
+        async def read(self):
+            return csv_content.encode("utf-8")
+
+    user = {"_id": "admin-1", "role": "owner", "plan": "enterprise", "has_paid_subscription": True, "active_paid_plan": "enterprise"}
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server._process_catalog_isrc_import(FakeUploadFile(), user, apply_updates=True, release_scope_query={}))
+
+    updated_release = fake_db.releases.docs[0]
+    assert result["releases_updated"] == 1
+    assert result["rows_matched"] == 2
+    assert updated_release["upc"] == "672896051864"
+    assert updated_release["isrc"] == "QZTB32668768"
+    assert updated_release["tracks"][0]["isrc"] == "QZTB32668768"
+    assert updated_release["tracks"][1]["isrc"] is None
+
+
 def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
     class FakeSignupsCollection:
         def __init__(self):
@@ -352,12 +422,20 @@ def test_admin_release_library_serializes_nested_object_ids(monkeypatch):
         def find(self, query, projection=None):
             return FakeCursor(self.docs)
 
-    class FakeUsersCollection:
-        async def find_one(self, query, projection=None):
-            return None
-
     release_id = "release-json-safe"
     nested_object_id = server.ObjectId()
+    owner_team_id = server.ObjectId()
+
+    class FakeUsersCollection:
+        async def find_one(self, query, projection=None):
+            return {
+                "_id": "user-1",
+                "email": "owner@example.com",
+                "name": "Owner",
+                "role": "artist",
+                "team_id": owner_team_id,
+            }
+
     fake_db = SimpleNamespace(
         releases=FakeReleasesCollection([
             {
@@ -395,6 +473,7 @@ def test_admin_release_library_serializes_nested_object_ids(monkeypatch):
     assert release["tracks"][0]["source_id"] == str(nested_object_id)
     assert release["tracks"][0]["credits"][0]["person_id"] == str(nested_object_id)
     assert release["metadata"]["owner_ref"] == str(nested_object_id)
+    assert release["owner"]["team_id"] == str(owner_team_id)
 
 
 def test_active_paid_subscription_best_effort_times_out_quickly(monkeypatch):

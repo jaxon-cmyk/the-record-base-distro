@@ -380,6 +380,20 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  previewBoardroomIsrcImport: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/boardroom/isrc/import/preview', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  importBoardroomIsrcCatalog: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/boardroom/isrc/import', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   importSongMetadata: (file, applyUpdates = false) => {
     const formData = new FormData();
     formData.append('file', file);

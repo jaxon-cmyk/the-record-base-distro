@@ -3850,6 +3850,35 @@ def _json_safe_value(value):
     return value
 
 
+def build_admin_owner_payload(owner: Optional[dict], *, fallback: Optional[dict] = None) -> dict:
+    source = dict(fallback or {})
+    if owner:
+        source.update({
+            "id": str(owner.get("_id")) if owner.get("_id") is not None else source.get("id"),
+            "email": owner.get("email"),
+            "name": owner.get("name"),
+            "artist_name": owner.get("artist_name"),
+            "label_name": owner.get("label_name"),
+            "plan": get_admin_plan(owner),
+            "role": owner.get("role"),
+            "team_id": owner.get("team_id"),
+            "plan_rank": get_admin_plan_rank(owner),
+        })
+    source.setdefault("plan", "artist")
+    source.setdefault("plan_rank", ADMIN_PLAN_ORDER["artist"])
+    return _json_safe_value(source)
+
+
+async def find_admin_owner_record(user_id, projection: Optional[dict] = None) -> Optional[dict]:
+    if user_id in (None, ""):
+        return None
+    resolved_id = resolve_user_record_id(user_id)
+    owner = await db.users.find_one({"_id": resolved_id}, projection)
+    if owner or resolved_id == user_id:
+        return owner
+    return await db.users.find_one({"_id": str(user_id)}, projection)
+
+
 async def get_release_team_members(release: dict) -> List[dict]:
     team_id = release.get("team_id")
     user_ids = {str(release.get("user_id") or "")}
@@ -19026,7 +19055,7 @@ async def get_youtube_resolution_release_options(request: Request):
     owners = []
     for user_id in user_ids:
         try:
-            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+            owners.append(await find_admin_owner_record(user_id, {"password_hash": 0}))
         except Exception:
             continue
 
@@ -19034,14 +19063,7 @@ async def get_youtube_resolution_release_options(request: Request):
     for owner in owners:
         if not owner:
             continue
-        owner_map[str(owner["_id"])] = {
-            "id": str(owner["_id"]),
-            "email": owner.get("email"),
-            "name": owner.get("name"),
-            "artist_name": owner.get("artist_name"),
-            "label_name": owner.get("label_name"),
-            "role": owner.get("role"),
-        }
+        owner_map[str(owner["_id"])] = build_admin_owner_payload(owner)
 
     options = []
     for release in releases:
@@ -19069,8 +19091,7 @@ async def get_admin_release_library(request: Request):
     owners = []
     for user_id in user_ids:
         try:
-            owner_key = ObjectId(str(user_id))
-            owners.append(await db.users.find_one({"_id": owner_key}, {"password_hash": 0}))
+            owners.append(await find_admin_owner_record(user_id, {"password_hash": 0}))
         except Exception:
             continue
 
@@ -19078,18 +19099,7 @@ async def get_admin_release_library(request: Request):
     for owner in owners:
         if not owner:
             continue
-        owner_plan = get_admin_plan(owner)
-        owner_map[str(owner["_id"])] = {
-            "id": str(owner["_id"]),
-            "email": owner.get("email"),
-            "name": owner.get("name"),
-            "artist_name": owner.get("artist_name"),
-            "label_name": owner.get("label_name"),
-            "plan": owner_plan,
-            "role": owner.get("role"),
-            "team_id": owner.get("team_id"),
-            "plan_rank": get_admin_plan_rank(owner),
-        }
+        owner_map[str(owner["_id"])] = build_admin_owner_payload(owner)
 
     grouped = {
         "manager_managed": {},
@@ -19099,7 +19109,7 @@ async def get_admin_release_library(request: Request):
 
     for release in releases:
         serialized = serialize_release(release)
-        owner = owner_map.get(str(release.get("user_id") or ""), {
+        owner = owner_map.get(str(release.get("user_id") or ""), build_admin_owner_payload(None, fallback={
             "id": release.get("user_id"),
             "email": None,
             "name": "Unknown account",
@@ -19109,7 +19119,7 @@ async def get_admin_release_library(request: Request):
             "role": None,
             "team_id": release.get("team_id"),
             "plan_rank": ADMIN_PLAN_ORDER["artist"],
-        })
+        }))
         category, title = classify_release_admin_bucket(owner, release)
         key = f"{category}:{title}:{owner.get('id')}"
         if key not in grouped[category]:
@@ -19167,7 +19177,7 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     owners = []
     for user_id in user_ids:
         try:
-            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+            owners.append(await find_admin_owner_record(user_id, {"password_hash": 0}))
         except Exception:
             continue
 
@@ -19175,17 +19185,7 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     for owner in owners:
         if not owner:
             continue
-        owner_map[str(owner["_id"])] = {
-            "id": str(owner["_id"]),
-            "email": owner.get("email"),
-            "name": owner.get("name"),
-            "artist_name": owner.get("artist_name"),
-            "label_name": owner.get("label_name"),
-            "plan": get_admin_plan(owner),
-            "role": owner.get("role"),
-            "team_id": owner.get("team_id"),
-            "plan_rank": get_admin_plan_rank(owner),
-        }
+        owner_map[str(owner["_id"])] = build_admin_owner_payload(owner)
 
     priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
     releases.sort(
@@ -19222,7 +19222,7 @@ async def get_admin_vevo_channels(request: Request, status: Optional[str] = Quer
     owners = []
     for user_id in user_ids:
         try:
-            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+            owners.append(await find_admin_owner_record(user_id, {"password_hash": 0}))
         except Exception:
             continue
 
@@ -19230,17 +19230,7 @@ async def get_admin_vevo_channels(request: Request, status: Optional[str] = Quer
     for owner in owners:
         if not owner:
             continue
-        owner_map[str(owner["_id"])] = {
-            "id": str(owner["_id"]),
-            "email": owner.get("email"),
-            "name": owner.get("name"),
-            "artist_name": owner.get("artist_name"),
-            "label_name": owner.get("label_name"),
-            "plan": get_admin_plan(owner),
-            "role": owner.get("role"),
-            "team_id": owner.get("team_id"),
-            "plan_rank": get_admin_plan_rank(owner),
-        }
+        owner_map[str(owner["_id"])] = build_admin_owner_payload(owner)
 
     payload = []
     for release in releases:
@@ -19270,7 +19260,7 @@ async def get_admin_vevo_signups(request: Request, status: Optional[str] = Query
     owners = []
     for user_id in user_ids:
         try:
-            owners.append(await db.users.find_one({"_id": user_id}, {"password_hash": 0}))
+            owners.append(await find_admin_owner_record(user_id, {"password_hash": 0}))
         except Exception:
             continue
 
@@ -19278,17 +19268,7 @@ async def get_admin_vevo_signups(request: Request, status: Optional[str] = Query
     for owner in owners:
         if not owner:
             continue
-        owner_map[str(owner["_id"])] = {
-            "id": str(owner["_id"]),
-            "email": owner.get("email"),
-            "name": owner.get("name"),
-            "artist_name": owner.get("artist_name"),
-            "label_name": owner.get("label_name"),
-            "plan": get_admin_plan(owner),
-            "role": owner.get("role"),
-            "team_id": owner.get("team_id"),
-            "plan_rank": get_admin_plan_rank(owner),
-        }
+        owner_map[str(owner["_id"])] = build_admin_owner_payload(owner)
 
     payload = []
     for signup in signups:
@@ -20548,6 +20528,22 @@ async def import_boardroom_chromaprint_library(
     return await _process_chromaprint_import_package(csv_file, audio_archive, persist_files=True)
 
 
+@api_router.post("/admin/boardroom/isrc/import/preview")
+async def preview_boardroom_isrc_import(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    return await _process_catalog_isrc_import(file, user, apply_updates=False, release_scope_query={})
+
+
+@api_router.post("/admin/boardroom/isrc/import")
+async def import_boardroom_isrc_catalog(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_board_access(user)
+
+    return await _process_catalog_isrc_import(file, user, apply_updates=True, release_scope_query={})
+
+
 @api_router.get("/admin/marketing/audience-summary")
 async def get_marketing_audience_summary(request: Request):
     user = await get_current_user(request)
@@ -21660,12 +21656,13 @@ async def export_csv(request: Request):
     )
 
 
-@api_router.post("/enterprise/catalog/import-too-lost")
-async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)):
-    user = await get_current_user(request)
-    if not has_enterprise_portal_access(user):
-        raise HTTPException(status_code=403, detail="Enterprise portal access is required")
-
+async def _process_catalog_isrc_import(
+    file: UploadFile,
+    user: dict,
+    *,
+    apply_updates: bool,
+    release_scope_query: Optional[dict] = None,
+) -> dict:
     content = await file.read()
     try:
         decoded = content.decode("utf-8-sig")
@@ -21677,10 +21674,11 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
         raise HTTPException(status_code=400, detail="CSV file is missing headers")
 
     releases = await db.releases.find(
-        get_release_scope_query(user),
+        release_scope_query if release_scope_query is not None else get_release_scope_query(user),
         {
             "_id": 0,
             "id": 1,
+            "catalog_number": 1,
             "title": 1,
             "release_date": 1,
             "upc": 1,
@@ -21689,13 +21687,19 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
             "assigned_artist_name": 1,
             "label_name": 1,
             "tracks": 1,
+            "release_link": 1,
+            "smart_link_url": 1,
             "updated_at": 1,
         },
     ).to_list(5000)
 
     releases_by_upc: dict[str, list[str]] = {}
+    releases_by_catalog_number: dict[str, list[str]] = {}
+    releases_by_link: dict[str, list[str]] = {}
+    releases_by_track_id: dict[str, list[tuple[str, int]]] = {}
     releases_by_signature: dict[tuple[str, str, str], list[str]] = {}
     releases_by_loose_signature: dict[tuple[str, str], list[str]] = {}
+    releases_by_track_signature: dict[tuple[str, str, str], list[str]] = {}
     release_lookup: dict[str, dict] = {}
     for release in releases:
         release_id = release.get("id")
@@ -21707,9 +21711,32 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
         if release_upc:
             releases_by_upc.setdefault(release_upc, []).append(release_id)
 
+        catalog_number = normalize_import_text(release.get("catalog_number"))
+        if catalog_number:
+            releases_by_catalog_number.setdefault(catalog_number, []).append(release_id)
+
+        release_link = normalize_import_url(release.get("release_link") or release.get("smart_link_url"))
+        if release_link:
+            releases_by_link.setdefault(release_link, []).append(release_id)
+
         signature = build_import_release_signature(release)
         releases_by_signature.setdefault(signature, []).append(release_id)
         releases_by_loose_signature.setdefault(signature[:2], []).append(release_id)
+
+        release_artist_text = normalize_import_artist_text(get_release_primary_artist_text(release))
+        release_date = normalize_import_date(release.get("release_date"))
+        for track_index, track in enumerate(release.get("tracks") or []):
+            track_title = normalize_import_text(track.get("title"))
+            if not track_title:
+                continue
+            track_version = normalize_track_version_text(track.get("version") or track.get("track_version"))
+            releases_by_track_signature.setdefault((track_title, release_artist_text, release_date), []).append(release_id)
+            if track_version:
+                releases_by_track_signature.setdefault((f"{track_title} {track_version}", release_artist_text, release_date), []).append(release_id)
+
+            track_id = str(track.get("id") or track.get("track_id") or track.get("source_id") or "").strip()
+            if track_id:
+                releases_by_track_id.setdefault(track_id, []).append((release_id, track_index))
 
     rows_processed = 0
     rows_matched = 0
@@ -21726,13 +21753,26 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
             "release_title": get_csv_value(row, "release title"),
             "primary_artist": get_csv_value(row, "primary artist"),
             "release_date": get_csv_value(row, "release date"),
+            "release_link": get_csv_value(row, "release link", "release_url", "link"),
+            "track_listing": get_csv_value(row, "track listing", "track number", "track"),
+            "track_id": get_csv_value(row, "track id", "track_id", "source id"),
             "track_title": get_csv_value(row, "track title"),
             "track_version": get_csv_value(row, "track version"),
             "upc": sanitize_export_code(get_csv_value(row, "upc")),
             "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")),
         }
 
-        if not any([normalized_row["upc"], normalized_row["isrc"], normalized_row["release_title"], normalized_row["primary_artist"], normalized_row["track_title"]]):
+        if not any([
+            normalized_row["release_id"],
+            normalized_row["catalog_number"],
+            normalized_row["release_link"],
+            normalized_row["track_id"],
+            normalized_row["upc"],
+            normalized_row["isrc"],
+            normalized_row["release_title"],
+            normalized_row["primary_artist"],
+            normalized_row["track_title"],
+        ]):
             rows_unmatched += 1
             skipped_rows.append({
                 "row_number": row_index,
@@ -21743,7 +21783,54 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
         matched_release_id: Optional[str] = None
         matched_reason = ""
 
-        if normalized_row["upc"]:
+        if normalized_row["release_id"] and normalized_row["release_id"] in release_lookup:
+            matched_release_id = normalized_row["release_id"]
+            matched_reason = "release_id"
+
+        if not matched_release_id and normalized_row["catalog_number"]:
+            catalog_candidates = releases_by_catalog_number.get(normalize_import_text(normalized_row["catalog_number"]), [])
+            if len(catalog_candidates) == 1:
+                matched_release_id = catalog_candidates[0]
+                matched_reason = "catalog_number"
+            elif len(catalog_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_catalog_number",
+                    "catalog_number": normalized_row["catalog_number"],
+                })
+                continue
+
+        if not matched_release_id and normalized_row["release_link"]:
+            link_candidates = releases_by_link.get(normalize_import_url(normalized_row["release_link"]), [])
+            if len(link_candidates) == 1:
+                matched_release_id = link_candidates[0]
+                matched_reason = "release_link"
+            elif len(link_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_release_link",
+                    "release_link": normalized_row["release_link"],
+                })
+                continue
+
+        if not matched_release_id and normalized_row["track_id"]:
+            track_candidates = releases_by_track_id.get(str(normalized_row["track_id"]).strip(), [])
+            unique_release_candidates = list({release_id for release_id, _ in track_candidates})
+            if len(unique_release_candidates) == 1:
+                matched_release_id = unique_release_candidates[0]
+                matched_reason = "track_id"
+            elif len(unique_release_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_track_id",
+                    "track_id": normalized_row["track_id"],
+                })
+                continue
+
+        if not matched_release_id and normalized_row["upc"]:
             upc_candidates = releases_by_upc.get(normalized_row["upc"], [])
             if len(upc_candidates) == 1:
                 matched_release_id = upc_candidates[0]
@@ -21793,6 +21880,26 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
                     "row_number": row_index,
                     "reason": "ambiguous_title_artist",
                     "title": normalized_row["release_title"],
+                    "primary_artist": normalized_row["primary_artist"],
+                })
+                continue
+
+        if not matched_release_id and normalized_row["track_title"]:
+            row_track_signature = (
+                normalize_import_text(normalized_row["track_title"]),
+                normalize_import_artist_text(normalized_row["primary_artist"]),
+                normalize_import_date(normalized_row["release_date"]),
+            )
+            track_candidates = releases_by_track_signature.get(row_track_signature, [])
+            if len(track_candidates) == 1:
+                matched_release_id = track_candidates[0]
+                matched_reason = "track_title"
+            elif len(track_candidates) > 1:
+                rows_unmatched += 1
+                skipped_rows.append({
+                    "row_number": row_index,
+                    "reason": "ambiguous_track_title",
+                    "track_title": normalized_row["track_title"],
                     "primary_artist": normalized_row["primary_artist"],
                 })
                 continue
@@ -21849,9 +21956,20 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
 
             matched_track_index = None
             if tracks:
-                if len(tracks) == 1:
+                row_track_id = str(row.get("track_id") or "").strip()
+                if row_track_id:
+                    for track_index, track in enumerate(tracks):
+                        candidate_track_id = str(track.get("id") or track.get("track_id") or track.get("source_id") or "").strip()
+                        if candidate_track_id and candidate_track_id == row_track_id:
+                            matched_track_index = track_index
+                            break
+                if matched_track_index is None and str(row.get("track_listing") or "").strip().isdigit():
+                    listing_index = int(str(row.get("track_listing")).strip()) - 1
+                    if 0 <= listing_index < len(tracks):
+                        matched_track_index = listing_index
+                if matched_track_index is None and len(tracks) == 1:
                     matched_track_index = 0
-                else:
+                if matched_track_index is None:
                     row_track_signature = build_import_row_track_signature(row)
                     if row_track_signature[0]:
                         for track_index, track in enumerate(tracks):
@@ -21890,17 +22008,19 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
 
         if update_fields:
             update_fields["updated_at"] = now
-            await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+            if apply_updates:
+                await db.releases.update_one({"id": release_id}, {"$set": update_fields})
             updated_releases.append({
                 "release_id": release_id,
                 "title": release.get("title"),
                 "updated_fields": updated_fields,
                 "matched_rows": len(rows),
                 "match_source": rows[0].get("matched_reason") or "unknown",
+                "applied": apply_updates,
             })
 
     return {
-        "message": "Too Lost catalog sync completed",
+        "message": "ISRC catalog sync completed" if apply_updates else "ISRC catalog sync preview completed",
         "rows_processed": rows_processed,
         "rows_matched": rows_matched,
         "rows_unmatched": rows_unmatched,
@@ -21911,8 +22031,19 @@ async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)
         "track_updates": total_track_updates,
         "updated_releases": updated_releases[:25],
         "skipped_rows": skipped_rows[:25],
+        "applied_updates": apply_updates,
+        "match_rules": "Release ID, catalog number, release link, track ID, UPC, exact title + artist + date, loose title + artist, then track title",
         "safety_note": "Only UPC, ISRC, track ISRC, and updated_at were touched. Release links, artwork, and workflow status were left unchanged.",
     }
+
+
+@api_router.post("/enterprise/catalog/import-too-lost")
+async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    if not has_enterprise_portal_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise portal access is required")
+
+    return await _process_catalog_isrc_import(file, user, apply_updates=True)
 
 
 def _split_import_cell(value: Optional[str]) -> List[str]:

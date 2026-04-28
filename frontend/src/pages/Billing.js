@@ -41,12 +41,14 @@ export default function Billing() {
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const [changingPlan, setChangingPlan] = useState('');
   const [cancelingSubscription, setCancelingSubscription] = useState(false);
+  const [billingActionMessage, setBillingActionMessage] = useState('');
   const displayPlanSlug = (summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist').toLowerCase();
   const displayPlan = formatPlanName(displayPlanSlug);
   const planStatus = (summary?.billing_status || summary?.subscription_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
   const currentPaidPlan = (summary?.active_paid_plan || displayPlanSlug || '').toLowerCase();
   const currentRank = getPlanRank(currentPaidPlan);
   const hasActivePaidSubscription = Boolean(summary?.has_paid_subscription);
+  const hasBillingActionInFlight = Boolean(checkoutPlan || changingPlan || cancelingSubscription);
   const statusLabels = {
     active: 'Active',
     trialing: 'Trialing',
@@ -91,6 +93,7 @@ export default function Billing() {
 
   const startCheckout = async (plan) => {
     setCheckoutPlan(plan);
+    setBillingActionMessage(`Starting ${formatPlanName(plan)} checkout...`);
     try {
       const { data } = await paymentsAPI.createCheckout(window.location.origin, plan);
       if (!data?.url) {
@@ -101,11 +104,13 @@ export default function Billing() {
       toast.error(err.response?.data?.detail || err.message || 'Could not start checkout.');
     } finally {
       setCheckoutPlan('');
+      setBillingActionMessage('');
     }
   };
 
   const changePlan = async (plan) => {
     setChangingPlan(plan);
+    setBillingActionMessage(`Updating your plan to ${formatPlanName(plan)}...`);
     try {
       const { data } = await billingAPI.changeMySubscription(plan);
       toast.success(data?.message || 'Subscription plan updated.');
@@ -114,6 +119,7 @@ export default function Billing() {
       toast.error(err.response?.data?.detail || err.message || 'Could not change plan.');
     } finally {
       setChangingPlan('');
+      setBillingActionMessage('');
     }
   };
 
@@ -123,6 +129,7 @@ export default function Billing() {
     }
 
     setCancelingSubscription(true);
+    setBillingActionMessage('Canceling your subscription and refreshing billing status...');
     try {
       const { data } = await billingAPI.cancelMySubscription();
       toast.success(data?.message || 'Subscription set to cancel at period end.');
@@ -131,6 +138,7 @@ export default function Billing() {
       toast.error(err.response?.data?.detail || err.message || 'Could not cancel subscription.');
     } finally {
       setCancelingSubscription(false);
+      setBillingActionMessage('');
     }
   };
 
@@ -175,6 +183,13 @@ export default function Billing() {
         ) : (
           <div className="grid xl:grid-cols-[0.95fr_1.05fr] gap-6">
             <section className="rounded-xl border border-white/10 bg-surface p-6">
+              {hasBillingActionInFlight && (
+                <div className="mb-6 flex items-center gap-3 rounded-xl border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 text-sm text-blue-100">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#66a8ff]" />
+                  <span>{billingActionMessage || 'Updating billing...'}</span>
+                </div>
+              )}
+
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
                   <CreditCard className="w-5 h-5 text-[#66a8ff]" />
@@ -254,7 +269,7 @@ export default function Billing() {
               <div className="flex flex-wrap items-center gap-3 mb-6">
                 <Button
                   onClick={cancelSubscription}
-                  disabled={!hasActivePaidSubscription || planStatus === 'canceling' || cancelingSubscription}
+                  disabled={!hasActivePaidSubscription || planStatus === 'canceling' || hasBillingActionInFlight}
                   className="border border-white/10 bg-white/5 text-white hover:bg-white/10"
                 >
                   {cancelingSubscription
@@ -316,7 +331,7 @@ export default function Billing() {
                         </div>
                         <Button
                           onClick={() => handlePlanAction(planOption.plan)}
-                          disabled={isBusy || isCurrentPlan}
+                          disabled={isBusy || isCurrentPlan || hasBillingActionInFlight}
                           className={isCurrentPlan ? 'border border-white/10 bg-white/5 text-white' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
                         >
                           {isBusy

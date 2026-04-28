@@ -87,11 +87,13 @@ export default function AdminReleases() {
     if (reason === null) return;
 
     setActionLoadingId(release.id);
+    setError('');
     try {
       await adminAPI.markStoreRejected(release.id, { reason });
       await loadLibrary();
     } catch (err) {
       console.error('Failed to mark release as store rejected:', err);
+      setError(err.response?.data?.detail || 'Failed to mark the release as rejected by stores.');
     } finally {
       setActionLoadingId('');
     }
@@ -99,11 +101,13 @@ export default function AdminReleases() {
 
   const handleMarkAcceptedByStores = async (release) => {
     setActionLoadingId(release.id);
+    setError('');
     try {
       await adminAPI.markStoreAccepted(release.id);
       await loadLibrary();
     } catch (err) {
       console.error('Failed to mark release as accepted by stores:', err);
+      setError(err.response?.data?.detail || 'Failed to mark the release as accepted by stores.');
     } finally {
       setActionLoadingId('');
     }
@@ -115,11 +119,13 @@ export default function AdminReleases() {
     }
 
     setActionLoadingId(release.id);
+    setError('');
     try {
       await adminAPI.purgeRelease(release.id);
       await loadLibrary();
     } catch (err) {
       console.error('Failed to delete release:', err);
+      setError(err.response?.data?.detail || 'Failed to delete the release.');
     } finally {
       setActionLoadingId('');
     }
