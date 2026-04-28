@@ -9213,7 +9213,10 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
 
     async def find_recent_paid_subscription_transaction(plan_hint: Optional[str] = None) -> Optional[dict]:
         paid_transactions = await db.payment_transactions.find(
-            {"user_id": user_id, "payment_status": "paid"},
+            {
+                **build_user_id_match_query("user_id", user.get("_id")),
+                "payment_status": "paid",
+            },
             {"_id": 0}
         ).sort("created_at", -1).to_list(25)
 
@@ -9256,7 +9259,10 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
         return None
 
     paid_transactions = await db.payment_transactions.find(
-        {"user_id": user_id, "payment_status": "paid"},
+        {
+            **build_user_id_match_query("user_id", user.get("_id")),
+            "payment_status": "paid",
+        },
         {"_id": 0}
     ).sort("created_at", -1).to_list(25)
 
@@ -10626,6 +10632,25 @@ def resolve_user_record_id(user_id):
 def resolve_label_finance_owner_id(user: dict):
     team_owner_id = get_effective_team_id(user) or user.get("_id")
     return resolve_user_record_id(team_owner_id)
+
+
+def build_user_id_match_query(field_name: str, user_id) -> dict:
+    resolved_id = resolve_user_record_id(user_id)
+    candidates = []
+    seen = set()
+    for candidate in (user_id, resolved_id, str(resolved_id or "").strip()):
+        if candidate in (None, ""):
+            continue
+        marker = f"{type(candidate).__name__}:{candidate}"
+        if marker in seen:
+            continue
+        seen.add(marker)
+        candidates.append({field_name: candidate})
+    if not candidates:
+        return {field_name: user_id}
+    if len(candidates) == 1:
+        return candidates[0]
+    return {"$or": candidates}
 
 
 async def get_billing_target_user(user: dict) -> tuple[dict, object]:
@@ -13935,7 +13960,7 @@ async def get_billing_summary(request: Request):
     trial_offer = get_trial_offer_state(billing_user)
 
     transactions = await db.payment_transactions.find(
-        {"user_id": billing_owner_id},
+        build_user_id_match_query("user_id", billing_owner_id),
         {"_id": 0}
     ).sort("created_at", -1).to_list(20)
 

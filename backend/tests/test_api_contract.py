@@ -1874,6 +1874,43 @@ def test_cancel_my_subscription_falls_back_to_paid_transaction_subscription_id(m
     assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
 
 
+def test_get_active_paid_subscription_matches_object_id_transaction_user_ids(monkeypatch):
+    owner_id = server.ObjectId("0123456789abcdef01234567")
+    user = {
+        "_id": owner_id,
+        "role": "artist",
+        "plan": "growth",
+        "active_paid_plan": "growth",
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+        "subscription_id": None,
+        "subscription_session_id": None,
+    }
+    transaction = {
+        "id": "txn-1",
+        "user_id": owner_id,
+        "plan": "growth",
+        "payment_status": "paid",
+        "subscription_id": "sub_objid_user",
+        "session_id": "cs_objid_user",
+        "created_at": "2026-04-20T10:00:00+00:00",
+    }
+
+    fake_db = SimpleNamespace(
+        payment_transactions=FakeCollection([transaction]),
+    )
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server.get_active_paid_subscription(user))
+
+    assert result is not None
+    assert result["plan"] == "growth"
+    assert result["subscription_id"] == "sub_objid_user"
+    assert result["session_id"] == "cs_objid_user"
+
+
 def test_change_my_subscription_updates_existing_stripe_subscription(monkeypatch):
     class UpdateableCollection:
         def __init__(self, docs):
