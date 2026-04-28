@@ -42,6 +42,7 @@ export default function Billing() {
   const [changingPlan, setChangingPlan] = useState('');
   const [cancelingSubscription, setCancelingSubscription] = useState(false);
   const [billingActionMessage, setBillingActionMessage] = useState('');
+  const [billingActionError, setBillingActionError] = useState('');
   const displayPlanSlug = (summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist').toLowerCase();
   const displayPlan = formatPlanName(displayPlanSlug);
   const planStatus = (summary?.billing_status || summary?.subscription_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
@@ -94,6 +95,7 @@ export default function Billing() {
   const startCheckout = async (plan) => {
     setCheckoutPlan(plan);
     setBillingActionMessage(`Starting ${formatPlanName(plan)} checkout...`);
+    setBillingActionError('');
     try {
       const { data } = await paymentsAPI.createCheckout(window.location.origin, plan);
       if (!data?.url) {
@@ -111,12 +113,23 @@ export default function Billing() {
   const changePlan = async (plan) => {
     setChangingPlan(plan);
     setBillingActionMessage(`Updating your plan to ${formatPlanName(plan)}...`);
+    setBillingActionError('');
     try {
       const { data } = await billingAPI.changeMySubscription(plan);
+      setSummary((current) => current ? ({
+        ...current,
+        current_plan: data?.plan || plan,
+        active_paid_plan: data?.plan || plan,
+        subscription_status: data?.subscription_status || current.subscription_status || 'active',
+        billing_status: data?.subscription_status || current.billing_status || 'active',
+        subscription_cancel_at_period_end: false,
+      }) : current);
       toast.success(data?.message || 'Subscription plan updated.');
       await Promise.all([loadSummary(), refreshUser()]);
     } catch (err) {
-      toast.error(err.response?.data?.detail || err.message || 'Could not change plan.');
+      const detail = err.response?.data?.detail || err.message || 'Could not change plan.';
+      setBillingActionError(detail);
+      toast.error(detail);
     } finally {
       setChangingPlan('');
       setBillingActionMessage('');
@@ -130,12 +143,22 @@ export default function Billing() {
 
     setCancelingSubscription(true);
     setBillingActionMessage('Canceling your subscription and refreshing billing status...');
+    setBillingActionError('');
     try {
       const { data } = await billingAPI.cancelMySubscription();
+      setSummary((current) => current ? ({
+        ...current,
+        subscription_status: 'canceling',
+        billing_status: 'canceling',
+        subscription_cancel_at_period_end: true,
+        subscription_current_period_end: data?.current_period_end || current.subscription_current_period_end,
+      }) : current);
       toast.success(data?.message || 'Subscription set to cancel at period end.');
       await Promise.all([loadSummary(), refreshUser()]);
     } catch (err) {
-      toast.error(err.response?.data?.detail || err.message || 'Could not cancel subscription.');
+      const detail = err.response?.data?.detail || err.message || 'Could not cancel subscription.';
+      setBillingActionError(detail);
+      toast.error(detail);
     } finally {
       setCancelingSubscription(false);
       setBillingActionMessage('');
@@ -187,6 +210,12 @@ export default function Billing() {
                 <div className="mb-6 flex items-center gap-3 rounded-xl border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 text-sm text-blue-100">
                   <Loader2 className="h-4 w-4 animate-spin text-[#66a8ff]" />
                   <span>{billingActionMessage || 'Updating billing...'}</span>
+                </div>
+              )}
+
+              {billingActionError && (
+                <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+                  {billingActionError}
                 </div>
               )}
 

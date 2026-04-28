@@ -9211,23 +9211,6 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
     if not user_id:
         return None
 
-    async def find_recent_paid_subscription_transaction(plan_hint: Optional[str] = None) -> Optional[dict]:
-        paid_transactions = await db.payment_transactions.find(
-            {
-                **build_user_id_match_query("user_id", user.get("_id")),
-                "payment_status": "paid",
-            },
-            {"_id": 0}
-        ).sort("created_at", -1).to_list(25)
-
-        normalized_plan_hint = (plan_hint or "").strip().lower()
-        if normalized_plan_hint:
-            for txn in paid_transactions:
-                txn_plan = (txn.get("plan") or "").strip().lower()
-                if txn_plan == normalized_plan_hint:
-                    return txn
-        return paid_transactions[0] if paid_transactions else None
-
     user_plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
     user_subscription_status = (user.get("subscription_status") or "").strip().lower()
     user_subscription_period_end = parse_iso_datetime(user.get("subscription_current_period_end"))
@@ -9241,7 +9224,7 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
             return None
         supporting_txn = None
         if not user.get("subscription_id") or not user.get("subscription_session_id"):
-            supporting_txn = await find_recent_paid_subscription_transaction(user_plan)
+            supporting_txn = await get_recent_paid_subscription_transaction_for_user(user, plan_hint=user_plan)
         return {
             "plan": user_plan,
             "expires_at": user_subscription_period_end.isoformat(),
@@ -10309,7 +10292,7 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
     if plan not in SELF_SERVE_PAID_PLANS:
         raise HTTPException(status_code=400, detail="This plan can only be canceled from the admin billing center")
 
-    subscription_id = (current_subscription.get("subscription_id") or "").strip() or await get_checkout_session_subscription_id(current_subscription.get("session_id"))
+    subscription_id, resolved_session_id, supporting_txn = await resolve_billing_subscription_reference(user, current_subscription)
     if not subscription_id:
         raise HTTPException(status_code=400, detail="Unable to locate the Stripe subscription to cancel")
 
@@ -10329,13 +10312,13 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
 
     await update_billing_state_from_stripe_status(
         user_id=str(user.get("_id") or ""),
-        txn=current_subscription,
+        txn=supporting_txn or current_subscription,
         event_type="customer.subscription.updated",
         stripe_status=subscription_status,
         cancel_at_period_end=True,
         current_period_end=current_period_end,
         canceled_at=canceled_at,
-        payment_status=current_subscription.get("payment_status"),
+        payment_status=(supporting_txn or current_subscription).get("payment_status"),
     )
 
     user_record_id = resolve_user_record_id(user.get("_id"))
@@ -10354,6 +10337,7 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
 
     return {
         "subscription_id": subscription_id,
+        "session_id": resolved_session_id,
         "canceled_at": canceled_at.isoformat() if canceled_at else None,
         "reason": cancel_reason,
         "current_period_end": current_period_end.isoformat() if current_period_end else None,
@@ -10667,6 +10651,24 @@ def build_user_id_match_query(field_name: str, user_id) -> dict:
     return {"$or": candidates}
 
 
+async def get_recent_paid_subscription_transaction_for_user(user: dict, plan_hint: Optional[str] = None) -> Optional[dict]:
+    paid_transactions = await db.payment_transactions.find(
+        {
+            **build_user_id_match_query("user_id", user.get("_id")),
+            "payment_status": "paid",
+        },
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(25)
+
+    normalized_plan_hint = (plan_hint or "").strip().lower()
+    if normalized_plan_hint:
+        for txn in paid_transactions:
+            txn_plan = (txn.get("plan") or "").strip().lower()
+            if txn_plan == normalized_plan_hint:
+                return txn
+    return paid_transactions[0] if paid_transactions else None
+
+
 async def get_billing_target_user(user: dict) -> tuple[dict, object]:
     billing_owner_id = resolve_label_finance_owner_id(user)
     current_user_id = resolve_user_record_id(user.get("_id"))
@@ -10677,6 +10679,63 @@ async def get_billing_target_user(user: dict) -> tuple[dict, object]:
     if owner_doc:
         return owner_doc, billing_owner_id
     return user, current_user_id
+
+
+async def resolve_billing_subscription_reference(user: dict, current_subscription: Optional[dict]) -> tuple[Optional[str], Optional[str], Optional[dict]]:
+    normalized_plan = ((current_subscription or {}).get("plan") or user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
+
+    session_candidates: list[str] = []
+    subscription_candidates: list[str] = []
+
+    def add_subscription_candidate(value):
+        normalized = str(value or "").strip()
+        if normalized and normalized not in subscription_candidates:
+            subscription_candidates.append(normalized)
+
+    def add_session_candidate(value):
+        normalized = str(value or "").strip()
+        if normalized and normalized not in session_candidates:
+            session_candidates.append(normalized)
+
+    add_subscription_candidate((current_subscription or {}).get("subscription_id"))
+    add_subscription_candidate(user.get("subscription_id"))
+    add_session_candidate((current_subscription or {}).get("session_id"))
+    add_session_candidate(user.get("subscription_session_id"))
+
+    candidate_txns: list[dict] = []
+    supporting_txn = await get_recent_paid_subscription_transaction_for_user(user, plan_hint=normalized_plan)
+    if supporting_txn:
+        candidate_txns.append(supporting_txn)
+
+    fallback_txn = await get_recent_paid_subscription_transaction_for_user(user)
+    if fallback_txn and all(str(fallback_txn.get("id") or "") != str(item.get("id") or "") for item in candidate_txns):
+        candidate_txns.append(fallback_txn)
+
+    for txn in candidate_txns:
+        add_subscription_candidate(txn.get("subscription_id"))
+        add_session_candidate(txn.get("session_id"))
+        add_session_candidate(txn.get("checkout_session_id"))
+
+    for subscription_id in subscription_candidates:
+        matching_txn = next((txn for txn in candidate_txns if str(txn.get("subscription_id") or "").strip() == subscription_id), None)
+        return subscription_id, matching_txn.get("session_id") if matching_txn else None, matching_txn
+
+    for session_id in session_candidates:
+        subscription_id = await get_checkout_session_subscription_id(session_id)
+        if subscription_id:
+            matching_txn = next(
+                (
+                    txn for txn in candidate_txns
+                    if session_id in {
+                        str(txn.get("session_id") or "").strip(),
+                        str(txn.get("checkout_session_id") or "").strip(),
+                    }
+                ),
+                None,
+            )
+            return subscription_id, session_id, matching_txn
+
+    return None, session_candidates[0] if session_candidates else None, candidate_txns[0] if candidate_txns else None
 
 
 async def log_compliance_event(*, admin_user: dict, artist_user: dict, action: str, occurred_at: datetime) -> None:
@@ -14150,7 +14209,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe is not configured")
 
-    subscription_id = (current_subscription.get("subscription_id") or "").strip() or await get_checkout_session_subscription_id(current_subscription.get("session_id"))
+    subscription_id, resolved_session_id, current_txn = await resolve_billing_subscription_reference(billing_user, current_subscription)
     if not subscription_id:
         raise HTTPException(status_code=400, detail="Unable to locate the Stripe subscription to update")
 
@@ -14177,11 +14236,12 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
     cancel_at_period_end = bool(get_stripe_object_field(subscription, "cancel_at_period_end"))
     canceled_at = parse_stripe_timestamp(get_stripe_object_field(subscription, "canceled_at"))
 
-    current_txn = None
-    if subscription_id:
+    if not current_txn and subscription_id:
         current_txn = await db.payment_transactions.find_one({"subscription_id": subscription_id}, {"_id": 0})
-    if not current_txn and current_subscription.get("session_id"):
-        current_txn = await db.payment_transactions.find_one({"session_id": current_subscription.get("session_id")}, {"_id": 0})
+    if not current_txn and resolved_session_id:
+        current_txn = await db.payment_transactions.find_one({"session_id": resolved_session_id}, {"_id": 0})
+    if not current_txn and resolved_session_id:
+        current_txn = await db.payment_transactions.find_one({"checkout_session_id": resolved_session_id}, {"_id": 0})
 
     await update_billing_state_from_stripe_status(
         user_id=str(billing_user.get("_id") or ""),
@@ -14224,6 +14284,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
     return {
         "message": "Subscription plan updated",
         "subscription_id": subscription_id,
+        "session_id": resolved_session_id,
         "previous_plan": current_plan,
         "plan": target_plan,
         "subscription_status": subscription_status,

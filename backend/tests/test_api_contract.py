@@ -1981,6 +1981,46 @@ def test_get_active_paid_subscription_matches_object_id_transaction_user_ids(mon
     assert result["session_id"] == "cs_objid_user"
 
 
+def test_resolve_billing_subscription_reference_uses_checkout_session_id_fallback(monkeypatch):
+    user = {
+        "_id": "user-1",
+        "role": "artist",
+        "plan": "growth",
+        "active_paid_plan": "growth",
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+    }
+    transaction = {
+        "id": "txn-1",
+        "user_id": "user-1",
+        "plan": "growth",
+        "payment_status": "paid",
+        "subscription_id": None,
+        "session_id": None,
+        "checkout_session_id": "cs_checkout_only",
+        "created_at": "2026-04-20T10:00:00+00:00",
+    }
+
+    fake_db = SimpleNamespace(
+        payment_transactions=FakeCollection([transaction]),
+    )
+
+    async def fake_session_lookup(session_id):
+        assert session_id == "cs_checkout_only"
+        return "sub_checkout_only"
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_checkout_session_subscription_id", fake_session_lookup)
+
+    subscription_id, resolved_session_id, resolved_txn = asyncio.run(
+        server.resolve_billing_subscription_reference(user, {"plan": "growth"})
+    )
+
+    assert subscription_id == "sub_checkout_only"
+    assert resolved_session_id == "cs_checkout_only"
+    assert resolved_txn["id"] == "txn-1"
+
+
 def test_change_my_subscription_updates_existing_stripe_subscription(monkeypatch):
     class UpdateableCollection:
         def __init__(self, docs):
