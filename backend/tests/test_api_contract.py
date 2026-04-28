@@ -52,6 +52,141 @@ def test_pre_save_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in pre_save.keys()})
 
 
+def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
+    class FakeSignupsCollection:
+        def __init__(self):
+            self.docs = {}
+
+        async def find_one(self, query, projection=None):
+            for doc in self.docs.values():
+                if doc.get("release_id") == query.get("release_id") and doc.get("email") == query.get("email"):
+                    return dict(doc)
+            return None
+
+        async def insert_one(self, doc):
+            self.docs[doc["id"]] = dict(doc)
+            return SimpleNamespace(inserted_id=doc["id"])
+
+        async def update_one(self, query, update, upsert=False):
+            matched = None
+            for doc_id, doc in self.docs.items():
+                if doc.get("release_id") == query.get("release_id") and doc.get("email") == query.get("email"):
+                    matched = doc_id
+                    break
+            if matched is None:
+                if not upsert:
+                    return SimpleNamespace(matched_count=0, modified_count=0)
+                new_doc = {
+                    "id": query.get("id") or "signup-new",
+                    "release_id": query.get("release_id"),
+                    "email": query.get("email"),
+                }
+                new_doc.update(update.get("$set", {}))
+                self.docs[new_doc["id"]] = new_doc
+                return SimpleNamespace(matched_count=1, modified_count=1)
+            self.docs[matched].update(update.get("$set", {}))
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    class FakeSessionsCollection:
+        def __init__(self, docs):
+            self.docs = {doc["state"]: dict(doc) for doc in docs}
+
+        async def find_one(self, query, projection=None):
+            doc = self.docs.get(query.get("state"))
+            return dict(doc) if doc else None
+
+        async def insert_one(self, doc):
+            self.docs[doc["state"]] = dict(doc)
+            return SimpleNamespace(inserted_id=doc["id"])
+
+        async def delete_one(self, query):
+            existed = self.docs.pop(query.get("state"), None)
+            return SimpleNamespace(deleted_count=1 if existed else 0)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = {doc["id"]: dict(doc) for doc in docs}
+
+        async def find_one(self, query, projection=None):
+            if "$or" in query:
+                for clause in query["$or"]:
+                    if clause.get("id") and clause["id"] in self.docs:
+                        return dict(self.docs[clause["id"]])
+                    if clause.get("promo_slug"):
+                        for doc in self.docs.values():
+                            if doc.get("promo_slug") == clause["promo_slug"]:
+                                return dict(doc)
+                return None
+            if query.get("id") in self.docs:
+                return dict(self.docs[query["id"]])
+            for doc in self.docs.values():
+                if doc.get("promo_slug") == query.get("promo_slug"):
+                    return dict(doc)
+            return None
+
+    release = {
+        "id": "release-spotify-presave",
+        "promo_slug": "release-spotify-presave-slug",
+        "status": "approved",
+        "title": "Spotify Presave Release",
+        "primary_artists": ["Test Artist"],
+        "release_date": "2026-12-31",
+    }
+    signup = {
+        "id": "signup-1",
+        "release_id": release["id"],
+        "email": "fan@example.com",
+        "created_at": "2026-04-20T10:00:00+00:00",
+        "status": "new",
+        "tags": [],
+        "notes": None,
+    }
+    fake_signups = FakeSignupsCollection()
+    fake_signups.docs[signup["id"]] = dict(signup)
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([release]),
+        pre_save_signups=fake_signups,
+        spotify_pre_save_sessions=FakeSessionsCollection([
+            {"id": "session-1", "state": "state-1", "release_id": release["id"], "release_ref": release["promo_slug"], "email": signup["email"]},
+            {"id": "session-2", "state": "state-2", "release_id": release["id"], "release_ref": release["promo_slug"], "email": signup["email"]},
+        ]),
+    )
+    sent_messages = []
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
+    monkeypatch.setattr(server, "is_release_live_by_date", lambda _value: False)
+
+    async def fake_exchange(_code):
+        return {"access_token": "access-token", "refresh_token": "refresh-token", "expires_in": 3600}
+
+    async def fake_profile(_url, _access_token):
+        return {"id": "spotify-user-1"}
+
+    async def fake_send_email(to_email, subject, html):
+        sent_messages.append({"to_email": to_email, "subject": subject, "html": html})
+
+    monkeypatch.setattr(server, "spotify_exchange_code_for_tokens", fake_exchange)
+    monkeypatch.setattr(server, "spotify_get_json", fake_profile)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_email)
+
+    first_result = asyncio.run(server.spotify_pre_save_callback(code="code-1", state="state-1"))
+    second_result = asyncio.run(server.spotify_pre_save_callback(code="code-2", state="state-2"))
+
+    assert first_result.status_code == 302
+    assert second_result.status_code == 302
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["to_email"] == signup["email"]
+    assert "Spotify pre-save is ready" in sent_messages[0]["html"]
+    assert "/pre-save/release-spotify-presave-slug" in sent_messages[0]["html"]
+    stored_signup = fake_signups.docs[signup["id"]]
+    assert stored_signup["spotify_connected_at"]
+    assert stored_signup["spotify_refresh_token"] == "refresh-token"
+    assert stored_signup["spotify_user_id"] == "spotify-user-1"
+    assert stored_signup["spotify_presave_link_sent_at"]
+    assert stored_signup["spotify_presave_link_url"].endswith("/pre-save/release-spotify-presave-slug")
+
+
 def test_admin_ai_summary_route_exposes_get_and_post():
     spec = server.app.openapi()
     ai_summary = spec.get("paths", {}).get("/api/admin/releases/{release_id}/ai-summary")

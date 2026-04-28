@@ -3350,6 +3350,43 @@ async def send_release_share_link_email(to_email: str, release: dict) -> None:
     await send_notification_email(to_email, subject, html)
 
 
+async def send_spotify_presave_link_email(to_email: str, release: dict) -> None:
+    if not to_email:
+        return
+
+    release_title = release.get("title", "Your release")
+    artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
+    release_urls = build_release_urls(release)
+    pre_save_url = release_urls.get("pre_save_url") or f"{FRONTEND_URL}/pre-save/{release.get('promo_slug') or release.get('id')}"
+    subject = f"Your Spotify pre-save link is ready: {release_title}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <div style="text-align: center; margin-bottom: 24px;">
+            <div style="display: inline-block; background: #10b981; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">♪</div>
+        </div>
+        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+            Spotify pre-save is ready
+        </h2>
+        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+            <strong>{release_title}</strong> by {artist_names} is on the pre-save list.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Open your pre-save page</p>
+            <p style="margin: 0;">
+                <a href="{pre_save_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{pre_save_url}</a>
+            </p>
+        </div>
+        <p style="color: #ffffff; text-align: center; font-size: 14px; margin: 0 0 12px 0;">
+            We connected your Spotify account and saved this link for you.
+        </p>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+            Use this page to come back and finish sharing the campaign with fans.
+        </p>
+    </div>
+    """
+    await send_notification_email(to_email, subject, html)
+
+
 async def send_release_live_email(to_email: str, release: dict) -> None:
     if not to_email:
         return
@@ -14943,6 +14980,22 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(seconds=max(expires_in - 60, 0))).isoformat()
     spotify_user_id = None
+    pre_save_signups = getattr(db, "pre_save_signups", None)
+    signup_filter = {"release_id": session["release_id"], "email": session["email"]}
+    existing_signup = None
+    if pre_save_signups is not None:
+        existing_signup = await pre_save_signups.find_one(signup_filter, {"_id": 0})
+        if not existing_signup:
+            existing_signup = {
+                "id": str(uuid.uuid4()),
+                "release_id": session["release_id"],
+                "email": session["email"],
+                "status": "new",
+                "tags": [],
+                "notes": None,
+                "created_at": now.isoformat(),
+            }
+            await pre_save_signups.insert_one(existing_signup)
     try:
         spotify_profile = await spotify_get_json("https://api.spotify.com/v1/me", access_token)
         spotify_user_id = spotify_profile.get("id")
@@ -14961,11 +15014,22 @@ async def spotify_pre_save_callback(code: Optional[str] = None, state: Optional[
     if spotify_user_id:
         update_doc["spotify_user_id"] = spotify_user_id
 
-    await db.pre_save_signups.update_one(
-        {"release_id": session["release_id"], "email": session["email"]},
-        {"$set": update_doc},
-        upsert=True,
-    )
+    if pre_save_signups is not None:
+        await pre_save_signups.update_one(signup_filter, {"$set": update_doc}, upsert=True)
+        if not (existing_signup or {}).get("spotify_presave_link_sent_at"):
+            release = await get_release_by_ref(session["release_ref"] or session["release_id"])
+            if release:
+                try:
+                    await send_spotify_presave_link_email(session["email"], release)
+                    await pre_save_signups.update_one(
+                        signup_filter,
+                        {"$set": {
+                            "spotify_presave_link_sent_at": now.isoformat(),
+                            "spotify_presave_link_url": build_release_urls(release).get("pre_save_url"),
+                        }},
+                    )
+                except Exception as exc:
+                    logger.error(f"Failed to send Spotify pre-save link email for signup {session.get('id')}: {exc}")
     await db.spotify_pre_save_sessions.delete_one({"state": state})
     release_ref = session.get("release_ref") or session["release_id"]
     return Response(status_code=302, headers={"Location": f"{FRONTEND_URL}/pre-save/{release_ref}?spotify=connected"})

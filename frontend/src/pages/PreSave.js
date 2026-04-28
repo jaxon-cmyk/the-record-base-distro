@@ -17,7 +17,7 @@ export default function PreSavePage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('spotify') === 'connected') {
-      setSuccess('Spotify connected. We will try to pre-save this release in Spotify when it goes live.');
+      setSuccess('Spotify connected. We emailed your pre-save link and saved this campaign.');
       window.history.replaceState({}, '', window.location.pathname);
     } else if (params.get('spotify_error')) {
       setError(params.get('spotify_error'));
@@ -85,6 +85,7 @@ export default function PreSavePage() {
   };
 
   const marketing = release?.marketing_settings || {};
+  const preSaveUrl = release?.pre_save_url || (releaseId && typeof window !== 'undefined' ? `${window.location.origin}/pre-save/${releaseId}` : '');
   const accentColor = marketing.accent_color || '#0070f3';
   const themeKey = marketing.theme_key || 'midnight';
   const backgroundClass = themeKey === 'sunset'
@@ -152,6 +153,19 @@ export default function PreSavePage() {
               {success && (
                 <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
                   {success}
+                </div>
+              )}
+              {preSaveUrl && (
+                <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Pre-save link</p>
+                  <a
+                    href={preSaveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm text-white break-all underline decoration-white/30 underline-offset-4 hover:decoration-white"
+                  >
+                    {preSaveUrl}
+                  </a>
                 </div>
               )}
 
