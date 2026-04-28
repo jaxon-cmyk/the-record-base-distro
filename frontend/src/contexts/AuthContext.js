@@ -53,7 +53,9 @@ export function AuthProvider({ children }) {
           await fetchCurrentUser();
           return;
         } catch (refreshErr) {
-          console.error('Failed to refresh session:', refreshErr);
+          if (refreshErr?.response?.status !== 401) {
+            console.error('Failed to refresh session:', refreshErr);
+          }
         }
       }
       if (e?.response?.status === 403) {

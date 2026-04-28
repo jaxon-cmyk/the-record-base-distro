@@ -334,6 +334,69 @@ def test_admin_release_library_handles_mixed_owner_id_types(monkeypatch):
     assert all(release.get("owner") for release in flattened)
 
 
+def test_admin_release_library_serializes_nested_object_ids(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = items
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query, projection=None):
+            return FakeCursor(self.docs)
+
+    class FakeUsersCollection:
+        async def find_one(self, query, projection=None):
+            return None
+
+    release_id = "release-json-safe"
+    nested_object_id = server.ObjectId()
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([
+            {
+                "id": release_id,
+                "user_id": "user-1",
+                "title": "JSON Safe Release",
+                "primary_artists": ["Artist One"],
+                "label_name": "Label One",
+                "created_at": "2026-04-20T10:00:00+00:00",
+                "tracks": [
+                    {
+                        "id": "track-1",
+                        "title": "Track One",
+                        "source_id": nested_object_id,
+                        "credits": [{"name": "Writer", "person_id": nested_object_id}],
+                    }
+                ],
+                "metadata": {"owner_ref": nested_object_id},
+            }
+        ]),
+        users=FakeUsersCollection(),
+    )
+
+    async def fake_user(_request):
+        return {"_id": "admin-user", "role": "owner", "plan": "artist", "team_id": None}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    sections = asyncio.run(server.get_admin_release_library(SimpleNamespace()))
+
+    flattened = [release for section in sections for group in section["groups"] for release in group["releases"]]
+    assert len(flattened) == 1
+    release = flattened[0]
+    assert release["tracks"][0]["source_id"] == str(nested_object_id)
+    assert release["tracks"][0]["credits"][0]["person_id"] == str(nested_object_id)
+    assert release["metadata"]["owner_ref"] == str(nested_object_id)
+
+
 def test_active_paid_subscription_best_effort_times_out_quickly(monkeypatch):
     async def slow_subscription(_user):
         await asyncio.sleep(0.05)

@@ -3834,6 +3834,22 @@ def serialize_artist_profile(artist: dict) -> dict:
     return serialized
 
 
+def _json_safe_value(value):
+    if isinstance(value, dict):
+        return {str(key): _json_safe_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, set):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, ObjectId):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
 async def get_release_team_members(release: dict) -> List[dict]:
     team_id = release.get("team_id")
     user_ids = {str(release.get("user_id") or "")}
@@ -11151,7 +11167,7 @@ class PublicReleaseLinkResponse(BaseModel):
 
 
 def serialize_release(release: dict) -> dict:
-    serialized = dict(release)
+    serialized = _json_safe_value(dict(release))
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
     serialized["label_name"] = get_release_display_label(serialized)
@@ -11159,7 +11175,7 @@ def serialize_release(release: dict) -> dict:
     serialized["isrc"] = sanitize_display_code(serialized.get("isrc"))
     serialized["tracks"] = [
         {
-            **track,
+            **_json_safe_value(track),
             "isrc": sanitize_display_code(track.get("isrc")),
             "audio_url": build_public_upload_url(track.get("audio_path")),
         }
