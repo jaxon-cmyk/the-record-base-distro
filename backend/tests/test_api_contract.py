@@ -193,6 +193,18 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     assert ai_summary is not None, "Admin AI summary route should exist in OpenAPI"
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
 
+
+def test_active_paid_subscription_best_effort_times_out_quickly(monkeypatch):
+    async def slow_subscription(_user):
+        await asyncio.sleep(0.05)
+        return {"plan": "label"}
+
+    monkeypatch.setattr(server, "get_active_paid_subscription", slow_subscription)
+
+    result = asyncio.run(server.get_active_paid_subscription_best_effort({"_id": "user-1"}, timeout_seconds=0.01))
+
+    assert result is None
+
 def test_enterprise_portal_access_allows_label_scoped_team_access():
     assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False

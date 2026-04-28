@@ -43,6 +43,54 @@ function formatCheckSummary(result, fallback) {
   return result.reason || fallback;
 }
 
+function truncateText(value, maxLength = 160) {
+  const text = (value || '').toString().replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+function getAdminAiSummaryCheck(release) {
+  const summary = (release?.admin_ai_summary || '').trim();
+  const provider = (release?.admin_ai_summary_provider || '').trim().toLowerCase();
+  const model = (release?.admin_ai_summary_model || '').trim();
+  const updatedAt = release?.admin_ai_summary_updated_at
+    ? new Date(release.admin_ai_summary_updated_at).toLocaleString()
+    : null;
+
+  if (!summary) {
+    return {
+      key: 'admin-ai-summary',
+      label: 'Admin AI Summary',
+      status: provider === 'disabled' || provider === 'fallback_error' ? 'unavailable' : 'pending',
+      summary: release?.admin_ai_summary_note
+        || release?.admin_ai_summary_error
+        || 'Generate a concise AI summary for this release.',
+    };
+  }
+
+  const providerLabel = provider === 'openai'
+    ? 'OpenAI'
+    : provider === 'fallback'
+      ? 'Fallback'
+      : provider === 'fallback_error'
+        ? 'Fallback after error'
+        : provider === 'disabled'
+          ? 'Disabled'
+          : provider
+            ? provider.replace(/_/g, ' ')
+            : 'AI';
+
+  const providerSuffix = providerLabel ? ` (${providerLabel}${model ? ` ${model}` : ''})` : '';
+  const updatedSuffix = updatedAt ? ` • Updated ${updatedAt}` : '';
+  return {
+    key: 'admin-ai-summary',
+    label: 'Admin AI Summary',
+    status: 'passed',
+    summary: `${truncateText(summary)}${providerSuffix}${updatedSuffix}`,
+  };
+}
+
 export function getModerationChecks(release) {
   const details = release?.moderation_details || {};
   const crossTrackFindings = Array.isArray(details.cross_track_findings) ? details.cross_track_findings : [];
@@ -123,6 +171,7 @@ export function getModerationChecks(release) {
       summary: formatCheckSummary(track.acoustid, 'Fingerprint scan passed.'),
     },
   ])).concat(
+    [getAdminAiSummaryCheck(release)],
     crossTrackFindings.length > 0
       ? [{
         key: 'cross-track-similarity',

@@ -8804,7 +8804,7 @@ async def get_current_user(request: Request) -> dict:
             raise HTTPException(status_code=403, detail=ban_message)
         user["_id"] = str(user["_id"])
         user.pop("password_hash", None)
-        subscription = await get_active_paid_subscription(user)
+        subscription = await get_active_paid_subscription_best_effort(user)
         user["active_paid_plan"] = subscription.get("plan") if subscription else None
         user["has_paid_subscription"] = bool(subscription)
         user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
@@ -9159,6 +9159,17 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
         }
 
     return None
+
+
+async def get_active_paid_subscription_best_effort(user: dict, timeout_seconds: float = 3.0) -> Optional[dict]:
+    try:
+        return await asyncio.wait_for(get_active_paid_subscription(user), timeout=timeout_seconds)
+    except asyncio.TimeoutError:
+        logger.warning("Timed out resolving active paid subscription for user %s", user.get("_id"))
+        return None
+    except Exception as exc:
+        logger.warning("Failed to resolve active paid subscription for user %s: %s", user.get("_id"), exc)
+        return None
 
 
 def get_trial_offer_state(user: dict) -> Optional[dict]:
@@ -12177,7 +12188,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     refresh_token = create_refresh_token(user_id)
     
     set_auth_cookies(response, access_token, refresh_token)
-    subscription = await get_active_paid_subscription({"_id": user_id})
+    subscription = await get_active_paid_subscription_best_effort({"_id": user_id})
     
     return {
         "id": user_id,
