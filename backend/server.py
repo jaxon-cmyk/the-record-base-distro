@@ -9671,6 +9671,12 @@ def extract_stripe_object_id(value) -> Optional[str]:
     return (getattr(value, "id", None) or "").strip() or None
 
 
+def get_stripe_object_field(value, field_name: str):
+    if isinstance(value, dict):
+        return value.get(field_name)
+    return getattr(value, field_name, None)
+
+
 async def get_checkout_session_payment_intent_id(session_id: str) -> Optional[str]:
     session_id = (session_id or "").strip()
     if not session_id or not STRIPE_API_KEY:
@@ -9709,7 +9715,7 @@ async def get_checkout_session_subscription_id(session_id: str) -> Optional[str]
     except Exception as exc:
         logger.warning("Unable to retrieve checkout session %s for subscription lookup: %s", session_id, exc)
         return None
-    return extract_stripe_object_id(getattr(session, "subscription", None))
+    return extract_stripe_object_id(get_stripe_object_field(session, "subscription"))
 
 
 async def get_stripe_subscription_item_id(subscription_id: str) -> Optional[str]:
@@ -9726,11 +9732,19 @@ async def get_stripe_subscription_item_id(subscription_id: str) -> Optional[str]
         logger.warning("Unable to retrieve Stripe subscription %s for item lookup: %s", subscription_id, exc)
         return None
 
-    items = getattr(subscription, "items", None)
-    data = getattr(items, "data", None) or []
+    items = get_stripe_object_field(subscription, "items")
+    data = get_stripe_object_field(items, "data") or []
     if not data:
         return None
-    return extract_stripe_object_id(data[0])
+    recurring_item_id = next(
+        (
+            extract_stripe_object_id(item)
+            for item in data
+            if get_stripe_object_field(get_stripe_object_field(item, "price"), "recurring")
+        ),
+        None,
+    )
+    return recurring_item_id or extract_stripe_object_id(data[0])
 
 
 def calculate_prorated_plan_refund_amount(transaction: dict, *, as_of: Optional[datetime] = None) -> int:

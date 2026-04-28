@@ -2010,6 +2010,105 @@ def test_change_my_subscription_updates_existing_stripe_subscription(monkeypatch
     assert fake_db.payment_transactions.docs[0]["subscription_status"] == "active"
 
 
+def test_change_my_subscription_handles_dict_style_stripe_subscription_items(monkeypatch):
+    class UpdateableCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if matches:
+                    return dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if not matches:
+                    continue
+                doc.update(update.get("$set", {}))
+                return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {
+        "_id": "user-1",
+        "role": "artist",
+        "plan": "growth",
+        "active_paid_plan": "growth",
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+    }
+    transaction = {
+        "id": "txn-1",
+        "user_id": "user-1",
+        "plan": "growth",
+        "payment_status": "paid",
+        "subscription_status": "active",
+        "subscription_id": "sub_123",
+        "session_id": "sess_123",
+        "created_at": "2026-04-20T10:00:00+00:00",
+    }
+
+    fake_db = SimpleNamespace(
+        users=UpdateableCollection([user]),
+        payment_transactions=UpdateableCollection([transaction]),
+    )
+    captured = {}
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    async def fake_active_subscription(_user):
+        return {
+            "plan": "growth",
+            "subscription_id": "sub_123",
+            "session_id": "sess_123",
+            "payment_status": "paid",
+            "subscription_status": "active",
+        }
+
+    def fake_retrieve(subscription_id, expand=None):
+        assert subscription_id == "sub_123"
+        return {
+            "id": "sub_123",
+            "status": "active",
+            "cancel_at_period_end": False,
+            "current_period_end": int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()),
+            "items": {
+                "data": [
+                    {"id": "si_123", "price": {"id": "price_old", "recurring": {"interval": "year"}}},
+                ],
+            },
+        }
+
+    def fake_modify(subscription_id, **kwargs):
+        captured["subscription_id"] = subscription_id
+        captured["kwargs"] = kwargs
+        return {
+            "id": subscription_id,
+            "status": "active",
+            "cancel_at_period_end": False,
+            "current_period_end": int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()),
+            "canceled_at": None,
+        }
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_active_subscription)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.Subscription, "retrieve", fake_retrieve)
+    monkeypatch.setattr(server.stripe.Subscription, "modify", fake_modify)
+
+    response = asyncio.run(server.change_my_subscription(server.ChangeMySubscriptionPlanRequest(plan="label"), SimpleNamespace()))
+
+    assert response["message"] == "Subscription plan updated"
+    assert captured["subscription_id"] == "sub_123"
+    assert captured["kwargs"]["items"][0]["id"] == "si_123"
+    assert captured["kwargs"]["items"][0]["price"] == server.get_paid_plan_config("label")["price_id"]
+
+
 def test_dashboard_stats_treat_distributed_releases_as_live_and_count_stream_history(monkeypatch):
     class FakeStatsCollection:
         def __init__(self, docs):
