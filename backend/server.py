@@ -185,6 +185,8 @@ CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO
 CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
 CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPCALC_TIMEOUT_SECONDS", "45")))
 CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
+MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
+MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
 FFPROBE_BINARY_PATH = os.environ.get("FFPROBE_BINARY_PATH", "").strip()
 SPOTIFY_CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 SPOTIFY_CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
@@ -4124,211 +4126,25 @@ def catalog_artist_overlap(candidate_text: Optional[str], reference_artists: Lis
 
 
 async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
-    release_title = (release.get("title") or "").strip()
-    release_artists = extract_artist_names(release)
-    release_artist_text = ", ".join(release_artists)
-    track_title = (track_target.get("title") or "").strip() or f'Track {track_target.get("track_number") or 1}'
-    primary_artist_names = []
-    for artist in track_target.get("primary_artists") or []:
-        if isinstance(artist, dict):
-            name = (artist.get("name") or "").strip()
-        else:
-            name = str(artist).strip()
-        if name:
-            primary_artist_names.append(name)
-    featured_artist_names = []
-    for artist in track_target.get("featured_artists_full") or []:
-        if isinstance(artist, dict):
-            name = (artist.get("name") or "").strip()
-        else:
-            name = str(artist).strip()
-        if name:
-            featured_artist_names.append(f"feat. {name}")
-    track_artist_text = ", ".join(
-        [
-            *primary_artist_names,
-            *featured_artist_names,
-        ]
-    ).strip() or release_artist_text
-    track_isrc = sanitize_export_code(track_target.get("isrc"))
-    release_upc = sanitize_export_code(release.get("upc"))
-
-    provider_errors = []
-
-    async def _attempt(provider_name: str, coro):
-        try:
-            return await coro
-        except HTTPException as exc:
-            provider_errors.append(f"{provider_name}: {exc.detail}")
-            return None
-        except Exception as exc:
-            provider_errors.append(f"{provider_name}: {exc}")
-            return None
-
-    internal_match = await _attempt("internal approved catalog", _find_internal_approved_catalog_match(release, track_target))
-    if internal_match:
-        candidate_title = internal_match.get("track_title") or track_title
-        candidate_artist_text = internal_match.get("artist_text") or release_artist_text
-        return _build_metadata_match_result(
-            provider="internal approved catalog",
-            match_type="approved_catalog",
-            title=candidate_title,
-            artist_text=candidate_artist_text,
-            link=None,
-            release_title=internal_match.get("release_title") or release_title,
-            raw_query={
-                "title": track_title,
-                "artist_text": track_artist_text,
-                "isrc": track_isrc,
-                "upc": release_upc,
-            },
-            raw_match=internal_match,
-        )
-
-    external_providers = []
-    if spotify_is_configured():
-        external_providers.append("spotify")
-    if apple_music_is_configured():
-        external_providers.append("apple music")
-
-    if not external_providers:
-        return {
-            "passed": True,
-            "reason": "No platform metadata match detected.",
-            "providers_checked": ["internal approved catalog"],
-            "warnings": provider_errors,
-            "raw": {
-                "query": {
-                    "title": track_title,
-                    "artist_text": track_artist_text,
-                    "isrc": track_isrc,
-                    "upc": release_upc,
-                },
-            },
-        }
-
-    if track_isrc:
-        spotify_song = await _attempt("spotify", spotify_find_track_by_isrc(track_isrc))
-        if spotify_song:
-            candidate_title = spotify_song.get("name") or track_title
-            candidate_artist_text = spotify_song.get("artist_text") or ""
-            return _build_metadata_match_result(
-                provider="spotify",
-                match_type="isrc",
-                title=candidate_title,
-                artist_text=candidate_artist_text,
-                link=spotify_song.get("url"),
-                release_title=spotify_song.get("album_name"),
-                raw_query={"isrc": track_isrc},
-                raw_match=spotify_song,
-            )
-
-        apple_song = await _attempt("apple music", apple_music_find_song_by_isrc(track_isrc))
-        if apple_song:
-            candidate_title = apple_song.get("name") or track_title
-            candidate_artist_text = apple_song.get("artist_text") or ""
-            return _build_metadata_match_result(
-                provider="apple music",
-                match_type="isrc",
-                title=candidate_title,
-                artist_text=candidate_artist_text,
-                link=apple_song.get("url"),
-                release_title=apple_song.get("album_name"),
-                raw_query={"isrc": track_isrc},
-                raw_match=apple_song,
-            )
-
-    if release_upc and (track_target.get("track_number") in {1, None}):
-        spotify_album = await _attempt("spotify", spotify_find_album_by_upc(release_upc))
-        if spotify_album:
-            candidate_title = spotify_album.get("name") or release_title or track_title
-            candidate_artist_text = spotify_album.get("artist_text") or release_artist_text
-            return _build_metadata_match_result(
-                provider="spotify",
-                match_type="upc",
-                title=candidate_title,
-                artist_text=candidate_artist_text,
-                link=spotify_album.get("url"),
-                release_title=spotify_album.get("name"),
-                raw_query={"upc": release_upc},
-                raw_match=spotify_album,
-            )
-
-        apple_album = await _attempt("apple music", apple_music_find_album_by_upc(release_upc))
-        if apple_album:
-            candidate_title = apple_album.get("name") or release_title or track_title
-            candidate_artist_text = apple_album.get("artist_text") or release_artist_text
-            return _build_metadata_match_result(
-                provider="apple music",
-                match_type="upc",
-                title=candidate_title,
-                artist_text=candidate_artist_text,
-                link=apple_album.get("url"),
-                release_title=apple_album.get("name"),
-                raw_query={"upc": release_upc},
-                raw_match=apple_album,
-            )
-
-    if track_title:
-        spotify_song = await _attempt("spotify", spotify_search_track_by_title_artist(track_title, track_artist_text))
-        if spotify_song:
-            candidate_title = spotify_song.get("name") or track_title
-            candidate_artist_text = spotify_song.get("artist_text") or ""
-            if normalize_catalog_text(candidate_title) == normalize_catalog_text(track_title) and (
-                catalog_artist_overlap(candidate_artist_text, release_artists) or not release_artists
-            ):
-                return _build_metadata_match_result(
-                    provider="spotify",
-                    match_type="search",
-                    title=candidate_title,
-                    artist_text=candidate_artist_text,
-                    link=spotify_song.get("url"),
-                    release_title=spotify_song.get("album_name"),
-                    raw_query={"title": track_title, "artist_text": track_artist_text},
-                    raw_match=spotify_song,
-                )
-
-        apple_song = await _attempt("apple music", apple_music_search_song_by_title_artist(track_title, track_artist_text))
-        if apple_song:
-            candidate_title = apple_song.get("name") or track_title
-            candidate_artist_text = apple_song.get("artist_text") or ""
-            if normalize_catalog_text(candidate_title) == normalize_catalog_text(track_title) and (
-                catalog_artist_overlap(candidate_artist_text, release_artists) or not release_artists
-            ):
-                return _build_metadata_match_result(
-                    provider="apple music",
-                    match_type="search",
-                    title=candidate_title,
-                    artist_text=candidate_artist_text,
-                    link=apple_song.get("url"),
-                    release_title=apple_song.get("album_name"),
-                    raw_query={"title": track_title, "artist_text": track_artist_text},
-                    raw_match=apple_song,
-                )
-
-    return {
-        "passed": True,
-        "reason": "No platform metadata match detected.",
-        "providers_checked": ["internal approved catalog", *external_providers],
-        "warnings": provider_errors,
-        "raw": {
-            "query": {
-                "title": track_title,
-                "artist_text": track_artist_text,
-                "isrc": track_isrc,
-                "upc": release_upc,
-            },
-        },
-    }
+    scan = await run_audio_source_scan(release, track_target)
+    if scan.get("passed") is False:
+        return scan
+    scan.setdefault("reason", "No platform metadata match detected.")
+    scan.setdefault("providers_checked", ["internal approved catalog"])
+    scan.setdefault("warnings", [])
+    return scan
 
 
 def _build_metadata_match_result(*, provider: str, match_type: str, title: str, artist_text: str, link: Optional[str] = None, release_title: Optional[str] = None, score: float = 1.0, raw_query: Optional[dict] = None, raw_match: Optional[dict] = None) -> dict:
+    evidence_type = "direct_reupload"
     return {
         "passed": False,
         "reason": f'{provider[:1].upper()}{provider[1:]} metadata match found: "{title}"{f" by {artist_text}" if artist_text else ""}.',
         "score": score,
         "provider": provider,
         "match_type": match_type,
+        "evidence_type": evidence_type,
+        "evidence_label": "Likely direct reupload or duplicate release",
         "raw": {
             "provider": provider,
             "query": raw_query or {},
@@ -4343,6 +4159,537 @@ def _build_metadata_match_result(*, provider: str, match_type: str, title: str, 
             },
         },
     }
+
+
+def _build_audio_source_scan_context(release: dict, track_target: dict) -> dict:
+    release_title = (release.get("title") or "").strip()
+    release_artists = extract_artist_names(release)
+    release_artist_text = ", ".join(release_artists)
+    track_title = (track_target.get("title") or "").strip() or f'Track {track_target.get("track_number") or 1}'
+
+    primary_artist_names = []
+    for artist in track_target.get("primary_artists") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist).strip()
+        if name:
+            primary_artist_names.append(name)
+
+    featured_artist_names = []
+    for artist in track_target.get("featured_artists_full") or []:
+        if isinstance(artist, dict):
+            name = (artist.get("name") or "").strip()
+        else:
+            name = str(artist).strip()
+        if name:
+            featured_artist_names.append(f"feat. {name}")
+
+    track_artist_text = ", ".join([*primary_artist_names, *featured_artist_names]).strip() or release_artist_text
+    return {
+        "release_title": release_title,
+        "release_artists": release_artists,
+        "release_artist_text": release_artist_text,
+        "track_title": track_title,
+        "track_artist_text": track_artist_text,
+        "track_isrc": sanitize_export_code(track_target.get("isrc")),
+        "release_upc": sanitize_export_code(release.get("upc")),
+    }
+
+
+def _classify_audio_theft_evidence(scan: Optional[dict]) -> str:
+    if not scan:
+        return "inconclusive"
+    if scan.get("scan_status") == "provider_unavailable" or scan.get("available") is False:
+        return "provider_unavailable"
+    if scan.get("scan_status") == "auto_cleared":
+        return "verified_original"
+    if scan.get("scan_status") == "source_mismatch":
+        if (scan.get("match_type") or "").lower() == "partial":
+            return "sample_or_reuse"
+        return "direct_reupload"
+    if scan.get("scan_status") == "needs_review":
+        return "inconclusive"
+    return "inconclusive"
+
+
+def _summarize_audio_scan_evidence(track_results: List[dict]) -> list[dict]:
+    evidence: list[dict] = []
+    for track in track_results:
+        scan = track.get("audio_source_scan") if isinstance(track, dict) else None
+        if isinstance(scan, dict):
+            evidence.append({
+                "track_number": track.get("track_number"),
+                "track_title": track.get("title"),
+                "scan_status": scan.get("scan_status") or ("source_mismatch" if scan.get("passed") is False else "needs_review"),
+                "provider": scan.get("provider"),
+                "match_type": scan.get("match_type"),
+                "evidence_type": scan.get("evidence_type") or _classify_audio_theft_evidence(scan),
+                "confidence": scan.get("confidence"),
+                "reason": scan.get("reason"),
+                "sources_checked": scan.get("sources_checked") or [],
+                "warnings": scan.get("warnings") or [],
+            })
+
+        if track.get("similarity_warning"):
+            evidence.append({
+                "track_number": track.get("track_number"),
+                "track_title": track.get("title"),
+                "scan_status": "source_mismatch",
+                "provider": "cross-track similarity",
+                "match_type": "duplicate_or_similarity",
+                "evidence_type": "sample_or_reuse",
+                "confidence": 0.8,
+                "reason": track.get("similarity_warning"),
+                "sources_checked": [],
+                "warnings": [],
+            })
+    return evidence
+
+
+def _score_audio_source_scan(source_results: List[dict], query: dict) -> float:
+    matched_results = [result for result in source_results if result.get("status") == "matched"]
+    if matched_results:
+        return max(float(result.get("confidence") or 0.0) for result in matched_results)
+
+    available_results = [result for result in source_results if result.get("available", True) and result.get("status") != "unavailable"]
+    confidence = 0.55
+    confidence += min(0.3, 0.12 * len(available_results))
+    if query.get("track_isrc"):
+        confidence += 0.06
+    if query.get("release_upc"):
+        confidence += 0.06
+    if query.get("track_title"):
+        confidence += 0.03
+    if not any(result.get("warnings") for result in available_results):
+        confidence += 0.03
+    if any(result.get("available") is False or result.get("status") == "unavailable" for result in source_results):
+        confidence -= 0.08
+    return round(max(0.0, min(0.99, confidence)), 2)
+
+
+def _finalize_audio_source_scan_result(
+    *,
+    source_results: List[dict],
+    provider_names: List[str],
+    provider_errors: List[str],
+    query: dict,
+) -> dict:
+    match_result = next((result for result in source_results if result.get("status") == "matched"), None)
+    confidence = _score_audio_source_scan(source_results, query)
+    sources_checked = [result.get("provider") for result in source_results if result.get("available", True) and result.get("provider")]
+    available_results = [result for result in source_results if result.get("available", True) and result.get("status") != "unavailable"]
+
+    if match_result:
+        raw_match = (match_result.get("raw") or {}).get("match") or {}
+        return {
+            **match_result,
+            "scan_status": "source_mismatch",
+            "confidence": float(match_result.get("confidence") or 1.0),
+            "providers_checked": provider_names,
+            "sources_checked": sources_checked,
+            "warnings": list(dict.fromkeys([*(match_result.get("warnings") or []), *provider_errors])),
+            "raw": {
+                "query": query,
+                "sources_checked": source_results,
+                "match": raw_match,
+            },
+        }
+
+    if not available_results:
+        return {
+            "passed": True,
+            "available": False,
+            "scan_status": "provider_unavailable",
+            "reason": "Audio source verification is unavailable right now.",
+            "confidence": confidence,
+            "evidence_type": "provider_unavailable",
+            "providers_checked": provider_names,
+            "sources_checked": sources_checked,
+            "warnings": provider_errors,
+            "raw": {
+                "query": query,
+                "sources_checked": source_results,
+            },
+        }
+
+    auto_clear = confidence >= MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD and len(sources_checked) >= MODERATION_AUTO_CLEAR_MIN_SOURCES
+    return {
+        "passed": True,
+        "available": True,
+        "scan_status": "auto_cleared" if auto_clear else "needs_review",
+        "reason": (
+            f"Verified against {len(sources_checked)} catalog source{'s' if len(sources_checked) != 1 else ''} with confidence {confidence:.2f}."
+            if auto_clear
+            else f"Audio verification needs review. Confidence is {confidence:.2f}, which is below the auto-clear threshold."
+        ),
+        "confidence": confidence,
+        "evidence_type": "verified_original" if auto_clear else "inconclusive",
+        "providers_checked": provider_names,
+        "sources_checked": sources_checked,
+        "warnings": provider_errors,
+        "raw": {
+            "query": query,
+            "sources_checked": source_results,
+        },
+    }
+
+
+async def run_audio_source_scan(release: dict, track_target: dict) -> dict:
+    context = _build_audio_source_scan_context(release, track_target)
+    provider_errors: List[str] = []
+    source_results: List[dict] = []
+    provider_names = ["internal approved catalog"]
+
+    async def _attempt(provider_name: str, coro):
+        try:
+            return await coro
+        except HTTPException as exc:
+            provider_errors.append(f"{provider_name}: {exc.detail}")
+            source_results.append({
+                "provider": provider_name,
+                "status": "unavailable",
+                "available": False,
+                "reason": exc.detail,
+                "warnings": [str(exc.detail)],
+                "confidence": 0.0,
+            })
+            return None
+        except Exception as exc:
+            provider_errors.append(f"{provider_name}: {exc}")
+            source_results.append({
+                "provider": provider_name,
+                "status": "unavailable",
+                "available": False,
+                "reason": str(exc),
+                "warnings": [str(exc)],
+                "confidence": 0.0,
+            })
+            return None
+
+    query = {
+        "title": context["track_title"],
+        "artist_text": context["track_artist_text"],
+        "isrc": context["track_isrc"],
+        "upc": context["release_upc"],
+    }
+
+    internal_match = await _attempt("internal approved catalog", _find_internal_approved_catalog_match(release, track_target))
+    if internal_match:
+        candidate_title = internal_match.get("track_title") or context["track_title"]
+        candidate_artist_text = internal_match.get("artist_text") or context["release_artist_text"]
+        result = _build_metadata_match_result(
+            provider="internal approved catalog",
+            match_type="approved_catalog",
+            title=candidate_title,
+            artist_text=candidate_artist_text,
+            link=None,
+            release_title=internal_match.get("release_title") or context["release_title"],
+            score=0.98,
+            raw_query=query,
+            raw_match=internal_match,
+        )
+        source_results.append({
+            "provider": "internal approved catalog",
+            "passed": False,
+            "status": "matched",
+            "available": True,
+            "reason": result["reason"],
+            "confidence": 0.98,
+            "match_type": "approved_catalog",
+            "evidence_type": result.get("evidence_type"),
+            "raw": result["raw"],
+        })
+        return _finalize_audio_source_scan_result(
+            source_results=source_results,
+            provider_names=provider_names,
+            provider_errors=provider_errors,
+            query=query,
+        )
+
+    source_results.append({
+        "provider": "internal approved catalog",
+        "status": "passed",
+        "available": True,
+        "reason": "No internal approved catalog match detected.",
+        "confidence": 0.6,
+    })
+
+    if spotify_is_configured():
+        provider_names.append("spotify")
+    if apple_music_is_configured():
+        provider_names.append("apple music")
+
+    if context["track_isrc"] and spotify_is_configured():
+        spotify_song = await _attempt("spotify", spotify_find_track_by_isrc(context["track_isrc"]))
+        if spotify_song:
+            candidate_title = spotify_song.get("name") or context["track_title"]
+            candidate_artist_text = spotify_song.get("artist_text") or ""
+            if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
+                catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
+            ):
+                result = _build_metadata_match_result(
+                    provider="spotify",
+                    match_type="isrc",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=spotify_song.get("url"),
+                    release_title=spotify_song.get("album_name"),
+                    score=0.97,
+                    raw_query={"isrc": context["track_isrc"]},
+                    raw_match=spotify_song,
+                )
+                source_results.append({
+                    "provider": "spotify",
+                    "passed": False,
+                    "status": "matched",
+                    "available": True,
+                    "reason": result["reason"],
+                    "confidence": 0.97,
+                    "match_type": "isrc",
+                    "evidence_type": result.get("evidence_type"),
+                    "raw": result["raw"],
+                    "link": spotify_song.get("url"),
+                })
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
+        source_results.append({
+            "provider": "spotify",
+            "status": "passed",
+            "available": True,
+            "reason": "No Spotify ISRC match detected.",
+            "confidence": 0.7,
+        })
+
+    if context["track_isrc"] and apple_music_is_configured():
+        apple_song = await _attempt("apple music", apple_music_find_song_by_isrc(context["track_isrc"]))
+        if apple_song:
+            candidate_title = apple_song.get("name") or context["track_title"]
+            candidate_artist_text = apple_song.get("artist_text") or ""
+            if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
+                catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
+            ):
+                result = _build_metadata_match_result(
+                    provider="apple music",
+                    match_type="isrc",
+                    title=candidate_title,
+                    artist_text=candidate_artist_text,
+                    link=apple_song.get("url"),
+                    release_title=apple_song.get("album_name"),
+                    score=0.97,
+                    raw_query={"isrc": context["track_isrc"]},
+                    raw_match=apple_song,
+                )
+                source_results.append({
+                    "provider": "apple music",
+                    "passed": False,
+                    "status": "matched",
+                    "available": True,
+                    "reason": result["reason"],
+                    "confidence": 0.97,
+                    "match_type": "isrc",
+                    "evidence_type": result.get("evidence_type"),
+                    "raw": result["raw"],
+                    "link": apple_song.get("url"),
+                })
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
+        source_results.append({
+            "provider": "apple music",
+            "status": "passed",
+            "available": True,
+            "reason": "No Apple Music ISRC match detected.",
+            "confidence": 0.7,
+        })
+
+    if context["release_upc"] and (track_target.get("track_number") in {1, None}):
+        spotify_album = await _attempt("spotify", spotify_find_album_by_upc(context["release_upc"]))
+        if spotify_album:
+            candidate_title = spotify_album.get("name") or context["release_title"] or context["track_title"]
+            candidate_artist_text = spotify_album.get("artist_text") or context["release_artist_text"]
+            result = _build_metadata_match_result(
+                provider="spotify",
+                match_type="upc",
+                title=candidate_title,
+                artist_text=candidate_artist_text,
+                link=spotify_album.get("url"),
+                release_title=spotify_album.get("name"),
+                score=0.96,
+                raw_query={"upc": context["release_upc"]},
+                raw_match=spotify_album,
+            )
+            source_results.append({
+                "provider": "spotify",
+                "passed": False,
+                "status": "matched",
+                "available": True,
+                "reason": result["reason"],
+                "confidence": 0.96,
+                "match_type": "upc",
+                "evidence_type": result.get("evidence_type"),
+                "raw": result["raw"],
+                "link": spotify_album.get("url"),
+            })
+            return _finalize_audio_source_scan_result(
+                source_results=source_results,
+                provider_names=provider_names,
+                provider_errors=provider_errors,
+                query=query,
+            )
+        source_results.append({
+            "provider": "spotify",
+            "status": "passed",
+            "available": True,
+            "reason": "No Spotify UPC match detected.",
+            "confidence": 0.7,
+        })
+
+        apple_album = await _attempt("apple music", apple_music_find_album_by_upc(context["release_upc"]))
+        if apple_album:
+            candidate_title = apple_album.get("name") or context["release_title"] or context["track_title"]
+            candidate_artist_text = apple_album.get("artist_text") or context["release_artist_text"]
+            result = _build_metadata_match_result(
+                provider="apple music",
+                match_type="upc",
+                title=candidate_title,
+                artist_text=candidate_artist_text,
+                link=apple_album.get("url"),
+                release_title=apple_album.get("name"),
+                score=0.96,
+                raw_query={"upc": context["release_upc"]},
+                raw_match=apple_album,
+            )
+            source_results.append({
+                "provider": "apple music",
+                "passed": False,
+                "status": "matched",
+                "available": True,
+                "reason": result["reason"],
+                "confidence": 0.96,
+                "match_type": "upc",
+                "evidence_type": result.get("evidence_type"),
+                "raw": result["raw"],
+                "link": apple_album.get("url"),
+            })
+            return _finalize_audio_source_scan_result(
+                source_results=source_results,
+                provider_names=provider_names,
+                provider_errors=provider_errors,
+                query=query,
+            )
+        source_results.append({
+            "provider": "apple music",
+            "status": "passed",
+            "available": True,
+            "reason": "No Apple Music UPC match detected.",
+            "confidence": 0.7,
+        })
+
+    if context["track_title"]:
+        if spotify_is_configured():
+            spotify_song = await _attempt("spotify", spotify_search_track_by_title_artist(context["track_title"], context["track_artist_text"]))
+            if spotify_song:
+                candidate_title = spotify_song.get("name") or context["track_title"]
+                candidate_artist_text = spotify_song.get("artist_text") or ""
+                if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
+                    catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
+                ):
+                    result = _build_metadata_match_result(
+                        provider="spotify",
+                        match_type="search",
+                        title=candidate_title,
+                        artist_text=candidate_artist_text,
+                        link=spotify_song.get("url"),
+                        release_title=spotify_song.get("album_name"),
+                        score=0.9,
+                        raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
+                        raw_match=spotify_song,
+                    )
+                    source_results.append({
+                        "provider": "spotify",
+                        "passed": False,
+                        "status": "matched",
+                        "available": True,
+                        "reason": result["reason"],
+                        "confidence": 0.9,
+                        "match_type": "search",
+                        "evidence_type": result.get("evidence_type"),
+                        "raw": result["raw"],
+                        "link": spotify_song.get("url"),
+                    })
+                    return _finalize_audio_source_scan_result(
+                        source_results=source_results,
+                        provider_names=provider_names,
+                        provider_errors=provider_errors,
+                        query=query,
+                    )
+            source_results.append({
+                "provider": "spotify",
+                "status": "passed",
+                "available": True,
+                "reason": "No Spotify search match detected.",
+                "confidence": 0.7,
+            })
+
+        if apple_music_is_configured():
+            apple_song = await _attempt("apple music", apple_music_search_song_by_title_artist(context["track_title"], context["track_artist_text"]))
+            if apple_song:
+                candidate_title = apple_song.get("name") or context["track_title"]
+                candidate_artist_text = apple_song.get("artist_text") or ""
+                if normalize_catalog_text(candidate_title) == normalize_catalog_text(context["track_title"]) and (
+                    catalog_artist_overlap(candidate_artist_text, context["release_artists"]) or not context["release_artists"]
+                ):
+                    result = _build_metadata_match_result(
+                        provider="apple music",
+                        match_type="search",
+                        title=candidate_title,
+                        artist_text=candidate_artist_text,
+                        link=apple_song.get("url"),
+                        release_title=apple_song.get("album_name"),
+                        score=0.9,
+                        raw_query={"title": context["track_title"], "artist_text": context["track_artist_text"]},
+                        raw_match=apple_song,
+                    )
+                    source_results.append({
+                        "provider": "apple music",
+                        "passed": False,
+                        "status": "matched",
+                        "available": True,
+                        "reason": result["reason"],
+                        "confidence": 0.9,
+                        "match_type": "search",
+                        "evidence_type": result.get("evidence_type"),
+                        "raw": result["raw"],
+                        "link": apple_song.get("url"),
+                    })
+                    return _finalize_audio_source_scan_result(
+                        source_results=source_results,
+                        provider_names=provider_names,
+                        provider_errors=provider_errors,
+                        query=query,
+                    )
+            source_results.append({
+                "provider": "apple music",
+                "status": "passed",
+                "available": True,
+                "reason": "No Apple Music search match detected.",
+                "confidence": 0.7,
+            })
+
+    return _finalize_audio_source_scan_result(
+        source_results=source_results,
+        provider_names=provider_names,
+        provider_errors=provider_errors,
+        query=query,
+    )
 
 
 def format_moderation_failure_reason(release: dict, reason: Optional[str], result: Optional[dict] = None) -> Optional[str]:
@@ -4411,6 +4758,8 @@ def extract_moderation_match_details(result: Optional[dict] = None) -> Optional[
         "score": float(match.get("score", 1) or 1),
         "provider": provider,
         "match_type": match.get("match_type"),
+        "evidence_type": match.get("evidence_type") or result.get("evidence_type"),
+        "evidence_label": match.get("evidence_label") or result.get("evidence_label"),
         "match_hashes": match.get("match_hashes"),
         "match_start_seconds": match.get("match_start_seconds"),
         "match_end_seconds": match.get("match_end_seconds"),
@@ -4669,6 +5018,19 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "status": "flagged",
             "reason": cross_track_findings[0],
             "findings": cross_track_findings,
+        }
+
+    scan_decision = details.get("scan_decision") or {}
+    if scan_decision:
+        return {
+            "source": "pipeline",
+            "status": scan_decision.get("scan_status") or "needs_review",
+            "reason": scan_decision.get("reason"),
+            "confidence": scan_decision.get("confidence"),
+            "sources_checked": scan_decision.get("sources_checked") or [],
+            "risk_signals": scan_decision.get("risk_signals") or [],
+            "evidence": scan_decision.get("evidence") or [],
+            "evidence_label": "Theft / reuse evidence trail",
         }
 
     raw_error = chromaprint_result.get("raw_error")
@@ -5712,6 +6074,7 @@ def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_t
     reason = f'Chromaprint match found: "{title}"{f" by {artist_text}" if artist_text else ""}'
     if match_type == "partial" and match_timeline:
         reason = f'Chromaprint partial match found: "{title}"{f" by {artist_text}" if artist_text else ""} around {match_timeline}.'
+    evidence_type = "sample_or_reuse" if match_type == "partial" else "direct_reupload"
 
     raw_match = {
         **match,
@@ -5727,6 +6090,8 @@ def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_t
         "passed": False,
         "reason": reason,
         "score": score,
+        "evidence_type": evidence_type,
+        "evidence_label": "Possible sample or reuse" if evidence_type == "sample_or_reuse" else "Likely direct reupload or duplicate release",
         "raw": {
             "query": fpcalc_result["raw"],
             "match": raw_match,
@@ -6745,22 +7110,109 @@ async def run_acoustid_check(audio_path: str) -> dict:
 
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
     internal_manual_review = status == "FLAGGED" and should_hold_for_internal_manual_review(reason, details)
+    now = datetime.now(timezone.utc).isoformat()
     update_payload = {
         "moderation_status": status,
         "moderation_reason": "Queued for internal manual review." if internal_manual_review else reason,
-        "moderation_checked_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "moderation_checked_at": now,
+        "updated_at": now,
     }
     if details is not None:
         update_payload["moderation_details"] = details
     if internal_manual_review:
         update_payload["verification_status"] = "internal_review"
         update_payload["verification_notes"] = reason
-    await db.releases.update_one({"id": release_id}, {"$set": update_payload})
+    update_query = {"$set": update_payload}
+    history_entry = {
+        "status": status,
+        "reason": update_payload["moderation_reason"],
+        "checked_at": now,
+    }
+    if details and isinstance(details, dict):
+        scan_decision = details.get("scan_decision")
+        if isinstance(scan_decision, dict):
+            history_entry["scan_status"] = scan_decision.get("scan_status")
+            history_entry["confidence"] = scan_decision.get("confidence")
+            history_entry["sources_checked"] = scan_decision.get("sources_checked")
+            history_entry["evidence_types"] = sorted({
+                item.get("evidence_type")
+                for item in (scan_decision.get("evidence") or [])
+                if isinstance(item, dict) and item.get("evidence_type")
+            })
+    update_query["$push"] = {"moderation_history": history_entry}
+    await db.releases.update_one({"id": release_id}, update_query)
     if status == "FLAGGED" and not internal_manual_review:
         release = await db.releases.find_one({"id": release_id})
         if release:
             await send_release_flagged_email(release, reason, details)
+
+
+def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
+    audio_scans = [track.get("audio_source_scan") for track in track_results if isinstance(track.get("audio_source_scan"), dict)]
+    evidence = _summarize_audio_scan_evidence(track_results)
+    if not audio_scans:
+        return {
+            "scan_status": "needs_review",
+            "reason": "Audio verification needs review.",
+            "confidence": 0.0,
+            "sources_checked": [],
+            "risk_signals": [],
+            "evidence": [],
+        }
+
+    reasons = [scan.get("reason") for scan in audio_scans if scan.get("reason")]
+    provider_unavailable = any(scan.get("scan_status") == "provider_unavailable" or scan.get("available") is False for scan in audio_scans)
+    confidence = round(min(float(scan.get("confidence") or 0.0) for scan in audio_scans), 2)
+    sources_checked = sorted({
+        source
+        for scan in audio_scans
+        for source in (scan.get("sources_checked") or [])
+        if source
+    })
+
+    if any(scan.get("scan_status") == "source_mismatch" for scan in audio_scans):
+        risk_signals = [
+            item for item in evidence
+            if item.get("scan_status") == "source_mismatch"
+            or item.get("evidence_type") in {"direct_reupload", "sample_or_reuse"}
+        ]
+        return {
+            "scan_status": "source_mismatch",
+            "reason": reasons[0] if reasons else "A source match was detected.",
+            "confidence": confidence,
+            "sources_checked": sources_checked,
+            "risk_signals": risk_signals,
+            "evidence": evidence,
+        }
+
+    if confidence >= MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD and len(sources_checked) >= MODERATION_AUTO_CLEAR_MIN_SOURCES and not provider_unavailable:
+        return {
+            "scan_status": "auto_cleared",
+            "reason": f"Auto-cleared after verifying against {len(sources_checked)} catalog source{'s' if len(sources_checked) != 1 else ''} with confidence {confidence:.2f}.",
+            "confidence": confidence,
+            "sources_checked": sources_checked,
+            "risk_signals": [item for item in evidence if item.get("scan_status") != "auto_cleared" and item.get("evidence_type") != "verified_original"],
+            "evidence": evidence,
+        }
+
+    if provider_unavailable:
+        return {
+            "scan_status": "provider_unavailable",
+            "reason": "Audio verification needs manual review because one or more sources were unavailable.",
+            "confidence": confidence,
+            "sources_checked": sources_checked,
+            "risk_signals": [item for item in evidence if item.get("scan_status") == "provider_unavailable"],
+            "evidence": evidence,
+        }
+
+    return {
+        "scan_status": "needs_review",
+        "reason": reasons[0] if reasons else f"Audio verification needs review. Confidence is {confidence:.2f}.",
+        "confidence": confidence,
+        "sources_checked": sources_checked,
+        "risk_signals": [item for item in evidence if item.get("evidence_type") not in {"verified_original"}],
+        "evidence": evidence,
+    }
 
 
 async def run_release_moderation_pipeline(release_id: str):
@@ -6842,6 +7294,7 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
                     "metadata_match": metadata_match_result,
+                    "audio_source_scan": metadata_match_result,
                     "acoustid": chromaprint_result,
                     "chromaprint": chromaprint_result,
                 })
@@ -6868,6 +7321,7 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
                     "metadata_match": metadata_match_result,
+                    "audio_source_scan": metadata_match_result,
                     "acoustid": chromaprint_result,
                     "chromaprint": chromaprint_result,
                 })
@@ -6897,6 +7351,7 @@ async def run_release_moderation_pipeline(release_id: str):
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
                     "metadata_match": metadata_match_result,
+                    "audio_source_scan": metadata_match_result,
                     "acoustid": chromaprint_result,
                     "chromaprint": chromaprint_result,
                 })
@@ -6922,11 +7377,13 @@ async def run_release_moderation_pipeline(release_id: str):
                 "free_ai": free_ai_result,
                 "audio_qc": audio_qc_result,
                 "metadata_match": metadata_match_result,
+                "audio_source_scan": metadata_match_result,
                 "acoustid": chromaprint_result,
                 "chromaprint": chromaprint_result,
             })
 
         cross_track_findings = evaluate_cross_track_audio_risks(track_results)
+        audio_scan_decision = build_release_audio_scan_decision(track_results)
         if cross_track_findings:
             await set_release_moderation_state(
                 release_id,
@@ -6939,24 +7396,37 @@ async def run_release_moderation_pipeline(release_id: str):
                     "metadata_match": first_metadata_match_result,
                     "acoustid": first_acoustid_result,
                     "cross_track_findings": cross_track_findings,
+                    "scan_decision": audio_scan_decision,
                     "tracks": track_results,
                 },
+            )
+            return
+
+        moderation_details = {
+            "levenshtein": levenshtein_result,
+            "free_ai": first_free_ai_result,
+            "audio_qc": first_audio_qc_result,
+            "metadata_match": first_metadata_match_result,
+            "acoustid": first_acoustid_result,
+            "cross_track_findings": [],
+            "scan_decision": audio_scan_decision,
+            "tracks": track_results,
+        }
+
+        if audio_scan_decision["scan_status"] in {"needs_review", "provider_unavailable"}:
+            await set_release_moderation_state(
+                release_id,
+                "PENDING",
+                audio_scan_decision["reason"],
+                moderation_details,
             )
             return
 
         await set_release_moderation_state(
             release_id,
             "CLEARED",
-            None,
-            {
-                "levenshtein": levenshtein_result,
-                "free_ai": first_free_ai_result,
-                "audio_qc": first_audio_qc_result,
-                "metadata_match": first_metadata_match_result,
-                "acoustid": first_acoustid_result,
-                "cross_track_findings": [],
-                "tracks": track_results,
-            },
+            audio_scan_decision["reason"],
+            moderation_details,
         )
     except Exception as e:
         logger.error(f"Moderation pipeline failed for {release_id}: {e}")
@@ -18080,7 +18550,7 @@ async def purge_release(release_id: str, request: Request):
     return {"message": "Release purged"}
 
 @api_router.post("/admin/releases/{release_id}/approve")
-async def approve_release(release_id: str, request: Request):
+async def approve_release(release_id: str, request: Request, force: bool = Query(False)):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
 
@@ -18089,18 +18559,29 @@ async def approve_release(release_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Release not found")
     if release.get("moderation_status") == "FLAGGED":
         raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Release is flagged by moderation.")
-    if release.get("moderation_status") != "CLEARED":
+    if release.get("moderation_status") != "CLEARED" and not force:
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
     
     approved_at = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
         {"id": release_id},
-        {"$set": {
-            "status": "approved",
-            "edit_pending_review": False,
-            "approved_by": user["_id"],
-            "approved_at": approved_at,
-        }}
+        {
+            "$set": {
+                "status": "approved",
+                "edit_pending_review": False,
+                "approved_by": user["_id"],
+                "approved_at": approved_at,
+                "approval_override": bool(force),
+            },
+            "$push": {
+                "moderation_history": {
+                    "status": "approved",
+                    "reason": "Approved by admin override." if force else "Approved by admin.",
+                    "checked_at": approved_at,
+                    "approval_override": bool(force),
+                }
+            },
+        }
     )
     updated_release = {
         **release,
@@ -18108,6 +18589,7 @@ async def approve_release(release_id: str, request: Request):
         "edit_pending_review": False,
         "approved_by": user["_id"],
         "approved_at": approved_at,
+        "approval_override": bool(force),
     }
     internal_catalog_result = await _store_internal_approved_catalog_entries(updated_release)
     if internal_catalog_result.get("available") is False:

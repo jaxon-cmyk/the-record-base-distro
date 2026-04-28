@@ -1,0 +1,262 @@
+{
+  "cases": [
+    {
+      "name": "clean_release_auto_clears",
+      "mode": "metadata_match",
+      "release": {
+        "title": "Independent Song",
+        "upc": "123456789012",
+        "primary_artists": ["Independent Artist"]
+      },
+      "track": {
+        "track_number": 1,
+        "title": "Independent Song",
+        "isrc": "USXX00000001",
+        "primary_artists": [{"name": "Independent Artist"}],
+        "featured_artists_full": []
+      },
+      "providers": {
+        "internal_match": null,
+        "spotify": {
+          "configured": true
+        },
+        "apple_music": {
+          "configured": true
+        }
+      },
+      "expected": {
+        "passed": true,
+        "scan_status": "auto_cleared"
+      }
+    },
+    {
+      "name": "internal_catalog_blocks_release",
+      "mode": "metadata_match",
+      "release": {
+        "title": "Independent Song",
+        "upc": "123456789012",
+        "primary_artists": ["Independent Artist"]
+      },
+      "track": {
+        "track_number": 1,
+        "title": "Independent Song",
+        "isrc": "USXX00000001",
+        "primary_artists": [{"name": "Independent Artist"}],
+        "featured_artists_full": []
+      },
+      "providers": {
+        "internal_match": {
+          "id": "internal-1",
+          "release_id": "release-1",
+          "track_id": "track-1",
+          "track_number": 1,
+          "track_title": "Independent Song",
+          "artist_text": "Independent Artist",
+          "release_title": "Independent Release",
+          "track_isrc": "USXX00000001",
+          "release_upc": "123456789012",
+          "normalized_track_title": "independent song",
+          "normalized_artist_text": "independent artist",
+          "normalized_release_title": "independent release",
+          "status": "approved"
+        },
+        "spotify": {
+          "configured": false
+        },
+        "apple_music": {
+          "configured": false
+        }
+      },
+      "expected": {
+        "passed": false,
+        "scan_status": "source_mismatch",
+        "provider": "internal approved catalog"
+      }
+    },
+    {
+      "name": "spotify_isrc_match_flags_release",
+      "mode": "metadata_match",
+      "release": {
+        "title": "Blank Space",
+        "upc": "888888888888",
+        "primary_artists": ["Taylor Swift"]
+      },
+      "track": {
+        "track_number": 1,
+        "title": "Blank Space",
+        "isrc": "USUG12345678",
+        "primary_artists": [{"name": "Taylor Swift"}],
+        "featured_artists_full": []
+      },
+      "providers": {
+        "internal_match": null,
+        "spotify": {
+          "configured": true,
+          "track_isrc": {
+            "id": "spotify-track-1",
+            "url": "https://open.spotify.com/track/spotify-track-1",
+            "name": "Blank Space",
+            "artist_text": "Taylor Swift",
+            "album_name": "1989",
+            "isrc": "USUG12345678"
+          }
+        },
+        "apple_music": {
+          "configured": true
+        }
+      },
+      "expected": {
+        "passed": false,
+        "scan_status": "source_mismatch",
+        "provider": "spotify"
+      }
+    },
+    {
+      "name": "apple_music_upc_match_flags_release",
+      "mode": "metadata_match",
+      "release": {
+        "title": "Future Nostalgia",
+        "upc": "999999999999",
+        "primary_artists": ["Dua Lipa"]
+      },
+      "track": {
+        "track_number": 1,
+        "title": "Future Nostalgia",
+        "isrc": "USDUA1234567",
+        "primary_artists": [{"name": "Dua Lipa"}],
+        "featured_artists_full": []
+      },
+      "providers": {
+        "internal_match": null,
+        "spotify": {
+          "configured": false
+        },
+        "apple_music": {
+          "configured": true,
+          "album_upc": {
+            "id": "apple-album-1",
+            "url": "https://music.apple.com/album/apple-album-1",
+            "name": "Future Nostalgia",
+            "artist_text": "Dua Lipa",
+            "isrc": null
+          }
+        }
+      },
+      "expected": {
+        "passed": false,
+        "scan_status": "source_mismatch",
+        "provider": "apple music"
+      }
+    },
+    {
+      "name": "provider_outage_falls_back_to_review",
+      "mode": "audio_scan",
+      "release": {
+        "title": "Unfinished Demo",
+        "upc": "111111111111",
+        "primary_artists": ["Demo Artist"]
+      },
+      "track": {
+        "track_number": 1,
+        "title": "Unfinished Demo",
+        "isrc": "USDEMO000001",
+        "primary_artists": [{"name": "Demo Artist"}],
+        "featured_artists_full": []
+      },
+      "providers": {
+        "internal_match": null,
+        "spotify": {
+          "configured": true,
+          "error": "Spotify is temporarily unavailable"
+        },
+        "apple_music": {
+          "configured": true,
+          "error": "Apple Music is temporarily unavailable"
+        }
+      },
+      "expected": {
+        "passed": true,
+        "scan_status": "provider_unavailable"
+      }
+    },
+    {
+      "name": "sample_reuse_decision_flags_release",
+      "mode": "release_decision",
+      "track_results": [
+        {
+          "track_number": 1,
+          "title": "Sampled Interlude",
+          "audio_source_scan": {
+            "scan_status": "source_mismatch",
+            "provider": "chromaprint",
+            "match_type": "partial",
+            "evidence_type": "sample_or_reuse",
+            "confidence": 0.84,
+            "reason": "Chromaprint partial match found: \"Reference Track\" by Reference Artist around 0:20 - 1:20.",
+            "sources_checked": ["chromaprint", "internal approved catalog"],
+            "warnings": []
+          }
+        }
+      ],
+      "expected": {
+        "passed": null,
+        "scan_status": "source_mismatch",
+        "evidence_type": "sample_or_reuse"
+      }
+    },
+    {
+      "name": "high_confidence_release_auto_clears",
+      "mode": "release_decision",
+      "track_results": [
+        {
+          "track_number": 1,
+          "title": "Original Track",
+          "audio_source_scan": {
+            "scan_status": "auto_cleared",
+            "provider": "internal approved catalog",
+            "match_type": null,
+            "evidence_type": "verified_original",
+            "confidence": 0.96,
+            "reason": "Verified against 3 catalog sources with confidence 0.96.",
+            "sources_checked": ["internal approved catalog", "spotify", "apple music"],
+            "warnings": []
+          }
+        }
+      ],
+      "expected": {
+        "passed": true,
+        "scan_status": "auto_cleared",
+        "evidence_type": "verified_original"
+      }
+    },
+    {
+      "name": "partial_coverage_stays_reviewable",
+      "mode": "metadata_match",
+      "release": {
+        "title": "Soft Launch",
+        "upc": "222222222222",
+        "primary_artists": ["Soft Launch Artist"]
+      },
+      "track": {
+        "track_number": 1,
+        "title": "Soft Launch",
+        "isrc": "USSOFT000001",
+        "primary_artists": [{"name": "Soft Launch Artist"}],
+        "featured_artists_full": []
+      },
+      "providers": {
+        "internal_match": null,
+        "spotify": {
+          "configured": false
+        },
+        "apple_music": {
+          "configured": false
+        }
+      },
+      "expected": {
+        "passed": true,
+        "scan_status": "needs_review"
+      }
+    }
+  ]
+}

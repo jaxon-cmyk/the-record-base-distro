@@ -30,6 +30,15 @@ const truncateReason = (value, maxLength = 140) => {
   return `${text.slice(0, maxLength - 1).trimEnd()}…`;
 };
 
+const formatScanDecisionStatus = (status) => {
+  const normalized = (status || '').toLowerCase();
+  if (normalized === 'auto_cleared') return 'Auto-cleared';
+  if (normalized === 'needs_review') return 'Needs review';
+  if (normalized === 'provider_unavailable') return 'Provider unavailable';
+  if (normalized === 'source_mismatch') return 'Source mismatch';
+  return normalized ? normalized.replace(/_/g, ' ') : 'Unknown';
+};
+
 const getQueueRejectTracks = (release) => {
   const moderationTracks = Array.isArray(release?.moderation_details?.tracks) ? release.moderation_details.tracks : [];
   const releaseTracks = Array.isArray(release?.tracks) ? release.tracks : [];
@@ -192,10 +201,10 @@ export default function AdminQueue() {
     setSearchParams(nextParams, { replace: true });
   };
 
-  const handleApprove = async (releaseId) => {
+  const handleApprove = async (releaseId, force = false) => {
     setActionLoading(true);
     try {
-      await adminAPI.approveRelease(releaseId);
+      await adminAPI.approveRelease(releaseId, force);
       loadQueue();
     } catch (err) {
       console.error('Failed to approve:', err);
@@ -381,6 +390,21 @@ export default function AdminQueue() {
       return null;
     }
 
+    const renderEvidenceItems = (items) => {
+      if (!Array.isArray(items) || items.length === 0) return null;
+      return (
+        <ul className="mt-2 space-y-1 text-xs text-gray-300">
+          {items.slice(0, 5).map((item, index) => (
+            <li key={`${item.track_number || 'item'}-${index}`} className="whitespace-pre-wrap break-words">
+              • {item.track_number ? `Track ${item.track_number}` : 'Item'}{item.track_title ? ` • ${item.track_title}` : ''}
+              {item.evidence_type ? ` · ${item.evidence_type.replace(/_/g, ' ')}` : ''}
+              {item.reason ? ` · ${item.reason}` : ''}
+            </li>
+          ))}
+        </ul>
+      );
+    };
+
     return (
       <div className="mb-4 rounded-lg border border-white/10 bg-surface-elevated p-3">
         <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">
@@ -553,6 +577,35 @@ export default function AdminQueue() {
             <p className="text-sm text-white">Cross-track duplicate or similarity risk was detected.</p>
             <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.reason}</p>
           </>
+        ) : acoustIdInsight.source === 'pipeline' ? (
+          <>
+            <p className="text-sm text-white">
+              {acoustIdInsight.status === 'auto_cleared'
+                ? 'Audio verification auto-cleared this release.'
+                : acoustIdInsight.status === 'provider_unavailable'
+                  ? 'Audio verification needs manual review because one or more sources were unavailable.'
+                  : acoustIdInsight.status === 'source_mismatch'
+                    ? 'Audio verification found likely duplicate or reuse evidence.'
+                    : 'Audio verification needs manual review.'}
+            </p>
+            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
+              acoustIdInsight.status === 'source_mismatch'
+                ? 'text-red-300'
+                : acoustIdInsight.status === 'auto_cleared'
+                  ? 'text-emerald-300'
+                  : 'text-amber-200'
+            }`}>
+              {acoustIdInsight.reason || acoustIdInsight.error || 'Audio verification completed.'}
+            </p>
+            <p className="text-xs text-gray-400 mt-2">
+              {typeof acoustIdInsight.confidence === 'number' ? `Confidence: ${acoustIdInsight.confidence.toFixed(2)}` : 'Confidence unavailable'}
+              {Array.isArray(acoustIdInsight.sources_checked) && acoustIdInsight.sources_checked.length > 0 ? ` • Sources: ${acoustIdInsight.sources_checked.join(', ')}` : ''}
+            </p>
+            {acoustIdInsight.evidence_label && (
+              <p className="text-xs text-gray-400 mt-2">{acoustIdInsight.evidence_label}</p>
+            )}
+            {renderEvidenceItems(acoustIdInsight.evidence)}
+          </>
         ) : acoustIdInsight.source === 'video_qc' ? (
           <>
             <p className="text-sm text-white">
@@ -567,11 +620,15 @@ export default function AdminQueue() {
         ) : (
           <>
             <p className="text-sm text-white">
-              {acoustIdInsight.source === 'pipeline'
-                ? 'The moderation pipeline failed before it could finish.'
-                : 'Probe failed before a match could be identified.'}
+              Probe failed before a match could be identified.
             </p>
-            <p className="text-xs text-red-300 mt-2 whitespace-pre-wrap break-words">{acoustIdInsight.error}</p>
+            <p className={`text-xs mt-2 whitespace-pre-wrap break-words ${
+              acoustIdInsight.source === 'pipeline' && acoustIdInsight.status !== 'source_mismatch'
+                ? 'text-amber-200'
+                : 'text-red-300'
+            }`}>
+              {acoustIdInsight.reason || acoustIdInsight.error || 'Audio verification completed.'}
+            </p>
           </>
         )}
       </div>
@@ -580,6 +637,7 @@ export default function AdminQueue() {
 
   const renderModerationChecks = (release) => {
     const checks = getModerationChecks(release);
+    const scanDecision = release?.moderation_details?.scan_decision;
     if (checks.length === 0) {
       return null;
     }
@@ -587,6 +645,21 @@ export default function AdminQueue() {
     return (
       <div className="mt-3 rounded bg-surface-elevated border border-white/5 p-3">
         <p className="text-xs text-gray-500 mb-2 uppercase tracking-[0.2em]">Moderation Checks</p>
+        {scanDecision && (
+          <div className="mb-3 rounded border border-[#0070f3]/20 bg-[#0070f3]/5 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Audio Source Decision</p>
+              <span className="text-[11px] uppercase tracking-[0.18em] text-gray-300">
+                {formatScanDecisionStatus(scanDecision.scan_status)}
+              </span>
+            </div>
+            <p className="text-sm text-white mt-2">{scanDecision.reason || 'Audio verification completed.'}</p>
+            <p className="text-xs text-gray-400 mt-1">
+              {typeof scanDecision.confidence === 'number' ? `Confidence ${scanDecision.confidence.toFixed(2)}` : 'Confidence unavailable'}
+              {Array.isArray(scanDecision.sources_checked) && scanDecision.sources_checked.length > 0 ? ` • Sources: ${scanDecision.sources_checked.join(', ')}` : ''}
+            </p>
+          </div>
+        )}
         <div className="space-y-2">
           {checks.map((check) => (
             <div key={check.key} className="rounded border border-white/5 bg-black/10 px-3 py-2">
@@ -787,6 +860,8 @@ export default function AdminQueue() {
               const previewTrack = (release.tracks || []).find((track) => track.audio_url);
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
+              const scanDecision = release?.moderation_details?.scan_decision;
+              const canOverrideApproval = release.moderation_status !== 'FLAGGED' && ['needs_review', 'provider_unavailable'].includes((scanDecision?.scan_status || '').toLowerCase());
               return (
               <motion.div
                 key={release.id}
@@ -1054,13 +1129,13 @@ export default function AdminQueue() {
                   {/* Actions */}
                   <div className="flex lg:flex-col gap-3">
                     <Button
-                      onClick={() => handleApprove(release.id)}
-                      disabled={actionLoading || release.moderation_status !== 'CLEARED'}
+                      onClick={() => handleApprove(release.id, canOverrideApproval)}
+                      disabled={actionLoading || (release.moderation_status !== 'CLEARED' && !canOverrideApproval)}
                       className="flex-1 lg:flex-none bg-emerald-500 hover:bg-emerald-600 text-white"
                       data-testid={`approve-${release.id}`}
                     >
                       <CheckCircle2 className="w-4 h-4 mr-2" />
-                      Approve
+                      {canOverrideApproval && release.moderation_status !== 'CLEARED' ? 'Override Approve' : 'Approve'}
                     </Button>
                     {release.moderation_status === 'FLAGGED' ? (
                       <>

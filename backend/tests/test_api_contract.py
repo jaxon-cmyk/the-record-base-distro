@@ -1561,6 +1561,56 @@ def test_run_metadata_match_check_passes_when_no_match(monkeypatch):
     assert result["warnings"] == []
 
 
+def test_run_metadata_match_check_auto_clears_with_multiple_sources(monkeypatch):
+    monkeypatch.setattr(server, "spotify_is_configured", lambda: True)
+    monkeypatch.setattr(server, "apple_music_is_configured", lambda: True)
+
+    class FakeCatalog:
+        async def find_one(self, *args, **kwargs):
+            return None
+
+        def find(self, *args, **kwargs):
+            class _Cursor:
+                async def to_list(self, limit):
+                    return []
+
+            return _Cursor()
+
+    async def fake_none(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(server.db, "approved_release_catalog", FakeCatalog(), raising=False)
+    monkeypatch.setattr(server, "spotify_find_track_by_isrc", fake_none)
+    monkeypatch.setattr(server, "spotify_find_album_by_upc", fake_none)
+    monkeypatch.setattr(server, "spotify_search_track_by_title_artist", fake_none)
+    monkeypatch.setattr(server, "apple_music_find_song_by_isrc", fake_none)
+    monkeypatch.setattr(server, "apple_music_find_album_by_upc", fake_none)
+    monkeypatch.setattr(server, "apple_music_search_song_by_title_artist", fake_none)
+
+    result = asyncio.run(
+        server.run_metadata_match_check(
+            {
+                "title": "Independent Song",
+                "upc": "123456789012",
+                "primary_artists": ["Independent Artist"],
+                "primary_artists_full": [{"name": "Independent Artist"}],
+            },
+            {
+                "track_number": 1,
+                "title": "Independent Song",
+                "isrc": "USXX00000001",
+                "primary_artists": [{"name": "Independent Artist"}],
+                "featured_artists_full": [],
+            },
+        )
+    )
+
+    assert result["passed"] is True
+    assert result["scan_status"] == "auto_cleared"
+    assert result["confidence"] >= server.MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD
+    assert len(result["sources_checked"]) >= server.MODERATION_AUTO_CLEAR_MIN_SOURCES
+
+
 def test_build_release_moderation_insight_prefers_metadata_match(monkeypatch):
     release = {
         "distribution_mode": "music",
@@ -1644,6 +1694,163 @@ def test_build_release_moderation_insight_exposes_chromaprint_timeline_and_audio
     assert insight["match_type"] == "partial"
     assert insight["match_timeline"] == "0:20 - 1:20"
     assert insight["matched_audio_url"] == "https://cdn.example.test/secure/audio/release-1-track-1.mp3"
+
+
+def test_build_release_audio_scan_decision_requires_review_for_low_coverage():
+    decision = server.build_release_audio_scan_decision(
+        [
+            {
+                "audio_source_scan": {
+                    "scan_status": "needs_review",
+                    "confidence": 0.78,
+                    "sources_checked": ["internal approved catalog"],
+                    "reason": "Audio verification needs review. Confidence is 0.78.",
+                }
+            }
+        ]
+    )
+
+    assert decision["scan_status"] == "needs_review"
+    assert decision["confidence"] == 0.78
+    assert "review" in decision["reason"].lower()
+
+
+def test_build_release_audio_scan_decision_reports_reuse_evidence():
+    decision = server.build_release_audio_scan_decision(
+        [
+            {
+                "track_number": 1,
+                "title": "Sampled Interlude",
+                "audio_source_scan": {
+                    "scan_status": "source_mismatch",
+                    "provider": "chromaprint",
+                    "match_type": "partial",
+                    "evidence_type": "sample_or_reuse",
+                    "confidence": 0.84,
+                    "reason": "Chromaprint partial match found: \"Reference Track\" by Reference Artist around 0:20 - 1:20.",
+                    "sources_checked": ["chromaprint", "internal approved catalog"],
+                    "warnings": [],
+                },
+            }
+        ]
+    )
+
+    assert decision["scan_status"] == "source_mismatch"
+    assert decision["evidence"][0]["evidence_type"] == "sample_or_reuse"
+    assert decision["risk_signals"][0]["provider"] == "chromaprint"
+    assert decision["risk_signals"][0]["reason"].startswith("Chromaprint partial match")
+
+
+def test_build_release_moderation_insight_exposes_pipeline_evidence():
+    release = {
+        "distribution_mode": "music",
+        "moderation_details": {
+            "scan_decision": {
+                "scan_status": "source_mismatch",
+                "reason": "Chromaprint partial match found.",
+                "confidence": 0.84,
+                "sources_checked": ["chromaprint", "internal approved catalog"],
+                "evidence": [
+                    {
+                        "track_number": 1,
+                        "track_title": "Sampled Interlude",
+                        "scan_status": "source_mismatch",
+                        "provider": "chromaprint",
+                        "match_type": "partial",
+                        "evidence_type": "sample_or_reuse",
+                        "confidence": 0.84,
+                        "reason": "Chromaprint partial match found.",
+                        "sources_checked": ["chromaprint", "internal approved catalog"],
+                        "warnings": [],
+                    }
+                ],
+            },
+            "tracks": [
+                {
+                    "track_number": 1,
+                    "title": "Sampled Interlude",
+                    "acoustid": {
+                        "passed": False,
+                        "reason": "Chromaprint partial match found.",
+                        "evidence_type": "sample_or_reuse",
+                        "raw": {
+                            "query": {"fingerprint": "abc123", "duration": 6.0},
+                            "match": {
+                                "track_title": "Reference Track",
+                                "artist_text": "Reference Artist",
+                                "release_title": "Reference Release",
+                                "audio_path": "/secure/audio/reference-track.mp3",
+                                "match_type": "partial",
+                                "match_timeline": "0:20 - 1:20",
+                                "score": 0.84,
+                            },
+                        },
+                    },
+                    "audio_qc": {"passed": True},
+                }
+            ],
+        },
+    }
+
+    insight = server.build_release_moderation_insight(release)
+
+    assert insight["source"] == "pipeline"
+    assert insight["status"] == "source_mismatch"
+    assert insight["evidence"][0]["evidence_type"] == "sample_or_reuse"
+    assert insight["evidence_label"] == "Theft / reuse evidence trail"
+
+
+def test_approve_release_allows_force_override(monkeypatch):
+    class FakeReleases:
+        def __init__(self):
+            self.docs = {
+                "release-1": {
+                    "id": "release-1",
+                    "title": "Test Release",
+                    "moderation_status": "PENDING",
+                    "moderation_reason": "Needs manual review.",
+                    "user_id": "user-1",
+                }
+            }
+            self.updated = []
+
+        async def find_one(self, query, projection=None):
+            return self.docs.get(query.get("id"))
+
+        async def update_one(self, query, update):
+            self.updated.append((query, update))
+
+    fake_releases = FakeReleases()
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+
+    async def fake_get_current_user(request):
+        return {"_id": "admin-1", "role": "owner"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda user, area: None)
+
+    async def fake_store_internal_approved_catalog_entries(release):
+        return {"available": True}
+
+    monkeypatch.setattr(server, "_store_internal_approved_catalog_entries", fake_store_internal_approved_catalog_entries)
+
+    async def fake_background(_release):
+        return None
+
+    monkeypatch.setattr(server, "_store_chromaprint_catalog_entries_background", fake_background)
+
+    async def fake_get_release_owner(release):
+        return None
+
+    monkeypatch.setattr(server, "get_release_owner", fake_get_release_owner)
+
+    result = asyncio.run(server.approve_release("release-1", SimpleNamespace(), force=True))
+
+    assert result["message"] == "Release approved"
+    assert fake_releases.updated
+    assert fake_releases.updated[0][1]["$set"]["status"] == "approved"
+    assert fake_releases.updated[0][1]["$set"]["approval_override"] is True
+    assert fake_releases.updated[0][1]["$push"]["moderation_history"]["approval_override"] is True
 
 
 def test_marketing_broadcast_skips_banned_and_duplicate_emails(monkeypatch):
