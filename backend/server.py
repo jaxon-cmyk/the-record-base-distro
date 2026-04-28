@@ -9211,6 +9211,20 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
     if not user_id:
         return None
 
+    async def find_recent_paid_subscription_transaction(plan_hint: Optional[str] = None) -> Optional[dict]:
+        paid_transactions = await db.payment_transactions.find(
+            {"user_id": user_id, "payment_status": "paid"},
+            {"_id": 0}
+        ).sort("created_at", -1).to_list(25)
+
+        normalized_plan_hint = (plan_hint or "").strip().lower()
+        if normalized_plan_hint:
+            for txn in paid_transactions:
+                txn_plan = (txn.get("plan") or "").strip().lower()
+                if txn_plan == normalized_plan_hint:
+                    return txn
+        return paid_transactions[0] if paid_transactions else None
+
     user_plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
     user_subscription_status = (user.get("subscription_status") or "").strip().lower()
     user_subscription_period_end = parse_iso_datetime(user.get("subscription_current_period_end"))
@@ -9222,13 +9236,17 @@ async def get_active_paid_subscription(user: dict) -> Optional[dict]:
             user_subscription_period_end = datetime.now(timezone.utc) + timedelta(days=fallback_days)
         if user_subscription_period_end <= datetime.now(timezone.utc) and user_subscription_status != "canceling":
             return None
+        supporting_txn = None
+        if not user.get("subscription_id") or not user.get("subscription_session_id"):
+            supporting_txn = await find_recent_paid_subscription_transaction(user_plan)
         return {
             "plan": user_plan,
             "expires_at": user_subscription_period_end.isoformat(),
-            "subscription_id": user.get("subscription_id"),
-            "session_id": user.get("subscription_session_id"),
+            "subscription_id": user.get("subscription_id") or (supporting_txn or {}).get("subscription_id"),
+            "session_id": user.get("subscription_session_id") or (supporting_txn or {}).get("session_id"),
             "payment_status": user.get("subscription_status"),
             "subscription_status": user_subscription_status,
+            **({"id": supporting_txn.get("id")} if supporting_txn and supporting_txn.get("id") else {}),
         }
 
     canceled_at = parse_iso_datetime(user.get("subscription_canceled_at"))
