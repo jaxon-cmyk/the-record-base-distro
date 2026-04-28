@@ -60,15 +60,19 @@ const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
 export default function AdminReleases() {
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState('');
 
   const loadLibrary = useCallback(async () => {
+    setError('');
     try {
       const { data } = await adminAPI.getReleaseLibrary();
       setSections(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to load admin release library:', err);
+      setError(err.response?.data?.detail || 'Failed to load release library.');
+      setSections([]);
     } finally {
       setLoading(false);
     }
@@ -176,9 +180,24 @@ export default function AdminReleases() {
           <div className="flex items-center justify-center py-24">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>
+        ) : error ? (
+          <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-8 text-center text-red-200">
+            <p className="font-medium">Release library could not be loaded.</p>
+            <p className="mt-2 text-sm text-red-200/80">{error}</p>
+            <Button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                loadLibrary();
+              }}
+              className="mt-4 bg-[#0070f3] hover:bg-[#328bf6] text-white"
+            >
+              Retry
+            </Button>
+          </div>
         ) : filteredSections.length === 0 ? (
           <div className="rounded-lg border border-white/10 bg-surface p-10 text-center text-gray-400">
-            No releases matched this search.
+            {search.trim() ? 'No releases matched this search.' : 'No releases are available in the library yet.'}
           </div>
         ) : (
           <div className="space-y-8">

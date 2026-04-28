@@ -2652,8 +2652,14 @@ def build_export_artwork_url(release: dict) -> str:
 
 
 def sanitize_export_code(value: Optional[str]) -> str:
-    code = (value or "").strip()
-    return "" if code.startswith("TRB") else code
+    code = re.sub(r"[^A-Za-z0-9]", "", (value or "").strip()).upper()
+    if not code:
+        return ""
+    if code.startswith("TRB"):
+        return ""
+    if code in {"NOTASSIGNED", "NOTSET", "NOTSETYET", "DISTRIBUTORGENERATED", "N/A", "NA", "NONE", "NULL"}:
+        return ""
+    return code
 
 
 def sanitize_display_code(value: Optional[str]) -> Optional[str]:
@@ -7100,6 +7106,59 @@ async def _catalog_reconciliation_loop() -> None:
         return
 
 
+async def _billing_trial_reminder_loop() -> None:
+    try:
+        try:
+            await asyncio.wait_for(
+                _billing_trial_reminder_stop.wait(),
+                timeout=300,
+            )
+            return
+        except asyncio.TimeoutError:
+            pass
+
+        while not _billing_trial_reminder_stop.is_set():
+            try:
+                now = datetime.now(timezone.utc)
+                users = await db.users.find(
+                    {
+                        "subscription_status": "trialing",
+                        "subscription_current_period_end": {"$exists": True, "$ne": None},
+                        "$or": [
+                            {"trial_reminder_email_sent_at": {"$exists": False}},
+                            {"trial_reminder_email_sent_at": None},
+                            {"trial_reminder_email_status": {"$in": ["failed"]}},
+                        ],
+                    },
+                    {"_id": 0},
+                ).to_list(250)
+                for user in users:
+                    ends_at = parse_iso_datetime(user.get("subscription_current_period_end"))
+                    if not ends_at:
+                        continue
+                    remaining = ends_at - now
+                    if remaining <= timedelta(0) or remaining > timedelta(days=TRIAL_REMINDER_DAYS):
+                        continue
+                    if remaining < timedelta(days=TRIAL_REMINDER_DAYS - 1):
+                        continue
+                    days_left = max(1, int(-(-remaining.total_seconds() // 86400)))
+                    await send_trial_reminder_email_for_user(user, days_left=days_left)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("Trial reminder sweep failed: %s", exc)
+
+            try:
+                await asyncio.wait_for(
+                    _billing_trial_reminder_stop.wait(),
+                    timeout=TRIAL_REMINDER_SCAN_INTERVAL_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                continue
+    except asyncio.CancelledError:
+        return
+
+
 async def _find_internal_approved_catalog_match(release: dict, track_target: dict) -> Optional[dict]:
     catalog = _get_internal_approved_catalog_collection()
     track_title = (track_target.get("title") or "").strip()
@@ -8855,6 +8914,8 @@ TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
 BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
 SELF_SERVE_PAID_PLANS = {"label", "manager", "growth", "enterprise"}
 TRIAL_OFFER_DAYS = 7
+TRIAL_REMINDER_DAYS = 2
+TRIAL_REMINDER_SCAN_INTERVAL_SECONDS = max(3600, int(os.environ.get("TRIAL_REMINDER_SCAN_INTERVAL_SECONDS", "21600") or 21600))
 PAID_SUBSCRIPTION_DAYS = 365
 PAID_PLAN_UPGRADE_ORDER = {
     "manager": 0,
@@ -9312,6 +9373,12 @@ async def update_billing_state_from_stripe_status(
             "subscription_cancel_at_period_end": bool(cancel_at_period_end),
             "subscription_current_period_end": current_period_end_value,
         })
+        if normalized_stripe_status == "trialing":
+            user_update.update({
+                "trial_reminder_email_status": None,
+                "trial_reminder_email_sent_at": None,
+                "trial_reminder_email_error": None,
+            })
         if txn:
             txn_update.update({
                 "subscription_status": "active" if normalized_stripe_status == "active" else "trialing",
@@ -9321,6 +9388,12 @@ async def update_billing_state_from_stripe_status(
                 "subscription_cancel_at_period_end": bool(cancel_at_period_end),
                 "subscription_current_period_end": current_period_end_value,
             })
+            if normalized_stripe_status == "trialing":
+                txn_update.update({
+                    "trial_reminder_email_status": None,
+                    "trial_reminder_email_sent_at": None,
+                    "trial_reminder_email_error": None,
+                })
     elif normalized_stripe_status in {"past_due", "unpaid", "incomplete", "incomplete_expired", "paused"}:
         user_update.update({
             "subscription_status": normalized_stripe_status,
@@ -9472,6 +9545,8 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
                     "updated_at": now,
                 }},
             )
+        if normalized_status == "trialing" and plan in SELF_SERVE_PAID_PLANS and txn and txn.get("trial_offer_applied"):
+            await send_trial_activation_email_for_transaction({**txn, "trial_offer_plan": txn.get("trial_offer_plan") or plan})
         return txn
 
     if event_type in {
@@ -9566,6 +9641,27 @@ async def get_checkout_session_subscription_id(session_id: str) -> Optional[str]
         logger.warning("Unable to retrieve checkout session %s for subscription lookup: %s", session_id, exc)
         return None
     return extract_stripe_object_id(getattr(session, "subscription", None))
+
+
+async def get_stripe_subscription_item_id(subscription_id: str) -> Optional[str]:
+    subscription_id = (subscription_id or "").strip()
+    if not subscription_id or not STRIPE_API_KEY:
+        return None
+    try:
+        subscription = await asyncio.to_thread(
+            stripe.Subscription.retrieve,
+            subscription_id,
+            expand=["items.data.price"],
+        )
+    except Exception as exc:
+        logger.warning("Unable to retrieve Stripe subscription %s for item lookup: %s", subscription_id, exc)
+        return None
+
+    items = getattr(subscription, "items", None)
+    data = getattr(items, "data", None) or []
+    if not data:
+        return None
+    return extract_stripe_object_id(data[0])
 
 
 def calculate_prorated_plan_refund_amount(transaction: dict, *, as_of: Optional[datetime] = None) -> int:
@@ -9795,6 +9891,257 @@ async def send_trial_offer_email(*, to_email: str, user_name: Optional[str], pla
     """
     subject = f"You have been preselected for a {TRIAL_OFFER_DAYS}-day free {plan_label} trial"
     return await send_notification_email(to_email, subject, html)
+
+
+def render_trial_status_email_html(*, heading: str, body: str, plan: str, billing_url: str, trial_ends_at: Optional[str], cta_label: str, helper_text: str) -> str:
+    plan_label = plan.title()
+    safe_url = escape(billing_url)
+    safe_plan = escape(plan_label)
+    safe_trial_ends = escape(trial_ends_at or "soon")
+    safe_body = body.replace("\n", " ").strip()
+    safe_helper = helper_text.replace("\n", " ").strip()
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 22px;">{escape(heading)}</h2>
+        <p style="color: #9ca3af; font-size: 15px; line-height: 1.6; margin: 0 0 20px 0;">{safe_body}</p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #ffffff; margin: 0 0 8px 0; font-size: 14px; font-weight: 600;">Trial details</p>
+            <p style="color: #9ca3af; margin: 0; font-size: 14px;">Plan: {safe_plan}</p>
+            <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">Trial ends: {safe_trial_ends}</p>
+        </div>
+        <div style="text-align: center; margin: 24px 0;">
+            <a href="{safe_url}" style="display:inline-block;background:#0070f3;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:8px;font-weight:600;">
+                {escape(cta_label)}
+            </a>
+        </div>
+        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">{safe_helper}</p>
+    </div>
+    """
+
+
+async def send_trial_activated_email(*, to_email: str, user_name: Optional[str], plan: str, billing_url: str, trial_ends_at: Optional[str]) -> Optional[dict]:
+    plan_label = plan.title()
+    safe_name = escape(user_name or "there")
+    html = render_trial_status_email_html(
+        heading="Your free trial is active",
+        body=(
+            f"Hi {safe_name}, your {plan_label} free trial has been activated. "
+            "You can review the plan, manage the subscription, or make changes from Billing Center."
+        ),
+        plan=plan_label,
+        billing_url=billing_url,
+        trial_ends_at=trial_ends_at or "soon",
+        cta_label="Open Billing Center",
+        helper_text="We’ll keep you posted before the trial converts to a paid subscription.",
+    )
+    subject = f"Your free {plan_label} trial is active"
+    return await send_notification_email(to_email, subject, html)
+
+
+async def send_trial_reminder_email(*, to_email: str, user_name: Optional[str], plan: str, billing_url: str, trial_ends_at: Optional[str], days_left: int) -> Optional[dict]:
+    plan_label = plan.title()
+    safe_name = escape(user_name or "there")
+    day_label = "day" if days_left == 1 else "days"
+    html = render_trial_status_email_html(
+        heading=f"Your free trial ends in {days_left} {day_label}",
+        body=(
+            f"Hi {safe_name}, your {plan_label} free trial is ending soon. "
+            f"Billing will resume in about {days_left} {day_label} unless you change or cancel your plan."
+        ),
+        plan=plan_label,
+        billing_url=billing_url,
+        trial_ends_at=trial_ends_at or "soon",
+        cta_label="Review Billing",
+        helper_text="If you want to change plan before billing, Billing Center has the upgrade, downgrade, and cancel controls.",
+    )
+    subject = f"Your free {plan_label} trial ends in {days_left} {day_label}"
+    return await send_notification_email(to_email, subject, html)
+
+
+async def send_trial_activation_email_for_transaction(transaction: dict) -> Optional[dict]:
+    txn_id = (transaction.get("id") or "").strip()
+    if not txn_id:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    locked_transaction = await db.payment_transactions.find_one_and_update(
+        {
+            "id": txn_id,
+            "$or": [
+                {"trial_activation_email_status": {"$exists": False}},
+                {"trial_activation_email_status": None},
+                {"trial_activation_email_status": {"$in": ["failed"]}},
+            ],
+        },
+        {"$set": {
+            "trial_activation_email_status": "processing",
+            "trial_activation_email_attempted_at": now,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not locked_transaction:
+        return None
+
+    recipient_email = (locked_transaction.get("user_email") or transaction.get("user_email") or "").strip()
+    user_id = (locked_transaction.get("user_id") or transaction.get("user_id") or "").strip()
+    user_name = None
+    trial_ends_at = None
+    if user_id:
+        try:
+            user_record = await db.users.find_one(
+                {"_id": resolve_user_record_id(user_id)},
+                {"_id": 0, "name": 1, "artist_name": 1, "label_name": 1, "subscription_current_period_end": 1},
+            )
+            if user_record:
+                user_name = (user_record.get("name") or user_record.get("artist_name") or user_record.get("label_name") or "").strip() or None
+                trial_ends_at = (user_record.get("subscription_current_period_end") or "").strip() or None
+                recipient_email = recipient_email or (user_record.get("email") or "").strip()
+        except Exception:
+            pass
+
+    if not recipient_email:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "trial_activation_email_status": "failed",
+                "trial_activation_email_error": "Missing recipient email",
+                "updated_at": now,
+            }},
+        )
+        return None
+
+    plan = (locked_transaction.get("trial_offer_plan") or locked_transaction.get("plan") or transaction.get("trial_offer_plan") or transaction.get("plan") or "label").strip().lower()
+    billing_url = f"{FRONTEND_URL}/billing"
+    subject_result = None
+    try:
+        subject_result = await send_trial_activated_email(
+            to_email=recipient_email,
+            user_name=user_name,
+            plan=plan,
+            billing_url=billing_url,
+            trial_ends_at=trial_ends_at,
+        )
+    except Exception as exc:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "trial_activation_email_status": "failed",
+                "trial_activation_email_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        logger.exception("Failed to send trial activation email for %s", txn_id)
+        return None
+
+    if not subject_result:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "trial_activation_email_status": "failed",
+                "trial_activation_email_error": "Email delivery not configured or failed",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return None
+
+    await db.payment_transactions.update_one(
+        {"id": txn_id},
+        {"$set": {
+            "trial_activation_email_status": "sent",
+            "trial_activation_email_sent_at": datetime.now(timezone.utc).isoformat(),
+            "trial_activation_email_error": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+    return subject_result
+
+
+async def send_trial_reminder_email_for_user(user: dict, *, days_left: int) -> Optional[dict]:
+    user_id = str(user.get("_id") or "").strip()
+    if not user_id:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    locked_user = await db.users.find_one_and_update(
+        {
+            "_id": resolve_user_record_id(user_id),
+            "$or": [
+                {"trial_reminder_email_status": {"$exists": False}},
+                {"trial_reminder_email_status": None},
+                {"trial_reminder_email_status": {"$in": ["failed"]}},
+            ],
+        },
+        {"$set": {
+            "trial_reminder_email_status": "processing",
+            "trial_reminder_email_attempted_at": now,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not locked_user:
+        return None
+
+    recipient_email = (locked_user.get("email") or "").strip()
+    user_name = (locked_user.get("name") or locked_user.get("artist_name") or locked_user.get("label_name") or "").strip() or None
+    plan = (locked_user.get("subscription_plan") or locked_user.get("active_paid_plan") or locked_user.get("plan") or "").strip().lower()
+    trial_ends_at = (locked_user.get("subscription_current_period_end") or "").strip() or None
+
+    if not recipient_email or not trial_ends_at:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user_id)},
+            {"$set": {
+                "trial_reminder_email_status": "failed",
+                "trial_reminder_email_error": "Missing recipient email or trial end date",
+                "updated_at": now,
+            }},
+        )
+        return None
+
+    try:
+        email_result = await send_trial_reminder_email(
+            to_email=recipient_email,
+            user_name=user_name,
+            plan=plan or "trial",
+            billing_url=f"{FRONTEND_URL}/billing",
+            trial_ends_at=trial_ends_at,
+            days_left=days_left,
+        )
+    except Exception as exc:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user_id)},
+            {"$set": {
+                "trial_reminder_email_status": "failed",
+                "trial_reminder_email_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        logger.exception("Failed to send trial reminder email for %s", user_id)
+        return None
+
+    if not email_result:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user_id)},
+            {"$set": {
+                "trial_reminder_email_status": "failed",
+                "trial_reminder_email_error": "Email delivery not configured or failed",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return None
+
+    sent_at = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"$set": {
+            "trial_reminder_email_status": "sent",
+            "trial_reminder_email_sent_at": sent_at,
+            "trial_reminder_email_days_left": days_left,
+            "trial_reminder_email_error": None,
+            "updated_at": sent_at,
+        }},
+    )
+    return email_result
 
 
 async def grant_trial_offer_for_user(user: dict, admin: dict, *, plan: str, days: int = TRIAL_OFFER_DAYS) -> dict:
@@ -10753,6 +11100,10 @@ class AdminCancelSubscriptionRequest(BaseModel):
 
 class CancelMySubscriptionRequest(BaseModel):
     reason: Optional[str] = None
+
+
+class ChangeMySubscriptionPlanRequest(BaseModel):
+    plan: str
 
 
 class AdminTrialOfferRequest(BaseModel):
@@ -12035,6 +12386,8 @@ app = FastAPI(title="The Record Base API")
 api_router = APIRouter(prefix="/api")
 _catalog_reconciliation_task: Optional[asyncio.Task] = None
 _catalog_reconciliation_stop = asyncio.Event()
+_billing_trial_reminder_task: Optional[asyncio.Task] = None
+_billing_trial_reminder_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
 ensure_upload_dirs()
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
@@ -13660,6 +14013,115 @@ async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: 
     }
 
 
+@api_router.post("/billing/change-my-subscription")
+async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, request: Request):
+    user = await get_current_user(request)
+    if user.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
+
+    target_plan = (payload.plan or "").strip().lower()
+    if target_plan not in SELF_SERVE_PAID_PLANS:
+        raise HTTPException(status_code=400, detail="Unsupported subscription plan")
+
+    current_subscription = await get_active_paid_subscription(user)
+    if not current_subscription:
+        raise HTTPException(status_code=400, detail="You do not have an active paid subscription")
+
+    current_plan = (current_subscription.get("plan") or "").strip().lower()
+    if current_plan == target_plan:
+        return {
+            "message": "You are already on this plan",
+            "plan": target_plan,
+        }
+
+    if current_plan not in SELF_SERVE_PAID_PLANS:
+        raise HTTPException(status_code=403, detail="This plan must be changed from the admin billing center")
+
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe is not configured")
+
+    subscription_id = (current_subscription.get("subscription_id") or "").strip() or await get_checkout_session_subscription_id(current_subscription.get("session_id"))
+    if not subscription_id:
+        raise HTTPException(status_code=400, detail="Unable to locate the Stripe subscription to update")
+
+    subscription_item_id = await get_stripe_subscription_item_id(subscription_id)
+    if not subscription_item_id:
+        raise HTTPException(status_code=400, detail="Unable to locate the Stripe subscription item to update")
+
+    target_config = get_paid_plan_config(target_plan)
+    try:
+        subscription = await asyncio.to_thread(
+            stripe.Subscription.modify,
+            subscription_id,
+            items=[{"id": subscription_item_id, "price": target_config["price_id"]}],
+            cancel_at_period_end=False,
+            proration_behavior="create_prorations",
+        )
+    except Exception as exc:
+        logger.exception("Failed to change Stripe subscription %s for user %s", subscription_id, user.get("email"))
+        raise HTTPException(status_code=502, detail=f"Stripe plan change failed: {exc}") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    current_period_end = parse_stripe_timestamp(getattr(subscription, "current_period_end", None))
+    subscription_status = (getattr(subscription, "status", None) or current_subscription.get("subscription_status") or "active").strip().lower()
+    cancel_at_period_end = bool(getattr(subscription, "cancel_at_period_end", False))
+    canceled_at = parse_stripe_timestamp(getattr(subscription, "canceled_at", None))
+
+    current_txn = None
+    if subscription_id:
+        current_txn = await db.payment_transactions.find_one({"subscription_id": subscription_id}, {"_id": 0})
+    if not current_txn and current_subscription.get("session_id"):
+        current_txn = await db.payment_transactions.find_one({"session_id": current_subscription.get("session_id")}, {"_id": 0})
+
+    await update_billing_state_from_stripe_status(
+        user_id=str(user.get("_id") or ""),
+        txn=current_txn,
+        event_type="customer.subscription.updated",
+        stripe_status=subscription_status,
+        cancel_at_period_end=cancel_at_period_end,
+        current_period_end=current_period_end,
+        canceled_at=canceled_at,
+        payment_status=(current_txn or {}).get("payment_status") if current_txn else current_subscription.get("payment_status"),
+    )
+
+    user_record_id = resolve_user_record_id(user.get("_id"))
+    await db.users.update_one(
+        {"_id": user_record_id},
+        {"$set": {
+            "plan": target_plan,
+            "active_paid_plan": target_plan,
+            "plan_upgraded_at": now,
+            "subscription_status": subscription_status,
+            "subscription_cancel_at_period_end": cancel_at_period_end,
+            "subscription_current_period_end": current_period_end.isoformat() if current_period_end else user.get("subscription_current_period_end"),
+            "subscription_canceled_at": None,
+            "subscription_canceled_reason": None,
+            "subscription_canceled_by": None,
+            "updated_at": now,
+        }},
+    )
+
+    if current_txn:
+        txn_update = {
+            "plan": target_plan,
+            "subscription_status": subscription_status,
+            "subscription_cancel_at_period_end": cancel_at_period_end,
+            "subscription_current_period_end": current_period_end.isoformat() if current_period_end else None,
+            "updated_at": now,
+        }
+        await db.payment_transactions.update_one({"id": current_txn.get("id")}, {"$set": txn_update})
+
+    return {
+        "message": "Subscription plan updated",
+        "subscription_id": subscription_id,
+        "previous_plan": current_plan,
+        "plan": target_plan,
+        "subscription_status": subscription_status,
+        "current_period_end": current_period_end.isoformat() if current_period_end else None,
+        "cancel_at_period_end": cancel_at_period_end,
+    }
+
+
 @api_router.post("/billing/trial-offer/dismiss")
 async def dismiss_trial_offer(request: Request):
     user = await get_current_user(request)
@@ -13804,6 +14266,8 @@ async def stripe_webhook(request: Request):
                     )
             paid_transaction = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
             if paid_transaction:
+                if (paid_transaction.get("purpose") or "").strip().lower() == "plan_subscription" and paid_transaction.get("trial_offer_applied"):
+                    await send_trial_activation_email_for_transaction(paid_transaction)
                 await send_payment_receipt_email_for_transaction(paid_transaction)
 
         try:
@@ -18565,7 +19029,7 @@ async def get_youtube_resolution_release_options(request: Request):
 
     options = []
     for release in releases:
-        owner = owner_map.get(release.get("user_id"), {})
+        owner = owner_map.get(str(release.get("user_id") or ""), {})
         options.append({
             "id": release.get("id"),
             "title": release.get("title"),
@@ -18589,7 +19053,8 @@ async def get_admin_release_library(request: Request):
     owners = []
     for user_id in user_ids:
         try:
-            owners.append(await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0}))
+            owner_key = ObjectId(str(user_id))
+            owners.append(await db.users.find_one({"_id": owner_key}, {"password_hash": 0}))
         except Exception:
             continue
 
@@ -18618,7 +19083,7 @@ async def get_admin_release_library(request: Request):
 
     for release in releases:
         serialized = serialize_release(release)
-        owner = owner_map.get(release.get("user_id"), {
+        owner = owner_map.get(str(release.get("user_id") or ""), {
             "id": release.get("user_id"),
             "email": None,
             "name": "Unknown account",
@@ -18710,7 +19175,7 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     releases.sort(
         key=lambda release: (
             priority_rank.get((release.get("admin_priority") or "normal").lower(), 2),
-            owner_map.get(release.get("user_id"), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
+            owner_map.get(str(release.get("user_id") or ""), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
             release.get("release_date") or "9999-12-31",
             release.get("created_at") or "",
         )
@@ -18718,7 +19183,7 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     serialized_releases = []
     for release in releases:
         serialized = serialize_release(release)
-        serialized["owner"] = owner_map.get(release.get("user_id"))
+        serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
         serialized_releases.append(serialized)
     return serialized_releases
 
@@ -18764,7 +19229,7 @@ async def get_admin_vevo_channels(request: Request, status: Optional[str] = Quer
     payload = []
     for release in releases:
         serialized = serialize_release(release)
-        serialized["owner"] = owner_map.get(release.get("user_id"))
+        serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
         payload.append(serialized)
     return payload
 
@@ -21865,7 +22330,11 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
             ("p_line", ("p line", "p_line")),
             ("c_line", ("c line", "c_line")),
         ]:
-            value = _first_import_value(rows, *aliases)
+            if field_name == "isrc":
+                value_candidates = list(dict.fromkeys(row.get("isrc") for row in rows if row.get("isrc")))
+                value = value_candidates[0] if len(value_candidates) == 1 else ""
+            else:
+                value = _first_import_value(rows, *aliases)
             if not value:
                 continue
             if field_name in {"upc", "isrc", "original_upc", "original_isrc"}:
@@ -21909,7 +22378,6 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
         release_track_version = _first_import_value(rows, "track version")
         release_track_listing = _first_import_value(rows, "track listing", "track number", "track")
         release_track_id = _first_import_value(rows, "track id", "track_id", "source id")
-        release_track_isrc = sanitize_export_code(_first_import_value(rows, "track isrc", "isrc"))
         release_track_genre = _first_import_value(rows, "track genre")
         release_track_language = _first_import_value(rows, "track language")
         release_track_songwriters = _first_import_value(rows, "track songwriter names", "songwriter names")
@@ -21961,12 +22429,13 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
                 track_updates = {}
                 track_updated_fields = []
                 effective_track_title = release_track_title or (new_title if len(tracks) == 1 else "")
+                row_track_isrc = sanitize_export_code(row.get("isrc"))
 
                 if effective_track_title and effective_track_title != (track_entry.get("title") or ""):
                     track_updates["title"] = normalize_tier_title(effective_track_title)
                     track_updated_fields.append("title")
-                if release_track_isrc and release_track_isrc != sanitize_export_code(track_entry.get("isrc")):
-                    track_updates["isrc"] = release_track_isrc
+                if row_track_isrc and row_track_isrc != sanitize_export_code(track_entry.get("isrc")):
+                    track_updates["isrc"] = row_track_isrc
                     track_updated_fields.append("isrc")
                 if release_track_genre and release_track_genre != (track_entry.get("genre") or ""):
                     track_updates["genre"] = release_track_genre
@@ -22402,8 +22871,9 @@ async def seed_help_articles():
 
 @app.on_event("startup")
 async def startup():
-    global _catalog_reconciliation_task
+    global _catalog_reconciliation_task, _billing_trial_reminder_task
     _catalog_reconciliation_stop.clear()
+    _billing_trial_reminder_stop.clear()
     ensure_upload_dirs()
     await db.users.create_index("email", unique=True)
     await db.login_attempts.create_index("identifier")
@@ -22426,12 +22896,15 @@ async def startup():
         _catalog_reconciliation_task = asyncio.create_task(_catalog_reconciliation_loop())
     elif not CHROMAPRINT_ENABLE_AUTO_RECONCILIATION:
         logger.info("Chromaprint auto reconciliation is disabled by configuration.")
+    if _billing_trial_reminder_task is None or _billing_trial_reminder_task.done():
+        _billing_trial_reminder_task = asyncio.create_task(_billing_trial_reminder_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
 async def shutdown():
-    global _catalog_reconciliation_task
+    global _catalog_reconciliation_task, _billing_trial_reminder_task
     _catalog_reconciliation_stop.set()
+    _billing_trial_reminder_stop.set()
     if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
         _catalog_reconciliation_task.cancel()
         try:
@@ -22439,4 +22912,11 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _catalog_reconciliation_task = None
+    if _billing_trial_reminder_task and not _billing_trial_reminder_task.done():
+        _billing_trial_reminder_task.cancel()
+        try:
+            await _billing_trial_reminder_task
+        except asyncio.CancelledError:
+            pass
+    _billing_trial_reminder_task = None
     client.close()

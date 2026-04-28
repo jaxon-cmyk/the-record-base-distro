@@ -52,6 +52,78 @@ def test_pre_save_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in pre_save.keys()})
 
 
+def test_sanitize_export_code_treats_placeholders_as_missing():
+    assert server.sanitize_export_code("Not Assigned") == ""
+    assert server.sanitize_export_code("  QZTB-3266-8768  ") == "QZTB32668768"
+    assert server.sanitize_display_code("Not Assigned") == "Not Assigned"
+
+
+def test_song_metadata_import_keeps_not_assigned_rows_from_overwriting_isrc(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query, projection=None):
+            return FakeCursor(self.docs)
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    csv_content = "\n".join([
+        "Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Track Listing,Track ID,Track Title,ISRC",
+        "release-1,CAT-1,,Daniel Mennenga,Hard Times (Faith),2026-04-10,1,1977403778,Hard Times (Faith),QZTB32668768",
+        "release-1,CAT-1,,Daniel Mennenga,Hard Times (Faith),2026-04-10,2,1977403779,No Good In The Head,Not Assigned",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([
+            {
+                "id": "release-1",
+                "catalog_number": "CAT-1",
+                "title": "Hard Times (Faith)",
+                "release_date": "2026-04-10",
+                "primary_artists": ["Daniel Mennenga"],
+                "tracks": [
+                    {"id": "1977403778", "title": "Hard Times (Faith)", "isrc": None},
+                    {"id": "1977403779", "title": "No Good In The Head", "isrc": None},
+                ],
+            }
+        ]),
+    )
+
+    class FakeUploadFile:
+        filename = "catalog-overview.csv"
+
+        async def read(self):
+            return csv_content.encode("utf-8")
+
+    user = {"_id": "admin-1", "role": "admin", "plan": "label", "has_paid_subscription": True, "active_paid_plan": "label"}
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server._process_song_metadata_import(FakeUploadFile(), user, apply_updates=True))
+
+    updated_release = fake_db.releases.docs[0]
+    assert result["releases_updated"] == 1
+    assert updated_release["isrc"] == "QZTB32668768"
+    assert updated_release["tracks"][0]["isrc"] == "QZTB32668768"
+    assert updated_release["tracks"][1]["isrc"] is None
+
+
 def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
     class FakeSignupsCollection:
         def __init__(self):
@@ -192,6 +264,74 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     ai_summary = spec.get("paths", {}).get("/api/admin/releases/{release_id}/ai-summary")
     assert ai_summary is not None, "Admin AI summary route should exist in OpenAPI"
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
+
+
+def test_admin_release_library_handles_mixed_owner_id_types(monkeypatch):
+    owner_id = "0123456789abcdef01234567"
+    second_owner_id = "abcdef0123456789abcdef01"
+
+    class FakeCursor:
+      def __init__(self, items):
+          self.items = items
+
+      def sort(self, *_args, **_kwargs):
+          return self
+
+      async def to_list(self, _limit):
+          return list(self.items)
+
+    class FakeReleasesCollection:
+      def __init__(self, docs):
+          self.docs = [dict(doc) for doc in docs]
+
+      def find(self, query, projection=None):
+          return FakeCursor(self.docs)
+
+    class FakeUsersCollection:
+      def __init__(self, docs):
+          self.docs = {str(doc["_id"]): dict(doc) for doc in docs}
+
+      async def find_one(self, query, projection=None):
+          return dict(self.docs.get(str(query.get("_id")))) if str(query.get("_id")) in self.docs else None
+
+    releases = [
+        {
+            "id": "release-1",
+            "user_id": owner_id,
+            "title": "String Owner Release",
+            "primary_artists": ["Artist One"],
+            "label_name": "Label One",
+            "created_at": "2026-04-20T10:00:00+00:00",
+        },
+        {
+            "id": "release-2",
+            "user_id": server.ObjectId(second_owner_id),
+            "title": "ObjectId Owner Release",
+            "primary_artists": ["Artist Two"],
+            "label_name": "Label Two",
+            "created_at": "2026-04-21T10:00:00+00:00",
+        },
+    ]
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection(releases),
+        users=FakeUsersCollection([
+            {"_id": server.ObjectId(owner_id), "email": "owner1@example.com", "name": "Owner One", "label_name": "Label One", "artist_name": "Artist One", "role": "owner", "plan": "artist"},
+            {"_id": server.ObjectId(second_owner_id), "email": "owner2@example.com", "name": "Owner Two", "label_name": "Label Two", "artist_name": "Artist Two", "role": "owner", "plan": "label"},
+        ]),
+    )
+
+    async def fake_user(_request):
+        return {"_id": "admin-user", "role": "owner", "plan": "artist", "team_id": None}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    sections = asyncio.run(server.get_admin_release_library(SimpleNamespace()))
+
+    assert sections
+    flattened = [release for section in sections for group in section["groups"] for release in group["releases"]]
+    assert {release["id"] for release in flattened} == {"release-1", "release-2"}
+    assert all(release.get("owner") for release in flattened)
 
 
 def test_active_paid_subscription_best_effort_times_out_quickly(monkeypatch):
@@ -645,6 +785,149 @@ def test_grant_trial_offer_marks_user_and_sends_email(monkeypatch):
     assert captured["to_email"] == "trial@example.com"
     assert "free Label trial" in captured["subject"]
     assert "Billing Center" in captured["html"]
+
+
+def test_trial_activation_email_sends_once_for_transaction(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        def _matches(self, query, doc):
+            for key, value in query.items():
+                if key == "$or":
+                    if not any(self._matches(clause, doc) for clause in value):
+                        return False
+                    continue
+                doc_value = doc.get(key)
+                if isinstance(value, dict):
+                    if "$exists" in value:
+                        exists = key in doc
+                        if bool(value["$exists"]) != exists:
+                            return False
+                    if "$in" in value:
+                        if not any(str(doc_value) == str(candidate) for candidate in value["$in"]):
+                            return False
+                    continue
+                if str(doc_value) != str(value):
+                    return False
+            return True
+
+        async def find_one_and_update(self, query, update, return_document=None):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    transaction = {
+        "id": "txn-trial-1",
+        "user_id": "user-1",
+        "user_email": "trial@example.com",
+        "plan": "label",
+        "trial_offer_plan": "label",
+        "trial_offer_applied": True,
+        "subscription_id": "sub_trial_1",
+    }
+    user = {
+        "_id": "user-1",
+        "name": "Trial User",
+        "email": "trial@example.com",
+        "subscription_current_period_end": "2026-05-10T00:00:00+00:00",
+    }
+    fake_db = SimpleNamespace(
+        payment_transactions=UpdateableCollection([transaction]),
+        users=UpdateableCollection([user]),
+    )
+    captured = []
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured.append({"to_email": to_email, "subject": subject, "html": html})
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
+
+    first = asyncio.run(server.send_trial_activation_email_for_transaction(transaction))
+    second = asyncio.run(server.send_trial_activation_email_for_transaction(transaction))
+
+    assert first == {"sent": True}
+    assert second is None
+    assert len(captured) == 1
+    assert "free trial is active" in captured[0]["subject"].lower()
+    assert "open billing center" in captured[0]["html"].lower()
+    assert fake_db.payment_transactions.docs[0]["trial_activation_email_status"] == "sent"
+
+
+def test_trial_reminder_email_sends_once_for_due_subscription(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        def _matches(self, query, doc):
+            for key, value in query.items():
+                if key == "$or":
+                    if not any(self._matches(clause, doc) for clause in value):
+                        return False
+                    continue
+                doc_value = doc.get(key)
+                if isinstance(value, dict):
+                    if "$exists" in value:
+                        exists = key in doc
+                        if bool(value["$exists"]) != exists:
+                            return False
+                    if "$in" in value:
+                        if not any(str(doc_value) == str(candidate) for candidate in value["$in"]):
+                            return False
+                    continue
+                if str(doc_value) != str(value):
+                    return False
+            return True
+
+        async def find_one_and_update(self, query, update, return_document=None):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {
+        "_id": "user-1",
+        "name": "Trial User",
+        "email": "trial@example.com",
+        "plan": "label",
+        "active_paid_plan": "label",
+        "subscription_status": "trialing",
+        "subscription_current_period_end": "2026-05-02T00:00:00+00:00",
+    }
+    fake_db = SimpleNamespace(users=UpdateableCollection([user]), payment_transactions=FakeCollection([]))
+    captured = []
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured.append({"to_email": to_email, "subject": subject, "html": html})
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+    monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
+
+    first = asyncio.run(server.send_trial_reminder_email_for_user(user, days_left=2))
+    second = asyncio.run(server.send_trial_reminder_email_for_user(user, days_left=2))
+
+    assert first == {"sent": True}
+    assert second is None
+    assert len(captured) == 1
+    assert "ends in 2 days" in captured[0]["subject"].lower()
+    assert "review billing" in captured[0]["html"].lower()
+    assert fake_db.users.docs[0]["trial_reminder_email_status"] == "sent"
 
 
 def test_create_checkout_applies_trial_offer_to_subscription_session(monkeypatch):
@@ -1239,6 +1522,105 @@ def test_cancel_my_subscription_schedules_period_end_cancellation(monkeypatch):
     assert fake_db.users.docs[0]["subscription_status"] == "canceling"
     assert fake_db.users.docs[0]["subscription_cancel_at_period_end"] is True
     assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
+
+
+def test_change_my_subscription_updates_existing_stripe_subscription(monkeypatch):
+    class UpdateableCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if matches:
+                    return dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if not matches:
+                    continue
+                doc.update(update.get("$set", {}))
+                return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {
+        "_id": "user-1",
+        "role": "artist",
+        "plan": "growth",
+        "active_paid_plan": "growth",
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+    }
+    transaction = {
+        "id": "txn-1",
+        "user_id": "user-1",
+        "plan": "growth",
+        "payment_status": "paid",
+        "subscription_status": "active",
+        "subscription_id": "sub_123",
+        "session_id": "sess_123",
+        "created_at": "2026-04-20T10:00:00+00:00",
+    }
+
+    fake_db = SimpleNamespace(
+        users=UpdateableCollection([user]),
+        payment_transactions=UpdateableCollection([transaction]),
+    )
+    captured = {}
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    async def fake_active_subscription(_user):
+        return {
+            "plan": "growth",
+            "subscription_id": "sub_123",
+            "session_id": "sess_123",
+            "payment_status": "paid",
+            "subscription_status": "active",
+        }
+
+    def fake_retrieve(subscription_id, expand=None):
+        assert subscription_id == "sub_123"
+        return SimpleNamespace(
+            status="active",
+            cancel_at_period_end=False,
+            current_period_end=int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()),
+            canceled_at=None,
+            items=SimpleNamespace(data=[SimpleNamespace(id="si_123", price=SimpleNamespace(id="price_old"))]),
+        )
+
+    def fake_modify(subscription_id, **kwargs):
+        captured["subscription_id"] = subscription_id
+        captured["kwargs"] = kwargs
+        return SimpleNamespace(
+            status="active",
+            cancel_at_period_end=False,
+            current_period_end=int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()),
+            canceled_at=None,
+        )
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_active_subscription)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.Subscription, "retrieve", fake_retrieve)
+    monkeypatch.setattr(server.stripe.Subscription, "modify", fake_modify)
+
+    response = asyncio.run(server.change_my_subscription(server.ChangeMySubscriptionPlanRequest(plan="label"), SimpleNamespace()))
+
+    assert response["message"] == "Subscription plan updated"
+    assert response["previous_plan"] == "growth"
+    assert response["plan"] == "label"
+    assert captured["subscription_id"] == "sub_123"
+    assert captured["kwargs"]["items"][0]["price"] == server.get_paid_plan_config("label")["price_id"]
+    assert fake_db.users.docs[0]["plan"] == "label"
+    assert fake_db.users.docs[0]["active_paid_plan"] == "label"
+    assert fake_db.payment_transactions.docs[0]["plan"] == "label"
+    assert fake_db.payment_transactions.docs[0]["subscription_status"] == "active"
 
 
 def test_dashboard_stats_treat_distributed_releases_as_live_and_count_stream_history(monkeypatch):

@@ -217,6 +217,9 @@ export const billingAPI = {
   cancelMySubscription: (reason) => api.post('/billing/cancel-my-subscription', {
     reason: reason || undefined,
   }),
+  changeMySubscription: (plan) => api.post('/billing/change-my-subscription', {
+    plan,
+  }),
   dismissTrialOffer: () => api.post('/billing/trial-offer/dismiss'),
 };
 

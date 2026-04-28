@@ -10,14 +10,43 @@ const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
   ? 'Artist+'
   : (plan || '').charAt(0).toUpperCase() + (plan || '').slice(1));
 
+const PAID_PLAN_ORDER = ['manager', 'growth', 'label'];
+const PLAN_CATALOG = [
+  {
+    plan: 'manager',
+    label: 'Artist+',
+    price: '$5/year',
+    description: 'Light convenience tools, saved defaults, and reusable templates.',
+  },
+  {
+    plan: 'growth',
+    label: 'Growth',
+    price: '$7/year',
+    description: 'More analytics, daily stats, and stronger release control.',
+  },
+  {
+    plan: 'label',
+    label: 'Label',
+    price: '$10/year',
+    description: '100% royalties, custom branding, team management, and split tools.',
+  },
+];
+
+const getPlanRank = (plan) => PAID_PLAN_ORDER.indexOf((plan || '').toLowerCase());
+
 export default function Billing() {
   const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
+  const [changingPlan, setChangingPlan] = useState('');
+  const [cancelingSubscription, setCancelingSubscription] = useState(false);
   const displayPlanSlug = (summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist').toLowerCase();
   const displayPlan = formatPlanName(displayPlanSlug);
   const planStatus = (summary?.billing_status || summary?.subscription_status || (summary?.has_paid_subscription ? 'active' : 'free')).toLowerCase();
+  const currentPaidPlan = (summary?.active_paid_plan || displayPlanSlug || '').toLowerCase();
+  const currentRank = getPlanRank(currentPaidPlan);
+  const hasActivePaidSubscription = Boolean(summary?.has_paid_subscription);
   const statusLabels = {
     active: 'Active',
     trialing: 'Trialing',
@@ -31,20 +60,27 @@ export default function Billing() {
     free: 'Free',
   };
   const planStatusLabel = statusLabels[planStatus] || planStatus.toUpperCase();
+  const planActionLabels = {
+    upgrade: 'Upgrade',
+    downgrade: 'Downgrade',
+    trial: 'Start 7-Day Free Trial',
+    subscribe: 'Start Subscription',
+    current: 'Current Plan',
+  };
+
+  const loadSummary = async () => {
+    try {
+      const { data } = await billingAPI.getSummary();
+      setSummary(data);
+    } catch (err) {
+      console.error('Failed to load billing summary:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const { data } = await billingAPI.getSummary();
-        setSummary(data);
-      } catch (err) {
-        console.error('Failed to load billing summary:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    load();
+    loadSummary();
   }, []);
 
   useEffect(() => {
@@ -68,12 +104,68 @@ export default function Billing() {
     }
   };
 
+  const changePlan = async (plan) => {
+    setChangingPlan(plan);
+    try {
+      const { data } = await billingAPI.changeMySubscription(plan);
+      toast.success(data?.message || 'Subscription plan updated.');
+      await Promise.all([loadSummary(), refreshUser()]);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Could not change plan.');
+    } finally {
+      setChangingPlan('');
+    }
+  };
+
+  const cancelSubscription = async () => {
+    if (!window.confirm('Cancel this subscription at the end of the current billing period?')) {
+      return;
+    }
+
+    setCancelingSubscription(true);
+    try {
+      const { data } = await billingAPI.cancelMySubscription();
+      toast.success(data?.message || 'Subscription set to cancel at period end.');
+      await Promise.all([loadSummary(), refreshUser()]);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || err.message || 'Could not cancel subscription.');
+    } finally {
+      setCancelingSubscription(false);
+    }
+  };
+
+  const handlePlanAction = async (plan) => {
+    const targetRank = getPlanRank(plan);
+    if (hasActivePaidSubscription) {
+      if (targetRank === currentRank) {
+        return;
+      }
+      await changePlan(plan);
+      return;
+    }
+    await startCheckout(plan);
+  };
+
+  const getPlanActionLabel = (plan) => {
+    const targetRank = getPlanRank(plan);
+    if (hasActivePaidSubscription) {
+      if (targetRank === currentRank) {
+        return planActionLabels.current;
+      }
+      return targetRank > currentRank ? planActionLabels.upgrade : planActionLabels.downgrade;
+    }
+
+    return summary?.trial_offer?.plan === plan && summary?.trial_offer?.visible
+      ? planActionLabels.trial
+      : planActionLabels.subscribe;
+  };
+
   return (
     <Layout>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="mb-8">
           <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Billing Center</h1>
-          <p className="text-gray-400 mt-1">Track your plan, payment activity, and upgrade options in one place.</p>
+          <p className="text-gray-400 mt-1">Track your plan, payment activity, and subscription controls in one place.</p>
         </div>
 
         {loading ? (
@@ -89,7 +181,7 @@ export default function Billing() {
                 </div>
                 <div>
                   <h2 className="font-unbounded text-lg text-white">Current Plan</h2>
-                  <p className="text-sm text-gray-400">Your active account tier and next best upgrade path.</p>
+                  <p className="text-sm text-gray-400">Your active account tier, billing status, and plan switch options.</p>
                 </div>
               </div>
 
@@ -115,7 +207,7 @@ export default function Billing() {
                     ? 'Artist+ is selected for this account. Complete payment to activate the light annual upgrade and convenience tools.'
                     : planStatus === 'selected' && displayPlanSlug === 'growth'
                     ? 'Growth is selected for this account. Complete payment to activate analytics, release control, and priority support.'
-                    : 'You can upgrade here when you are ready for stronger collaboration and branding tools.'}
+                    : 'You can upgrade, downgrade, or cancel here when you are ready to change your billing setup.'}
                 </p>
               </div>
 
@@ -159,45 +251,84 @@ export default function Billing() {
                 </div>
               </div>
 
+              <div className="flex flex-wrap items-center gap-3 mb-6">
+                <Button
+                  onClick={cancelSubscription}
+                  disabled={!hasActivePaidSubscription || planStatus === 'canceling' || cancelingSubscription}
+                  className="border border-white/10 bg-white/5 text-white hover:bg-white/10"
+                >
+                  {cancelingSubscription
+                    ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Canceling...</>
+                    : planStatus === 'canceling'
+                    ? 'Cancellation Scheduled'
+                    : 'Cancel Subscription'}
+                </Button>
+                <p className="text-sm text-gray-400">
+                  {hasActivePaidSubscription
+                    ? 'You can cancel now, or switch to another plan below. Plan changes update the existing Stripe subscription.'
+                    : 'Choose a plan below to start billing.'}
+                </p>
+              </div>
+
               <div className="space-y-4">
-                {(summary?.recommended_upgrades || []).length === 0 ? (
-                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
-                    No paid upgrade is being recommended right now. If you need enterprise support, use the pricing page contact flow.
-                  </div>
-                ) : (
-                  summary.recommended_upgrades.map((upgrade) => {
-                    const upgradeCtaLabel = summary?.trial_offer?.plan === upgrade.plan && summary?.trial_offer?.visible
-                      ? 'Start 7-Day Free Trial'
-                      : 'Upgrade';
-                    return (
-                      <div key={upgrade.plan} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <div className="flex items-center gap-2 mb-2">
-                              <Sparkles className="w-4 h-4 text-[#66a8ff]" />
-                              <p className="text-white font-semibold">{upgrade.label}</p>
-                            </div>
-                            <p className="text-sm text-gray-400 mb-2">{upgrade.description}</p>
-                            {summary?.trial_offer?.plan === upgrade.plan && summary?.trial_offer?.visible && (
-                              <p className="text-xs text-cyan-200 mb-2">
-                                You have a preselected 7-day free trial available for this plan.
-                              </p>
+                {PLAN_CATALOG.map((planOption) => {
+                  const targetRank = getPlanRank(planOption.plan);
+                  const isCurrentPlan = hasActivePaidSubscription && targetRank === currentRank;
+                  const isDowngrade = hasActivePaidSubscription && currentRank > -1 && targetRank < currentRank;
+                  const isUpgrade = hasActivePaidSubscription && currentRank > -1 && targetRank > currentRank;
+                  const isTrialPlan = summary?.trial_offer?.plan === planOption.plan && summary?.trial_offer?.visible && !hasActivePaidSubscription;
+                  const actionLabel = getPlanActionLabel(planOption.plan);
+                  const isBusy = checkoutPlan === planOption.plan || changingPlan === planOption.plan;
+
+                  return (
+                    <div
+                      key={planOption.plan}
+                      className={`rounded-lg border p-4 ${isCurrentPlan ? 'border-[#0070f3]/40 bg-[#0070f3]/10' : 'border-white/10 bg-surface-elevated'}`}
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <div className="flex items-center gap-2 mb-2">
+                            <Sparkles className="w-4 h-4 text-[#66a8ff]" />
+                            <p className="text-white font-semibold">{planOption.label}</p>
+                            {isCurrentPlan && (
+                              <span className="rounded-full border border-[#66a8ff]/30 bg-[#66a8ff]/10 px-2 py-0.5 text-[11px] uppercase tracking-[0.16em] text-[#8ec0ff]">
+                                Current
+                              </span>
                             )}
-                            {['manager', 'growth'].includes((summary?.active_paid_plan || '').toLowerCase()) && upgrade.plan === 'label' && (
-                              <p className="text-xs text-emerald-300 mb-2">
-                                Upgrading from Artist+ or Growth to Label automatically refunds the unused portion of your current plan.
-                              </p>
-                            )}
-                            <p className="text-sm text-[#66a8ff]">{upgrade.price}</p>
                           </div>
-                          <Button onClick={() => startCheckout(upgrade.plan)} disabled={checkoutPlan === upgrade.plan} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                            {checkoutPlan === upgrade.plan ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Starting...</> : <>{upgradeCtaLabel}<ArrowRight className="w-4 h-4 ml-2" /></>}
-                          </Button>
+                          <p className="text-sm text-gray-400 mb-2">{planOption.description}</p>
+                          {isTrialPlan && (
+                            <p className="text-xs text-cyan-200 mb-2">
+                              You have a preselected 7-day free trial available for this plan.
+                            </p>
+                          )}
+                          {isDowngrade && (
+                            <p className="text-xs text-amber-200 mb-2">
+                              Downgrades update the active Stripe subscription right away and keep prorations handled by Stripe.
+                            </p>
+                          )}
+                          {isUpgrade && (
+                            <p className="text-xs text-emerald-300 mb-2">
+                              Upgrades update the active Stripe subscription right away and keep prorations handled by Stripe.
+                            </p>
+                          )}
+                          <p className="text-sm text-[#66a8ff]">{planOption.price}</p>
                         </div>
+                        <Button
+                          onClick={() => handlePlanAction(planOption.plan)}
+                          disabled={isBusy || isCurrentPlan}
+                          className={isCurrentPlan ? 'border border-white/10 bg-white/5 text-white' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
+                        >
+                          {isBusy
+                            ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Working...</>
+                            : isCurrentPlan
+                            ? planActionLabels.current
+                            : <>{actionLabel}<ArrowRight className="w-4 h-4 ml-2" /></>}
+                        </Button>
                       </div>
-                    );
-                  })
-                )}
+                    </div>
+                  );
+                })}
               </div>
             </section>
 
