@@ -2754,9 +2754,9 @@ def build_import_release_signature(release: dict) -> tuple[str, str, str]:
 
 def build_import_row_signature(row: dict) -> tuple[str, str, str]:
     return (
-        normalize_import_text(get_csv_value(row, "release title")),
-        normalize_import_artist_text(get_csv_value(row, "primary artist")),
-        normalize_import_date(get_csv_value(row, "release date")),
+        normalize_import_text(get_csv_value(row, "release title", "release_title")),
+        normalize_import_artist_text(get_csv_value(row, "primary artist", "primary_artist")),
+        normalize_import_date(get_csv_value(row, "release date", "release_date")),
     )
 
 
@@ -2769,8 +2769,8 @@ def build_track_signature(track: dict) -> tuple[str, str]:
 
 def build_import_row_track_signature(row: dict) -> tuple[str, str]:
     return (
-        normalize_import_text(get_csv_value(row, "track title")),
-        normalize_track_version_text(get_csv_value(row, "track version")),
+        normalize_import_text(get_csv_value(row, "track title", "track_title")),
+        normalize_track_version_text(get_csv_value(row, "track version", "track_version")),
     )
 
 
@@ -10610,6 +10610,18 @@ def resolve_label_finance_owner_id(user: dict):
     return resolve_user_record_id(team_owner_id)
 
 
+async def get_billing_target_user(user: dict) -> tuple[dict, object]:
+    billing_owner_id = resolve_label_finance_owner_id(user)
+    current_user_id = resolve_user_record_id(user.get("_id"))
+    if billing_owner_id == current_user_id:
+        return user, billing_owner_id
+
+    owner_doc = await db.users.find_one({"_id": billing_owner_id})
+    if owner_doc:
+        return owner_doc, billing_owner_id
+    return user, current_user_id
+
+
 async def log_compliance_event(*, admin_user: dict, artist_user: dict, action: str, occurred_at: datetime) -> None:
     admin_name = (admin_user.get("name") or admin_user.get("email") or "Admin").strip()
     artist_name = (
@@ -13900,13 +13912,7 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
 @api_router.get("/billing/summary")
 async def get_billing_summary(request: Request):
     user = await get_current_user(request)
-    billing_user = user
-    billing_owner_id = resolve_label_finance_owner_id(user)
-    current_user_id = resolve_user_record_id(user.get("_id"))
-    if billing_owner_id != current_user_id:
-        owner_doc = await db.users.find_one({"_id": billing_owner_id})
-        if owner_doc:
-            billing_user = owner_doc
+    billing_user, billing_owner_id = await get_billing_target_user(user)
 
     trial_offer = get_trial_offer_state(billing_user)
 
@@ -14043,7 +14049,8 @@ async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: 
     if user.get("role") == "viewer":
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
 
-    current_subscription = await get_active_paid_subscription(user)
+    billing_user, _billing_owner_id = await get_billing_target_user(user)
+    current_subscription = await get_active_paid_subscription(billing_user)
     if not current_subscription:
         raise HTTPException(status_code=400, detail="You do not have an active paid subscription")
 
@@ -14051,7 +14058,7 @@ async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: 
     if plan not in SELF_SERVE_PAID_PLANS:
         raise HTTPException(status_code=403, detail="This plan must be canceled from the admin billing center")
 
-    result = await cancel_paid_subscription_at_period_end_for_user(user, payload.reason)
+    result = await cancel_paid_subscription_at_period_end_for_user(billing_user, payload.reason)
     return {
         "message": "Subscription set to cancel at period end",
         **result,
@@ -14068,7 +14075,8 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
     if target_plan not in SELF_SERVE_PAID_PLANS:
         raise HTTPException(status_code=400, detail="Unsupported subscription plan")
 
-    current_subscription = await get_active_paid_subscription(user)
+    billing_user, _billing_owner_id = await get_billing_target_user(user)
+    current_subscription = await get_active_paid_subscription(billing_user)
     if not current_subscription:
         raise HTTPException(status_code=400, detail="You do not have an active paid subscription")
 
@@ -14119,7 +14127,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         current_txn = await db.payment_transactions.find_one({"session_id": current_subscription.get("session_id")}, {"_id": 0})
 
     await update_billing_state_from_stripe_status(
-        user_id=str(user.get("_id") or ""),
+        user_id=str(billing_user.get("_id") or ""),
         txn=current_txn,
         event_type="customer.subscription.updated",
         stripe_status=subscription_status,
@@ -14129,7 +14137,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         payment_status=(current_txn or {}).get("payment_status") if current_txn else current_subscription.get("payment_status"),
     )
 
-    user_record_id = resolve_user_record_id(user.get("_id"))
+    user_record_id = resolve_user_record_id(billing_user.get("_id"))
     await db.users.update_one(
         {"_id": user_record_id},
         {"$set": {
@@ -14138,7 +14146,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
             "plan_upgraded_at": now,
             "subscription_status": subscription_status,
             "subscription_cancel_at_period_end": cancel_at_period_end,
-            "subscription_current_period_end": current_period_end.isoformat() if current_period_end else user.get("subscription_current_period_end"),
+            "subscription_current_period_end": current_period_end.isoformat() if current_period_end else billing_user.get("subscription_current_period_end"),
             "subscription_canceled_at": None,
             "subscription_canceled_reason": None,
             "subscription_canceled_by": None,
@@ -21938,6 +21946,15 @@ async def _process_catalog_isrc_import(
         current_upc = sanitize_export_code(release.get("upc"))
         current_isrc = sanitize_export_code(release.get("isrc"))
         tracks = copy.deepcopy(release.get("tracks") or [])
+        ordered_rows = sorted(
+            rows,
+            key=lambda row: (
+                0 if str(row.get("track_listing") or "").strip().isdigit() else 1,
+                int(str(row.get("track_listing")).strip()) if str(row.get("track_listing") or "").strip().isdigit() else 0,
+                int(row.get("row_number") or 0),
+            ),
+        )
+        row_sequence_index_map = {id(row): index for index, row in enumerate(ordered_rows)}
 
         new_upc = next((row.get("upc") for row in rows if row.get("upc")), "")
         if new_upc and new_upc != current_upc:
@@ -21964,9 +21981,16 @@ async def _process_catalog_isrc_import(
                             matched_track_index = track_index
                             break
                 if matched_track_index is None and str(row.get("track_listing") or "").strip().isdigit():
-                    listing_index = int(str(row.get("track_listing")).strip()) - 1
-                    if 0 <= listing_index < len(tracks):
-                        matched_track_index = listing_index
+                    row_listing_value = int(str(row.get("track_listing")).strip())
+                    for track_index, track in enumerate(tracks):
+                        candidate_track_number = str(track.get("track_number") or track.get("track") or "").strip()
+                        if candidate_track_number.isdigit() and int(candidate_track_number) == row_listing_value:
+                            matched_track_index = track_index
+                            break
+                    if matched_track_index is None:
+                        listing_index = row_listing_value - 1
+                        if 0 <= listing_index < len(tracks):
+                            matched_track_index = listing_index
                 if matched_track_index is None and len(tracks) == 1:
                     matched_track_index = 0
                 if matched_track_index is None:
@@ -21983,6 +22007,10 @@ async def _process_catalog_isrc_import(
                         row_track_signature[0] == release_title_signature or row_track_signature == first_track_signature
                     ):
                         matched_track_index = 0
+                if matched_track_index is None and len(rows) <= len(tracks):
+                    row_sequence_index = row_sequence_index_map.get(id(row))
+                    if row_sequence_index is not None and 0 <= row_sequence_index < len(tracks):
+                        matched_track_index = row_sequence_index
 
             if matched_track_index is not None and matched_track_index < len(tracks):
                 track_entry = tracks[matched_track_index]

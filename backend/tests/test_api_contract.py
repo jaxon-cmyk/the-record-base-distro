@@ -194,6 +194,80 @@ def test_catalog_isrc_import_matches_by_release_id_and_track_id(monkeypatch):
     assert updated_release["tracks"][1]["isrc"] is None
 
 
+def test_catalog_isrc_import_matches_album_rows_by_track_title_when_listing_is_absolute(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query, projection=None):
+            return FakeCursor(self.docs)
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Track Listing,Track ID,Track Title,Track Version,ISRC,Release Link",
+        "jaxon@therecordbase.com,release-come-alive,TOOLOST3001074436,0672896188768,Daniel Mennenga,Come Alive,2026-07-03,61,1977483725,Hard Times (Faith),,QZTB32668768,https://too.fm/comealive",
+        "jaxon@therecordbase.com,release-come-alive,TOOLOST3001074436,0672896188768,Daniel Mennenga,Come Alive,2026-07-03,62,1977483726,No Good In The Head,,QT4K32675980,https://too.fm/comealive",
+        "jaxon@therecordbase.com,release-come-alive,TOOLOST3001074436,0672896188768,Daniel Mennenga,Come Alive,2026-07-03,63,1977483727,Sold Out,,QT4K32675981,https://too.fm/comealive",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([
+            {
+                "id": "release-come-alive",
+                "catalog_number": "TOOLOST3001074436",
+                "title": "Come Alive",
+                "release_date": "2026-07-03",
+                "upc": None,
+                "isrc": None,
+                "primary_artists": ["Daniel Mennenga"],
+                "tracks": [
+                    {"title": "Hard Times (Faith)", "isrc": None},
+                    {"title": "No Good In The Head", "isrc": None},
+                    {"title": "Sold Out", "isrc": None},
+                ],
+            }
+        ]),
+    )
+
+    class FakeUploadFile:
+        filename = "catalog-overview.csv"
+
+        async def read(self):
+            return csv_content.encode("utf-8")
+
+    user = {"_id": "admin-1", "role": "owner", "plan": "enterprise", "has_paid_subscription": True, "active_paid_plan": "enterprise"}
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server._process_catalog_isrc_import(FakeUploadFile(), user, apply_updates=True, release_scope_query={}))
+
+    updated_release = fake_db.releases.docs[0]
+    assert result["releases_updated"] == 1
+    assert result["rows_matched"] == 3
+    assert result["track_updates"] == 3
+    assert updated_release["upc"] == "0672896188768"
+    assert updated_release["isrc"] == "QZTB32668768"
+    assert updated_release["tracks"][0]["isrc"] == "QZTB32668768"
+    assert updated_release["tracks"][1]["isrc"] == "QT4K32675980"
+    assert updated_release["tracks"][2]["isrc"] == "QT4K32675981"
+
+
 def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
     class FakeSignupsCollection:
         def __init__(self):
@@ -1663,6 +1737,74 @@ def test_cancel_my_subscription_schedules_period_end_cancellation(monkeypatch):
     assert response["previous_plan"] == "manager"
     assert fake_db.users.docs[0]["subscription_status"] == "canceling"
     assert fake_db.users.docs[0]["subscription_cancel_at_period_end"] is True
+    assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
+
+
+def test_cancel_my_subscription_uses_billing_owner_for_team_accounts(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if all(str(doc.get(key)) == str(value) for key, value in query.items()):
+                    return dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if not matches:
+                    continue
+                doc.update(update.get("$set", {}))
+                return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    seat_user = {
+        "_id": "seat-1",
+        "role": "label_manager",
+        "plan": "artist",
+        "team_id": "owner-1",
+        "team_access_enabled": True,
+    }
+    owner_user = {
+        "_id": "owner-1",
+        "role": "label_owner",
+        "plan": "label",
+        "active_paid_plan": "label",
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+    }
+    transaction = {
+        "id": "txn-owner-1",
+        "user_id": "owner-1",
+        "plan": "label",
+        "payment_status": "paid",
+        "subscription_id": "sub_owner_123",
+        "created_at": "2026-04-20T10:00:00+00:00",
+    }
+
+    fake_db = SimpleNamespace(
+        users=UpdateableCollection([seat_user, owner_user]),
+        payment_transactions=UpdateableCollection([transaction]),
+    )
+
+    class FakeSubscription:
+        status = "active"
+        current_period_end = int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp())
+        canceled_at = None
+
+    async def fake_current_user(_request):
+        return dict(seat_user)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.Subscription, "modify", lambda *args, **kwargs: FakeSubscription())
+
+    response = asyncio.run(server.cancel_my_subscription(server.CancelMySubscriptionRequest(reason="No longer needed"), SimpleNamespace()))
+
+    assert response["message"] == "Subscription set to cancel at period end"
+    assert fake_db.users.docs[1]["subscription_status"] == "canceling"
+    assert fake_db.users.docs[1]["subscription_cancel_at_period_end"] is True
     assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
 
 
