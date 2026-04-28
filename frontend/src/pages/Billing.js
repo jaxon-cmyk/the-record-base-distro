@@ -41,6 +41,7 @@ export default function Billing() {
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const [changingPlan, setChangingPlan] = useState('');
   const [cancelingSubscription, setCancelingSubscription] = useState(false);
+  const [cancelConfirmationArmed, setCancelConfirmationArmed] = useState(false);
   const [billingActionMessage, setBillingActionMessage] = useState('');
   const [billingActionError, setBillingActionError] = useState('');
   const displayPlanSlug = (summary?.current_plan || summary?.active_paid_plan || user?.active_paid_plan || user?.plan || 'artist').toLowerCase();
@@ -137,7 +138,9 @@ export default function Billing() {
   };
 
   const cancelSubscription = async () => {
-    if (!window.confirm('Cancel this subscription at the end of the current billing period?')) {
+    if (!cancelConfirmationArmed) {
+      setCancelConfirmationArmed(true);
+      setBillingActionError('');
       return;
     }
 
@@ -153,6 +156,7 @@ export default function Billing() {
         subscription_cancel_at_period_end: true,
         subscription_current_period_end: data?.current_period_end || current.subscription_current_period_end,
       }) : current);
+      setCancelConfirmationArmed(false);
       toast.success(data?.message || 'Subscription set to cancel at period end.');
       await Promise.all([loadSummary(), refreshUser()]);
     } catch (err) {
@@ -297,21 +301,28 @@ export default function Billing() {
 
               <div className="flex flex-wrap items-center gap-3 mb-6">
                 <Button
+                  type="button"
                   onClick={cancelSubscription}
                   disabled={!hasActivePaidSubscription || planStatus === 'canceling' || hasBillingActionInFlight}
                   className={planStatus === 'canceling'
                     ? 'border border-white/10 bg-white/5 text-white'
+                    : cancelConfirmationArmed
+                    ? 'bg-amber-500 hover:bg-amber-400 text-black'
                     : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
                 >
                   {cancelingSubscription
                     ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Working...</>
                     : planStatus === 'canceling'
                     ? 'Cancellation Scheduled'
+                    : cancelConfirmationArmed
+                    ? 'Confirm Cancel'
                     : 'Cancel Subscription'}
                 </Button>
                 <p className="text-sm text-gray-400">
                   {hasActivePaidSubscription
-                    ? 'You can cancel now, or switch to another plan below. Plan changes update the existing Stripe subscription.'
+                    ? cancelConfirmationArmed
+                      ? 'Click again to confirm cancellation at the end of the current billing period.'
+                      : 'You can cancel now, or switch to another plan below. Plan changes update the existing Stripe subscription.'
                     : 'Choose a plan below to start billing.'}
                 </p>
               </div>
