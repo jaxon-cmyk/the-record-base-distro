@@ -9691,14 +9691,14 @@ async def get_checkout_session_payment_intent_id(session_id: str) -> Optional[st
         logger.warning("Unable to retrieve checkout session %s for refund lookup: %s", session_id, exc)
         return None
 
-    payment_intent_id = extract_stripe_object_id(getattr(session, "payment_intent", None))
+    payment_intent_id = extract_stripe_object_id(get_stripe_object_field(session, "payment_intent"))
     if payment_intent_id:
         return payment_intent_id
 
-    subscription = getattr(session, "subscription", None)
-    latest_invoice = getattr(subscription, "latest_invoice", None) if subscription else None
+    subscription = get_stripe_object_field(session, "subscription")
+    latest_invoice = get_stripe_object_field(subscription, "latest_invoice") if subscription else None
     if latest_invoice:
-        return extract_stripe_object_id(getattr(latest_invoice, "payment_intent", None))
+        return extract_stripe_object_id(get_stripe_object_field(latest_invoice, "payment_intent"))
     return None
 
 
@@ -10322,9 +10322,9 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
         logger.exception("Failed to schedule Stripe subscription cancellation %s for user %s", subscription_id, user.get("email"))
         raise HTTPException(status_code=502, detail=f"Stripe cancellation failed: {exc}") from exc
 
-    canceled_at = parse_stripe_timestamp(getattr(subscription, "canceled_at", None))
-    current_period_end = parse_stripe_timestamp(getattr(subscription, "current_period_end", None))
-    subscription_status = (getattr(subscription, "status", None) or current_subscription.get("subscription_status") or "active").strip().lower()
+    canceled_at = parse_stripe_timestamp(get_stripe_object_field(subscription, "canceled_at"))
+    current_period_end = parse_stripe_timestamp(get_stripe_object_field(subscription, "current_period_end"))
+    subscription_status = (get_stripe_object_field(subscription, "status") or current_subscription.get("subscription_status") or "active").strip().lower()
     cancel_reason = (reason or "").strip() or "Canceled by user from account settings"
 
     await update_billing_state_from_stripe_status(
@@ -14172,10 +14172,10 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         raise HTTPException(status_code=502, detail=f"Stripe plan change failed: {exc}") from exc
 
     now = datetime.now(timezone.utc).isoformat()
-    current_period_end = parse_stripe_timestamp(getattr(subscription, "current_period_end", None))
-    subscription_status = (getattr(subscription, "status", None) or current_subscription.get("subscription_status") or "active").strip().lower()
-    cancel_at_period_end = bool(getattr(subscription, "cancel_at_period_end", False))
-    canceled_at = parse_stripe_timestamp(getattr(subscription, "canceled_at", None))
+    current_period_end = parse_stripe_timestamp(get_stripe_object_field(subscription, "current_period_end"))
+    subscription_status = (get_stripe_object_field(subscription, "status") or current_subscription.get("subscription_status") or "active").strip().lower()
+    cancel_at_period_end = bool(get_stripe_object_field(subscription, "cancel_at_period_end"))
+    canceled_at = parse_stripe_timestamp(get_stripe_object_field(subscription, "canceled_at"))
 
     current_txn = None
     if subscription_id:

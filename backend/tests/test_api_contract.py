@@ -1874,6 +1874,76 @@ def test_cancel_my_subscription_falls_back_to_paid_transaction_subscription_id(m
     assert fake_db.payment_transactions.docs[0]["subscription_status"] == "canceling"
 
 
+def test_cancel_my_subscription_resolves_subscription_from_session_only_dict_payload(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                matches = all(str(doc.get(key)) == str(value) for key, value in query.items())
+                if not matches:
+                    continue
+                doc.update(update.get("$set", {}))
+                return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    user = {
+        "_id": "user-1",
+        "role": "artist",
+        "plan": "growth",
+        "active_paid_plan": "growth",
+        "has_paid_subscription": True,
+        "subscription_status": "active",
+        "subscription_current_period_end": "2026-05-01T00:00:00+00:00",
+        "subscription_id": None,
+        "subscription_session_id": "cs_only_123",
+    }
+    transaction = {
+        "id": "txn-1",
+        "user_id": "user-1",
+        "plan": "growth",
+        "payment_status": "paid",
+        "subscription_id": None,
+        "session_id": "cs_only_123",
+        "created_at": "2026-04-20T10:00:00+00:00",
+    }
+
+    fake_db = SimpleNamespace(
+        users=UpdateableCollection([user]),
+        payment_transactions=UpdateableCollection([transaction]),
+    )
+
+    captured = {}
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    def fake_session_retrieve(session_id, expand=None):
+        assert session_id == "cs_only_123"
+        return {"id": session_id, "subscription": {"id": "sub_from_session"}}
+
+    def fake_modify(subscription_id, **kwargs):
+        captured["subscription_id"] = subscription_id
+        captured["cancel_at_period_end"] = kwargs.get("cancel_at_period_end")
+        return {
+            "id": subscription_id,
+            "status": "active",
+            "current_period_end": int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()),
+            "canceled_at": None,
+        }
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
+    monkeypatch.setattr(server.stripe.checkout.Session, "retrieve", fake_session_retrieve)
+    monkeypatch.setattr(server.stripe.Subscription, "modify", fake_modify)
+
+    response = asyncio.run(server.cancel_my_subscription(server.CancelMySubscriptionRequest(reason="Need to stop for now"), SimpleNamespace()))
+
+    assert response["message"] == "Subscription set to cancel at period end"
+    assert captured["subscription_id"] == "sub_from_session"
+    assert captured["cancel_at_period_end"] is True
+    assert fake_db.users.docs[0]["subscription_status"] == "canceling"
+
+
 def test_get_active_paid_subscription_matches_object_id_transaction_user_ids(monkeypatch):
     owner_id = server.ObjectId("0123456789abcdef01234567")
     user = {
