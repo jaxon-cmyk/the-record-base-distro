@@ -3,8 +3,14 @@ import { Mail, MessageSquare, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 export default function Contact() {
+  useDocumentMeta({
+    title: 'Contact | The Record Base',
+    description: 'Reach support, corporate, and enterprise teams at The Record Base through the right public contact paths.',
+  });
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
       <nav className="sticky top-0 z-50 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">

@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
-import { SiteFooter } from '../components/SiteFooter';
 import { Music, Zap, Shield, Users, ArrowRight, Check, Radio, Sparkles, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { publicAPI } from '../lib/api';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { SiteFooter } from '../components/SiteFooter';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 const features = [
   {
@@ -83,8 +84,39 @@ const comparisonPoints = [
   'Team activity, approvals, and readiness tracking in one product',
 ];
 
+const platformPills = ['Spotify', 'Apple Music', 'YouTube Music', 'TikTok', 'Amazon Music', 'Deezer'];
+
+const solutionCards = [
+  {
+    title: 'Artists',
+    body: 'Start free, publish smarter links, and keep the release workflow light.',
+    to: '/artists',
+  },
+  {
+    title: 'Labels',
+    body: 'Manage roster releases, branding, and splits without a patchwork stack.',
+    to: '/labels',
+  },
+  {
+    title: 'Managers',
+    body: 'Run multi-artist launches with reusable templates and clearer oversight.',
+    to: '/managers',
+  },
+];
+
+const workflowSteps = [
+  ['Sign up', 'Choose the artist path or move into pricing when your workflow grows.'],
+  ['Prepare the release', 'Lock metadata, artwork, and timing into one release workflow.'],
+  ['Publish the assets', 'Launch smart links, pre-save pages, and public artist pages together.'],
+  ['Review the result', 'Use the same system to capture fans, support the roster, and improve the next drop.'],
+];
+
 export default function Home() {
   const [newsPosts, setNewsPosts] = useState([]);
+  useDocumentMeta({
+    title: 'The Record Base | Music Distribution',
+    description: 'Distribute music, launch smarter releases, and manage label workflows with a public-facing platform built for artists, labels, and managers.',
+  });
 
   useEffect(() => {
     const loadNews = async () => {
@@ -114,9 +146,19 @@ export default function Home() {
               </span>
             </Link>
             <div className="flex items-center gap-4">
+              <Link to="/artists">
+                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-artists">
+                  Artists
+                </Button>
+              </Link>
               <Link to="/news">
                 <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-news">
                   News
+                </Button>
+              </Link>
+              <Link to="/compare">
+                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-compare">
+                  Compare
                 </Button>
               </Link>
               <Link to="/pricing">
@@ -129,7 +171,7 @@ export default function Home() {
                   Login
                 </Button>
               </Link>
-              <Link to="/signup">
+              <Link to="/signup" state={{ plan: 'artist' }}>
                 <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="nav-signup">
                   Get Started
                 </Button>
@@ -170,7 +212,7 @@ export default function Home() {
               and build your brand with custom label branding.
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link to="/signup">
+              <Link to="/signup" state={{ plan: 'artist' }}>
                 <Button 
                   size="lg" 
                   className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8 py-6 text-lg glow-blue-hover"
@@ -227,6 +269,36 @@ export default function Home() {
                 <span className="text-[#66a8ff] mr-2">✓</span>
                 {signal}
               </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="py-20 border-y border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
+            <div>
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Who it&apos;s for</p>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">Three entry points, one product.</h2>
+            </div>
+            <Link to="/compare">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                Compare the workflows
+                <ArrowRight className="ml-2 w-4 h-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-3">
+            {solutionCards.map((card) => (
+              <Link key={card.title} to={card.to} className="group rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+                <div className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">{card.title}</div>
+                <p className="text-gray-300 leading-7">{card.body}</p>
+                <div className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-[#66a8ff] transition-colors group-hover:text-white">
+                  Explore the page
+                  <ArrowRight className="w-4 h-4" />
+                </div>
+              </Link>
             ))}
           </div>
         </div>
@@ -371,16 +443,12 @@ export default function Home() {
       <section className="py-20 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-14">
-            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Visual Workflow</p>
-            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From roster setup to release day.</h2>
-            <p className="text-gray-400 max-w-2xl mx-auto">A tighter sequence for artists, managers, and label teams.</p>
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">How it works</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From signup to distribution in a few clear steps.</h2>
+            <p className="text-gray-400 max-w-2xl mx-auto">The flow is short on purpose so artists and teams can move faster without losing structure.</p>
           </div>
-          <div className="grid md:grid-cols-3 gap-5">
-            {[
-              ['Build Artist Profiles', 'Create public-ready artist pages with links, tags, and roster notes.'],
-              ['Launch From Command Center', 'Track readiness, campaign assets, fan signups, and team activity per release.'],
-              ['Turn Attention Into Retention', 'Tag fans, export campaign kits, and follow up on release day with a cleaner CRM loop.'],
-            ].map(([title, body], index) => (
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+            {workflowSteps.map(([title, body], index) => (
               <div key={title} className="rounded-2xl border border-white/10 bg-surface p-6">
                 <div className="text-[#66a8ff] font-unbounded text-sm mb-4">0{index + 1}</div>
                 <h3 className="font-unbounded text-xl text-white mb-2">{title}</h3>
@@ -434,8 +502,18 @@ export default function Home() {
       <section className="py-20 border-t border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-14">
-            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Proof & Demo</p>
-            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">A stronger story for artists and labels evaluating the switch.</h2>
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Proof & Reach</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">Trusted delivery surfaces plus a cleaner public story.</h2>
+            <p className="text-gray-400 max-w-2xl mx-auto">
+              The platform reach is broad, but the message is simple: release, support, and roster workflow stay in the same system.
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-3 mb-8">
+            {platformPills.map((platform) => (
+              <span key={platform} className="rounded-full border border-white/10 bg-surface px-4 py-2 text-sm text-gray-300">
+                {platform}
+              </span>
+            ))}
           </div>
           <div className="grid md:grid-cols-3 gap-5">
             {caseStudies.map((study) => (
@@ -453,23 +531,42 @@ export default function Home() {
 
       {/* CTA Section */}
       <section className="py-20 relative">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="font-unbounded text-3xl sm:text-4xl font-bold text-white mb-6" data-testid="cta-title">
-            Ready to Release Your Music?
-          </h2>
-          <p className="text-gray-400 mb-8 max-w-2xl mx-auto">
-            Join thousands of artists who trust The Record Base for their music distribution.
-          </p>
-          <Link to="/signup">
-            <Button 
-              size="lg" 
-              className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8 py-6 text-lg glow-blue animate-pulse-glow"
-              data-testid="final-cta"
-            >
-              Get Started Now
-              <ArrowRight className="ml-2 w-5 h-5" />
-            </Button>
-          </Link>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-14">
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Next step</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl font-bold text-white mb-4" data-testid="cta-title">
+              Choose the path that fits your workflow.
+            </h2>
+            <p className="text-gray-400 max-w-2xl mx-auto">
+              Start free if you are just getting going, or jump into pricing and support if you already know you need a label or enterprise setup.
+            </p>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-3">
+            <Link to="/signup" state={{ plan: 'artist' }} className="rounded-2xl border border-white/10 bg-surface p-6 text-left transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Artists</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Start free</h3>
+              <p className="text-gray-400 text-sm leading-6">Create your account and begin with the free artist path.</p>
+            </Link>
+            <Link to="/pricing" className="rounded-2xl border border-white/10 bg-surface p-6 text-left transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Labels</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">See pricing</h3>
+              <p className="text-gray-400 text-sm leading-6">Review label, manager, and enterprise options in one place.</p>
+            </Link>
+            <Link to="/contact" className="rounded-2xl border border-white/10 bg-surface p-6 text-left transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Enterprises</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Talk to sales</h3>
+              <p className="text-gray-400 text-sm leading-6">Reach the right team for migration, onboarding, or white-label conversations.</p>
+            </Link>
+          </div>
+
+          <div className="mt-10 text-center">
+            <Link to="/compare">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                Compare the workflows
+              </Button>
+            </Link>
+          </div>
         </div>
       </section>
 

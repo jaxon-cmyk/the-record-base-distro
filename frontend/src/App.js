@@ -11,6 +11,7 @@ import { publicAPI } from "./lib/api";
 import Home from "./pages/Home";
 import Pricing from "./pages/Pricing";
 import MusicNoteBadge from "./pages/MusicNoteBadge";
+import Compare from "./pages/Compare";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import ForgotPassword from "./pages/ForgotPassword";
@@ -63,6 +64,9 @@ import EnterpriseDashboard from "./pages/EnterpriseDashboard";
 import EnterpriseAccessDenied from "./pages/EnterpriseAccessDenied";
 import LabelWebsite from "./pages/LabelWebsite";
 import ArtistWebsite from "./pages/ArtistWebsite";
+import ArtistSolutions from "./pages/solutions/Artist";
+import LabelSolutions from "./pages/solutions/Label";
+import ManagerSolutions from "./pages/solutions/Manager";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -200,6 +204,7 @@ function App() {
           {/* Public Routes */}
           <Route path="/" element={<HomeRoute />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/compare" element={<Compare />} />
           <Route path="/music-note-badge" element={<MusicNoteBadge />} />
           <Route path="/badge-eligibility" element={<MusicNoteBadge />} />
           <Route path="/metadata-health-check" element={<MusicNoteBadge />} />
@@ -216,6 +221,12 @@ function App() {
           <Route path="/news" element={<News />} />
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/solutions/artist" element={<ArtistSolutions />} />
+          <Route path="/artists" element={<ArtistSolutions />} />
+          <Route path="/solutions/label" element={<LabelSolutions />} />
+          <Route path="/labels" element={<LabelSolutions />} />
+          <Route path="/solutions/manager" element={<ManagerSolutions />} />
+          <Route path="/managers" element={<ManagerSolutions />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms-of-service" element={<TermsOfService />} />

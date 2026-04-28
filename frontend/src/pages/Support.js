@@ -13,11 +13,16 @@ import {
 import { Button } from '../components/ui/button';
 import { publicAPI, statusAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 export default function Support() {
   const [articles, setArticles] = useState([]);
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
+  useDocumentMeta({
+    title: 'Support Center | The Record Base',
+    description: 'Browse public support articles, check live status, and contact the right team without logging in.',
+  });
 
   useEffect(() => {
     let active = true;

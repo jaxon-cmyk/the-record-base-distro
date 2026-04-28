@@ -6,10 +6,15 @@ import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 export default function News() {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
+  useDocumentMeta({
+    title: 'News | The Record Base',
+    description: 'Read updates, launch notes, and product announcements from The Record Base team.',
+  });
 
   useEffect(() => {
     const loadPosts = async () => {

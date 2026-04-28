@@ -62,6 +62,61 @@ const adminNavItems = [
   { path: '/admin/enterprise-access', label: 'Enterprise Access', roles: adminPanelRoles.enterpriseAccess, icon: Building2, group: 'Enterprise' },
 ];
 
+let notificationsCache = {
+  userKey: '',
+  items: [],
+  unreadCount: 0,
+  loadedAt: 0,
+  promise: null,
+};
+
+const NOTIFICATIONS_CACHE_KEY = 'therecordbase:notifications-cache';
+
+function readNotificationsCache() {
+  try {
+    const raw = window.localStorage.getItem(NOTIFICATIONS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      userKey: String(parsed.userKey || ''),
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      unreadCount: Number(parsed.unreadCount || 0),
+      loadedAt: Number(parsed.loadedAt || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeNotificationsCache(next) {
+  try {
+    window.localStorage.setItem(NOTIFICATIONS_CACHE_KEY, JSON.stringify({
+      userKey: next.userKey || '',
+      items: Array.isArray(next.items) ? next.items : [],
+      unreadCount: Number(next.unreadCount || 0),
+      loadedAt: Number(next.loadedAt || 0),
+    }));
+  } catch {
+    // Ignore storage errors and keep the in-memory cache working.
+  }
+}
+
+function clearNotificationsCacheStorage() {
+  try {
+    window.localStorage.removeItem(NOTIFICATIONS_CACHE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+if (typeof window !== 'undefined') {
+  const storedNotificationsCache = readNotificationsCache();
+  if (storedNotificationsCache?.userKey) {
+    notificationsCache = { ...storedNotificationsCache, promise: null };
+  }
+}
+
 export function Layout({ children }) {
   const { user, logout } = useAuth();
   const location = useLocation();
@@ -72,14 +127,15 @@ export function Layout({ children }) {
   const [accessDeniedMessage, setAccessDeniedMessage] = useState('');
   const [takedownBadgeCount, setTakedownBadgeCount] = useState(0);
   const [ticketBadgeCount, setTicketBadgeCount] = useState(0);
-  const [notifications, setNotifications] = useState([]);
-  const [notificationsUnreadCount, setNotificationsUnreadCount] = useState(0);
+  const [notifications, setNotifications] = useState(() => notificationsCache.items);
+  const [notificationsUnreadCount, setNotificationsUnreadCount] = useState(() => notificationsCache.unreadCount);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationsLastLoadedAt, setNotificationsLastLoadedAt] = useState(0);
+  const [notificationsLastLoadedAt, setNotificationsLastLoadedAt] = useState(() => notificationsCache.loadedAt);
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
   const [startingTrial, setStartingTrial] = useState(false);
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
+  const notificationsUserKey = user ? String(user._id || user.id || user.email || '') : '';
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -125,6 +181,14 @@ export function Layout({ children }) {
 
   useEffect(() => {
     if (!user) {
+      notificationsCache = {
+        userKey: '',
+        items: [],
+        unreadCount: 0,
+        loadedAt: 0,
+        promise: null,
+      };
+      clearNotificationsCacheStorage();
       setNotifications([]);
       setNotificationsUnreadCount(0);
       setNotificationsOpen(false);
@@ -133,22 +197,89 @@ export function Layout({ children }) {
       return;
     }
 
-    const loadNotifications = async () => {
+    if (notificationsCache.userKey !== notificationsUserKey) {
+      notificationsCache = {
+        userKey: notificationsUserKey,
+        items: [],
+        unreadCount: 0,
+        loadedAt: 0,
+        promise: null,
+      };
+      setNotifications([]);
+      setNotificationsUnreadCount(0);
+      setNotificationsLastLoadedAt(0);
+    }
+
+    let cancelled = false;
+
+    const syncNotifications = (next) => {
+      if (cancelled || notificationsUserKey !== notificationsCache.userKey) return;
+      setNotifications(next.items);
+      setNotificationsUnreadCount(next.unreadCount);
+      setNotificationsLastLoadedAt(next.loadedAt);
+      writeNotificationsCache(next);
+    };
+
+    const loadNotifications = async ({ force = false } = {}) => {
+      if (cancelled) return;
+
+      const isFresh = notificationsCache.userKey === notificationsUserKey
+        && notificationsCache.loadedAt
+        && Date.now() - notificationsCache.loadedAt < 60000;
+
+      if (!force && isFresh) {
+        syncNotifications(notificationsCache);
+        return;
+      }
+
+      if (notificationsCache.promise) {
+        setNotificationsLoading(true);
+        try {
+          const next = await notificationsCache.promise;
+          syncNotifications(next);
+        } finally {
+          if (!cancelled) setNotificationsLoading(false);
+        }
+        return;
+      }
+
       setNotificationsLoading(true);
+      const request = notificationsAPI.getAll(20)
+        .then(({ data }) => {
+          const next = {
+            userKey: notificationsUserKey,
+            items: data?.items || [],
+            unreadCount: data?.unread_count || 0,
+            loadedAt: Date.now(),
+          };
+          notificationsCache = { ...next, promise: null };
+          writeNotificationsCache(next);
+          return next;
+        })
+        .finally(() => {
+          if (notificationsCache.promise === request) {
+            notificationsCache.promise = null;
+          }
+        });
+
+      notificationsCache.promise = request;
+
       try {
-        const { data } = await notificationsAPI.getAll(20);
-        setNotifications(data?.items || []);
-        setNotificationsUnreadCount(data?.unread_count || 0);
-        setNotificationsLastLoadedAt(Date.now());
+        const next = await request;
+        syncNotifications(next);
       } catch (err) {
         console.error('Failed to load notifications:', err);
       } finally {
-        setNotificationsLoading(false);
+        if (!cancelled) setNotificationsLoading(false);
       }
     };
 
     loadNotifications();
-  }, [user]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [notificationsUserKey, user]);
 
   useEffect(() => {
     if (!user || !notificationsOpen) return;
@@ -156,13 +287,21 @@ export function Layout({ children }) {
     const isStale = !notificationsLastLoadedAt || Date.now() - notificationsLastLoadedAt > 60000;
     if (!isStale || notificationsLoading) return;
 
-    const loadNotifications = async () => {
+    const refreshNotifications = async () => {
       setNotificationsLoading(true);
       try {
         const { data } = await notificationsAPI.getAll(20);
-        setNotifications(data?.items || []);
-        setNotificationsUnreadCount(data?.unread_count || 0);
-        setNotificationsLastLoadedAt(Date.now());
+        const next = {
+          userKey: notificationsUserKey,
+          items: data?.items || [],
+          unreadCount: data?.unread_count || 0,
+          loadedAt: Date.now(),
+        };
+        notificationsCache = { ...next, promise: null };
+        writeNotificationsCache(next);
+        setNotifications(next.items);
+        setNotificationsUnreadCount(next.unreadCount);
+        setNotificationsLastLoadedAt(next.loadedAt);
       } catch (err) {
         console.error('Failed to load notifications:', err);
       } finally {
@@ -170,8 +309,8 @@ export function Layout({ children }) {
       }
     };
 
-    loadNotifications();
-  }, [notificationsOpen, notificationsLastLoadedAt, notificationsLoading, user]);
+    refreshNotifications();
+  }, [notificationsOpen, notificationsLastLoadedAt, notificationsLoading, notificationsUserKey, user]);
 
   // Nav items with conditional team access
   const getNavItems = () => {
@@ -467,32 +606,39 @@ export function Layout({ children }) {
                     </Button>
                   </div>
                   <div className="max-h-[420px] overflow-y-auto">
-                    {notificationsLoading ? (
+                    {notificationsLoading && notifications.length === 0 ? (
                       <div className="px-4 py-8 text-center text-sm text-gray-400">Loading notifications...</div>
                     ) : notifications.length === 0 ? (
                       <div className="px-4 py-8 text-center text-sm text-gray-400">No notifications yet.</div>
                     ) : (
-                      notifications.map((notification) => (
-                        <button
-                          key={notification.id}
-                          type="button"
-                          onClick={() => handleNotificationClick(notification)}
-                          className={`w-full text-left px-4 py-3 border-b border-white/5 hover:bg-white/5 transition-colors ${notification.is_read ? 'opacity-75' : ''}`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <span className={`mt-1 h-2.5 w-2.5 rounded-full shrink-0 ${notification.is_read ? 'bg-gray-600' : 'bg-[#66a8ff]'}`} />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-3">
-                                <p className="text-sm font-medium text-white truncate">{notification.title}</p>
-                                <p className="text-[11px] text-gray-500 shrink-0">
-                                  {notification.created_at ? new Date(notification.created_at).toLocaleDateString() : ''}
-                                </p>
-                              </div>
-                              <p className="text-xs text-gray-400 mt-1 overflow-hidden text-ellipsis">{notification.body}</p>
-                            </div>
+                      <>
+                        {notificationsLoading && (
+                          <div className="px-4 py-2 text-[11px] uppercase tracking-[0.22em] text-gray-500">
+                            Refreshing
                           </div>
-                        </button>
-                      ))
+                        )}
+                        {notifications.map((notification) => (
+                          <button
+                            key={notification.id}
+                            type="button"
+                            onClick={() => handleNotificationClick(notification)}
+                            className={`w-full text-left px-4 py-3 border-b border-white/5 hover:bg-white/5 transition-colors ${notification.is_read ? 'opacity-75' : ''}`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <span className={`mt-1 h-2.5 w-2.5 rounded-full shrink-0 ${notification.is_read ? 'bg-gray-600' : 'bg-[#66a8ff]'}`} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-3">
+                                  <p className="text-sm font-medium text-white truncate">{notification.title}</p>
+                                  <p className="text-[11px] text-gray-500 shrink-0">
+                                    {notification.created_at ? new Date(notification.created_at).toLocaleDateString() : ''}
+                                  </p>
+                                </div>
+                                <p className="text-xs text-gray-400 mt-1 overflow-hidden text-ellipsis">{notification.body}</p>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </>
                     )}
                   </div>
                 </PopoverContent>

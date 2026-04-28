@@ -15,7 +15,7 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-white/10 py-12">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid gap-8 md:grid-cols-[1fr_auto_auto] xl:grid-cols-[1fr_auto_auto_auto]">
+        <div className="grid gap-8 md:grid-cols-[1fr_auto_auto_auto] xl:grid-cols-[1fr_auto_auto_auto]">
           <div>
             <div className="flex items-center gap-2">
               <div className="flex h-6 w-6 items-center justify-center rounded bg-[#0070f3]">
@@ -40,6 +40,17 @@ export function SiteFooter() {
               <Link to={user ? '/music' : '/takedown'} onClick={handleTakedownClick} className="text-gray-400 transition-colors hover:text-white">
                 Takedown Request
               </Link>
+            </div>
+          </div>
+
+          <div className="space-y-3 text-sm">
+            <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Solutions</p>
+            <div className="flex flex-col gap-2">
+              <Link to="/artists" className="text-gray-400 transition-colors hover:text-white">Artists</Link>
+              <Link to="/labels" className="text-gray-400 transition-colors hover:text-white">Labels</Link>
+              <Link to="/managers" className="text-gray-400 transition-colors hover:text-white">Managers</Link>
+              <Link to="/compare" className="text-gray-400 transition-colors hover:text-white">Compare</Link>
+              <Link to="/pricing" className="text-gray-400 transition-colors hover:text-white">Pricing</Link>
             </div>
           </div>
 

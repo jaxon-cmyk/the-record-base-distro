@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
@@ -9,11 +9,12 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Music, Check, Loader2, Sparkles, Building2, Minus, ArrowRight } from 'lucide-react';
+import { Music, Check, Loader2, Sparkles, Building2, Minus, ArrowRight, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 const planComparisonOrder = ['artist', 'partner', 'manager', 'growth', 'label', 'enterprise'];
 
@@ -239,6 +240,22 @@ const inquiryContent = {
     successTitle: 'Application Submitted',
     successText: "We'll review your Partner application and follow up by email.",
   },
+  manager: {
+    title: 'Talk About Manager',
+    intro: 'Share your roster setup and release workflow. We’ll review how the manager path can fit your team structure and launch cadence.',
+    icon: Workflow,
+    submitLabel: 'Send Inquiry',
+    successTitle: 'Inquiry Submitted',
+    successText: "We'll review your manager inquiry and follow up by email.",
+  },
+  enterprise: {
+    title: 'Talk About Enterprise',
+    intro: 'Tell us about your roster size, migration needs, and white-label goals so we can route you to the right onboarding path.',
+    icon: Building2,
+    submitLabel: 'Send Inquiry',
+    successTitle: 'Inquiry Submitted',
+    successText: "We'll review your enterprise inquiry and follow up by email.",
+  },
 };
 
 const pricingShowcaseFeatures = [
@@ -378,6 +395,7 @@ function getPlanCtaAction(planId) {
 
 export default function Pricing() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { user, logout } = useAuth();
   const [activeInquiry, setActiveInquiry] = useState(null);
@@ -387,11 +405,18 @@ export default function Pricing() {
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [form, setForm] = useState(initialInquiryState);
+  const planRefs = useRef({});
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
   const referralQuery = referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : '';
 
   const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
   const InquiryIcon = inquiryMeta?.icon;
+  const locationState = location.state || {};
+
+  useDocumentMeta({
+    title: 'Pricing | The Record Base',
+    description: 'Start free, compare plan tiers, or move into label and enterprise workflows with clear pricing and public inquiry paths.',
+  });
 
   useEffect(() => {
     const loadReferral = async () => {
@@ -408,6 +433,22 @@ export default function Pricing() {
 
     loadReferral();
   }, [referralSlug]);
+
+  useEffect(() => {
+    if (locationState.openInquiry && inquiryContent[locationState.openInquiry]) {
+      openInquiry(locationState.openInquiry);
+    }
+  }, [locationState.openInquiry]);
+
+  useEffect(() => {
+    if (!locationState.focusPlan) return;
+    const el = planRefs.current[locationState.focusPlan];
+    if (!el) return;
+    const timer = window.setTimeout(() => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [locationState.focusPlan]);
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -578,7 +619,7 @@ export default function Pricing() {
                       Login
                     </Button>
                   </Link>
-                  <Link to={`/signup${referralQuery}`}>
+                  <Link to={`/signup${referralQuery}`} state={{ plan: 'artist' }}>
                     <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="pricing-nav-signup">
                       Get Started
                     </Button>
@@ -633,6 +674,10 @@ export default function Pricing() {
                 {pricingShowcasePlans.map((plan, index) => (
                   <motion.div
                     key={plan.id}
+                    ref={(el) => {
+                      planRefs.current[plan.id] = el;
+                    }}
+                    id={`plan-${plan.id}`}
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, delay: index * 0.08 }}
@@ -675,6 +720,16 @@ export default function Pricing() {
                       >
                         {plan.cta}
                       </Button>
+                      {plan.id === 'enterprise' && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => openInquiry('enterprise')}
+                          className="mt-3 w-full rounded-xl border-white/10 bg-white/5 py-6 text-sm font-semibold text-white hover:bg-white/10"
+                        >
+                          Talk to Enterprise
+                        </Button>
+                      )}
                     </div>
                   </motion.div>
                 ))}
@@ -800,6 +855,40 @@ export default function Pricing() {
                 ))}
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="py-20 border-t border-white/10 bg-white/[0.01]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
+            <div>
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Need a faster fit?</p>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">Pick the workflow that matches your team.</h2>
+            </div>
+            <Link to="/compare">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                Compare again
+              </Button>
+            </Link>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-3">
+            <Link to="/artists" className="rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Artists</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Free launch path</h3>
+              <p className="text-sm leading-6 text-gray-400">Start simple with distribution, smart links, and badge eligibility.</p>
+            </Link>
+            <Link to="/labels" className="rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Labels</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Roster workflow</h3>
+              <p className="text-sm leading-6 text-gray-400">See how branding, splits, and collaboration work together for labels.</p>
+            </Link>
+            <Link to="/managers" className="rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Managers</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Multi-artist oversight</h3>
+              <p className="text-sm leading-6 text-gray-400">Use reusable templates and clearer release visibility across the roster.</p>
+            </Link>
           </div>
         </div>
       </section>
