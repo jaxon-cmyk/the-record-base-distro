@@ -499,13 +499,17 @@ export default function AdminExport() {
     }));
   };
 
-  const handleMarkDistributed = async (release) => {
+  const handleMarkDistributed = async (release, force = false) => {
     const values = formState[release.id] || { upc: '', isrc: '' };
     setActionLoading(release.id);
     setErrorMessage('');
     try {
-      const { data } = await adminAPI.markDistributed(release.id, values);
-      setSuccessMessage(`${release.title} marked as distributed and sent to stores.`);
+      const { data } = await adminAPI.markDistributed(release.id, { ...values, force });
+      setSuccessMessage(
+        force
+          ? `${release.title} marked as distributed with admin override.`
+          : `${release.title} marked as distributed and sent to stores.`
+      );
       if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
         setErrorMessage(data.warnings.join(' '));
       }
@@ -936,13 +940,28 @@ export default function AdminExport() {
                   )}
                   Mark as Distributed
                   </Button>
+                  {selectedRelease.moderation_status !== 'CLEARED' && (
+                    <Button
+                      type="button"
+                      onClick={() => handleMarkDistributed(selectedRelease, true)}
+                      disabled={actionLoading === selectedRelease.id}
+                      className="bg-amber-500 hover:bg-amber-400 text-black"
+                    >
+                      {actionLoading === selectedRelease.id ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Save className="w-4 h-4 mr-2" />
+                      )}
+                      Override & Distribute
+                    </Button>
+                  )}
                   <Button type="button" variant="ghost" onClick={() => setSelectedRelease(null)} className="text-gray-300 hover:text-white">
                     Close
                   </Button>
                 </div>
                 {selectedRelease.moderation_status !== 'CLEARED' && (
                   <p className="text-xs text-amber-200">
-                    This release cannot be marked as distributed until moderation is fully cleared.
+                    This release is not fully cleared. Use the override button only when you intentionally want to bypass moderation.
                   </p>
                 )}
               </div>

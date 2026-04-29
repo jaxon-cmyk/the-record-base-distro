@@ -1804,6 +1804,72 @@ def test_mark_release_distributed_succeeds_when_post_actions_fail(monkeypatch):
     assert updated_release["isrc"] == "USABC2400001"
 
 
+def test_mark_release_distributed_allows_force_override(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    return self._project(doc, projection) if projection else dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    fake_db = SimpleNamespace(
+        releases=UpdateableCollection([
+            {
+                "id": "release-override-1",
+                "title": "Override Test",
+                "status": "approved",
+                "moderation_status": "PROCESSING",
+                "is_exported": False,
+                "user_id": "not-an-object-id",
+            }
+        ]),
+        users=UpdateableCollection([]),
+    )
+
+    async def fake_current_user(_request):
+        return {"_id": "admin-1", "role": "admin", "email": "admin@example.com", "name": "Admin"}
+
+    async def fake_log_activity_event(**_kwargs):
+        return None
+
+    async def fake_log_audit_event(**_kwargs):
+        return None
+
+    async def fake_attempt_spotify(_release):
+        return {"configured": False, "album_found": False, "saved_count": 0}
+
+    async def fake_notify_live(_release):
+        return 0
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "log_audit_event", fake_log_audit_event)
+    monkeypatch.setattr(server, "attempt_spotify_presaves_for_release", fake_attempt_spotify)
+    monkeypatch.setattr(server, "notify_pre_save_signups_release_live", fake_notify_live)
+
+    result = asyncio.run(
+        server.mark_release_distributed(
+            "release-override-1",
+            server.MarkDistributedRequest(force=True),
+            SimpleNamespace(),
+        )
+    )
+
+    assert result["override_used"] is True
+    updated_release = fake_db.releases.docs[0]
+    assert updated_release["status"] == "distributed"
+    assert updated_release["distribution_override"] is True
+    assert updated_release["distribution_override_by"] == "admin-1"
+
+
 def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):

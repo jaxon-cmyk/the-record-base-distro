@@ -11254,6 +11254,7 @@ class VevoChannelSignupUpdate(BaseModel):
 class MarkDistributedRequest(BaseModel):
     upc: Optional[str] = None
     isrc: Optional[str] = None
+    force: bool = False
 
 
 class RejectReleaseRequest(BaseModel):
@@ -21031,9 +21032,11 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
-    if release.get("moderation_status") == "FLAGGED":
+    moderation_status = (release.get("moderation_status") or "").upper()
+    override_used = bool(payload.force and moderation_status != "CLEARED")
+    if moderation_status == "FLAGGED" and not payload.force:
         raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Flagged releases cannot be distributed.")
-    if release.get("moderation_status") != "CLEARED":
+    if moderation_status != "CLEARED" and not payload.force:
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
     owner = None
     if release.get("user_id"):
@@ -21050,6 +21053,12 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         "exported_at": distributed_at,
         "updated_at": distributed_at,
     }
+    if override_used:
+        update_fields.update({
+            "distribution_override": True,
+            "distribution_override_at": distributed_at,
+            "distribution_override_by": str(user.get("_id") or ""),
+        })
 
     upc = (payload.upc or "").strip()
     isrc = (payload.isrc or "").strip()
@@ -21067,13 +21076,13 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         message=f'Marked "{release.get("title", "Untitled Release")}" as distributed.',
         actor=user,
         release=updated_release,
-        metadata={"status": "distributed"},
+        metadata={"status": "distributed", "override_used": override_used, "moderation_status": moderation_status},
     )
     await log_audit_event(
         actor_user=user,
         action="authorized",
         subject=f"Release {release.get('title', 'Untitled Release')}",
-        note="Marked as distributed",
+        note="Marked as distributed by override" if override_used else "Marked as distributed",
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
@@ -21099,6 +21108,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         "spotify_pre_saves": spotify_result,
         "live_notification_count": notified_count,
         "warnings": side_effect_warnings,
+        "override_used": override_used,
     }
 
 
