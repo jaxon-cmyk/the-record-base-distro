@@ -564,13 +564,21 @@ def test_active_paid_subscription_best_effort_times_out_quickly(monkeypatch):
 def test_enterprise_portal_access_allows_label_scoped_team_access():
     assert server.has_enterprise_portal_access({"role": "label_owner"}) is False
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
-    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is False
-    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is False
+    assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is True
+    assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is True
     assert server.has_team_access({"role": "label_owner"}) is True
     assert server.has_team_access({"role": "label_manager"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise", "active_paid_plan": "manager"}) is True
     assert server.has_artist_site_access({"plan": "artist"}) is True
+
+
+def test_can_access_release_handles_object_id_owner_records():
+    owner_id = server.ObjectId("0123456789abcdef01234567")
+    user = {"_id": str(owner_id), "role": "artist"}
+    release = {"user_id": owner_id, "team_id": None}
+
+    assert server.can_access_release(user, release) is True
 
 
 def test_enterprise_releases_default_to_priority_queue():

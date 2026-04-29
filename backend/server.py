@@ -911,6 +911,8 @@ def has_team_access(user: dict) -> bool:
 def has_enterprise_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
+    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+        return True
     plan = get_user_plan(user)
     if plan == "enterprise" or any(
         str(user.get(field) or "").strip().lower() == "enterprise"
@@ -1062,19 +1064,45 @@ def get_artist_profile_owner_id(user: dict):
 def get_release_scope_query(user: dict) -> dict:
     if user.get("role") in INTERNAL_ROLES:
         return {"user_id": user["_id"]}
+    user_id = user.get("_id")
+    resolved_user_id = resolve_user_record_id(user_id)
+    user_id_clauses = []
+    seen_user_id_markers = set()
+    for candidate in (user_id, resolved_user_id, str(resolved_user_id or "").strip()):
+        if candidate in (None, ""):
+            continue
+        marker = f"{type(candidate).__name__}:{candidate}"
+        if marker in seen_user_id_markers:
+            continue
+        seen_user_id_markers.add(marker)
+        user_id_clauses.append({"user_id": candidate})
     effective_team_id = get_effective_team_id(user)
     if effective_team_id:
-        return {"$or": [{"user_id": user["_id"]}, {"team_id": effective_team_id}]}
-    return {"user_id": user["_id"]}
+        return {"$or": [*user_id_clauses, {"team_id": effective_team_id}]}
+    if len(user_id_clauses) == 1:
+        return user_id_clauses[0]
+    return {"$or": user_id_clauses}
 
 
 def can_access_release(user: dict, release: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if release.get("user_id") == user.get("_id"):
+    release_user_id = release.get("user_id")
+    user_id = user.get("_id")
+    release_user_id_text = str(release_user_id or "").strip()
+    user_id_text = str(user_id or "").strip()
+    resolved_release_user_id = str(resolve_user_record_id(release_user_id) or "").strip()
+    resolved_user_id = str(resolve_user_record_id(user_id) or "").strip()
+    if user_id_text and release_user_id_text and user_id_text == release_user_id_text:
+        return True
+    if resolved_user_id and resolved_release_user_id and resolved_user_id == resolved_release_user_id:
         return True
     effective_team_id = get_effective_team_id(user)
-    return bool(effective_team_id and release.get("team_id") and effective_team_id == release.get("team_id"))
+    return bool(
+        effective_team_id
+        and release.get("team_id")
+        and str(effective_team_id).strip() == str(release.get("team_id")).strip()
+    )
 
 
 def can_access_video_distribution(user: dict, release: Optional[dict] = None) -> bool:

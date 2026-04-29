@@ -97,6 +97,7 @@ export function hasVideoDistributionAccess(user) {
 
 export function hasEnterprisePortalAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
+  if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
   const plan = getEffectivePlan(user);
   if (plan === 'enterprise') return true;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
