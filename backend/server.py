@@ -18737,6 +18737,97 @@ async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     )
     return {"message": "YouTube OAC request submitted", "id": oac_doc["id"]}
 
+
+@api_router.post("/tools/content-id-dispute")
+async def create_tools_content_id_dispute(data: YoutubeDisputeCreateRequest, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+
+    normalized_video_url, error = _normalize_youtube_link(data.video_url)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
+    parsed_video_url = urlparse(normalized_video_url)
+    if _youtube_link_type(parsed_video_url) != "video":
+        raise HTTPException(status_code=400, detail="Please provide the claimed YouTube video link.")
+
+    claim_id = (data.claim_id or "").strip()
+    if not claim_id:
+        raise HTTPException(status_code=400, detail="Claim ID is required.")
+
+    release_id = (data.release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Evidence release is required.")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    release, owner = await _resolve_release_details_for_content_id(release_id)
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    case_doc = {
+        "id": str(uuid.uuid4()),
+        "type": "dispute",
+        "status": "CLEARING",
+        "video_url": normalized_video_url,
+        "claim_id": claim_id,
+        "label_name": (data.label_name or (owner or {}).get("label_name") or "").strip() or None,
+        "label_email": (data.label_email or (owner or {}).get("email") or "").strip() or None,
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "notes": (data.evidence_notes or "").strip() or None,
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": (owner or {}).get("name"),
+            "owner_email": (owner or {}).get("email"),
+        },
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": (user.get("name") or user.get("email") or "User").strip(),
+        "created_by_email": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.youtube_content_id_cases.insert_one(case_doc)
+    await log_audit_event(
+        actor_user=user,
+        action="CREATE_DISPUTE",
+        subject=f"YouTube dispute for {release.get('title')}",
+        note=f"Claim {case_doc['claim_id']}",
+        department="Content ID",
+    )
+    await send_admin_alert_email(
+        subject=f"New Content ID Dispute: {release.get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Content ID Dispute</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{user['email']}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{release.get('title', 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Claim ID</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{claim_id}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Claimed Video URL</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0; word-break: break-word;">{normalized_video_url}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Evidence Notes</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0; white-space: pre-wrap;">{(data.evidence_notes or '').strip() or 'None provided'}</p>
+            </div>
+        </div>
+        """,
+    )
+    return {
+        "message": "Dispute added to the Content ID queue",
+        "item": serialize_youtube_resolution_case(case_doc),
+    }
+
 @api_router.post("/tools/spotify-verification-request")
 async def spotify_verification_request(data: SpotifyVerificationRequest, request: Request):
     user = await get_current_user(request)

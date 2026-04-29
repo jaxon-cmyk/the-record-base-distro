@@ -13,13 +13,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { getEffectivePlan, hasBrandingAccess, hasTeamAccess } from '../lib/entitlements';
 import {
   Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Globe, Loader2,
-  Music, Sparkles, Wrench, Youtube
+  Mail, Music, Sparkles, Wrench, Youtube
 } from 'lucide-react';
 
 const specialAccessOptions = [
   { value: 'youtube_oac', label: 'YouTube OAC' },
   { value: 'spotify_verification', label: 'Spotify Verification' },
-  { value: 'content_id', label: 'Content ID Dispute' },
   { value: 'social_media_back', label: 'Social Media Pack' },
   { value: 'spotify_promo', label: 'Spotify Free Campaign' },
   { value: 'playlist_pitch', label: 'Spotify Playlist Prioritizing' },
@@ -88,6 +87,14 @@ export default function Tools() {
   const [lyricsText, setLyricsText] = useState('');
   const [lyricsSubmitting, setLyricsSubmitting] = useState(false);
   const [lyricsSuccess, setLyricsSuccess] = useState('');
+  const [contentIdVideoUrl, setContentIdVideoUrl] = useState('');
+  const [contentIdClaimId, setContentIdClaimId] = useState('');
+  const [contentIdRelease, setContentIdRelease] = useState('');
+  const [contentIdLabelName, setContentIdLabelName] = useState('');
+  const [contentIdLabelEmail, setContentIdLabelEmail] = useState('');
+  const [contentIdEvidenceNotes, setContentIdEvidenceNotes] = useState('');
+  const [contentIdSubmitting, setContentIdSubmitting] = useState(false);
+  const [contentIdSuccess, setContentIdSuccess] = useState('');
 
   const [promoRelease, setPromoRelease] = useState('');
   const [promoThemeKey, setPromoThemeKey] = useState('midnight');
@@ -278,6 +285,33 @@ export default function Tools() {
     }
   };
 
+  const handleContentIdSubmit = async () => {
+    if (!contentIdVideoUrl.trim() || !contentIdClaimId.trim() || !contentIdRelease) return;
+    setContentIdSubmitting(true);
+    setContentIdSuccess('');
+    try {
+      await toolsAPI.createContentIdDispute({
+        video_url: contentIdVideoUrl.trim(),
+        claim_id: contentIdClaimId.trim(),
+        release_id: contentIdRelease,
+        label_name: contentIdLabelName.trim() || undefined,
+        label_email: contentIdLabelEmail.trim() || undefined,
+        evidence_notes: contentIdEvidenceNotes.trim() || undefined,
+      });
+      setContentIdSuccess('Content ID dispute submitted to the review queue.');
+      setContentIdVideoUrl('');
+      setContentIdClaimId('');
+      setContentIdRelease('');
+      setContentIdLabelName('');
+      setContentIdLabelEmail('');
+      setContentIdEvidenceNotes('');
+    } catch (err) {
+      console.error('Failed to submit Content ID dispute:', err);
+    } finally {
+      setContentIdSubmitting(false);
+    }
+  };
+
   const handleSaveMarketingSettings = async () => {
     if (!selectedPromoRelease || !canManageReleaseBranding) return;
     setSavingMarketing(true);
@@ -417,6 +451,10 @@ export default function Tools() {
               <Archive className="w-4 h-4 mr-2" />
               Vault
             </TabsTrigger>
+            <TabsTrigger value="content-id" className="data-[state=active]:bg-[#0070f3] data-[state=active]:text-white text-gray-400">
+              <Youtube className="w-4 h-4 mr-2" />
+              Content ID
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="special-access">
@@ -427,7 +465,7 @@ export default function Tools() {
                 </div>
                 <div>
                   <h2 className="font-unbounded font-semibold text-white">Extra Perks And Spotify Support</h2>
-                  <p className="text-sm text-gray-400">Request OAC, Content ID dispute help, Social Media Pack, Spotify promo help, or playlist prioritizing support.</p>
+                  <p className="text-sm text-gray-400">Request OAC, Social Media Pack, Spotify promo help, or playlist prioritizing support.</p>
                 </div>
               </div>
 
@@ -514,7 +552,6 @@ export default function Tools() {
                   <div className="space-y-3 text-sm text-gray-300">
                     <p>YouTube OAC requests for official artist channels.</p>
                     <p>Spotify verification support for artist profile claims.</p>
-                    <p>Content ID dispute requests for release-level ownership or claim conflicts.</p>
                     <p>Social Media Pack requests for your free sound pack and related release notes.</p>
                     <p>Spotify free campaign requests that pair with your promo link page.</p>
                     <p>Playlist prioritizing and editorial-style pitch prep support.</p>
@@ -985,6 +1022,117 @@ export default function Tools() {
                   ))}
                 </div>
               )}
+            </motion.div>
+          </TabsContent>
+
+          <TabsContent value="content-id">
+            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="rounded-lg bg-surface border border-white/10 p-6">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-12 h-12 rounded-lg bg-white/10 flex items-center justify-center">
+                  <Youtube className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded font-semibold text-white">Content ID Disputes</h2>
+                  <p className="text-sm text-gray-400">Use the claimed video URL, claim ID, and release evidence fields required by the admin Content ID queue.</p>
+                </div>
+              </div>
+
+              {contentIdSuccess && (
+                <div className="mb-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+                  {contentIdSuccess}
+                </div>
+              )}
+
+              <div className="grid lg:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <div>
+                    <Label className="text-gray-300">Claimed Video URL</Label>
+                    <Input
+                      value={contentIdVideoUrl}
+                      onChange={(event) => setContentIdVideoUrl(event.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className="mt-1 bg-surface-elevated border-white/10 text-white"
+                    />
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-gray-300">Claim ID</Label>
+                      <Input
+                        value={contentIdClaimId}
+                        onChange={(event) => setContentIdClaimId(event.target.value)}
+                        placeholder="YouTube Studio claim ID"
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">Evidence Release</Label>
+                      <Select value={contentIdRelease} onValueChange={setContentIdRelease}>
+                        <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                          <SelectValue placeholder="Choose a release" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface border-white/10">
+                          {releaseOptions.map((release) => (
+                            <SelectItem key={release.id} value={release.id} className="text-white">{release.title}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-gray-300">Label Name</Label>
+                      <Input
+                        value={contentIdLabelName}
+                        onChange={(event) => setContentIdLabelName(event.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">Label Email</Label>
+                      <Input
+                        type="email"
+                        value={contentIdLabelEmail}
+                        onChange={(event) => setContentIdLabelEmail(event.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <Label className="text-gray-300">Evidence Notes</Label>
+                    <Textarea
+                      value={contentIdEvidenceNotes}
+                      onChange={(event) => setContentIdEvidenceNotes(event.target.value)}
+                      placeholder="Add context for the claim review."
+                      className="mt-1 min-h-32 bg-surface-elevated border-white/10 text-white"
+                    />
+                  </div>
+
+                  <Button
+                    onClick={handleContentIdSubmit}
+                    disabled={contentIdSubmitting || !contentIdVideoUrl.trim() || !contentIdClaimId.trim() || !contentIdRelease}
+                    className="bg-white text-black hover:bg-white/90"
+                  >
+                    {contentIdSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Mail className="w-4 h-4 mr-2" />}
+                    Submit Dispute
+                  </Button>
+                </div>
+
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                  <h3 className="font-unbounded text-lg text-white mb-3">What We Need</h3>
+                  <div className="space-y-3 text-sm text-gray-300">
+                    <p>Use the claimed YouTube video link from the dispute, not your own release page.</p>
+                    <p>Claim ID is required so the rights team can match the exact case in YouTube Studio.</p>
+                    <p>Evidence release is required and should be the release that proves ownership of the audio.</p>
+                    <p>Label name, label email, and evidence notes are optional, but they help if the case needs extra context.</p>
+                    <p>This submission goes straight into the same Content ID resolution queue used in the admin dashboard.</p>
+                  </div>
+                </div>
+              </div>
             </motion.div>
           </TabsContent>
         </Tabs>

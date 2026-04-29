@@ -353,6 +353,7 @@ export const toolsAPI = {
     api.post('/tools/youtube-oac-request', { channel_id: channelId, topic_link: topicLink, release_id: releaseId }),
   spotifyVerificationRequest: (spotifyUri, releaseId) => 
     api.post('/tools/spotify-verification-request', { spotify_uri: spotifyUri, release_id: releaseId }),
+  createContentIdDispute: (data) => api.post('/tools/content-id-dispute', data),
   fixerRequest: (data) => api.post('/tools/fixer-request', data),
   createSpecialAccessRequest: (data) => api.post('/tools/special-access-request', data),
   getLyrics: () => api.get('/tools/lyrics'),
