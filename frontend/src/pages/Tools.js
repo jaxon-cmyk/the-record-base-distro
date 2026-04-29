@@ -19,6 +19,7 @@ import {
 const specialAccessOptions = [
   { value: 'youtube_oac', label: 'YouTube OAC' },
   { value: 'spotify_verification', label: 'Spotify Verification' },
+  { value: 'content_id', label: 'Content ID Dispute' },
   { value: 'social_media_back', label: 'Social Media Pack' },
   { value: 'spotify_promo', label: 'Spotify Free Campaign' },
   { value: 'playlist_pitch', label: 'Spotify Playlist Prioritizing' },
@@ -426,7 +427,7 @@ export default function Tools() {
                 </div>
                 <div>
                   <h2 className="font-unbounded font-semibold text-white">Extra Perks And Spotify Support</h2>
-              <p className="text-sm text-gray-400">Request OAC, Social Media Pack, Spotify promo help, or playlist prioritizing support.</p>
+                  <p className="text-sm text-gray-400">Request OAC, Content ID dispute help, Social Media Pack, Spotify promo help, or playlist prioritizing support.</p>
                 </div>
               </div>
 
@@ -513,6 +514,7 @@ export default function Tools() {
                   <div className="space-y-3 text-sm text-gray-300">
                     <p>YouTube OAC requests for official artist channels.</p>
                     <p>Spotify verification support for artist profile claims.</p>
+                    <p>Content ID dispute requests for release-level ownership or claim conflicts.</p>
                     <p>Social Media Pack requests for your free sound pack and related release notes.</p>
                     <p>Spotify free campaign requests that pair with your promo link page.</p>
                     <p>Playlist prioritizing and editorial-style pitch prep support.</p>

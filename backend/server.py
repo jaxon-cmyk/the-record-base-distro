@@ -18869,7 +18869,7 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
     }
     await db.special_access_requests.insert_one(request_doc)
     request_labels = {
-        "content_id": "Social Media Pack",
+        "content_id": "Content ID Dispute",
         "social_media_back": "Social Media Pack",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritizing",
@@ -23003,7 +23003,7 @@ async def update_special_access_request(request_id: str, request: Request, statu
         "youtube_oac": "YouTube OAC",
         "spotify_verification": "Spotify for Artists Verification",
         "fixer_request": "Fixer Tool",
-        "content_id": "Social Media Pack",
+        "content_id": "Content ID Dispute",
         "social_media_back": "Social Media Pack",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritization",
