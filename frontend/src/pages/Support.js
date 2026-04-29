@@ -14,8 +14,12 @@ import { Button } from '../components/ui/button';
 import { publicAPI, statusAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { useAuth } from '../contexts/AuthContext';
+
+const SUPPORT_DESK_ROLES = new Set(['owner', 'admin', 'support_agent', 'qc_officer']);
 
 export default function Support() {
+  const { user } = useAuth();
   const [articles, setArticles] = useState([]);
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -66,6 +70,14 @@ export default function Support() {
 
   const overview = statusData?.overview || {};
   const components = Array.isArray(overview.components) ? overview.components : [];
+  const hasPrivateTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
+  const hasSupportDeskAccess = SUPPORT_DESK_ROLES.has(user?.role);
+  const ticketHref = hasSupportDeskAccess ? '/admin/tickets' : '/support/new';
+  const ticketButtonLabel = hasSupportDeskAccess ? 'Open Ticket Desk' : 'Open Private Ticket';
+  const ticketTitle = hasSupportDeskAccess ? 'Support ticket desk' : 'Private support tickets';
+  const ticketBody = hasSupportDeskAccess
+    ? 'Jump straight into the admin support ticket queue from the support center.'
+    : 'Signed-in users can route account-specific or release-specific issues through the private ticket workflow.';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -228,6 +240,16 @@ export default function Support() {
                   <p className="text-sm font-semibold text-white">Support Email</p>
                   <p className="mt-1 text-sm text-gray-400">Best for account help, release questions, and product support.</p>
                 </a>
+                {hasPrivateTicketAccess && (
+                  <Link to={ticketHref} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
+                    <p className="text-sm font-semibold text-white">{ticketTitle}</p>
+                    <p className="mt-1 text-sm text-gray-400">{ticketBody}</p>
+                    <div className="mt-4 flex items-center gap-1 text-sm font-medium text-[#66a8ff]">
+                      {ticketButtonLabel}
+                      <ArrowRight className="h-4 w-4" />
+                    </div>
+                  </Link>
+                )}
                 <a href="mailto:corporate@therecordbase.com" className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
                   <p className="text-sm font-semibold text-white">Corporate Inquiries</p>
                   <p className="mt-1 text-sm text-gray-400">Best for business development, enterprise setups, and partnerships.</p>
