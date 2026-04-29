@@ -57,7 +57,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Textarea } from '../components/ui/textarea';
 import { useAuth } from '../contexts/AuthContext';
 import TaxComplianceModule from '../components/TaxComplianceModule';
-import { authAPI, bankAPI, complianceAPI, dashboardAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
+import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 
@@ -140,17 +140,6 @@ function normalizeText(value) {
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (char) => char.toUpperCase())
     .trim();
-}
-
-function getUniqueLabelCount(releases = [], fallback = 1) {
-  const labels = new Set(
-    releases
-      .map((release) => release?.sublabel_name || release?.label_name || release?.parent_label_name)
-      .filter(Boolean)
-      .map((value) => String(value).trim())
-      .filter(Boolean),
-  );
-  return labels.size || fallback;
 }
 
 function deriveQueueStatus(release = {}) {
@@ -569,6 +558,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const [stats, setStats] = useState(null);
   const [bankSummary, setBankSummary] = useState(null);
   const [releases, setReleases] = useState([]);
+  const [catalogArtistGroups, setCatalogArtistGroups] = useState([]);
   const [teamData, setTeamData] = useState({ members: [], invites: [] });
   const [error, setError] = useState('');
   const [labelName, setLabelName] = useState(user?.label_name || '');
@@ -609,12 +599,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       const [statsResponse, bankResponse, releaseResponse, teamResponse] = await Promise.all([
         dashboardAPI.getStats(true).catch(() => ({ data: null })),
         bankAPI.getSummary().catch(() => ({ data: null })),
-        releasesAPI.getAll(undefined, true).catch(() => ({ data: [] })),
+        enterpriseAPI.getCatalog().catch(() => ({ data: { items: [], artist_groups: [] } })),
         teamAPI.get().catch(() => ({ data: { members: [], invites: [] } })),
       ]);
       setStats(statsResponse.data || null);
       setBankSummary(bankResponse.data || null);
-      setReleases(Array.isArray(releaseResponse.data) ? releaseResponse.data : []);
+      setReleases(Array.isArray(releaseResponse.data?.items) ? releaseResponse.data.items : []);
+      setCatalogArtistGroups(Array.isArray(releaseResponse.data?.artist_groups) ? releaseResponse.data.artist_groups : []);
       setTeamData(teamResponse.data || { members: [], invites: [] });
     } catch (err) {
       console.error('Failed to load enterprise dashboard:', err);
@@ -670,7 +661,6 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const totalTracks = releases.reduce((sum, release) => sum + Number(release?.tracks?.length || 0), 0);
   const totalVideos = releases.filter((release) => (release.distribution_mode || '').toLowerCase() === 'video' || release.video_path).length;
   const liveAssets = totalTracks + totalVideos;
-  const activeLabels = getUniqueLabelCount(releases, 1);
   const verifiedBadge = user?.vevo_verified || stats?.video_distribution_enabled || stats?.vevo_verified
     ? 'Vevo Certified'
     : 'Vevo Pending';
@@ -807,6 +797,48 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     () => [...releases].sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()),
     [releases],
   );
+  const groupedCatalogArtists = useMemo(() => {
+    if (Array.isArray(catalogArtistGroups) && catalogArtistGroups.length > 0) {
+      return [...catalogArtistGroups].map((group) => ({
+        ...group,
+        releases: [...(group.releases || [])].sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()),
+      }));
+    }
+
+    const groups = {};
+    releaseOptions.forEach((release) => {
+      const candidateNames = Array.isArray(release.primary_artists) && release.primary_artists.length
+        ? release.primary_artists
+        : [release.assigned_artist_name || release.label_name || 'Unassigned Artist'];
+      const seenNames = new Set();
+      candidateNames.forEach((rawName) => {
+        const artistName = String(rawName || '').trim() || 'Unassigned Artist';
+        const marker = artistName.toLowerCase();
+        if (seenNames.has(marker)) {
+          return;
+        }
+        seenNames.add(marker);
+        if (!groups[artistName]) {
+          groups[artistName] = {
+            artist_name: artistName,
+            release_count: 0,
+            track_count: 0,
+            releases: [],
+          };
+        }
+        groups[artistName].release_count += 1;
+        groups[artistName].track_count += Number(release?.tracks?.length || 0);
+        groups[artistName].releases.push(release);
+      });
+    });
+
+    return Object.values(groups).sort((left, right) => {
+      if (right.release_count !== left.release_count) {
+        return right.release_count - left.release_count;
+      }
+      return left.artist_name.localeCompare(right.artist_name);
+    });
+  }, [catalogArtistGroups, releaseOptions]);
 
   const teamPreview = useMemo(
     () => [...(teamData.members || [])].slice(0, 5),
@@ -937,9 +969,9 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           tone="text-[#c0c0c0]"
         />
         <MetricCard
-          label="Active Labels"
-          value={String(activeLabels)}
-          helper="Sub-entities currently active under this portal."
+          label="Roster Artists"
+          value={String(groupedCatalogArtists.length)}
+          helper="Artists currently represented inside this portal."
           icon={Users}
           tone="text-[#c0c0c0]"
         />
@@ -1579,7 +1611,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         <MetricCard label="All Releases" value={String(releases.length)} helper="Total items in the portal catalog." icon={Music2} tone="text-[#c0c0c0]" />
         <MetricCard label="Audio Tracks" value={String(totalTracks)} helper="Tracks represented across the catalog." icon={Music2} tone="text-[#c0c0c0]" />
         <MetricCard label="Video Items" value={String(totalVideos)} helper="Music videos and VEVO-ready assets." icon={FileVideo} tone="text-[#c0c0c0]" />
-        <MetricCard label="Active Labels" value={String(activeLabels)} helper="Sub-label entities grouped under the portal." icon={Users} tone="text-[#c0c0c0]" />
+        <MetricCard label="Roster Artists" value={String(groupedCatalogArtists.length)} helper="Artists represented across the enterprise catalog." icon={Users} tone="text-[#c0c0c0]" />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
@@ -1617,48 +1649,64 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
         <PortalPanel>
           <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Full Library</p>
-            <h3 className="mt-2 font-unbounded text-xl text-white">All releases</h3>
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Artist Split</p>
+            <h3 className="mt-2 font-unbounded text-xl text-white">Catalog by artist</h3>
           </div>
-          <div className="overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-[#1f1f1f] hover:bg-transparent">
-                  <TableHead className="pl-6 text-white/50">Title</TableHead>
-                  <TableHead className="text-white/50">Type</TableHead>
-                  <TableHead className="text-white/50">Updated</TableHead>
-                  <TableHead className="text-white/50">State</TableHead>
-                  <TableHead className="text-white/50 text-right">Edit</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {releaseOptions.length === 0 ? (
-                  <TableRow className="border-[#1f1f1f]">
-                    <TableCell colSpan={5} className="py-16 text-center text-white/50">No catalog items yet.</TableCell>
-                  </TableRow>
-                ) : releaseOptions.map((release) => {
-                  const status = deriveQueueStatus(release);
-                  return (
-                    <TableRow key={release.id} className="border-[#1f1f1f] hover:bg-white/[0.03]">
-                      <TableCell className="pl-6">
-                        <div className="font-medium text-white">{release.title || 'Untitled Release'}</div>
-                        <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">
-                          {Array.isArray(release.primary_artists) && release.primary_artists.length ? release.primary_artists.join(', ') : release.label_name || 'Unknown'}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-white/70">{deriveAssetType(release)}</TableCell>
-                      <TableCell className="text-white/70">{formatDate(release.updated_at || release.created_at)}</TableCell>
-                      <TableCell><GlowingStatus status={status} /></TableCell>
-                      <TableCell className="text-right">
-                        <Button asChild size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                          <Link to={getEnterpriseReleaseEditUrl(release.id)}>Edit</Link>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+          <div className="space-y-4 px-6 py-5">
+            {groupedCatalogArtists.length === 0 ? (
+              <div className="rounded-3xl border border-[#1f1f1f] bg-black/40 px-6 py-16 text-center text-white/50">
+                No catalog items yet.
+              </div>
+            ) : groupedCatalogArtists.map((group) => (
+              <div key={group.artist_name} className="rounded-3xl border border-[#1f1f1f] bg-black/40">
+                <div className="flex flex-col gap-3 border-b border-[#1f1f1f] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h4 className="font-unbounded text-lg text-white">{group.artist_name}</h4>
+                    <p className="mt-1 text-xs uppercase tracking-[0.18em] text-white/40">
+                      {group.release_count} releases • {group.track_count} tracks
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-[#1f1f1f] hover:bg-transparent">
+                        <TableHead className="pl-5 text-white/50">Release</TableHead>
+                        <TableHead className="text-white/50">Type</TableHead>
+                        <TableHead className="text-white/50">Tracks</TableHead>
+                        <TableHead className="text-white/50">Updated</TableHead>
+                        <TableHead className="text-white/50">State</TableHead>
+                        <TableHead className="pr-5 text-right text-white/50">Edit</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {group.releases.map((release) => {
+                        const status = deriveQueueStatus(release);
+                        return (
+                          <TableRow key={`${group.artist_name}-${release.id}`} className="border-[#1f1f1f] hover:bg-white/[0.03]">
+                            <TableCell className="pl-5">
+                              <div className="font-medium text-white">{release.title || 'Untitled Release'}</div>
+                              <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">
+                                {release.catalog_number || release.upc || 'No catalog code yet'}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-white/70">{deriveAssetType(release)}</TableCell>
+                            <TableCell className="text-white/70">{Number(release?.tracks?.length || 0)}</TableCell>
+                            <TableCell className="text-white/70">{formatDate(release.updated_at || release.created_at)}</TableCell>
+                            <TableCell><GlowingStatus status={status} /></TableCell>
+                            <TableCell className="pr-5 text-right">
+                              <Button asChild size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                                <Link to={getEnterpriseReleaseEditUrl(release.id)}>Edit</Link>
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            ))}
           </div>
         </PortalPanel>
       </div>

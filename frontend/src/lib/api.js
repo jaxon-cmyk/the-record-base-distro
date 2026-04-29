@@ -305,6 +305,7 @@ export const bankAPI = {
 };
 
 export const enterpriseAPI = {
+  getCatalog: () => api.get('/enterprise/catalog'),
   importTooLostCatalog: (file) => {
     const formData = new FormData();
     formData.append('file', file);

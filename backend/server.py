@@ -16118,6 +16118,64 @@ async def get_enterprise_artists(request: Request):
     return enriched
 
 
+@api_router.get("/enterprise/catalog")
+async def get_enterprise_catalog(request: Request):
+    user = await get_current_user(request)
+    if not has_enterprise_portal_access(user):
+        raise HTTPException(status_code=403, detail="Enterprise portal access is required")
+
+    releases = await db.releases.find(
+        get_release_scope_query(user),
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(5000)
+
+    serialized_releases = [serialize_release(release) for release in releases]
+    artist_groups = {}
+    for release in serialized_releases:
+        candidate_names = []
+        if isinstance(release.get("primary_artists"), list):
+            candidate_names.extend(release.get("primary_artists") or [])
+        if release.get("assigned_artist_name"):
+            candidate_names.append(release.get("assigned_artist_name"))
+        if release.get("label_name"):
+            candidate_names.append(release.get("label_name"))
+
+        deduped_names = []
+        seen_names = set()
+        for raw_name in candidate_names:
+            normalized_name = str(raw_name or "").strip()
+            if not normalized_name:
+                continue
+            marker = normalized_name.casefold()
+            if marker in seen_names:
+                continue
+            seen_names.add(marker)
+            deduped_names.append(normalized_name)
+
+        if not deduped_names:
+            deduped_names.append("Unassigned Artist")
+
+        for artist_name in deduped_names:
+            group = artist_groups.setdefault(artist_name, {
+                "artist_name": artist_name,
+                "release_count": 0,
+                "track_count": 0,
+                "releases": [],
+            })
+            group["release_count"] += 1
+            group["track_count"] += len(release.get("tracks") or [])
+            group["releases"].append(release)
+
+    return {
+        "items": serialized_releases,
+        "artist_groups": sorted(
+            artist_groups.values(),
+            key=lambda item: (-item["release_count"], item["artist_name"].casefold()),
+        ),
+        "total_releases": len(serialized_releases),
+    }
+
+
 @api_router.post("/enterprise/artists")
 async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Request):
     user = await get_current_user(request)
