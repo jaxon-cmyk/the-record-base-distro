@@ -1736,6 +1736,74 @@ def test_enterprise_catalog_includes_uncapped_results_and_real_artist_groups(mon
     assert "Label Bucket That Should Not Group" not in artist_names
 
 
+def test_mark_release_distributed_succeeds_when_post_actions_fail(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    return self._project(doc, projection) if projection else dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    fake_db = SimpleNamespace(
+        releases=UpdateableCollection([
+            {
+                "id": "release-1",
+                "title": "Export Test",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "is_exported": False,
+                "user_id": "not-an-object-id",
+            }
+        ]),
+        users=UpdateableCollection([]),
+    )
+
+    async def fake_current_user(_request):
+        return {"_id": "admin-1", "role": "admin", "email": "admin@example.com", "name": "Admin"}
+
+    async def fake_log_activity_event(**_kwargs):
+        return None
+
+    async def fake_log_audit_event(**_kwargs):
+        return None
+
+    async def fake_attempt_spotify(_release):
+        raise RuntimeError("spotify downstream unavailable")
+
+    async def fake_notify_live(_release):
+        raise RuntimeError("email downstream unavailable")
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "log_audit_event", fake_log_audit_event)
+    monkeypatch.setattr(server, "attempt_spotify_presaves_for_release", fake_attempt_spotify)
+    monkeypatch.setattr(server, "notify_pre_save_signups_release_live", fake_notify_live)
+
+    result = asyncio.run(
+        server.mark_release_distributed(
+            "release-1",
+            server.MarkDistributedRequest(upc="123456789012", isrc="USABC2400001"),
+            SimpleNamespace(),
+        )
+    )
+
+    assert result["message"] == "Release marked as distributed"
+    assert len(result["warnings"]) == 2
+    updated_release = fake_db.releases.docs[0]
+    assert updated_release["status"] == "distributed"
+    assert updated_release["is_exported"] is True
+    assert updated_release["upc"] == "123456789012"
+    assert updated_release["isrc"] == "USABC2400001"
+
+
 def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):

@@ -135,6 +135,7 @@ export default function AdminExport() {
   const [actionLoading, setActionLoading] = useState('');
   const [copiedField, setCopiedField] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
   const [rejectDialogRelease, setRejectDialogRelease] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
@@ -160,8 +161,10 @@ export default function AdminExport() {
           ])
         )
       );
+      setErrorMessage('');
     } catch (err) {
       console.error('Failed to load pending submissions:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to load pending submissions.');
     } finally {
       setLoading(false);
     }
@@ -499,9 +502,13 @@ export default function AdminExport() {
   const handleMarkDistributed = async (release) => {
     const values = formState[release.id] || { upc: '', isrc: '' };
     setActionLoading(release.id);
+    setErrorMessage('');
     try {
-      await adminAPI.markDistributed(release.id, values);
+      const { data } = await adminAPI.markDistributed(release.id, values);
       setSuccessMessage(`${release.title} marked as distributed and sent to stores.`);
+      if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
+        setErrorMessage(data.warnings.join(' '));
+      }
       if (selectedRelease?.id === release.id) {
         setSelectedRelease(null);
       }
@@ -509,6 +516,7 @@ export default function AdminExport() {
       window.setTimeout(() => setSuccessMessage(''), 2500);
     } catch (err) {
       console.error('Failed to mark as distributed:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to mark release as distributed.');
     } finally {
       setActionLoading('');
     }
@@ -565,16 +573,22 @@ export default function AdminExport() {
       .map((release) => release.id);
     if (eligibleReleaseIds.length === 0) return;
     setActionLoading('bulk');
+    setErrorMessage('');
     try {
-      await Promise.all(
+      const results = await Promise.all(
         eligibleReleaseIds.map((releaseId) => adminAPI.markDistributed(releaseId, formState[releaseId] || { upc: '', isrc: '' }))
       );
       setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length !== 1 ? 's' : ''} marked as distributed and sent to stores.`);
+      const warnings = results.flatMap((result) => (Array.isArray(result.data?.warnings) ? result.data.warnings : []));
+      if (warnings.length > 0) {
+        setErrorMessage([...new Set(warnings)].join(' '));
+      }
       setSelectedIds([]);
       await loadPageData();
       window.setTimeout(() => setSuccessMessage(''), 2500);
     } catch (err) {
       console.error('Failed to bulk mark distributed:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to mark releases as distributed.');
     } finally {
       setActionLoading('');
     }
@@ -630,6 +644,12 @@ export default function AdminExport() {
         {successMessage && (
           <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/40 text-emerald-300 text-sm mb-6">
             {successMessage}
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="p-3 rounded bg-red-500/10 border border-red-500/40 text-red-200 text-sm mb-6">
+            {errorMessage}
           </div>
         )}
 
@@ -905,7 +925,7 @@ export default function AdminExport() {
                   <Button
                     type="button"
                     onClick={() => handleMarkDistributed(selectedRelease)}
-                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status === 'FLAGGED'}
+                    disabled={actionLoading === selectedRelease.id || selectedRelease.moderation_status !== 'CLEARED'}
                     className="bg-emerald-500 hover:bg-emerald-600 text-white"
                     data-testid="mark-distributed-btn"
                   >
@@ -920,6 +940,11 @@ export default function AdminExport() {
                     Close
                   </Button>
                 </div>
+                {selectedRelease.moderation_status !== 'CLEARED' && (
+                  <p className="text-xs text-amber-200">
+                    This release cannot be marked as distributed until moderation is fully cleared.
+                  </p>
+                )}
               </div>
             )}
           </DialogContent>

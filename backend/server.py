@@ -21077,13 +21077,28 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
-    spotify_result = await attempt_spotify_presaves_for_release(updated_release)
-    notified_count = await notify_pre_save_signups_release_live(updated_release)
+    spotify_result = {"configured": False, "album_found": False, "saved_count": 0}
+    notified_count = 0
+    side_effect_warnings = []
+
+    try:
+        spotify_result = await attempt_spotify_presaves_for_release(updated_release)
+    except Exception as exc:
+        logger.error("Failed post-distribution Spotify pre-save sync for %s: %s", release_id, exc)
+        side_effect_warnings.append("Spotify pre-save sync could not be completed automatically.")
+
+    try:
+        notified_count = await notify_pre_save_signups_release_live(updated_release)
+    except Exception as exc:
+        logger.error("Failed post-distribution live notification send for %s: %s", release_id, exc)
+        side_effect_warnings.append("Release-live notifications could not be sent automatically.")
+
     return {
         "message": "Release marked as distributed",
         "exported_at": distributed_at,
         "spotify_pre_saves": spotify_result,
         "live_notification_count": notified_count,
+        "warnings": side_effect_warnings,
     }
 
 
