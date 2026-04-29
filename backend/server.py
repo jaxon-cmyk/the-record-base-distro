@@ -16152,10 +16152,13 @@ async def get_enterprise_catalog(request: Request):
     if not has_enterprise_portal_access(user):
         raise HTTPException(status_code=403, detail="Enterprise portal access is required")
 
-    releases = await db.releases.find(
+    releases = []
+    cursor = db.releases.find(
         get_release_scope_query(user),
         {"_id": 0},
-    ).sort("created_at", -1).to_list(5000)
+    ).sort("created_at", -1)
+    async for release in cursor:
+        releases.append(release)
 
     serialized_releases = [serialize_release(release) for release in releases]
     artist_groups = {}
@@ -16165,8 +16168,6 @@ async def get_enterprise_catalog(request: Request):
             candidate_names.extend(release.get("primary_artists") or [])
         if release.get("assigned_artist_name"):
             candidate_names.append(release.get("assigned_artist_name"))
-        if release.get("label_name"):
-            candidate_names.append(release.get("label_name"))
 
         deduped_names = []
         seen_names = set()

@@ -378,9 +378,17 @@ function App() {
           <Route path="/support" element={
             <Support />
           } />
-          <Route path="/support/new" element={<SupportNewTicket />} />
+          <Route path="/support/new" element={
+            <ProtectedRoute>
+              <SupportNewTicket />
+            </ProtectedRoute>
+          } />
           <Route path="/support/articles/:slug" element={<SupportArticle />} />
-          <Route path="/support/tickets/:ticketId" element={<SupportTicket />} />
+          <Route path="/support/tickets/:ticketId" element={
+            <ProtectedRoute>
+              <SupportTicket />
+            </ProtectedRoute>
+          } />
           <Route path="/status" element={<Status />} />
           <Route path="/verification/:releaseId" element={
             <ProtectedRoute>

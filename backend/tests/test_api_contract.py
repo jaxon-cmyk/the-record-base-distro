@@ -1675,6 +1675,67 @@ def test_support_ticket_timeline_tracks_create_and_reply(monkeypatch):
     assert replied["message_count"] == 2
 
 
+def test_enterprise_catalog_includes_uncapped_results_and_real_artist_groups(monkeypatch):
+    class IterableCollection(FakeCollection):
+        def find(self, query=None, projection=None):
+            docs = self._filter_docs(query)
+            if projection:
+                docs = [self._project(doc, projection) for doc in docs]
+
+            class Cursor:
+                def __init__(self, rows):
+                    self.rows = list(rows)
+
+                def sort(self, field, direction):
+                    reverse = direction == -1
+                    self.rows.sort(key=lambda item: item.get(field) or "", reverse=reverse)
+                    return self
+
+                def __aiter__(self):
+                    self._index = 0
+                    return self
+
+                async def __anext__(self):
+                    if self._index >= len(self.rows):
+                        raise StopAsyncIteration
+                    value = self.rows[self._index]
+                    self._index += 1
+                    return value
+
+            return Cursor(docs)
+
+    user = {"_id": "enterprise-1", "role": "artist", "enterprise_access": True}
+    releases = []
+    for index in range(5002):
+        releases.append({
+            "id": f"rel-{index}",
+            "user_id": "enterprise-1",
+            "title": f"Release {index}",
+            "created_at": f"2026-04-{(index % 28) + 1:02d}T00:00:00+00:00",
+            "primary_artists": ["Boone McCord"] if index < 5001 else [],
+            "assigned_artist_name": None if index < 5001 else "Late Night Choir",
+            "label_name": "Label Bucket That Should Not Group",
+            "tracks": [{"title": "Track"}],
+        })
+
+    fake_db = SimpleNamespace(releases=IterableCollection(releases))
+
+    async def fake_current_user(_request):
+        return dict(user)
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+
+    result = asyncio.run(server.get_enterprise_catalog(SimpleNamespace()))
+
+    assert result["total_releases"] == 5002
+    assert len(result["items"]) == 5002
+    artist_names = {group["artist_name"] for group in result["artist_groups"]}
+    assert "Boone McCord" in artist_names
+    assert "Late Night Choir" in artist_names
+    assert "Label Bucket That Should Not Group" not in artist_names
+
+
 def test_dismiss_trial_offer_records_dismissal_without_hiding_it(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):
