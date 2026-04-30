@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   ClipboardList, Search, Loader2, CheckCircle2, XCircle,
-  Music, Trash2, Flag, Play, Sparkles, RefreshCw
+  Music, Trash2, Flag, Play, Sparkles, RefreshCw, FileText, ExternalLink
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -1019,6 +1019,34 @@ export default function AdminQueue() {
                           Track {previewTrack.track_number || 1}{previewTrack.title ? ` • ${previewTrack.title}` : ''}
                         </p>
                         <audio controls preload="none" src={previewTrack.audio_url} className="w-full h-10" />
+                      </div>
+                    )}
+
+                    {(release.agreement_document_original_filename || release.agreement_document_url) && (
+                      <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
+                        <div className="flex items-center gap-2 mb-2">
+                          <FileText className="w-4 h-4 text-emerald-300" />
+                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Release Document</p>
+                        </div>
+                        <p className="text-sm text-white">
+                          {release.agreement_document_original_filename || 'Beat / license agreement'}
+                        </p>
+                        {release.agreement_document_uploaded_at && (
+                          <p className="text-xs text-gray-400 mt-1">
+                            Uploaded {new Date(release.agreement_document_uploaded_at).toLocaleString()}
+                          </p>
+                        )}
+                        {release.agreement_document_url && (
+                          <a
+                            href={release.agreement_document_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 mt-2 text-xs text-[#66a8ff] hover:text-white"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open document
+                          </a>
+                        )}
                       </div>
                     )}
 

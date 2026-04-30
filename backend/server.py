@@ -149,6 +149,7 @@ UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
+RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
 ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
@@ -245,6 +246,7 @@ def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    RELEASE_DOC_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     LABEL_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTIST_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -1245,6 +1247,10 @@ def get_video_file_path(release_id: str, extension: str = "mp4") -> Path:
 
 def get_video_file_candidates(release_id: str) -> List[Path]:
     return sorted(VIDEO_UPLOAD_DIR.glob(f"{release_id}_video.*"))
+
+
+def get_release_document_file_candidates(release_id: str) -> List[Path]:
+    return sorted(RELEASE_DOC_UPLOAD_DIR.glob(f"{release_id}_agreement.*"))
 
 
 def get_video_preview_file_path(release_id: str) -> Path:
@@ -2378,7 +2384,7 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         return ""
 
     path_obj = Path(file_path)
-    if path_obj.parent.name in {"audio", "artwork", "video", "resumes"}:
+    if path_obj.parent.name in {"audio", "artwork", "video", "resumes", "release-docs"}:
         normalized = f"{path_obj.parent.name}/{path_obj.name}"
     else:
         normalized = file_path.replace("\\", "/").lstrip("/")
@@ -11402,6 +11408,7 @@ def serialize_release(release: dict) -> dict:
     serialized["download_audio_url"] = build_public_upload_url(serialized.get("audio_path"))
     serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
     serialized["download_video_url"] = build_public_upload_url(serialized.get("video_path"))
+    serialized["agreement_document_url"] = build_public_upload_url(serialized.get("agreement_document_path"))
     serialized["platform_links"] = build_platform_links(serialized)
     serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
@@ -15076,6 +15083,10 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "artwork_path": None,
         "video_path": None,
         "audio_path": None,
+        "agreement_document_path": None,
+        "agreement_document_original_filename": None,
+        "agreement_document_size_bytes": None,
+        "agreement_document_uploaded_at": None,
         "status": "draft",
         "takedown_date": None,
         "moderation_status": "PENDING",
@@ -16939,6 +16950,55 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
     except Exception as exc:
         logger.exception("Video upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Video upload failed: {exc}")
+
+
+@api_router.post("/releases/{release_id}/agreement-document")
+async def upload_release_agreement_document(release_id: str, request: Request, file: UploadFile = File(...)):
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload release documents")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+
+        ext = validate_upload_file(
+            file,
+            allowed_extensions={"pdf", "doc", "docx", "jpg", "jpeg", "png", "webp"},
+            max_bytes=20 * 1024 * 1024,
+            label="Agreement document",
+        )
+        content = await file.read()
+        if len(content) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Agreement document exceeds the 20MB upload limit")
+
+        for existing_path in get_release_document_file_candidates(release_id):
+            remove_file_if_exists(existing_path)
+
+        path = RELEASE_DOC_UPLOAD_DIR / f"{release_id}_agreement.{ext}"
+        path.write_bytes(content)
+        stored_path = str(path)
+        uploaded_at = datetime.now(timezone.utc).isoformat()
+
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "agreement_document_path": stored_path,
+                "agreement_document_original_filename": file.filename,
+                "agreement_document_size_bytes": len(content),
+                "agreement_document_uploaded_at": uploaded_at,
+                "updated_at": uploaded_at,
+            }}
+        )
+
+        return {"message": "Agreement document uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Agreement document upload failed for release %s", release_id)
+        raise HTTPException(status_code=500, detail=f"Agreement document upload failed: {exc}")
+
 
 @api_router.post("/releases/{release_id}/tracks/{track_number}/audio")
 async def upload_track_audio(release_id: str, track_number: int, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
@@ -21370,6 +21430,10 @@ async def download_release_assets_zip(release_id: str, request: Request):
         artwork_path = release.get("artwork_path")
         if artwork_path and Path(artwork_path).exists():
             archive.write(artwork_path, arcname=Path(artwork_path).name)
+
+        agreement_document_path = release.get("agreement_document_path")
+        if agreement_document_path and Path(agreement_document_path).exists():
+            archive.write(agreement_document_path, arcname=Path(agreement_document_path).name)
 
         for track in release.get("tracks", []) or []:
             track_path = track.get("audio_path")

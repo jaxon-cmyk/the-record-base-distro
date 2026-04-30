@@ -23,7 +23,7 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { paymentsAPI, releasesAPI } from '../lib/api';
@@ -193,6 +193,7 @@ const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${i
 const MAX_ARTWORK_BYTES = 15 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
+const MAX_AGREEMENT_BYTES = 20 * 1024 * 1024;
 
 const sanitizeForMatch = (value = '') => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -216,6 +217,16 @@ const validateVideoFile = (file) => {
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (!['mp4', 'mov', 'm4v'].includes(extension || '')) return 'Video must be MP4, MOV, or M4V.';
   if (file.size > MAX_VIDEO_BYTES) return 'Video must be 5GB or smaller.';
+  return '';
+};
+
+const validateAgreementFile = (file) => {
+  if (!file) return '';
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  if (!['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'].includes(extension || '')) {
+    return 'Agreement file must be PDF, DOC, DOCX, JPG, PNG, or WEBP.';
+  }
+  if (file.size > MAX_AGREEMENT_BYTES) return 'Agreement file must be 20MB or smaller.';
   return '';
 };
 
@@ -454,6 +465,7 @@ export default function Upload({ enterpriseMode = false }) {
   const [artworkFile, setArtworkFile] = useState(null);
   const [artworkPreview, setArtworkPreview] = useState(null);
   const [artworkDetails, setArtworkDetails] = useState(null);
+  const [agreementFile, setAgreementFile] = useState(null);
   const [tracks, setTracks] = useState([createEmptyTrack(1)]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadPhase, setUploadPhase] = useState('');
@@ -461,6 +473,7 @@ export default function Upload({ enterpriseMode = false }) {
   const bulkAudioRef = useRef(null);
   const [trackUploadStatus, setTrackUploadStatus] = useState({});
   const [artworkUploadStatus, setArtworkUploadStatus] = useState({ state: 'idle', message: '' });
+  const [agreementUploadStatus, setAgreementUploadStatus] = useState({ state: 'idle', message: '' });
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
@@ -627,9 +640,15 @@ export default function Upload({ enterpriseMode = false }) {
         setVevoChannelReference(data.vevo_channel_reference || '');
         setVideoBetaAcknowledged(Boolean(data.video_beta_acknowledged));
         setVideoFile(null);
+        setAgreementFile(null);
         setVideoUploadStatus(
           data.video_original_filename
             ? { state: 'done', message: `${data.video_original_filename} already attached.` }
+            : { state: 'idle', message: '' }
+        );
+        setAgreementUploadStatus(
+          data.agreement_document_original_filename
+            ? { state: 'done', message: `${data.agreement_document_original_filename} already attached.` }
             : { state: 'idle', message: '' }
         );
         setRightsCertified(true);
@@ -880,6 +899,25 @@ export default function Upload({ enterpriseMode = false }) {
 
     setVideoFile(file);
     setVideoUploadStatus({ state: 'ready', message: `${file.name} queued.` });
+  };
+
+  const handleAgreementChange = (file) => {
+    if (!file) {
+      setAgreementFile(null);
+      setAgreementUploadStatus({ state: 'idle', message: '' });
+      return;
+    }
+    setError('');
+    const agreementValidationError = validateAgreementFile(file);
+    if (agreementValidationError) {
+      setAgreementFile(null);
+      setAgreementUploadStatus({ state: 'error', message: agreementValidationError });
+      setError(agreementValidationError);
+      return;
+    }
+
+    setAgreementFile(file);
+    setAgreementUploadStatus({ state: 'ready', message: `${file.name} queued.` });
   };
 
   const handleTrackAudioChange = (index, file) => {
@@ -1440,6 +1478,20 @@ export default function Upload({ enterpriseMode = false }) {
         );
         setVideoUploadStatus({ state: 'done', message: 'Video uploaded.' });
       }
+
+      if (agreementFile) {
+        setUploadPhase('Uploading agreement...');
+        setUploadProgress(40);
+        setAgreementUploadStatus({ state: 'uploading', message: 'Uploading agreement...' });
+        await uploadWithRetry(
+          (attempt) => releasesAPI.uploadAgreementDocument(releaseId, agreementFile, (progress) => {
+            setUploadProgress(Math.max(20, Math.min(55, progress)));
+            setUploadPhase(`Uploading agreement${attempt > 1 ? ` (attempt ${attempt})` : ''}...`);
+          }),
+          (attempt) => setAgreementUploadStatus({ state: 'retrying', message: `Retrying agreement upload (attempt ${attempt + 1}/3)...` }),
+        );
+        setAgreementUploadStatus({ state: 'done', message: 'Agreement uploaded.' });
+      }
       
       for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
         const track = tracks[trackIndex];
@@ -1539,6 +1591,9 @@ export default function Upload({ enterpriseMode = false }) {
       const phasePrefix = uploadPhase ? `${uploadPhase} failed.` : '';
       if (uploadPhase.toLowerCase().includes('artwork')) {
         setArtworkUploadStatus({ state: 'error', message: apiMessage });
+      }
+      if (uploadPhase.toLowerCase().includes('agreement')) {
+        setAgreementUploadStatus({ state: 'error', message: apiMessage });
       }
       setError([phasePrefix, apiMessage].filter(Boolean).join(' '));
     } finally {
@@ -2736,6 +2791,78 @@ export default function Upload({ enterpriseMode = false }) {
                     )}
                   </div>
 
+                  {trackIndex === 0 && (
+                    <div>
+                      <Label className="text-gray-300">Beat / License Agreement</Label>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Optional. Upload the beat lease, producer agreement, or license paperwork for this release.
+                      </p>
+                      <label
+                        className={`mt-2 block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
+                          agreementFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
+                        }`}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          handleAgreementChange(event.dataTransfer.files?.[0]);
+                        }}
+                      >
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp"
+                          onChange={(e) => handleAgreementChange(e.target.files?.[0])}
+                          className="hidden"
+                        />
+                        {agreementFile ? (
+                          <div className="flex items-center gap-4">
+                            <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                              <FileText className="w-7 h-7 text-[#0070f3]" />
+                            </div>
+                            <div>
+                              <p className="text-white font-medium">{agreementFile.name}</p>
+                              <p className="text-sm text-gray-400">Click to change</p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-center">
+                            <FileText className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                            <p className="text-gray-300">Click or drop agreement file here</p>
+                            <p className="text-xs text-gray-500 mt-1">PDF, DOC, DOCX, JPG, PNG, or WEBP up to 20MB.</p>
+                          </div>
+                        )}
+                      </label>
+                      {!agreementFile && existingRelease?.agreement_document_path && (
+                        <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                          <p className="text-emerald-300">
+                            Existing agreement is already attached. Upload a new file only if you want to replace it.
+                          </p>
+                          {existingRelease?.agreement_document_url && (
+                            <a
+                              href={existingRelease.agreement_document_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[#66a8ff] hover:text-white"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Open current file
+                            </a>
+                          )}
+                        </div>
+                      )}
+                      {agreementUploadStatus.message && (
+                        <p className={`text-xs mt-2 ${
+                          agreementUploadStatus.state === 'error'
+                            ? 'text-red-300'
+                            : agreementUploadStatus.state === 'done'
+                              ? 'text-emerald-300'
+                              : 'text-gray-400'
+                        }`}>
+                          {agreementUploadStatus.message}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div>
                     <Label className="text-gray-300">Credits</Label>
                     <div className="space-y-3 mt-2">
@@ -2944,6 +3071,7 @@ export default function Upload({ enterpriseMode = false }) {
                 </p>
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
+                <p className="text-gray-400">Agreement: <span className="text-white">{agreementFile?.name || existingRelease?.agreement_document_original_filename || 'Not attached'}</span></p>
                 {isVideoDistribution && (
                   <p className="text-gray-400">Video File: <span className="text-white">{videoFile?.name || existingRelease?.video_original_filename || (existingRelease?.video_path ? 'Existing video attached' : 'Missing file')}</span></p>
                 )}
