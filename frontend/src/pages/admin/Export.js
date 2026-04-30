@@ -298,7 +298,7 @@ export default function AdminExport() {
           <>
             <p className="text-sm text-white">
               {acoustIdInsight.source === 'pipeline'
-                ? 'The moderation pipeline failed before it could finish.'
+                ? 'The moderation pipeline found evidence that still needs review.'
                 : acoustIdInsight.source === 'metadata_match'
                   ? 'Platform metadata found a possible catalog match.'
                 : acoustIdInsight.source === 'video_text_ai'

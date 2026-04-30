@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -75,6 +76,7 @@ function formatDate(value) {
 }
 
 export default function AdminBilling() {
+  const { user } = useAuth();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState(null);
@@ -89,6 +91,8 @@ export default function AdminBilling() {
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const canManageBillingPlans = ['owner', 'admin', 'cfo'].includes(user?.role);
+  const canCancelSubscriptions = canManageBillingPlans || user?.role === 'support_agent';
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -329,7 +333,7 @@ export default function AdminBilling() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
                       <label className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2 block">New Plan</label>
-                      <Select value={selectedPlan} onValueChange={setSelectedPlan}>
+                      <Select value={selectedPlan} onValueChange={setSelectedPlan} disabled={!canManageBillingPlans}>
                         <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
                           <SelectValue />
                         </SelectTrigger>
@@ -345,7 +349,7 @@ export default function AdminBilling() {
                     <div className="flex items-end gap-2">
                       <Button
                         onClick={() => persistUser(selectedUser, selectedPlan, { teamAccessEnabled })}
-                        disabled={!selectedUser || savingUserId === selectedUser?.id}
+                        disabled={!canManageBillingPlans || !selectedUser || savingUserId === selectedUser?.id}
                         className="flex-1 bg-[#0070f3] hover:bg-[#328bf6] text-white"
                       >
                         {savingUserId === selectedUser?.id ? (
@@ -372,6 +376,7 @@ export default function AdminBilling() {
                       type="button"
                       variant="outline"
                       className="border-white/10 bg-transparent text-white hover:bg-white/5"
+                      disabled={!canManageBillingPlans}
                       onClick={() => setTeamAccessEnabled((current) => !current)}
                     >
                       {teamAccessEnabled ? 'Enabled' : 'Disabled'}
@@ -420,7 +425,7 @@ export default function AdminBilling() {
                     <Button
                       type="button"
                       onClick={() => cancelSubscription(selectedUser)}
-                      disabled={!selectedUser || cancelingUserId === selectedUser?.id || !selectedUser?.has_paid_subscription}
+                      disabled={!canCancelSubscriptions || !selectedUser || cancelingUserId === selectedUser?.id || !selectedUser?.has_paid_subscription}
                       className="w-full bg-red-600 hover:bg-red-500 text-white border-0 shadow-lg shadow-red-500/10"
                     >
                       {cancelingUserId === selectedUser?.id ? (
@@ -437,69 +442,71 @@ export default function AdminBilling() {
                     </Button>
                   </div>
 
-                  <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
-                    <div className="flex items-center gap-3 mb-3">
-                      <div className="w-10 h-10 rounded-lg bg-cyan-500/15 flex items-center justify-center">
-                        <Sparkles className="w-5 h-5 text-cyan-200" />
+                  {canManageBillingPlans && (
+                    <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+                      <div className="flex items-center gap-3 mb-3">
+                        <div className="w-10 h-10 rounded-lg bg-cyan-500/15 flex items-center justify-center">
+                          <Sparkles className="w-5 h-5 text-cyan-200" />
+                        </div>
+                        <div>
+                          <h3 className="font-semibold text-white">Free Trial Tools</h3>
+                          <p className="text-sm text-gray-400">Grant or revoke a 7-day trial offer for this account.</p>
+                        </div>
                       </div>
-                      <div>
-                        <h3 className="font-semibold text-white">Free Trial Tools</h3>
-                        <p className="text-sm text-gray-400">Grant or revoke a 7-day trial offer for this account.</p>
+                      <div className="flex flex-wrap gap-3">
+                        <div className="w-full sm:w-56">
+                          <label className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2 block">Trial Plan</label>
+                          <Select value={selectedTrialPlan} onValueChange={setSelectedTrialPlan}>
+                            <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              <SelectItem value="manager" className="text-white hover:bg-white/10">Artist+</SelectItem>
+                              <SelectItem value="growth" className="text-white hover:bg-white/10">Growth</SelectItem>
+                              <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <Button
+                          type="button"
+                          onClick={() => grantTrialOffer(selectedUser)}
+                          disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'growth', 'label'].includes((selectedTrialPlan || '').toLowerCase())}
+                          className="bg-cyan-600 hover:bg-cyan-500 text-white border-0"
+                        >
+                          {grantingTrialUserId === selectedUser?.id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Granting...
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="w-4 h-4 mr-2" />
+                              Grant 7-Day Trial
+                            </>
+                          )}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => revokeTrialOffer(selectedUser)}
+                          disabled={!selectedUser || revokingTrialUserId === selectedUser?.id || selectedUser.trial_offer_status !== 'preselected'}
+                          className="border-white/10 bg-transparent text-white hover:bg-white/5"
+                        >
+                          {revokingTrialUserId === selectedUser?.id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Revoking...
+                            </>
+                          ) : (
+                            'Revoke Trial'
+                          )}
+                        </Button>
                       </div>
+                      <p className="mt-3 text-xs text-gray-400">
+                        Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout. This does not change the account's current plan.
+                      </p>
                     </div>
-                    <div className="flex flex-wrap gap-3">
-                      <div className="w-full sm:w-56">
-                        <label className="text-xs uppercase tracking-[0.18em] text-gray-500 mb-2 block">Trial Plan</label>
-                        <Select value={selectedTrialPlan} onValueChange={setSelectedTrialPlan}>
-                          <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent className="bg-surface border-white/10">
-                            <SelectItem value="manager" className="text-white hover:bg-white/10">Artist+</SelectItem>
-                            <SelectItem value="growth" className="text-white hover:bg-white/10">Growth</SelectItem>
-                            <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <Button
-                        type="button"
-                        onClick={() => grantTrialOffer(selectedUser)}
-                        disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'growth', 'label'].includes((selectedTrialPlan || '').toLowerCase())}
-                        className="bg-cyan-600 hover:bg-cyan-500 text-white border-0"
-                      >
-                        {grantingTrialUserId === selectedUser?.id ? (
-                          <>
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            Granting...
-                          </>
-                        ) : (
-                          <>
-                            <Sparkles className="w-4 h-4 mr-2" />
-                            Grant 7-Day Trial
-                          </>
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => revokeTrialOffer(selectedUser)}
-                        disabled={!selectedUser || revokingTrialUserId === selectedUser?.id || selectedUser.trial_offer_status !== 'preselected'}
-                        className="border-white/10 bg-transparent text-white hover:bg-white/5"
-                      >
-                        {revokingTrialUserId === selectedUser?.id ? (
-                          <>
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            Revoking...
-                          </>
-                        ) : (
-                          'Revoke Trial'
-                        )}
-                      </Button>
-                    </div>
-                    <p className="mt-3 text-xs text-gray-400">
-                      Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout. This does not change the account's current plan.
-                    </p>
-                  </div>
+                  )}
                 </div>
               </section>
 
@@ -581,6 +588,7 @@ export default function AdminBilling() {
                                 size="sm"
                                 variant="ghost"
                                 onClick={() => persistUser(user, 'enterprise')}
+                                disabled={!canManageBillingPlans}
                                 className="text-amber-300 hover:bg-amber-500/10"
                               >
                                 Enterprise
@@ -589,6 +597,7 @@ export default function AdminBilling() {
                                 size="sm"
                                 variant="ghost"
                                 onClick={() => persistUser(user, 'label')}
+                                disabled={!canManageBillingPlans}
                                 className="text-[#66a8ff] hover:bg-[#0070f3]/10"
                               >
                                 Label
@@ -597,6 +606,7 @@ export default function AdminBilling() {
                                 size="sm"
                                 variant="ghost"
                                 onClick={() => persistUser(user, 'manager')}
+                                disabled={!canManageBillingPlans}
                                 className="text-cyan-300 hover:bg-cyan-500/10"
                               >
                                 Artist+
@@ -605,7 +615,7 @@ export default function AdminBilling() {
                                 size="sm"
                                 variant="ghost"
                                 onClick={() => cancelSubscription(user)}
-                                disabled={!user.has_paid_subscription || cancelingUserId === user.id}
+                                disabled={!canCancelSubscriptions || !user.has_paid_subscription || cancelingUserId === user.id}
                                 className="text-red-300 hover:bg-red-500/10"
                               >
                                 Cancel

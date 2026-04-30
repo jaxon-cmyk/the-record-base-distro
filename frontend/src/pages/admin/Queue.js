@@ -585,6 +585,13 @@ export default function AdminQueue() {
               {acoustIdInsight.reason || acoustIdInsight.error || 'Video file inspection completed.'}
             </p>
           </>
+        ) : acoustIdInsight.source === 'pipeline' ? (
+          <>
+            <p className="text-sm text-white">The moderation pipeline found evidence that still needs review.</p>
+            <p className="text-xs text-amber-200 mt-2 whitespace-pre-wrap break-words">
+              {acoustIdInsight.reason || acoustIdInsight.error || 'Audio verification completed.'}
+            </p>
+          </>
         ) : (
           <>
             <p className="text-sm text-white">

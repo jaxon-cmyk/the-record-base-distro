@@ -1252,15 +1252,37 @@ def get_video_preview_file_path(release_id: str) -> Path:
 
 
 def get_video_scan_model() -> str:
-    return (
+    configured = (
         os.environ.get("VIDEO_MODERATION_AI_MODEL")
+        or os.environ.get("VIDEO_MODERATION_OLLAMA_MODEL")
+        or os.environ.get("OLLAMA_LIGHTWEIGHT_VISION_MODEL")
         or os.environ.get("ADMIN_VIDEO_AI_MODEL")
         or os.environ.get("ADMIN_QUEUE_AI_MODEL")
         or ""
     ).strip()
+    if configured:
+        return configured
+
+    provider = (
+        os.environ.get("VIDEO_MODERATION_AI_PROVIDER")
+        or os.environ.get("ADMIN_VIDEO_AI_PROVIDER")
+        or ""
+    ).strip().lower()
+    if provider == "ollama" or (os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_API_BASE") or "").strip():
+        # Prefer a small local vision model by default so moderation scans stay responsive.
+        return "moondream"
+    return ""
 
 
 def get_video_scan_provider() -> str:
+    model = (
+        os.environ.get("VIDEO_MODERATION_AI_MODEL")
+        or os.environ.get("VIDEO_MODERATION_OLLAMA_MODEL")
+        or os.environ.get("OLLAMA_LIGHTWEIGHT_VISION_MODEL")
+        or os.environ.get("ADMIN_VIDEO_AI_MODEL")
+        or os.environ.get("ADMIN_QUEUE_AI_MODEL")
+        or ""
+    ).strip().lower()
     provider = (
         os.environ.get("VIDEO_MODERATION_AI_PROVIDER")
         or os.environ.get("ADMIN_VIDEO_AI_PROVIDER")
@@ -1268,7 +1290,11 @@ def get_video_scan_provider() -> str:
     ).strip().lower()
     if provider in {"openai", "ollama"}:
         return provider
+    if model and any(marker in model for marker in ("llava", "vision", "minicpm", "moondream", "llama3.2")):
+        return "ollama"
     if (os.environ.get("OLLAMA_HOST") or os.environ.get("OLLAMA_API_BASE") or "").strip():
+        return "ollama"
+    if not (os.environ.get("OPENAI_API_KEY") or "").strip():
         return "ollama"
     return "openai"
 
@@ -5491,16 +5517,6 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "track_title": (highlighted_track or {}).get("title"),
         }
 
-    if chromaprint_result.get("auth_error") or chromaprint_result.get("available") is False:
-        return {
-            "source": "chromaprint",
-            "status": "unavailable",
-            "reason": chromaprint_result.get("reason") or "Chromaprint catalog access is unavailable.",
-            "track_number": (highlighted_track or {}).get("track_number"),
-            "track_title": (highlighted_track or {}).get("title"),
-            "support_action": "Install fpcalc and make sure the approved Chromaprint catalog is reachable.",
-        }
-
     if chromaprint_match_details:
         return {
             "source": "chromaprint",
@@ -5521,17 +5537,6 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "match_end_seconds": chromaprint_match_details.get("match_end_seconds"),
             "match_timeline": chromaprint_match_details.get("match_timeline"),
             "matched_audio_url": chromaprint_match_details.get("matched_audio_url"),
-        }
-
-    if metadata_result.get("available") is False:
-        return {
-            "source": "metadata_match",
-            "status": "unavailable",
-            "reason": metadata_result.get("reason") or "Platform metadata lookups are unavailable.",
-            "track_number": (highlighted_track or {}).get("track_number"),
-            "track_title": (highlighted_track or {}).get("title"),
-            "support_action": metadata_result.get("support_action") or "Set Spotify and Apple Music metadata credentials to enable catalog matching.",
-            "warnings": metadata_result.get("warnings") or [],
         }
 
     audio_qc_result = (highlighted_track or {}).get("audio_qc") or details.get("audio_qc") or {}
@@ -5578,6 +5583,27 @@ def build_release_moderation_insight(release: dict) -> Optional[dict]:
             "risk_signals": scan_decision.get("risk_signals") or [],
             "evidence": scan_decision.get("evidence") or [],
             "evidence_label": "Theft / reuse evidence trail",
+        }
+
+    if chromaprint_result.get("auth_error") or chromaprint_result.get("available") is False:
+        return {
+            "source": "chromaprint",
+            "status": "unavailable",
+            "reason": chromaprint_result.get("reason") or "Chromaprint catalog access is unavailable.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+            "support_action": "Install fpcalc and make sure the approved Chromaprint catalog is reachable.",
+        }
+
+    if metadata_result.get("available") is False:
+        return {
+            "source": "metadata_match",
+            "status": "unavailable",
+            "reason": metadata_result.get("reason") or "Platform metadata lookups are unavailable.",
+            "track_number": (highlighted_track or {}).get("track_number"),
+            "track_title": (highlighted_track or {}).get("title"),
+            "support_action": metadata_result.get("support_action") or "Set Spotify and Apple Music metadata credentials to enable catalog matching.",
+            "warnings": metadata_result.get("warnings") or [],
         }
 
     raw_error = chromaprint_result.get("raw_error")
@@ -5849,7 +5875,7 @@ def classify_ollama_error_message(message: Optional[str], model: Optional[str] =
         return (
             f"Ollama model {quoted_model} is not vision-capable for video frame scanning.",
             "ollama_model_not_vision",
-            "Switch VIDEO_MODERATION_AI_MODEL to a vision-capable Ollama model such as llava or llama3.2-vision.",
+            "Switch VIDEO_MODERATION_AI_MODEL to a lightweight vision-capable Ollama model such as moondream, minicpm-v, or llava.",
         )
     if any(marker in normalized for marker in ("connection refused", "failed to establish a new connection", "max retries exceeded", "name or service not known")):
         return (
@@ -5924,7 +5950,7 @@ async def inspect_ollama_model_for_video_scan(ollama_host: str, model: str) -> d
             "ok": False,
             "reason": f'Ollama model "{model}" is not vision-capable for video frame scanning.',
             "error_code": "ollama_model_not_vision",
-            "support_action": "Use a vision-capable Ollama model such as llava or llama3.2-vision for VIDEO_MODERATION_AI_MODEL.",
+            "support_action": "Use a lightweight vision-capable Ollama model such as moondream, minicpm-v, or llava for VIDEO_MODERATION_AI_MODEL.",
             "error": None,
             "warnings": [],
         }
@@ -6075,7 +6101,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                         support_action=model_check.get("support_action"),
                     )
                 provider_warnings = model_check.get("warnings") or []
-                support_action = "Use a vision-capable Ollama model such as llava or llama3.2-vision for this scan."
+                support_action = "Use a lightweight vision-capable Ollama model such as moondream, minicpm-v, or llava for this scan."
                 chat_payload = {
                     "model": model,
                     "stream": False,
@@ -6153,7 +6179,7 @@ async def run_video_text_ai_scan(video_path: str) -> dict:
                             "type": "image_url",
                             "image_url": {
                                 "url": _encode_image_data_url(frame_path),
-                                "detail": "high",
+                                "detail": "low",
                             },
                         }
                     )
@@ -10383,15 +10409,16 @@ def has_branding_access(user: dict) -> bool:
 
 
 ADMIN_PANEL_ROLE_ACCESS = {
-    "queue": {"owner", "admin", "qc_officer"},
-    "release_manager": {"owner", "admin", "qc_officer"},
+    "queue": {"owner", "admin", "qc_officer", "cco"},
+    "release_manager": {"owner", "admin", "qc_officer", "cco"},
     "takedowns": {"owner", "admin", "qc_officer"},
     "partners": {"owner", "admin"},
     "careers": {"owner", "admin"},
     "tickets": {"owner", "admin", "support_agent"},
     "users": {"owner", "admin"},
     "export": {"owner", "admin", "qc_officer"},
-    "bank": {"owner", "admin"},
+    "bank": {"owner", "admin", "cfo"},
+    "billing": {"owner", "admin", "cfo", "support_agent"},
     "special_access": {"owner", "admin", "qc_officer"},
     "lyrics": {"owner", "admin", "qc_officer"},
     "staff": {"owner"},
@@ -10402,9 +10429,13 @@ ADMIN_PANEL_ROLE_ACCESS = {
 }
 
 
-def require_admin_panel_access(user: dict, panel: str) -> None:
+def has_admin_panel_access(user: dict, panel: str) -> bool:
     allowed_roles = ADMIN_PANEL_ROLE_ACCESS.get(panel, set())
-    if user.get("role") not in allowed_roles:
+    return user.get("role") in allowed_roles
+
+
+def require_admin_panel_access(user: dict, panel: str) -> None:
+    if not has_admin_panel_access(user, panel):
         raise HTTPException(status_code=403, detail="Admin access required")
 
 
@@ -20328,7 +20359,8 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
 @api_router.get("/admin/users")
 async def get_all_users(request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "users")
+    if not (has_admin_panel_access(user, "users") or has_admin_panel_access(user, "billing")):
+        raise HTTPException(status_code=403, detail="Admin access required")
     
     users_cursor = await db.users.find({}, {"password_hash": 0}).sort("created_at", -1).to_list(500)
     users_list = []
@@ -21002,8 +21034,7 @@ async def ban_user(user_id: str, payload: AdminBanUserRequest, request: Request)
 @api_router.post("/admin/users/{user_id}/cancel-subscription")
 async def cancel_user_subscription(user_id: str, payload: AdminCancelSubscriptionRequest, request: Request):
     admin = await get_current_user(request)
-    if admin["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(admin, "billing")
 
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
