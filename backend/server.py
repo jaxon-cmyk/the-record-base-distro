@@ -140,6 +140,11 @@ PRIORITY_RELEASE_CONFIG = {
     "alert_email": (os.environ.get("PRIORITY_RELEASE_ALERT_EMAIL") or "jaxon@therecordbase.com").strip() or "jaxon@therecordbase.com",
 }
 
+COVER_SONG_LICENSE_CONFIG = {
+    "amount_cents": max(1500, int(os.environ.get("STRIPE_COVER_SONG_LICENSE_AMOUNT_CENTS", "1500") or 1500)),
+    "display_name": (os.environ.get("STRIPE_COVER_SONG_LICENSE_DISPLAY_NAME") or "Cover Song Licensing").strip() or "Cover Song Licensing",
+}
+
 
 def get_paid_plan_config(plan: str) -> dict:
     config = PAID_PLAN_CONFIG.get(plan)
@@ -164,6 +169,10 @@ def get_vevo_channel_creation_config() -> dict:
 
 def get_priority_release_config() -> dict:
     return PRIORITY_RELEASE_CONFIG
+
+
+def get_cover_song_license_config() -> dict:
+    return COVER_SONG_LICENSE_CONFIG
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -3598,6 +3607,8 @@ RELEASE_EDIT_FIELD_LABELS = {
     "spotify_uri": "Spotify artist link",
     "apple_uri": "Apple artist link",
     "explicit": "Explicit",
+    "is_cover_song": "Cover song",
+    "cover_song_license_requested": "Cover song license add-on",
     "social_media_sound_pack": "Social media sound pack",
     "social_media_sound_pack_rights_confirmed": "Sound pack rights confirmed",
     "collaborator_splits": "Collaborator splits",
@@ -3684,6 +3695,8 @@ def capture_release_edit_snapshot(release: dict) -> dict:
         "spotify_uri": _stringify_release_edit_value(release.get("spotify_uri")),
         "apple_uri": _stringify_release_edit_value(release.get("apple_uri")),
         "explicit": _format_release_edit_boolean(release.get("is_explicit") if release.get("is_explicit") is not None else release.get("explicit")),
+        "is_cover_song": _format_release_edit_boolean(release.get("is_cover_song")),
+        "cover_song_license_requested": _format_release_edit_boolean(release.get("cover_song_license_requested")),
         "social_media_sound_pack": _format_release_edit_boolean(release.get("social_media_sound_pack")),
         "social_media_sound_pack_rights_confirmed": _format_release_edit_boolean(release.get("social_media_sound_pack_rights_confirmed")),
         "collaborator_splits": summarize_release_collaborator_splits_for_edit_summary(release),
@@ -8874,6 +8887,45 @@ async def apply_priority_release_checkout(transaction: dict, *, amount_total: Op
     await db.releases.update_one({"id": release_id}, {"$set": update_doc})
 
 
+async def apply_cover_song_license_checkout(transaction: dict, *, amount_total: Optional[int], currency: Optional[str], session_id: str) -> None:
+    release_id = (transaction.get("release_id") or "").strip()
+    if not release_id:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        return
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "is_cover_song": True,
+            "cover_song_license_requested": True,
+            "cover_song_license_payment_status": "paid",
+            "cover_song_license_paid_at": now,
+            "cover_song_license_checkout_session_id": session_id,
+            "cover_song_license_amount_total": amount_total,
+            "cover_song_license_currency": currency,
+            "updated_at": now,
+        }},
+    )
+
+
+async def apply_release_addons_checkout(transaction: dict, *, amount_total: Optional[int], currency: Optional[str], session_id: str) -> None:
+    selected_addons = transaction.get("selected_addons") or []
+    normalized_addons = {str(item or "").strip().lower() for item in selected_addons}
+    if transaction.get("priority_release_selected"):
+        normalized_addons.add("priority_release")
+    if transaction.get("cover_song_license_selected"):
+        normalized_addons.add("cover_song_license")
+
+    if "priority_release" in normalized_addons:
+        await apply_priority_release_checkout(transaction, amount_total=amount_total, currency=currency, session_id=session_id)
+    if "cover_song_license" in normalized_addons:
+        await apply_cover_song_license_checkout(transaction, amount_total=amount_total, currency=currency, session_id=session_id)
+
+
 def render_payment_receipt_html(*, recipient_name: str, item_label: str, amount_total: Optional[int], currency: str, paid_at: str, transaction_id: str, status_label: str) -> str:
     amount_label = "Paid" if amount_total is None else f"${(amount_total / 100):,.2f}"
     currency_label = (currency or "usd").upper()
@@ -11747,6 +11799,8 @@ class ReleaseCreate(BaseModel):
     tiktok_handle: Optional[str] = None
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
+    is_cover_song: Optional[bool] = False
+    cover_song_license_requested: Optional[bool] = False
     rights_certified: bool = True
     social_media_sound_pack: bool = False
     social_media_sound_pack_rights_confirmed: bool = False
@@ -11784,6 +11838,8 @@ class ReleaseUpdate(BaseModel):
     c_line: Optional[str] = None
     explicit: Optional[bool] = None
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
+    is_cover_song: Optional[bool] = None
+    cover_song_license_requested: Optional[bool] = None
     social_media_sound_pack: Optional[bool] = None
     social_media_sound_pack_rights_confirmed: Optional[bool] = None
     assigned_artist_key: Optional[str] = None
@@ -14419,6 +14475,153 @@ async def create_priority_release_checkout(request: Request):
         "artist_names": artist_names,
     }
 
+
+@api_router.post("/payments/create-release-addons-checkout")
+async def create_release_addons_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    release_id = (body.get("release_id") or "").strip()
+    priority_release_selected = bool(body.get("priority_release"))
+    cover_song_license_selected = bool(body.get("cover_song_license"))
+
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release ID required")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+    if not priority_release_selected and not cover_song_license_selected:
+        raise HTTPException(status_code=400, detail="Select at least one release add-on")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if priority_release_selected and (
+        (release.get("admin_priority") or "").strip().lower() == "urgent"
+        or (release.get("priority_release_payment_status") or "").strip().lower() == "paid"
+    ):
+        priority_release_selected = False
+    if cover_song_license_selected and (release.get("cover_song_license_payment_status") or "").strip().lower() == "paid":
+        cover_song_license_selected = False
+
+    if not priority_release_selected and not cover_song_license_selected:
+        raise HTTPException(status_code=400, detail="These release add-ons are already active")
+
+    priority_config = get_priority_release_config()
+    cover_config = get_cover_song_license_config()
+    distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
+    release_title = (release.get("title") or "Untitled release").strip()
+    primary_artists = release.get("primary_artists") or []
+
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=release_addons"
+    cancel_path = "/videos" if distribution_mode == "video" else "/music"
+    cancel_url = f"{origin_url}{cancel_path}"
+
+    selected_addons = []
+    line_items = []
+    if priority_release_selected:
+        selected_addons.append("priority_release")
+        line_items.append({
+            "price_data": {
+                "currency": "usd",
+                "unit_amount": priority_config["amount_cents"],
+                "product_data": {
+                    "name": priority_config["display_name"],
+                    "description": "Move this release to the top of the queue and alert the approval team.",
+                },
+            },
+            "quantity": 1,
+        })
+    if cover_song_license_selected:
+        selected_addons.append("cover_song_license")
+        line_items.append({
+            "price_data": {
+                "currency": "usd",
+                "unit_amount": cover_config["amount_cents"],
+                "product_data": {
+                    "name": cover_config["display_name"],
+                    "description": "Mechanical licensing add-on for a cover song release.",
+                },
+            },
+            "quantity": 1,
+        })
+
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "release_addons",
+        "release_id": release_id,
+        "release_title": release_title,
+        "distribution_mode": distribution_mode,
+        "selected_addons": ",".join(selected_addons),
+    }
+
+    session_kwargs = {
+        "mode": "payment",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": line_items,
+        "metadata": metadata,
+    }
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for release add-ons %s", release_id)
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": sum(
+            priority_config["amount_cents"] if addon == "priority_release" else cover_config["amount_cents"]
+            for addon in selected_addons
+        ) / 100,
+        "amount_total": None,
+        "currency": "usd",
+        "purpose": "release_addons",
+        "release_id": release_id,
+        "release_title": release_title,
+        "primary_artists": primary_artists,
+        "distribution_mode": distribution_mode,
+        "selected_addons": selected_addons,
+        "priority_release_selected": priority_release_selected,
+        "cover_song_license_selected": cover_song_license_selected,
+        "payment_status": "pending",
+        "status": "open",
+        "created_at": now,
+    })
+
+    release_update = {"updated_at": now}
+    if priority_release_selected:
+        release_update["priority_release_payment_status"] = "pending"
+        release_update["priority_release_checkout_session_id"] = session.id
+        release_update["priority_release_price_amount"] = priority_config["amount_cents"]
+        release_update["priority_release_requested_at"] = release.get("priority_release_requested_at") or now
+    if cover_song_license_selected:
+        release_update["is_cover_song"] = True
+        release_update["cover_song_license_requested"] = True
+        release_update["cover_song_license_payment_status"] = "pending"
+        release_update["cover_song_license_checkout_session_id"] = session.id
+    await db.releases.update_one({"id": release_id}, {"$set": release_update})
+
+    return {
+        "url": session.url,
+        "session_id": session.id,
+        "release_id": release_id,
+        "distribution_mode": distribution_mode,
+        "selected_addons": selected_addons,
+    }
+
 @api_router.get("/payments/status/{session_id}")
 async def check_payment_status(session_id: str, request: Request):
     user = await get_current_user(request)
@@ -14520,6 +14723,13 @@ async def check_payment_status(session_id: str, request: Request):
                     currency=currency,
                     session_id=session_id,
                 )
+            elif purpose == "release_addons":
+                await apply_release_addons_checkout(
+                    txn,
+                    amount_total=amount_total,
+                    currency=currency,
+                    session_id=session_id,
+                )
             else:
                 # Upgrade user to label plan if paid (only once)
                 plan = (txn.get("plan") or "label").strip().lower()
@@ -14550,7 +14760,7 @@ async def check_payment_status(session_id: str, request: Request):
                             "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
                         },
                     )
-            if purpose == "priority_release":
+            if purpose in {"priority_release", "release_addons"}:
                 await send_priority_release_alert_email_for_transaction(
                     {
                         **txn,
@@ -15086,6 +15296,27 @@ async def stripe_webhook(request: Request):
                             "subscription_id": subscription_id,
                         }
                     )
+            elif purpose == "release_addons":
+                txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
+                if txn:
+                    await apply_release_addons_checkout(
+                        txn,
+                        amount_total=getattr(webhook_response, "amount_total", None),
+                        currency=getattr(webhook_response, "currency", None),
+                        session_id=webhook_response.session_id,
+                    )
+                    if txn.get("priority_release_selected") or "priority_release" in set(txn.get("selected_addons") or []):
+                        await send_priority_release_alert_email_for_transaction(
+                            {
+                                **txn,
+                                "amount_total": getattr(webhook_response, "amount_total", None),
+                                "currency": getattr(webhook_response, "currency", None),
+                                "payment_status": "paid",
+                                "status": getattr(webhook_response, "status", None),
+                                "payment_intent": payment_intent_id,
+                                "subscription_id": subscription_id,
+                            }
+                        )
             else:
                 if plan not in SELF_SERVE_PAID_PLANS:
                     plan = "label"
@@ -15686,6 +15917,13 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "tiktok_handle": release_data.tiktok_handle,
         "explicit": explicit_value,
         "is_explicit": explicit_value,
+        "is_cover_song": bool(release_data.is_cover_song),
+        "cover_song_license_requested": bool(release_data.cover_song_license_requested),
+        "cover_song_license_payment_status": None,
+        "cover_song_license_paid_at": None,
+        "cover_song_license_checkout_session_id": None,
+        "cover_song_license_amount_total": None,
+        "cover_song_license_currency": None,
         "rights_certified": True,
         "social_media_sound_pack": bool(release_data.social_media_sound_pack),
         "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
@@ -17336,6 +17574,10 @@ async def update_release(
         update_dict["is_explicit"] = bool(update_dict["is_explicit"])
     elif "explicit" in update_dict:
         update_dict["is_explicit"] = bool(update_dict["explicit"])
+    if "is_cover_song" in update_dict:
+        update_dict["is_cover_song"] = bool(update_dict["is_cover_song"])
+    if "cover_song_license_requested" in update_dict:
+        update_dict["cover_song_license_requested"] = bool(update_dict["cover_song_license_requested"])
 
     if "social_media_sound_pack" in update_dict:
         update_dict["social_media_sound_pack"] = bool(update_dict["social_media_sound_pack"])
@@ -17407,18 +17649,7 @@ async def update_release(
         )
 
     should_resubmit_for_review = release.get("status") != "draft"
-    final_tracks = update_dict.get("tracks") if "tracks" in update_dict else (release.get("tracks") or [])
-    final_artwork_path = update_dict.get("artwork_path") if "artwork_path" in update_dict else release.get("artwork_path")
-    final_video_path = update_dict.get("video_path") if "video_path" in update_dict else release.get("video_path")
     if should_resubmit_for_review:
-        if distribution_mode == "video":
-            if not final_video_path:
-                raise HTTPException(status_code=400, detail="A video file must be uploaded before resubmitting this release")
-        else:
-            if not final_artwork_path:
-                raise HTTPException(status_code=400, detail="Artwork must be uploaded before resubmitting this release")
-            if final_tracks and any(not track.get("audio_path") for track in final_tracks if isinstance(track, dict)):
-                raise HTTPException(status_code=400, detail="Every track must have uploaded audio before resubmitting this release")
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_baseline_snapshot = release.get("edit_baseline_snapshot") or capture_release_edit_snapshot(release)
         update_dict.update({

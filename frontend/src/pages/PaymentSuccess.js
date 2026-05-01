@@ -75,6 +75,15 @@ export default function PaymentSuccess() {
                 },
               });
             }, 1200);
+          } else if ((searchParams.get('flow') || '') === 'release_addons' || data.purpose === 'release_addons') {
+            setTimeout(() => {
+              navigate(data.distribution_mode === 'video' ? '/videos' : '/music', {
+                replace: true,
+                state: {
+                  successMessage: 'Release add-on payment complete.',
+                },
+              });
+            }, 1200);
           }
           return;
         }
@@ -187,6 +196,23 @@ export default function PaymentSuccess() {
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-priority-queue">
                     Open Queue
+                  </Button>
+                </Link>
+              </>
+            ) : flow === 'release_addons' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Release Add-ons Activated</h1>
+                <p className="text-gray-400 mb-8">
+                  Your release add-on checkout is confirmed. We saved the selected extras to this submission and sent any required priority alerts.
+                </p>
+                <Link
+                  to={distributionMode === 'video' ? '/videos' : '/music'}
+                  state={{
+                    successMessage: 'Release add-on payment complete.',
+                  }}
+                >
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-release-addons">
+                    Return to Releases
                   </Button>
                 </Link>
               </>

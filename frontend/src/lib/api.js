@@ -190,6 +190,12 @@ export const paymentsAPI = {
     origin_url: originUrl,
     release_id: releaseId,
   }),
+  createReleaseAddonsCheckout: (originUrl, releaseId, addons = {}) => api.post('/payments/create-release-addons-checkout', {
+    origin_url: originUrl,
+    release_id: releaseId,
+    priority_release: Boolean(addons.priority_release),
+    cover_song_license: Boolean(addons.cover_song_license),
+  }),
   createVevoChannelCheckout: (originUrl, releaseId, promoCode = '') => api.post('/payments/create-vevo-channel-checkout', {
     origin_url: originUrl,
     release_id: releaseId,

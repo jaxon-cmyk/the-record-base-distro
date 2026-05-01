@@ -497,6 +497,8 @@ export default function Upload({ enterpriseMode = false }) {
   const [vevoChannelReference, setVevoChannelReference] = useState('');
   const [videoBetaAcknowledged, setVideoBetaAcknowledged] = useState(false);
   const [priorityReleaseRequested, setPriorityReleaseRequested] = useState(false);
+  const [isCoverSong, setIsCoverSong] = useState(false);
+  const [coverSongLicenseRequested, setCoverSongLicenseRequested] = useState(false);
   const currentVevoChannelAction = (
     (existingRelease?.vevo_channel_action || vevoChannelAction || '').trim().toLowerCase()
   );
@@ -517,6 +519,8 @@ export default function Upload({ enterpriseMode = false }) {
   const priorityReleaseActive = (existingRelease?.admin_priority || '').trim().toLowerCase() === 'urgent'
     || (existingRelease?.priority_release_payment_status || '').trim().toLowerCase() === 'paid';
   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
+  const coverSongLicenseActive = (existingRelease?.cover_song_license_payment_status || '').trim().toLowerCase() === 'paid';
+  const coverSongLicenseSelected = coverSongLicenseActive || coverSongLicenseRequested;
   const videoUploadLockedMessage = !vevoChannelReady
     ? currentVevoChannelAction === 'create'
       ? currentVevoChannelReviewStatus === 'rejected'
@@ -653,6 +657,8 @@ export default function Upload({ enterpriseMode = false }) {
             : { state: 'idle', message: '' }
         );
         setRightsCertified(true);
+        setIsCoverSong(Boolean(data.is_cover_song));
+        setCoverSongLicenseRequested(Boolean(data.cover_song_license_requested));
         setSocialMediaSoundPack(Boolean(data.social_media_sound_pack));
         setSocialMediaSoundPackRights(Boolean(data.social_media_sound_pack_rights_confirmed));
 
@@ -1414,6 +1420,8 @@ export default function Upload({ enterpriseMode = false }) {
         upc: (upc || (isTransfer ? originalUpc.trim() : '')) || null,
         generate_codes: false,
         tracks: trackPayload,
+        is_cover_song: isCoverSong,
+        cover_song_license_requested: coverSongLicenseSelected,
         collaborator_splits: collaboratorSplits
           .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
           .map((split) => ({
@@ -1557,19 +1565,23 @@ export default function Upload({ enterpriseMode = false }) {
       setUploadProgress(90);
       await releasesAPI.submit(releaseId);
 
-      if (priorityReleaseSelected && !priorityReleaseActive) {
-        setUploadPhase('Starting priority checkout...');
+      const needsReleaseAddonCheckout = (!priorityReleaseActive && priorityReleaseRequested) || (!coverSongLicenseActive && coverSongLicenseRequested);
+      if (needsReleaseAddonCheckout) {
+        setUploadPhase('Starting release add-on checkout...');
         setUploadProgress(95);
         try {
-          const { data: priorityCheckout } = await paymentsAPI.createPriorityReleaseCheckout(window.location.origin, releaseId);
-          if (!priorityCheckout?.url) {
+          const { data: addonsCheckout } = await paymentsAPI.createReleaseAddonsCheckout(window.location.origin, releaseId, {
+            priority_release: !priorityReleaseActive && priorityReleaseRequested,
+            cover_song_license: !coverSongLicenseActive && coverSongLicenseRequested,
+          });
+          if (!addonsCheckout?.url) {
             throw new Error('Stripe checkout did not return a redirect URL.');
           }
-          window.location.href = priorityCheckout.url;
+          window.location.href = addonsCheckout.url;
           return;
-        } catch (priorityErr) {
-          console.error('Failed to start priority checkout:', priorityErr);
-          setErrorMessage(priorityErr.response?.data?.detail || priorityErr.message || 'Your release was submitted, but the $1 priority checkout could not start.');
+        } catch (addonsErr) {
+          console.error('Failed to start release add-ons checkout:', addonsErr);
+          setErrorMessage(addonsErr.response?.data?.detail || addonsErr.message || 'Your release was submitted, but the release add-on checkout could not start.');
         }
       }
       
@@ -3241,6 +3253,60 @@ export default function Upload({ enterpriseMode = false }) {
                 </div>
               </div>
             )}
+
+            <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div className="max-w-2xl">
+                  <p className="text-xs uppercase tracking-[0.2em] text-emerald-300">Publishing</p>
+                  <h3 className="mt-2 font-semibold text-white">Cover song licensing</h3>
+                  <p className="mt-2 text-sm text-gray-400 leading-6">
+                    Mark this release as a cover song and add our $15 mechanical licensing add-on so the team can process the required licensing workflow.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                  <div className="text-right">
+                    <p className="text-sm font-medium text-white">Cover song</p>
+                    <p className="text-xs text-gray-500">Required for licensing workflow</p>
+                  </div>
+                  <Switch
+                    checked={isCoverSong}
+                    onCheckedChange={(checked) => {
+                      const nextChecked = Boolean(checked);
+                      setIsCoverSong(nextChecked);
+                      if (!nextChecked) {
+                        setCoverSongLicenseRequested(false);
+                      } else if (!coverSongLicenseActive) {
+                        setCoverSongLicenseRequested(true);
+                      }
+                    }}
+                    data-testid="cover-song-toggle"
+                  />
+                </div>
+              </div>
+              {isCoverSong && (
+                <div className="mt-4 flex items-center justify-between gap-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">$15 cover song licensing add-on</p>
+                    <p className="text-xs text-gray-500">We’ll send you to Stripe after submission to complete the licensing payment.</p>
+                  </div>
+                  <Switch
+                    checked={coverSongLicenseSelected}
+                    onCheckedChange={(checked) => setCoverSongLicenseRequested(Boolean(checked))}
+                    disabled={coverSongLicenseActive}
+                    data-testid="cover-song-license-toggle"
+                  />
+                </div>
+              )}
+              {coverSongLicenseActive ? (
+                <p className="mt-3 text-xs text-emerald-300">
+                  Cover song licensing is already paid on this release.
+                </p>
+              ) : isCoverSong ? (
+                <p className="mt-3 text-xs text-gray-500">
+                  If selected, this add-on is billed together with any priority add-on in one Stripe checkout.
+                </p>
+              ) : null}
+            </div>
 
             <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
               <div className="flex items-start justify-between gap-4">
