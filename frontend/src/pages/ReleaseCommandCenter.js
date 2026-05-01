@@ -6,7 +6,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import {
-  ArrowRight, CheckCircle2, Copy, Download, Loader2, Mail, MessageSquare, Radio, Send, Sparkles, Users, Workflow,
+  ArrowRight, CheckCircle2, Copy, Download, Loader2, Mail, MessageSquare, Radio, Send, Sparkles, Users, Workflow, RefreshCcw,
 } from 'lucide-react';
 
 function downloadText(filename, text, mimeType = 'text/plain;charset=utf-8') {
@@ -77,24 +77,25 @@ export default function ReleaseCommandCenter() {
   const [savingComment, setSavingComment] = useState(false);
   const [savingApproval, setSavingApproval] = useState(false);
   const [approvalActionId, setApprovalActionId] = useState('');
+  const [resendingSplitEmail, setResendingSplitEmail] = useState('');
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      try {
-        const { data: response } = await releasesAPI.getCommandCenter(releaseId);
-        setData(response);
-        setError('');
-      } catch (err) {
-        console.error('Failed to load command center:', err);
-        setError(err.response?.data?.detail || 'Failed to load command center.');
-      } finally {
-        setLoading(false);
-      }
-    };
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: response } = await releasesAPI.getCommandCenter(releaseId);
+      setData(response);
+      setError('');
+    } catch (err) {
+      console.error('Failed to load command center:', err);
+      setError(err.response?.data?.detail || 'Failed to load command center.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
+  useEffect(() => {
     load();
   }, [releaseId]);
 
@@ -189,6 +190,21 @@ export default function ReleaseCommandCenter() {
       setError(err.response?.data?.detail || 'Unable to update approval.');
     } finally {
       setApprovalActionId('');
+    }
+  };
+
+  const handleResendSplitInvite = async (splitEmail) => {
+    setResendingSplitEmail(splitEmail);
+    setFeedback('');
+    setError('');
+    try {
+      await releasesAPI.resendCollaboratorSplit(releaseId, splitEmail);
+      setFeedback(`Split invite resent to ${splitEmail}.`);
+      await load();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to resend collaborator split invite.');
+    } finally {
+      setResendingSplitEmail('');
     }
   };
 
@@ -353,9 +369,35 @@ export default function ReleaseCommandCenter() {
                     </div>
                   ) : (
                     (splitPreview?.collaborators || []).map((split) => (
-                      <div key={split.email} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3 flex items-center justify-between gap-4">
-                        <p className="text-sm text-white">{split.email}</p>
-                        <p className="text-sm text-gray-300">{split.share_percent}%</p>
+                      <div key={split.email} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-3">
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <p className="text-sm text-white">{split.email}</p>
+                            <p className="text-xs text-gray-500 mt-1">{split.share_percent}% share</p>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className={`px-3 py-1 rounded-full text-xs border capitalize ${
+                              split.status === 'accepted'
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                : split.status === 'rejected'
+                                ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                                : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                            }`}>
+                              {split.status || 'pending'}
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleResendSplitInvite(split.email)}
+                              disabled={resendingSplitEmail === split.email}
+                              className="text-[#66a8ff] hover:text-white hover:bg-white/5"
+                            >
+                              {resendingSplitEmail === split.email ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCcw className="w-4 h-4 mr-2" />}
+                              Resend
+                            </Button>
+                          </div>
+                        </div>
                       </div>
                     ))
                   )}

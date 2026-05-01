@@ -9,6 +9,7 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Switch } from '../components/ui/switch';
 import { useAuth } from '../contexts/AuthContext';
+import { buildPublicSiteUrl } from '../lib/backendUrl';
 import { getEffectivePlan, hasTeamAccess } from '../lib/entitlements';
 import { labelSiteAPI } from '../lib/api';
 import { toast } from '../components/ui/sonner';
@@ -31,10 +32,6 @@ const initialForm = {
   staff: [emptyStaff()],
   artists: [emptyArtist()],
 };
-
-function buildPublicUrl(slug) {
-  return `${window.location.origin}/${slug}`;
-}
 
 function normalizeList(entries, factory) {
   const list = Array.isArray(entries) ? entries : [];
@@ -89,7 +86,7 @@ export default function LabelWebsite() {
 
   const publicUrl = useMemo(() => {
     if (!form.slug.trim()) return '';
-    return buildPublicUrl(form.slug.trim());
+    return buildPublicSiteUrl(form.slug.trim());
   }, [form.slug]);
 
   const updateField = (field, value) => {

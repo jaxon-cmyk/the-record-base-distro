@@ -2,7 +2,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
@@ -73,8 +72,29 @@ db = client[os.environ['DB_NAME']]
 
 # JWT Config
 JWT_ALGORITHM = "HS256"
+ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "900") or 900))
+REFRESH_TOKEN_TTL_SECONDS = max(3600, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
+OWNER_VAULT_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_TOKEN_TTL_SECONDS", "900") or 900))
+OWNER_VAULT_FILE_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_FILE_TOKEN_TTL_SECONDS", "900") or 900))
+PASSWORD_RESET_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "3600") or 3600))
+
+
 def get_jwt_secret() -> str:
     return os.environ["JWT_SECRET"]
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def create_signed_token(payload: dict, *, ttl_seconds: int) -> str:
+    now = utc_now()
+    token_payload = {
+        **payload,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=ttl_seconds)).timestamp()),
+    }
+    return jwt.encode(token_payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
 
 def require_stripe_checkout() -> None:
@@ -228,6 +248,16 @@ DEFAULT_CORS_ORIGINS = (
     "http://127.0.0.1:3000",
 )
 
+PUBLIC_UPLOAD_DIRECTORIES = {
+    "audio": AUDIO_UPLOAD_DIR,
+    "artwork": ARTWORK_UPLOAD_DIR,
+    "video": VIDEO_UPLOAD_DIR,
+    "label-sites": LABEL_SITE_UPLOAD_DIR,
+    "artist-sites": ARTIST_SITE_UPLOAD_DIR,
+    "site-staff": SITE_STAFF_UPLOAD_DIR,
+    "affiliates": AFFILIATE_UPLOAD_DIR,
+}
+
 
 def build_cors_allow_origins() -> list[str]:
     origins: list[str] = []
@@ -240,6 +270,15 @@ def build_cors_allow_origins() -> list[str]:
         if origin and origin not in origins:
             origins.append(origin)
     return origins
+
+
+def is_allowed_request_origin(origin: str) -> bool:
+    normalized_origin = (origin or "").strip().rstrip("/")
+    if not normalized_origin:
+        return False
+    if normalized_origin in build_cors_allow_origins():
+        return True
+    return bool(re.fullmatch(r"^https://([a-z0-9-]+\.)?therecordbase\.com$", normalized_origin))
 
 
 def ensure_upload_dirs() -> None:
@@ -474,13 +513,11 @@ OWNER_VAULT_FILE_SETTINGS_KEY = "owner_vault_file_password"
 
 
 def create_owner_vault_token(user_id: str) -> str:
-    payload = {"sub": user_id, "type": "owner_vault"}
-    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+    return create_signed_token({"sub": user_id, "type": "owner_vault"}, ttl_seconds=OWNER_VAULT_TOKEN_TTL_SECONDS)
 
 
 def create_owner_vault_file_token(user_id: str) -> str:
-    payload = {"sub": user_id, "type": "owner_vault_file"}
-    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+    return create_signed_token({"sub": user_id, "type": "owner_vault_file"}, ttl_seconds=OWNER_VAULT_FILE_TOKEN_TTL_SECONDS)
 
 
 async def get_owner_vault_password_hash() -> Optional[str]:
@@ -506,7 +543,7 @@ async def require_owner_vault_access(request: Request) -> dict:
     if not access_token:
         raise HTTPException(status_code=403, detail="Owner vault password required")
     try:
-        payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+        payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=403, detail="Owner vault password required")
     if payload.get("type") != "owner_vault" or not payload.get("sub"):
@@ -520,7 +557,7 @@ async def require_owner_vault_file_access(request: Request) -> dict:
     if not access_token:
         raise HTTPException(status_code=403, detail="Owner vault file password required")
     try:
-        payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+        payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=403, detail="Owner vault file password required")
     if payload.get("type") != "owner_vault_file" or not payload.get("sub"):
@@ -800,6 +837,8 @@ def serialize_career_application(application: dict) -> dict:
         serialized["status"] = "submitted"
     elif not (serialized.get("status") or "").strip():
         serialized["status"] = "submitted"
+    application_id = str(serialized.get("id") or "").strip()
+    serialized["resume_url"] = f"/api/admin/careers/applications/{application_id}/resume" if application_id and serialized.get("resume_path") else None
     return serialized
 
 
@@ -914,6 +953,20 @@ def has_enterprise_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
     if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+        return True
+    plan = get_user_plan(user)
+    if plan == "enterprise" or any(
+        str(user.get(field) or "").strip().lower() == "enterprise"
+        for field in ("plan", "active_paid_plan", "current_plan", "subscription_plan", "plan_type")
+    ):
+        return True
+    return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
+
+
+def user_has_explicit_enterprise_access(user: Optional[dict]) -> bool:
+    if not user:
+        return False
+    if user.get("role") in INTERNAL_ROLES:
         return True
     plan = get_user_plan(user)
     if plan == "enterprise" or any(
@@ -2384,7 +2437,7 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         return ""
 
     path_obj = Path(file_path)
-    if path_obj.parent.name in {"audio", "artwork", "video", "resumes", "release-docs"}:
+    if path_obj.parent.name in {"audio", "artwork", "video"}:
         normalized = f"{path_obj.parent.name}/{path_obj.name}"
     else:
         normalized = file_path.replace("\\", "/").lstrip("/")
@@ -2838,6 +2891,81 @@ def normalize_split_email(value: Optional[str]) -> str:
     return (value or "").strip().lower()
 
 
+COLLABORATOR_SPLIT_PENDING = "pending"
+COLLABORATOR_SPLIT_ACCEPTED = "accepted"
+COLLABORATOR_SPLIT_REJECTED = "rejected"
+COLLABORATOR_SPLIT_STATUSES = {
+    COLLABORATOR_SPLIT_PENDING,
+    COLLABORATOR_SPLIT_ACCEPTED,
+    COLLABORATOR_SPLIT_REJECTED,
+}
+
+
+def normalize_collaborator_split_status(value: Optional[str]) -> str:
+    normalized = (value or COLLABORATOR_SPLIT_PENDING).strip().lower()
+    if normalized not in COLLABORATOR_SPLIT_STATUSES:
+        return COLLABORATOR_SPLIT_PENDING
+    return normalized
+
+
+def serialize_collaborator_split(split: dict) -> dict:
+    return {
+        "email": normalize_split_email(split.get("email")),
+        "share_percent": round(float(split.get("share_percent", 0) or 0), 4),
+        "status": normalize_collaborator_split_status(split.get("status")),
+        "invited_at": split.get("invited_at"),
+        "updated_at": split.get("updated_at"),
+        "accepted_at": split.get("accepted_at"),
+        "rejected_at": split.get("rejected_at"),
+        "responded_at": split.get("responded_at"),
+        "accepted_by_user_id": str(split.get("accepted_by_user_id") or "") or None,
+        "rejected_by_user_id": str(split.get("rejected_by_user_id") or "") or None,
+        "invited_by_user_id": str(split.get("invited_by_user_id") or "") or None,
+    }
+
+
+def merge_collaborator_splits(raw_splits: Optional[List[dict]], existing_splits: Optional[List[dict]] = None, *, invited_by_user_id: Optional[str] = None) -> List[dict]:
+    parsed_splits = parse_collaborator_splits(raw_splits)
+    existing_by_email = {
+        normalize_split_email(split.get("email")): serialize_collaborator_split(split)
+        for split in (existing_splits or [])
+        if normalize_split_email(split.get("email"))
+    }
+    now = datetime.now(timezone.utc).isoformat()
+    merged = []
+
+    for split in parsed_splits:
+        email = normalize_split_email(split.get("email"))
+        existing = existing_by_email.get(email)
+        share_percent = round(float(split.get("share_percent", 0) or 0), 4)
+
+        if existing and round(float(existing.get("share_percent", 0) or 0), 4) == share_percent:
+            merged.append({
+                **existing,
+                "email": email,
+                "share_percent": share_percent,
+                "updated_at": now,
+                "invited_by_user_id": str(existing.get("invited_by_user_id") or invited_by_user_id or "") or None,
+            })
+            continue
+
+        merged.append({
+            "email": email,
+            "share_percent": share_percent,
+            "status": COLLABORATOR_SPLIT_PENDING,
+            "invited_at": now,
+            "updated_at": now,
+            "accepted_at": None,
+            "rejected_at": None,
+            "responded_at": None,
+            "accepted_by_user_id": None,
+            "rejected_by_user_id": None,
+            "invited_by_user_id": str(invited_by_user_id or (existing or {}).get("invited_by_user_id") or "") or None,
+        })
+
+    return merged
+
+
 def get_user_available_funds(user: dict) -> float:
     return float(user.get("bank_balance", user.get("wallet_balance", 0.0)) or 0.0)
 
@@ -3280,6 +3408,7 @@ async def sync_release_split_records(release: dict) -> None:
         "recipient_email": None,
         "role": "owner",
         "share_percent": owner_percent,
+        "status": COLLABORATOR_SPLIT_ACCEPTED,
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
 
@@ -3291,6 +3420,10 @@ async def sync_release_split_records(release: dict) -> None:
             "recipient_email": split.get("email"),
             "role": "collaborator",
             "share_percent": float(split.get("share_percent", 0) or 0),
+            "status": normalize_collaborator_split_status(split.get("status")),
+            "accepted_at": split.get("accepted_at"),
+            "rejected_at": split.get("rejected_at"),
+            "responded_at": split.get("responded_at"),
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
 
@@ -3749,6 +3882,10 @@ def build_split_preview(release: dict) -> dict:
         {
             "email": split.get("email"),
             "share_percent": float(split.get("share_percent", 0) or 0),
+            "status": normalize_collaborator_split_status(split.get("status")),
+            "accepted_at": split.get("accepted_at"),
+            "rejected_at": split.get("rejected_at"),
+            "responded_at": split.get("responded_at"),
         }
         for split in collaborator_splits
     ]
@@ -3761,6 +3898,44 @@ def build_split_preview(release: dict) -> dict:
         "total_collaborator_percent": round(sum(item["share_percent"] for item in collaborators), 4),
         "is_balanced": round(owner_percent + sum(item["share_percent"] for item in collaborators), 4) <= 100.0,
     }
+
+
+def get_collaborator_split_for_user(release: dict, email: Optional[str]) -> Optional[dict]:
+    normalized_email = normalize_split_email(email)
+    if not normalized_email:
+        return None
+    for split in release.get("collaborator_splits", []) or []:
+        if normalize_split_email(split.get("email")) == normalized_email:
+            return split
+    return None
+
+
+async def notify_collaborator_split_invites(*, release: dict, actor: dict, previous_splits: Optional[List[dict]] = None) -> None:
+    previous_by_email = {
+        normalize_split_email(split.get("email")): serialize_collaborator_split(split)
+        for split in (previous_splits or [])
+        if normalize_split_email(split.get("email"))
+    }
+    for split in release.get("collaborator_splits", []) or []:
+        email = normalize_split_email(split.get("email"))
+        if not email:
+            continue
+        current = serialize_collaborator_split(split)
+        previous = previous_by_email.get(email)
+        if previous and previous.get("status") == current.get("status") and round(float(previous.get("share_percent", 0) or 0), 4) == round(float(current.get("share_percent", 0) or 0), 4):
+            continue
+        if current.get("status") != COLLABORATOR_SPLIT_PENDING:
+            continue
+        await create_user_notification(
+            user_email=email,
+            title=f'Royalty split invite for {release.get("title") or "a release"}',
+            body=f'You were invited to review a {round(float(current.get("share_percent", 0) or 0), 2):.2f}% collaborator split.',
+            notification_type="collaborator_split_invite",
+            link="/account",
+            metadata={"release_id": release.get("id"), "split_email": email},
+        )
+        if is_email_delivery_configured():
+            await send_collaborator_split_invite_email(email=email, release=release, split=current, invited_by=actor)
 
 
 async def log_activity_event(
@@ -4032,6 +4207,8 @@ async def upload_image_file(file: UploadFile, *, upload_dir: Path, url_prefix: s
     path = upload_dir / filename
     try:
         contents = await file.read()
+        if len(contents) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail=f"{label} exceeds the maximum supported size")
         path.write_bytes(contents)
     finally:
         await file.close()
@@ -8644,6 +8821,36 @@ async def send_invite_email(email: str, label_name: str, invite_link: str):
     return {"sent": bool(result), "provider": provider}
 
 
+async def send_collaborator_split_invite_email(*, email: str, release: dict, split: dict, invited_by: dict) -> dict:
+    release_title = release.get("title") or "your release"
+    artist_text = ", ".join(extract_artist_names(release)) or (release.get("label_name") or "The Record Base")
+    share_percent = round(float(split.get("share_percent", 0) or 0), 2)
+    subject = f"Royalty split invite for {release_title}"
+    account_url = f"{FRONTEND_URL}/account"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Royalty split invitation</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            {invited_by.get("name") or invited_by.get("email") or "A teammate"} added you to a royalty split for <strong>{release_title}</strong> by {artist_text}.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Invited email</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{email}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Proposed share</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{share_percent:.2f}%</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{account_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Review Split Invite
+            </a>
+        </p>
+    </div>
+    """
+    result = await send_notification_email(email, subject, html)
+    provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
+    return {"sent": bool(result), "provider": provider}
+
+
 async def send_team_invite_cao_email(*, invite_doc: dict, invited_by: dict) -> dict:
     cao_email = (os.environ.get("CAO_EMAIL") or "cao@therecordbase.com").strip().lower()
     if not cao_email:
@@ -8926,27 +9133,55 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
 # JWT helpers
-AUTH_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
-
 def create_access_token(user_id: str, email: str) -> str:
     payload = {"sub": user_id, "email": email, "type": "access"}
-    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+    return create_signed_token(payload, ttl_seconds=ACCESS_TOKEN_TTL_SECONDS)
 
-def create_refresh_token(user_id: str) -> str:
-    payload = {"sub": user_id, "type": "refresh"}
-    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+def create_refresh_token(user_id: str, token_id: str) -> str:
+    payload = {"sub": user_id, "type": "refresh", "jti": token_id}
+    return create_signed_token(payload, ttl_seconds=REFRESH_TOKEN_TTL_SECONDS)
+
 
 def set_auth_cookies(response: Response, access_token: str, refresh_token: Optional[str] = None) -> None:
-    cookie_kwargs = {
+    access_cookie_kwargs = {
         "httponly": True,
         "secure": COOKIE_SECURE,
         "samesite": "lax",
         "path": "/",
-        "max_age": AUTH_COOKIE_MAX_AGE,
+        "max_age": ACCESS_TOKEN_TTL_SECONDS,
     }
-    response.set_cookie(key="access_token", value=access_token, **cookie_kwargs)
+    response.set_cookie(key="access_token", value=access_token, **access_cookie_kwargs)
     if refresh_token is not None:
-        response.set_cookie(key="refresh_token", value=refresh_token, **cookie_kwargs)
+        refresh_cookie_kwargs = {
+            **access_cookie_kwargs,
+            "max_age": REFRESH_TOKEN_TTL_SECONDS,
+        }
+        response.set_cookie(key="refresh_token", value=refresh_token, **refresh_cookie_kwargs)
+
+
+async def persist_refresh_token_id(user_id: Any, refresh_token_id: Optional[str]) -> None:
+    resolved_user_id = resolve_user_record_id(user_id)
+    update_doc = {
+        "$set": {"updated_at": utc_now().isoformat()},
+        "$unset": {"refresh_token_jti": ""},
+    }
+    if refresh_token_id:
+        update_doc = {
+            "$set": {
+                "refresh_token_jti": refresh_token_id,
+                "updated_at": utc_now().isoformat(),
+            }
+        }
+    await db.users.update_one({"_id": resolved_user_id}, update_doc)
+
+
+async def issue_auth_tokens(user_id: Any, email: str) -> tuple[str, str]:
+    refresh_token_id = uuid.uuid4().hex
+    await persist_refresh_token_id(user_id, refresh_token_id)
+    access_token = create_access_token(str(user_id), email)
+    refresh_token = create_refresh_token(str(user_id), refresh_token_id)
+    return access_token, refresh_token
 
 async def get_current_user(request: Request) -> dict:
     token = request.cookies.get("access_token")
@@ -8957,7 +9192,7 @@ async def get_current_user(request: Request) -> dict:
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
-        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
@@ -10620,6 +10855,10 @@ def validate_compliance_upload(file: UploadFile) -> str:
     return extension
 
 
+def hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 def get_compliance_encryption_secret() -> str:
     return os.environ.get("COMPLIANCE_FILE_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
 
@@ -11264,6 +11503,10 @@ class ReleaseUpdate(BaseModel):
     marketing_settings: Optional[MarketingSettings] = None
 
 
+class CollaboratorSplitResponseUpdate(BaseModel):
+    status: str
+
+
 class VevoChannelSignupCreate(BaseModel):
     artist_name: str
     vevo_channel_name: str
@@ -11408,7 +11651,11 @@ def serialize_release(release: dict) -> dict:
     serialized["download_audio_url"] = build_public_upload_url(serialized.get("audio_path"))
     serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
     serialized["download_video_url"] = build_public_upload_url(serialized.get("video_path"))
-    serialized["agreement_document_url"] = build_public_upload_url(serialized.get("agreement_document_path"))
+    serialized["agreement_document_url"] = (
+        f"/api/releases/{serialized['id']}/agreement-document"
+        if serialized.get("id") and serialized.get("agreement_document_path")
+        else None
+    )
     serialized["platform_links"] = build_platform_links(serialized)
     serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
@@ -12630,7 +12877,58 @@ _billing_trial_reminder_task: Optional[asyncio.Task] = None
 _billing_trial_reminder_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
 ensure_upload_dirs()
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+
+@app.get("/uploads/{category}/{filename:path}")
+async def serve_public_upload(category: str, filename: str):
+    upload_dir = PUBLIC_UPLOAD_DIRECTORIES.get((category or "").strip())
+    if upload_dir is None:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename or safe_name.startswith("."):
+        raise HTTPException(status_code=404, detail="File not found")
+
+    path = upload_dir / safe_name
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    media_type = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".flac": "audio/flac",
+        ".m4a": "audio/mp4",
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".m4v": "video/x-m4v",
+    }.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+@app.middleware("http")
+async def csrf_protection_middleware(request: Request, call_next):
+    if request.url.path.startswith("/api/") and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        auth_cookie_names = {
+            "access_token",
+            "refresh_token",
+            OWNER_VAULT_ACCESS_COOKIE,
+            OWNER_VAULT_FILE_ACCESS_COOKIE,
+        }
+        if any(request.cookies.get(cookie_name) for cookie_name in auth_cookie_names):
+            origin = (request.headers.get("origin") or "").strip()
+            referer = (request.headers.get("referer") or "").strip()
+            origin_to_check = origin
+            if not origin_to_check and referer:
+                parsed_referer = urlparse(referer)
+                if parsed_referer.scheme and parsed_referer.netloc:
+                    origin_to_check = f"{parsed_referer.scheme}://{parsed_referer.netloc}"
+            if not origin_to_check or not is_allowed_request_origin(origin_to_check):
+                return JSONResponse(status_code=403, content={"detail": "Blocked by CSRF protection"})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -12707,8 +13005,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
     result = await db.users.insert_one(user_doc)
     user_id = str(result.inserted_id)
     
-    access_token = create_access_token(user_id, email)
-    refresh_token = create_refresh_token(user_id)
+    access_token, refresh_token = await issue_auth_tokens(user_id, email)
     
     set_auth_cookies(response, access_token, refresh_token)
 
@@ -12745,7 +13042,6 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "created_at": user_doc["created_at"],
         "has_paid_subscription": False,
         "active_paid_plan": None,
-        "token": access_token
     }
 
 @api_router.post("/auth/login")
@@ -12777,8 +13073,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     await db.login_attempts.delete_one({"identifier": identifier})
     
     user_id = str(user["_id"])
-    access_token = create_access_token(user_id, email)
-    refresh_token = create_refresh_token(user_id)
+    access_token, refresh_token = await issue_auth_tokens(user["_id"], email)
     
     set_auth_cookies(response, access_token, refresh_token)
     subscription = await get_active_paid_subscription_best_effort({"_id": user_id})
@@ -12814,7 +13109,6 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "w9_verified": is_w9_verified(user),
         "created_at": user.get("created_at"),
         "bank_balance": get_user_available_funds(user),
-        "token": access_token
     }
 
 async def increment_login_attempts(identifier: str):
@@ -12828,7 +13122,15 @@ async def increment_login_attempts(identifier: str):
     )
 
 @api_router.post("/auth/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    refresh_tok = request.cookies.get("refresh_token")
+    if refresh_tok:
+        try:
+            payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+            if payload.get("type") == "refresh" and payload.get("sub"):
+                await persist_refresh_token_id(payload["sub"], None)
+        except jwt.InvalidTokenError:
+            pass
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
     response.delete_cookie(OWNER_VAULT_ACCESS_COOKIE, path="/")
@@ -12951,15 +13253,17 @@ async def refresh_token(request: Request, response: Response):
     if not refresh_tok:
         raise HTTPException(status_code=401, detail="No refresh token")
     try:
-        payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+        payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        access_token = create_access_token(str(user["_id"]), user["email"])
-        set_auth_cookies(response, access_token, refresh_tok)
-        return {"message": "Token refreshed", "token": access_token}
+        if not payload.get("jti") or payload.get("jti") != (user.get("refresh_token_jti") or ""):
+            raise HTTPException(status_code=401, detail="Invalid refresh token")
+        access_token, next_refresh_token = await issue_auth_tokens(user["_id"], user["email"])
+        set_auth_cookies(response, access_token, next_refresh_token)
+        return {"message": "Token refreshed"}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")
     except jwt.InvalidTokenError:
@@ -12980,8 +13284,9 @@ async def forgot_password(data: ForgotPasswordRequest):
         {"email": email},
         {"$set": {
             "email": email,
-            "token": reset_token,
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "token_hash": hash_reset_token(reset_token),
+            "token": None,
+            "expires_at": (utc_now() + timedelta(seconds=PASSWORD_RESET_TOKEN_TTL_SECONDS)).isoformat(),
             "used": False
         }},
         upsert=True
@@ -13023,7 +13328,13 @@ async def forgot_password(data: ForgotPasswordRequest):
 
 @api_router.post("/auth/reset-password")
 async def reset_password(data: ResetPasswordRequest):
-    record = await db.password_resets.find_one({"token": data.token, "used": False})
+    record = await db.password_resets.find_one({
+        "$or": [
+            {"token_hash": hash_reset_token(data.token)},
+            {"token": data.token},
+        ],
+        "used": False,
+    })
     if not record:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")
     
@@ -13034,8 +13345,11 @@ async def reset_password(data: ResetPasswordRequest):
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     
     hashed = hash_password(data.password)
-    await db.users.update_one({"email": record["email"]}, {"$set": {"password_hash": hashed}})
-    await db.password_resets.update_one({"token": data.token}, {"$set": {"used": True}})
+    await db.users.update_one(
+        {"email": record["email"]},
+        {"$set": {"password_hash": hashed}, "$unset": {"refresh_token_jti": ""}},
+    )
+    await db.password_resets.update_one({"_id": record["_id"]}, {"$set": {"used": True}, "$unset": {"token": ""}})
     
     return {"message": "Password reset successfully. You can now log in."}
 
@@ -14727,7 +15041,7 @@ async def submit_career_application(
             "location": location,
             "portfolio_url": portfolio_url,
             "linkedin_url": linkedin_url,
-            "resume_url": build_public_upload_url(resume_stored_path),
+            "resume_url": None,
             "resume_original_filename": resume_file.filename,
             "resume_size_bytes": len(resume_content),
             "resume_uploaded_at": datetime.now(timezone.utc).isoformat(),
@@ -14872,6 +15186,32 @@ async def get_admin_career_applications(request: Request):
     return [serialize_career_application(application) for application in applications]
 
 
+@api_router.get("/admin/careers/applications/{application_id}/resume")
+async def download_admin_career_application_resume(application_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "careers")
+
+    application = await db.career_applications.find_one({"id": application_id}, {"_id": 0})
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    resume_path = (application.get("resume_path") or "").strip()
+    if not resume_path:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    path = Path(resume_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    media_type = {
+        ".pdf": "application/pdf",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }.get(path.suffix.lower(), "application/octet-stream")
+    filename = application.get("resume_original_filename") or path.name
+    return FileResponse(path, media_type=media_type, filename=filename)
+
+
 @api_router.delete("/admin/careers/applications/{application_id}")
 async def delete_admin_career_application(application_id: str, request: Request):
     user = await get_current_user(request)
@@ -14971,13 +15311,16 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     plan_rules = get_plan_compliance_rules(get_user_plan(user))
     
     title = normalize_tier_title(release_data.title)
-    upc = (release_data.upc or "").strip() or None
-    isrc = (release_data.isrc or "").strip() or None
+    upc = sanitize_export_code(release_data.upc) or None
+    isrc = sanitize_export_code(release_data.isrc) or None
     original_release_date = (release_data.original_release_date or "").strip() or None
-    original_upc = (release_data.original_upc or "").strip() or None
-    original_isrc = (release_data.original_isrc or "").strip() or None
+    original_upc = sanitize_export_code(release_data.original_upc) or None
+    original_isrc = sanitize_export_code(release_data.original_isrc) or None
     is_transfer = bool(release_data.is_transfer)
-    collaborator_splits = parse_collaborator_splits(release_data.collaborator_splits)
+    collaborator_splits = merge_collaborator_splits(
+        release_data.collaborator_splits,
+        invited_by_user_id=str(user.get("_id") or ""),
+    )
 
     if is_transfer and not (original_release_date and original_upc and original_isrc):
         raise HTTPException(status_code=400, detail="Original release date, original UPC, and original ISRC are required for transfers")
@@ -15042,7 +15385,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "isrc": isrc or primary_track.get("isrc"),
         "tracks": tracks,
         "collaborator_splits": collaborator_splits,
-        "owner_split_percent": max(0.0, round(100.0 - sum(split["share_percent"] for split in collaborator_splits), 4)),
+        "owner_split_percent": max(0.0, round(100.0 - sum(float(split["share_percent"]) for split in collaborator_splits), 4)),
         "credits": normalize_credit_entries(release_data.credits or primary_track.get("credits", [])),
         "songwriter_names": release_data.songwriter_names or primary_track.get("songwriter_names", []),
         "is_new_artist": has_new_artist,
@@ -15113,6 +15456,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     release_doc["promo_slug"] = await build_release_slug(release_doc["title"], primary_names, release_doc["id"])
     await db.releases.insert_one(release_doc)
     await sync_release_split_records(release_doc)
+    await notify_collaborator_split_invites(release=release_doc, actor=user)
     await log_activity_event(
         action="release_created",
         message=f'Created release draft "{release_doc["title"]}".',
@@ -15122,7 +15466,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     )
     if user.get("email"):
         await send_release_share_link_email(user["email"], release_doc)
-    return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": isrc}
+    return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": release_doc["isrc"]}
 
 @api_router.get("/releases")
 async def get_releases(request: Request, status: Optional[str] = None, owned_only: bool = Query(True)):
@@ -15153,6 +15497,153 @@ async def get_release(release_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Access denied")
 
     return serialize_release(release)
+
+
+@api_router.get("/collaborator-splits/mine")
+async def get_my_collaborator_split_invites(request: Request, status: Optional[str] = Query(None)):
+    user = await get_current_user(request)
+    email = normalize_split_email(user.get("email"))
+    if not email:
+        return []
+
+    releases = await db.releases.find(
+        {"collaborator_splits.email": email},
+        {"_id": 0}
+    ).sort("updated_at", -1).to_list(100)
+
+    normalized_status = normalize_collaborator_split_status(status) if status else None
+    invites = []
+    for release in releases:
+        split = get_collaborator_split_for_user(release, email)
+        if not split:
+            continue
+        serialized_split = serialize_collaborator_split(split)
+        if normalized_status and serialized_split.get("status") != normalized_status:
+            continue
+        invites.append({
+            "release_id": release.get("id"),
+            "release_title": release.get("title"),
+            "primary_artists": extract_artist_names(release),
+            "label_name": get_release_display_label(release),
+            "release_status": release.get("status"),
+            "split": serialized_split,
+            "owner_split_percent": get_owner_split_percent(release),
+            "smart_link_url": build_release_urls(release).get("smart_link_url"),
+            "updated_at": release.get("updated_at"),
+        })
+
+    return invites
+
+
+@api_router.post("/releases/{release_id}/collaborator-splits/respond")
+async def respond_to_collaborator_split(release_id: str, payload: CollaboratorSplitResponseUpdate, request: Request):
+    user = await get_current_user(request)
+    email = normalize_split_email(user.get("email"))
+    next_status = normalize_collaborator_split_status(payload.status)
+    if next_status not in {COLLABORATOR_SPLIT_ACCEPTED, COLLABORATOR_SPLIT_REJECTED}:
+        raise HTTPException(status_code=400, detail="Split response must be accepted or rejected")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    collaborator_splits = release.get("collaborator_splits") or []
+    target_split = get_collaborator_split_for_user(release, email)
+    if not target_split:
+        raise HTTPException(status_code=404, detail="No collaborator split found for your email on this release")
+
+    now = datetime.now(timezone.utc).isoformat()
+    updated_splits = []
+    for split in collaborator_splits:
+        if normalize_split_email(split.get("email")) != email:
+            updated_splits.append(split)
+            continue
+        updated_splits.append({
+            **serialize_collaborator_split(split),
+            "status": next_status,
+            "updated_at": now,
+            "responded_at": now,
+            "accepted_at": now if next_status == COLLABORATOR_SPLIT_ACCEPTED else None,
+            "rejected_at": now if next_status == COLLABORATOR_SPLIT_REJECTED else None,
+            "accepted_by_user_id": str(user.get("_id")) if next_status == COLLABORATOR_SPLIT_ACCEPTED else None,
+            "rejected_by_user_id": str(user.get("_id")) if next_status == COLLABORATOR_SPLIT_REJECTED else None,
+        })
+
+    owner_user_id = resolve_user_record_id(release.get("user_id"))
+    owner = await db.users.find_one({"_id": owner_user_id}, {"email": 1, "name": 1}) if owner_user_id else None
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {"collaborator_splits": updated_splits, "updated_at": now}},
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await sync_release_split_records(updated_release)
+    await log_activity_event(
+        action=f"collaborator_split_{next_status}",
+        message=f'{user.get("name") or user.get("email") or "A collaborator"} {next_status} a royalty split.',
+        actor=user,
+        release=updated_release,
+        metadata={"split_email": email, "status": next_status},
+    )
+    if owner and owner.get("email"):
+        await create_user_notification(
+            user_email=owner.get("email"),
+            title=f'Collaborator split {next_status}',
+            body=f'{email} {next_status} the split for {updated_release.get("title") or "your release"}.',
+            notification_type="collaborator_split_response",
+            link=f'/music/{release_id}/command-center',
+            metadata={"release_id": release_id, "split_email": email, "status": next_status},
+        )
+
+    return {
+        "message": f"Collaborator split {next_status}",
+        "release_id": release_id,
+        "split": serialize_collaborator_split(get_collaborator_split_for_user(updated_release, email) or {}),
+    }
+
+
+@api_router.post("/releases/{release_id}/collaborator-splits/{split_email}/resend")
+async def resend_collaborator_split_invite(release_id: str, split_email: str, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot manage collaborator splits")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    normalized_email = normalize_split_email(split_email)
+    collaborator_splits = release.get("collaborator_splits") or []
+    split = get_collaborator_split_for_user(release, normalized_email)
+    if not split:
+        raise HTTPException(status_code=404, detail="Collaborator split not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    updated_splits = []
+    for entry in collaborator_splits:
+        if normalize_split_email(entry.get("email")) != normalized_email:
+            updated_splits.append(entry)
+            continue
+        serialized = serialize_collaborator_split(entry)
+        updated_splits.append({
+            **serialized,
+            "status": COLLABORATOR_SPLIT_PENDING,
+            "invited_at": now,
+            "updated_at": now,
+            "accepted_at": None,
+            "rejected_at": None,
+            "responded_at": None,
+            "accepted_by_user_id": None,
+            "rejected_by_user_id": None,
+            "invited_by_user_id": str(user.get("_id") or ""),
+        })
+
+    await db.releases.update_one({"id": release_id}, {"$set": {"collaborator_splits": updated_splits, "updated_at": now}})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await sync_release_split_records(updated_release)
+    await notify_collaborator_split_invites(release=updated_release, actor=user, previous_splits=[])
+
+    return {"message": "Collaborator split invite resent", "release_id": release_id, "split_email": normalized_email}
 
 
 @api_router.get("/releases/{release_id}/command-center")
@@ -16500,9 +16991,13 @@ async def update_release(
         update_dict["featured_artists"] = [artist.get("name", "").strip() for artist in normalized_featured if artist.get("name", "").strip()]
 
     if "collaborator_splits" in update_dict:
-        collaborator_splits = parse_collaborator_splits(update_dict.get("collaborator_splits"))
+        collaborator_splits = merge_collaborator_splits(
+            update_dict.get("collaborator_splits"),
+            release.get("collaborator_splits"),
+            invited_by_user_id=str(user.get("_id") or ""),
+        )
         update_dict["collaborator_splits"] = collaborator_splits
-        update_dict["owner_split_percent"] = max(0.0, round(100.0 - sum(split["share_percent"] for split in collaborator_splits), 4))
+        update_dict["owner_split_percent"] = max(0.0, round(100.0 - sum(float(split["share_percent"]) for split in collaborator_splits), 4))
 
     if "tracks" in update_dict:
         normalized_primary_artists = update_dict.get("primary_artists_full") or release.get("primary_artists_full") or []
@@ -16640,9 +17135,12 @@ async def update_release(
         await _delete_internal_approved_catalog_entries(release_id)
         await _delete_chromaprint_catalog_entries(release_id)
 
+    previous_splits = release.get("collaborator_splits") or []
     await db.releases.update_one({"id": release_id}, {"$set": update_dict})
     updated_release = await db.releases.find_one({"id": release_id})
     await sync_release_split_records(updated_release)
+    if "collaborator_splits" in update_dict:
+        await notify_collaborator_split_invites(release=updated_release, actor=user, previous_splits=previous_splits)
     await log_activity_event(
         action="release_updated",
         message=f'Updated release "{updated_release.get("title", "Untitled Release")}".',
@@ -16950,6 +17448,36 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
     except Exception as exc:
         logger.exception("Video upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Video upload failed: {exc}")
+
+
+@api_router.get("/releases/{release_id}/agreement-document")
+async def download_release_agreement_document(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    stored_path = (release.get("agreement_document_path") or "").strip()
+    if not stored_path:
+        raise HTTPException(status_code=404, detail="Agreement document not found")
+
+    path = Path(stored_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Agreement document not found")
+
+    media_type = {
+        ".pdf": "application/pdf",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }.get(path.suffix.lower(), "application/octet-stream")
+    filename = release.get("agreement_document_original_filename") or path.name
+    return FileResponse(path, media_type=media_type, filename=filename)
 
 
 @api_router.post("/releases/{release_id}/agreement-document")
@@ -17608,6 +18136,39 @@ async def update_team_invite(invite_id: str, request: Request):
     return {"message": "Invite updated", "invite": updated_invite}
 
 
+async def team_grants_enterprise_portal_access(team_id: Optional[str]) -> bool:
+    if not team_id:
+        return False
+
+    projection = {
+        "_id": 1,
+        "role": 1,
+        "plan": 1,
+        "active_paid_plan": 1,
+        "current_plan": 1,
+        "subscription_plan": 1,
+        "plan_type": 1,
+        "has_paid_subscription": 1,
+        "enterprise_portal_enabled": 1,
+        "enterprise_access_enabled": 1,
+        "enterprise_partner": 1,
+    }
+
+    owner = None
+    if ObjectId.is_valid(str(team_id)):
+        owner = await db.users.find_one({"_id": ObjectId(str(team_id))}, projection)
+    if not owner:
+        owner = await db.users.find_one({"_id": str(team_id)}, projection)
+    if user_has_explicit_enterprise_access(owner):
+        return True
+
+    team_admins = await db.users.find(
+        {"team_id": team_id, "role": {"$in": ["label_owner", "label_manager"]}},
+        projection,
+    ).to_list(25)
+    return any(user_has_explicit_enterprise_access(member) for member in team_admins)
+
+
 @api_router.get("/team/invites/{invite_id}")
 async def get_team_invite(invite_id: str):
     invite = await db.team_invites.find_one({"id": invite_id})
@@ -17616,12 +18177,15 @@ async def get_team_invite(invite_id: str):
     if invite.get("status") != "pending":
         raise HTTPException(status_code=400, detail="Invite is no longer available")
 
+    grants_enterprise_access = await team_grants_enterprise_portal_access(invite.get("team_id"))
+
     return {
         "id": invite["id"],
         "email": invite.get("email"),
         "name": invite.get("name"),
         "role": invite.get("role"),
         "label_name": invite.get("label_name", "The Record Base"),
+        "grants_enterprise_access": grants_enterprise_access,
         "invite_link": invite.get("invite_link"),
         "created_at": invite.get("created_at"),
         "status": invite.get("status"),
@@ -17650,6 +18214,7 @@ async def accept_team_invite(invite_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Internal staff accounts cannot accept label invites")
 
     accepted_at = datetime.now(timezone.utc).isoformat()
+    grants_enterprise_access = await team_grants_enterprise_portal_access(invite.get("team_id"))
     user_update = {
         "team_id": invite.get("team_id"),
         "role": invite.get("role", user.get("role", "artist")),
@@ -17657,6 +18222,9 @@ async def accept_team_invite(invite_id: str, request: Request):
         "onboarding_complete": True,
         "updated_at": accepted_at,
     }
+    if grants_enterprise_access:
+        user_update["enterprise_portal_enabled"] = True
+        user_update["enterprise_access_enabled"] = True
 
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": user_update})
     await db.team_invites.update_one(
@@ -17690,6 +18258,7 @@ async def accept_team_invite(invite_id: str, request: Request):
         "team_id": invite.get("team_id"),
         "role": invite.get("role"),
         "label_name": invite.get("label_name", "The Record Base"),
+        "grants_enterprise_access": grants_enterprise_access,
     }
 
 # Support tickets
@@ -20612,7 +21181,7 @@ async def get_owner_vault_access(request: Request):
     access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
     if access_token:
         try:
-            payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+            payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
             unlocked = payload.get("type") == "owner_vault" and bool(payload.get("sub"))
         except jwt.InvalidTokenError:
             unlocked = False
@@ -20632,7 +21201,7 @@ async def get_owner_vault_file_access(request: Request):
     access_token = request.cookies.get(OWNER_VAULT_FILE_ACCESS_COOKIE)
     if access_token:
         try:
-            payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+            payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
             unlocked = payload.get("type") == "owner_vault_file" and bool(payload.get("sub"))
         except jwt.InvalidTokenError:
             unlocked = False
@@ -20673,7 +21242,7 @@ async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, respons
     if not vault_access_token:
         raise HTTPException(status_code=403, detail="Owner vault password required")
     try:
-        vault_payload = jwt.decode(vault_access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+        vault_payload = jwt.decode(vault_access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=403, detail="Owner vault password required")
     if vault_payload.get("type") != "owner_vault" or not vault_payload.get("sub"):
@@ -21242,14 +21811,12 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             "distribution_override_by": str(user.get("_id") or ""),
         })
 
-    upc = (payload.upc or "").strip()
-    isrc = (payload.isrc or "").strip()
-    if upc == "Not Assigned":
-        upc = ""
-    if isrc == "Not Assigned":
-        isrc = ""
-    update_fields["upc"] = sanitize_export_code(upc) or None
-    update_fields["isrc"] = sanitize_export_code(isrc) or None
+    submitted_upc = sanitize_export_code(payload.upc)
+    submitted_isrc = sanitize_export_code(payload.isrc)
+    existing_upc = sanitize_export_code(release.get("upc")) or None
+    existing_isrc = sanitize_export_code(release.get("isrc")) or None
+    update_fields["upc"] = submitted_upc or existing_upc
+    update_fields["isrc"] = submitted_isrc or existing_isrc
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
@@ -21698,10 +22265,15 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             }},
         )
         collaborator_splits = release.get("collaborator_splits", [])
-        owner_amount = round(amount * (get_owner_split_percent(release) / 100.0), 2)
+        accepted_collaborator_splits = [
+            split for split in collaborator_splits
+            if normalize_collaborator_split_status(split.get("status")) == COLLABORATOR_SPLIT_ACCEPTED
+        ]
+        accepted_collaborator_total_percent = round(sum(float(split.get("share_percent", 0) or 0) for split in accepted_collaborator_splits), 4)
+        owner_amount = round(amount * ((100.0 - accepted_collaborator_total_percent) / 100.0), 2)
         distributed_total = owner_amount
         usage_estimated_total = round(stream_count * USAGE_ESTIMATED_STREAM_RATE, 2) if (is_spotify_stream_export or is_usage_summary_export) else 0.0
-        estimated_owner_amount = round(usage_estimated_total * (get_owner_split_percent(release) / 100.0), 2) if usage_estimated_total else 0.0
+        estimated_owner_amount = round(usage_estimated_total * ((100.0 - accepted_collaborator_total_percent) / 100.0), 2) if usage_estimated_total else 0.0
 
         if owner_amount:
             await db.users.update_one(
@@ -21750,9 +22322,9 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 },
             )
 
-        for index, split in enumerate(collaborator_splits):
+        for index, split in enumerate(accepted_collaborator_splits):
             collaborator_amount = round(amount * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
-            if index == len(collaborator_splits) - 1:
+            if index == len(accepted_collaborator_splits) - 1:
                 collaborator_amount = round(amount - distributed_total, 2)
             distributed_total = round(distributed_total + collaborator_amount, 2)
             if collaborator_amount <= 0:
@@ -23362,9 +23934,17 @@ app.add_middleware(
 
 # Seed admin on startup
 async def seed_admin():
-    admin_email = os.environ.get("ADMIN_EMAIL", "jaxon@therecordbase.com")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "therecordbaseadmin$$1")
-    
+    allow_admin_bootstrap = os.environ.get("ALLOW_ADMIN_BOOTSTRAP", "").strip().lower() in {"1", "true", "yes", "on"}
+    admin_email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
+    admin_password = (os.environ.get("ADMIN_PASSWORD") or "").strip()
+
+    if not allow_admin_bootstrap:
+        logger.info("Admin bootstrap skipped because ALLOW_ADMIN_BOOTSTRAP is not enabled.")
+        return
+    if not admin_email or not admin_password:
+        logger.warning("Admin bootstrap skipped because ADMIN_EMAIL or ADMIN_PASSWORD is missing.")
+        return
+
     existing = await db.users.find_one({"email": admin_email})
     if existing is None:
         hashed = hash_password(admin_password)
@@ -23392,24 +23972,6 @@ async def seed_admin():
     elif not verify_password(admin_password, existing["password_hash"]):
         await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_password)}})
         logger.info(f"Admin password updated: {admin_email}")
-    
-    # Write credentials
-    creds_path = Path(__file__).resolve().parent.parent / "memory" / "test_credentials.md"
-    creds_path.parent.mkdir(parents=True, exist_ok=True)
-    creds_path.write_text(f"""# Test Credentials
-
-## Admin (Owner)
-- Email: {admin_email}
-- Password: {admin_password}
-- Role: owner
-
-## Auth Endpoints
-- POST /api/auth/register
-- POST /api/auth/login
-- POST /api/auth/logout
-- GET /api/auth/me
-- POST /api/auth/refresh
-""")
 
 
 async def seed_help_articles():
@@ -23467,7 +24029,10 @@ async def startup():
     _billing_trial_reminder_stop.clear()
     ensure_upload_dirs()
     await db.users.create_index("email", unique=True)
+    await db.users.create_index("refresh_token_jti")
     await db.login_attempts.create_index("identifier")
+    await db.password_resets.create_index("email")
+    await db.password_resets.create_index("token_hash")
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
     await db.help_articles.create_index("slug", unique=True)

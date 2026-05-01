@@ -13,6 +13,10 @@ export function normalizeExternalUrl(type, value) {
   const trimmed = value?.trim();
   if (!trimmed) return '';
 
+  if (trimmed.startsWith('/') || trimmed.startsWith('?') || trimmed.startsWith('#')) {
+    return trimmed;
+  }
+
   if (hasProtocol(trimmed)) return trimmed;
 
   if (trimmed.startsWith('//')) {

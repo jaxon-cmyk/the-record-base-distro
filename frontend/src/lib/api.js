@@ -231,6 +231,7 @@ export const notificationsAPI = {
 
 // Releases
 export const releasesAPI = {
+  getMyCollaboratorSplits: (status) => api.get('/collaborator-splits/mine', { params: { status } }),
   create: (data) => api.post('/releases', data),
   getAll: (status, ownedOnly = true) => api.get('/releases', { params: { status, owned_only: ownedOnly } }),
   getOne: (id) => api.get(`/releases/${id}`),
@@ -242,6 +243,8 @@ export const releasesAPI = {
   addComment: (id, data) => api.post(`/releases/${id}/comments`, data),
   requestApproval: (id, data) => api.post(`/releases/${id}/approval-requests`, data),
   updateApproval: (id, approvalId, data) => api.patch(`/releases/${id}/approval-requests/${approvalId}`, data),
+  respondToCollaboratorSplit: (id, status) => api.post(`/releases/${id}/collaborator-splits/respond`, { status }),
+  resendCollaboratorSplit: (id, splitEmail) => api.post(`/releases/${id}/collaborator-splits/${encodeURIComponent(splitEmail)}/resend`),
   submitVerificationResponse: (id, data) => api.post(`/releases/${id}/verification-response`, data),
   update: (id, data) => api.patch(`/releases/${id}`, data),
   submit: (id) => api.post(`/releases/${id}/submit`),

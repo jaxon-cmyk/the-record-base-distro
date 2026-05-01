@@ -1,4 +1,5 @@
 import asyncio
+import csv
 import importlib
 import os
 from datetime import datetime, timezone
@@ -973,6 +974,102 @@ def test_bank_monthly_statement_csv_includes_all_team_earnings_and_transaction_s
     assert artist_row["transaction_count"] == "1"
 
 
+def test_merge_collaborator_splits_preserves_accepted_status_until_share_changes():
+    existing = [{
+        "email": "collab@example.com",
+        "share_percent": 25,
+        "status": "accepted",
+        "accepted_at": "2026-04-01T00:00:00+00:00",
+        "responded_at": "2026-04-01T00:00:00+00:00",
+    }]
+
+    unchanged = server.merge_collaborator_splits(
+        [{"email": "collab@example.com", "share_percent": 25}],
+        existing,
+        invited_by_user_id="owner-1",
+    )
+    assert unchanged[0]["status"] == "accepted"
+    assert unchanged[0]["accepted_at"] == "2026-04-01T00:00:00+00:00"
+
+    changed = server.merge_collaborator_splits(
+        [{"email": "collab@example.com", "share_percent": 30}],
+        existing,
+        invited_by_user_id="owner-1",
+    )
+    assert changed[0]["status"] == "pending"
+    assert changed[0]["accepted_at"] is None
+    assert changed[0]["responded_at"] is None
+
+
+def test_royalty_import_only_pays_accepted_collaborator_splits(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    if "$set" in update:
+                        doc.update(update["$set"])
+                    if "$inc" in update:
+                        for key, value in update["$inc"].items():
+                            doc[key] = float(doc.get(key, 0) or 0) + float(value)
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    class FakeUploadFile:
+        filename = "royalties.csv"
+
+        async def read(self):
+            return "\n".join([
+                "period,description,isrc,upc,net amount",
+                "2026-04,Spotify Royalties,USABC2400001,123456789012,100.00",
+            ]).encode("utf-8")
+
+    release = {
+        "id": "release-1",
+        "user_id": "owner-1",
+        "title": "Split Song",
+        "primary_artists": ["Artist One"],
+        "release_date": "2026-04-10",
+        "upc": "123456789012",
+        "isrc": "USABC2400001",
+        "tracks": [{"title": "Split Song", "isrc": "USABC2400001"}],
+        "streams": 0,
+        "revenue": 0.0,
+        "collaborator_splits": [
+            {"email": "accepted@example.com", "share_percent": 25, "status": "accepted"},
+            {"email": "pending@example.com", "share_percent": 25, "status": "pending"},
+        ],
+    }
+    owner = {"_id": "owner-1", "email": "owner@example.com", "wallet_balance": 0.0, "bank_balance": 0.0}
+    accepted_user = {"_id": "accepted-1", "email": "accepted@example.com", "wallet_balance": 0.0, "bank_balance": 0.0}
+    pending_user = {"_id": "pending-1", "email": "pending@example.com", "wallet_balance": 0.0, "bank_balance": 0.0}
+
+    fake_db = SimpleNamespace(
+        releases=UpdateableCollection([release]),
+        users=UpdateableCollection([owner, accepted_user, pending_user]),
+    )
+    recorded_transactions = []
+
+    async def fake_create_transaction_entry(**kwargs):
+        recorded_transactions.append(kwargs)
+        return kwargs
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "create_transaction_entry", fake_create_transaction_entry)
+
+    asyncio.run(server.process_royalty_report_file(FakeUploadFile()))
+
+    owner_doc = next(doc for doc in fake_db.users.docs if doc["_id"] == "owner-1")
+    accepted_doc = next(doc for doc in fake_db.users.docs if doc["_id"] == "accepted-1")
+    pending_doc = next(doc for doc in fake_db.users.docs if doc["_id"] == "pending-1")
+
+    assert owner_doc["wallet_balance"] == 75.0
+    assert accepted_doc["wallet_balance"] == 25.0
+    assert pending_doc["wallet_balance"] == 0.0
+    assert {str(entry.get("user_id")) for entry in recorded_transactions} == {"owner-1", "accepted-1"}
+    assert {entry.get("extra", {}).get("split_role") for entry in recorded_transactions} == {"owner", "collaborator"}
+    assert len(recorded_transactions) == 2
+
+
 def test_grant_trial_offer_marks_user_and_sends_email(monkeypatch):
     class UpdateableCollection(FakeCollection):
         async def update_one(self, query, update):
@@ -1800,6 +1897,73 @@ def test_mark_release_distributed_succeeds_when_post_actions_fail(monkeypatch):
     updated_release = fake_db.releases.docs[0]
     assert updated_release["status"] == "distributed"
     assert updated_release["is_exported"] is True
+    assert updated_release["upc"] == "123456789012"
+    assert updated_release["isrc"] == "USABC2400001"
+
+
+def test_mark_release_distributed_preserves_existing_codes_when_form_is_blank(monkeypatch):
+    class UpdateableCollection(FakeCollection):
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    return self._project(doc, projection) if projection else dict(doc)
+            return None
+
+        async def update_one(self, query, update):
+            for doc in self.docs:
+                if self._matches(query, doc):
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    fake_db = SimpleNamespace(
+        releases=UpdateableCollection([
+            {
+                "id": "release-keep-codes",
+                "title": "Keep Codes Test",
+                "status": "approved",
+                "moderation_status": "CLEARED",
+                "is_exported": False,
+                "upc": "123456789012",
+                "isrc": "USABC2400001",
+                "user_id": "not-an-object-id",
+            }
+        ]),
+        users=UpdateableCollection([]),
+    )
+
+    async def fake_current_user(_request):
+        return {"_id": "admin-1", "role": "admin", "email": "admin@example.com", "name": "Admin"}
+
+    async def fake_log_activity_event(**_kwargs):
+        return None
+
+    async def fake_log_audit_event(**_kwargs):
+        return None
+
+    async def fake_attempt_spotify(_release):
+        return {"configured": False, "album_found": False, "saved_count": 0}
+
+    async def fake_notify_live(_release):
+        return 0
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "log_audit_event", fake_log_audit_event)
+    monkeypatch.setattr(server, "attempt_spotify_presaves_for_release", fake_attempt_spotify)
+    monkeypatch.setattr(server, "notify_pre_save_signups_release_live", fake_notify_live)
+
+    result = asyncio.run(
+        server.mark_release_distributed(
+            "release-keep-codes",
+            server.MarkDistributedRequest(),
+            SimpleNamespace(),
+        )
+    )
+
+    assert result["message"] == "Release marked as distributed"
+    updated_release = fake_db.releases.docs[0]
     assert updated_release["upc"] == "123456789012"
     assert updated_release["isrc"] == "USABC2400001"
 

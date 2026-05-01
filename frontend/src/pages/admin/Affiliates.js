@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { buildPublicSiteUrl } from '../../lib/backendUrl';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
@@ -43,11 +44,11 @@ const emptyForm = {
 };
 
 function buildPublicUrl(slug) {
-  return `${window.location.origin}/${slug}`;
+  return buildPublicSiteUrl(slug);
 }
 
 function buildQuizPreviewUrl(slug) {
-  return `${window.location.origin}/pricing?ref=${encodeURIComponent(slug)}#affiliate-quiz`;
+  return buildPublicSiteUrl(`/pricing?ref=${encodeURIComponent(slug)}#affiliate-quiz`);
 }
 
 export default function AdminAffiliates() {

@@ -10,6 +10,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Switch } from '../components/ui/switch';
 import { useAuth } from '../contexts/AuthContext';
 import { artistSiteAPI, paymentsAPI } from '../lib/api';
+import { buildPublicSiteUrl } from '../lib/backendUrl';
 import { getEffectivePlan, hasFreeArtistWebsiteAccess } from '../lib/entitlements';
 import { toast } from '../components/ui/sonner';
 
@@ -94,7 +95,7 @@ export default function ArtistWebsite() {
 
   const publicUrl = useMemo(() => {
     const slug = (form.slug || site?.slug || '').trim();
-    return slug ? `${window.location.origin}/${slug}` : '';
+    return slug ? buildPublicSiteUrl(slug) : '';
   }, [form.slug, site?.slug]);
 
   const updateField = (field, value) => {

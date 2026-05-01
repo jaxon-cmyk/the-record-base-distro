@@ -225,7 +225,7 @@ export default function PreSavePage() {
                     Spotify pre-save available
                   </div>
                   <div className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200">
-                    Apple Music coming soon
+                    {release?.apple_music_release_url ? 'Apple Music link available' : 'Apple Music link appears after stores publish'}
                   </div>
                 </div>
               </div>

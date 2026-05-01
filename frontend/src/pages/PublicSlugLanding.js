@@ -5,6 +5,7 @@ import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
 import AffiliateLanding from './AffiliateLanding';
+import PublicNotFound from './PublicNotFound';
 
 function PublicLabelSite({ site }) {
   const labelLinks = [
@@ -258,13 +259,16 @@ export default function PublicSlugLanding() {
   const [site, setSite] = useState(null);
   const [loading, setLoading] = useState(true);
   const [useAffiliateFallback, setUseAffiliateFallback] = useState(false);
+  const [notFound, setNotFound] = useState(false);
   const [artistProfile, setArtistProfile] = useState(null);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       setLoading(true);
+      setSite(null);
       setUseAffiliateFallback(false);
+      setNotFound(false);
       setArtistProfile(null);
       try {
         const { data } = await publicAPI.getLabelSite(affiliateSlug);
@@ -294,8 +298,24 @@ export default function PublicSlugLanding() {
             setArtistProfile(data);
           } catch (profileErr) {
             if (!active) return;
-            if (profileErr.response?.status === 404 || artistSiteErr.response?.status === 404 || err.response?.status === 404) {
-              setUseAffiliateFallback(true);
+            const allMissing = [profileErr, artistSiteErr, err].every(
+              (requestError) => requestError?.response?.status === 404
+            );
+
+            if (!allMissing) {
+              return;
+            }
+
+            try {
+              await publicAPI.getAffiliatePage(affiliateSlug);
+              if (active) {
+                setUseAffiliateFallback(true);
+              }
+            } catch (affiliateErr) {
+              if (!active) return;
+              if (affiliateErr?.response?.status === 404) {
+                setNotFound(true);
+              }
             }
           }
         }
@@ -347,5 +367,9 @@ export default function PublicSlugLanding() {
     return <AffiliateLanding />;
   }
 
-  return <AffiliateLanding />;
+  if (notFound) {
+    return <PublicNotFound />;
+  }
+
+  return <PublicNotFound />;
 }

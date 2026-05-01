@@ -166,7 +166,7 @@ export default function SmartLinkPage() {
             )}
             {!release.apple_music_release_url && !release.is_live && (
               <Button variant="outline" disabled className="border-white/10 text-gray-400">
-                Apple Music Coming Soon
+                Apple Music Link On Release Day
               </Button>
             )}
           </div>

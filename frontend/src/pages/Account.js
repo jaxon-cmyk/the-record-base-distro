@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
-import { authAPI, billingAPI, planInquiryAPI } from '../lib/api';
+import { authAPI, billingAPI, planInquiryAPI, releasesAPI } from '../lib/api';
 import { getEffectivePlan } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles } from 'lucide-react';
+import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent } from 'lucide-react';
 
 const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
   ? 'Artist+'
@@ -27,6 +27,9 @@ export default function Account() {
   const [billingMessage, setBillingMessage] = useState('');
   const [billingError, setBillingError] = useState('');
   const [inquiries, setInquiries] = useState([]);
+  const [collaboratorSplits, setCollaboratorSplits] = useState([]);
+  const [splitLoading, setSplitLoading] = useState(true);
+  const [splitActionKey, setSplitActionKey] = useState('');
 
   useEffect(() => {
     setForm({
@@ -47,6 +50,22 @@ export default function Account() {
     };
 
     loadInquiries();
+  }, []);
+
+  useEffect(() => {
+    const loadCollaboratorSplits = async () => {
+      setSplitLoading(true);
+      try {
+        const { data } = await releasesAPI.getMyCollaboratorSplits();
+        setCollaboratorSplits(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Failed to load collaborator split invites:', err);
+      } finally {
+        setSplitLoading(false);
+      }
+    };
+
+    loadCollaboratorSplits();
   }, []);
 
   const updateField = (field, value) => {
@@ -112,6 +131,35 @@ export default function Account() {
     }
   };
 
+  const handleSplitResponse = async (releaseId, status) => {
+    const actionKey = `${releaseId}:${status}`;
+    setSplitActionKey(actionKey);
+    setMessage('');
+    setError('');
+    try {
+      await releasesAPI.respondToCollaboratorSplit(releaseId, status);
+      setCollaboratorSplits((current) => current.map((invite) => (
+        invite.release_id === releaseId
+          ? {
+              ...invite,
+              split: {
+                ...invite.split,
+                status,
+                responded_at: new Date().toISOString(),
+                accepted_at: status === 'accepted' ? new Date().toISOString() : null,
+                rejected_at: status === 'rejected' ? new Date().toISOString() : null,
+              },
+            }
+          : invite
+      )));
+      setMessage(status === 'accepted' ? 'Collaborator split accepted.' : 'Collaborator split rejected.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not update collaborator split right now.');
+    } finally {
+      setSplitActionKey('');
+    }
+  };
+
   return (
     <Layout>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -168,6 +216,76 @@ export default function Account() {
           </section>
 
           <div className="space-y-6">
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-emerald-500/15 flex items-center justify-center">
+                  <Percent className="w-5 h-5 text-emerald-300" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Collaborator Split Invites</h2>
+                  <p className="text-sm text-gray-400">Accept or reject release revenue splits tied to your email.</p>
+                </div>
+              </div>
+              {splitLoading ? (
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4 text-sm text-gray-400 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading split invites...
+                </div>
+              ) : collaboratorSplits.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-4 text-sm text-gray-400">
+                  No collaborator split invites are waiting on you right now.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {collaboratorSplits.map((invite) => {
+                    const splitStatus = invite?.split?.status || 'pending';
+                    const isPending = splitStatus === 'pending';
+                    return (
+                      <div key={`${invite.release_id}:${invite.split?.email}`} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <p className="text-white font-medium">{invite.release_title}</p>
+                            <p className="text-sm text-gray-400 mt-1">{(invite.primary_artists || []).join(', ') || invite.label_name || 'The Record Base'}</p>
+                            <p className="text-xs text-gray-500 mt-2">Your proposed share: {Number(invite?.split?.share_percent || 0).toFixed(2)}%</p>
+                          </div>
+                          <span className={`px-3 py-1 rounded-full text-xs border capitalize ${
+                            splitStatus === 'accepted'
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : splitStatus === 'rejected'
+                              ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          }`}>
+                            {splitStatus}
+                          </span>
+                        </div>
+                        <div className="mt-4 flex flex-wrap gap-3">
+                          <Button
+                            type="button"
+                            disabled={!isPending || splitActionKey === `${invite.release_id}:accepted`}
+                            onClick={() => handleSplitResponse(invite.release_id, 'accepted')}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white"
+                          >
+                            {splitActionKey === `${invite.release_id}:accepted` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                            Accept Split
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={!isPending || splitActionKey === `${invite.release_id}:rejected`}
+                            onClick={() => handleSplitResponse(invite.release_id, 'rejected')}
+                            className="border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-white"
+                          >
+                            {splitActionKey === `${invite.release_id}:rejected` ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                            Reject Split
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
             <section className="rounded-xl border border-white/10 bg-surface p-6">
               <div className="flex items-center gap-3 mb-5">
                 <div className="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center">

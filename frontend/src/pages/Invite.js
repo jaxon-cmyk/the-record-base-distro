@@ -117,6 +117,11 @@ export default function InvitePage() {
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                   {roleLabels[invite?.role] || invite?.role}
                 </p>
+                {invite?.grants_enterprise_access ? (
+                  <p className="mt-2 text-sm text-emerald-300">
+                    Includes enterprise portal access for this label.
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -174,7 +179,8 @@ export default function InvitePage() {
                   <>
                     <p className="text-white mb-2">Would you like to join {invite?.label_name}?</p>
                     <p className="text-gray-400 mb-5">
-                      Accepting will add this account to the label workspace and grant {roleLabels[invite?.role] || invite?.role} access.
+                      Accepting will add this account to the label workspace and grant {roleLabels[invite?.role] || invite?.role} access
+                      {invite?.grants_enterprise_access ? ' plus enterprise portal access.' : '.'}
                     </p>
                     {error && (
                       <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-red-300 mb-4">

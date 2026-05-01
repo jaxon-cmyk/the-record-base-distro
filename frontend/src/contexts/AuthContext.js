@@ -47,31 +47,54 @@ export function AuthProvider({ children }) {
     try {
       await fetchCurrentUser();
     } catch (e) {
+      const responseStatus = e?.response?.status;
+
       if (e?.response?.status === 401) {
         try {
           await axios.post(`${API}/auth/refresh`, {}, { withCredentials: true });
           await fetchCurrentUser();
           return;
         } catch (refreshErr) {
+          const refreshStatus = refreshErr?.response?.status;
           if (refreshErr?.response?.status !== 401) {
             console.error('Failed to refresh session:', refreshErr);
           }
+          if (refreshStatus === 401 || refreshStatus === 403) {
+            localStorage.removeItem('token');
+            localStorage.removeItem(USER_CACHE_KEY);
+            setUser(false);
+            setError(null);
+            return;
+          }
         }
       }
-      if (e?.response?.status === 403) {
+      if (responseStatus === 403) {
         localStorage.removeItem('token');
         localStorage.removeItem(USER_CACHE_KEY);
         setUser(false);
         setError(formatApiErrorDetail(e.response?.data?.detail));
         return;
       }
-      const cachedUser = getCachedUser();
-      if (cachedUser) {
-        setUser(cachedUser);
-        setError('We could not refresh your session right now, but you are still signed in locally.');
-      } else {
+
+      if (responseStatus === 401) {
+        localStorage.removeItem('token');
+        localStorage.removeItem(USER_CACHE_KEY);
         setUser(false);
+        setError(null);
+        return;
       }
+
+      const isNetworkLikeFailure = !responseStatus;
+      if (isNetworkLikeFailure) {
+        const cachedUser = getCachedUser();
+        if (cachedUser) {
+          setUser(cachedUser);
+          setError('We could not refresh your session right now, but you are still signed in locally.');
+          return;
+        }
+      }
+
+      setUser(false);
     } finally {
       setLoading(false);
     }

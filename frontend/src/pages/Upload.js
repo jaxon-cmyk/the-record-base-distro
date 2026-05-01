@@ -2426,7 +2426,7 @@ export default function Upload({ enterpriseMode = false }) {
                 <span className="text-emerald-400">{ownerShare.toFixed(2)}%</span>
               </div>
               <p className="text-xs text-gray-500">
-                Royalties imported later will use these splits to calculate each user&apos;s net income in the Bank tab.
+                Royalties imported later only pay collaborator shares that have been accepted by the matching account email. Pending or rejected splits stay with the owner share until accepted.
               </p>
             </div>
           </div>
