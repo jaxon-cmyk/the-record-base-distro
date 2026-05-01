@@ -269,6 +269,86 @@ def test_catalog_isrc_import_matches_album_rows_by_track_title_when_listing_is_a
     assert updated_release["tracks"][2]["isrc"] == "QT4K32675981"
 
 
+def test_preserve_existing_track_audio_metadata_keeps_audio_links_on_release_edits():
+    normalized_tracks = [
+        {
+            "id": "new-track-1",
+            "track_number": 1,
+            "title": "Updated Song One",
+            "audio_path": None,
+            "audio_url": None,
+            "audio_uploaded": False,
+            "isrc": "ISRC001",
+        },
+        {
+            "id": "new-track-2",
+            "track_number": 2,
+            "title": "Updated Song Two",
+            "audio_path": None,
+            "audio_url": None,
+            "audio_uploaded": False,
+            "isrc": "ISRC002",
+        },
+    ]
+    existing_tracks = [
+        {
+            "id": "track-1",
+            "track_number": 1,
+            "title": "Song One",
+            "audio_path": "/secure/audio/release-1-track-1.mp3",
+            "audio_url": "/uploads/audio/release-1-track-1.mp3",
+            "audio_uploaded": True,
+            "audio_original_filename": "song-one.mp3",
+            "audio_size_bytes": 12345,
+            "audio_uploaded_at": "2026-05-01T12:00:00+00:00",
+        },
+        {
+            "id": "track-2",
+            "track_number": 2,
+            "title": "Song Two",
+            "audio_path": "/secure/audio/release-1-track-2.mp3",
+            "audio_url": "/uploads/audio/release-1-track-2.mp3",
+            "audio_uploaded": True,
+        },
+    ]
+
+    merged_tracks = server.preserve_existing_track_audio_metadata(
+        normalized_tracks,
+        existing_tracks,
+        release_audio_path="/secure/audio/release-1-track-1.mp3",
+    )
+
+    assert merged_tracks[0]["id"] == "track-1"
+    assert merged_tracks[0]["audio_path"] == "/secure/audio/release-1-track-1.mp3"
+    assert merged_tracks[0]["audio_url"] == "/uploads/audio/release-1-track-1.mp3"
+    assert merged_tracks[0]["audio_uploaded"] is True
+    assert merged_tracks[0]["audio_original_filename"] == "song-one.mp3"
+    assert merged_tracks[1]["id"] == "track-2"
+    assert merged_tracks[1]["audio_path"] == "/secure/audio/release-1-track-2.mp3"
+    assert merged_tracks[1]["audio_uploaded"] is True
+
+
+def test_build_export_audio_url_uses_release_id_and_track_audio_when_release_audio_is_missing(monkeypatch):
+    monkeypatch.setattr(server, "PUBLIC_API_BASE_URL", "https://api.therecordbase.com")
+    monkeypatch.setattr(server, "get_audio_file_candidates", lambda release_id: [])
+    monkeypatch.setattr(server.Path, "exists", lambda self: str(self) == "/secure/audio/release-1-track-1.mp3")
+
+    release = {
+        "_id": "mongo-object-id",
+        "id": "release-1",
+        "audio_path": None,
+        "tracks": [
+            {
+                "track_number": 1,
+                "audio_path": "/secure/audio/release-1-track-1.mp3",
+            }
+        ],
+    }
+
+    assert server.resolve_release_audio_path(release) == "/secure/audio/release-1-track-1.mp3"
+    assert server.build_export_audio_url(release) == "https://api.therecordbase.com/uploads/audio/release-1_audio.mp3"
+
+
 def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
     class FakeSignupsCollection:
         def __init__(self):

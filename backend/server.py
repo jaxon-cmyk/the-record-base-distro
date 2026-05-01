@@ -1294,6 +1294,33 @@ def get_artwork_file_candidates(release_id: str) -> List[Path]:
     return sorted(ARTWORK_UPLOAD_DIR.glob(f"{release_id}_artwork.*"))
 
 
+def resolve_release_audio_path(release: Optional[dict]) -> Optional[str]:
+    if not release:
+        return None
+
+    audio_path = str(release.get("audio_path") or "").strip()
+    if audio_path and Path(audio_path).exists():
+        return audio_path
+
+    tracks = release.get("tracks") or []
+    if isinstance(tracks, list):
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+            track_audio_path = str(track.get("audio_path") or "").strip()
+            if track_audio_path and Path(track_audio_path).exists():
+                return track_audio_path
+
+    release_id = str(release.get("id") or "").strip()
+    if not release_id:
+        return None
+    candidates = get_audio_file_candidates(release_id)
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
 def get_video_file_path(release_id: str, extension: str = "mp4") -> Path:
     return VIDEO_UPLOAD_DIR / f"{release_id}_video.{extension}"
 
@@ -2747,16 +2774,16 @@ def evaluate_music_note_badge_eligibility(youtube_url: str) -> dict:
 
 
 def build_export_audio_url(release: dict) -> str:
-    release_key = str(release.get("_id") or "").strip()
+    release_key = str(release.get("id") or release.get("_id") or "").strip()
     if not release_key:
         return ""
-    audio_path = release.get("audio_path") or ""
+    audio_path = resolve_release_audio_path(release) or ""
     audio_extension = Path(audio_path).suffix.lstrip(".") or "wav"
     return f"{PUBLIC_API_BASE_URL}/uploads/audio/{release_key}_audio.{audio_extension}"
 
 
 def build_export_artwork_url(release: dict) -> str:
-    release_key = str(release.get("_id") or "").strip()
+    release_key = str(release.get("id") or release.get("_id") or "").strip()
     if not release_key:
         return ""
     artwork_path = release.get("artwork_path") or ""
@@ -3488,6 +3515,98 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
         })
 
     return normalized_tracks
+
+
+def preserve_existing_track_audio_metadata(
+    normalized_tracks: List[dict],
+    existing_tracks: Optional[List[dict]],
+    *,
+    release_audio_path: Optional[str] = None,
+) -> List[dict]:
+    existing_track_list = existing_tracks if isinstance(existing_tracks, list) else []
+    existing_by_track_number = {
+        int(track.get("track_number")): track
+        for track in existing_track_list
+        if isinstance(track, dict) and str(track.get("track_number") or "").isdigit()
+    }
+    audio_fields = (
+        "audio_path",
+        "audio_url",
+        "audio_uploaded",
+        "audio_original_filename",
+        "audio_size_bytes",
+        "audio_uploaded_at",
+    )
+
+    merged_tracks = []
+    for index, track in enumerate(normalized_tracks):
+        existing_track = None
+        if index < len(existing_track_list) and isinstance(existing_track_list[index], dict):
+            candidate = existing_track_list[index]
+            if int(candidate.get("track_number") or 0) == int(track.get("track_number") or 0):
+                existing_track = candidate
+        if existing_track is None:
+            existing_track = existing_by_track_number.get(int(track.get("track_number") or 0))
+
+        merged_track = dict(track)
+        if existing_track:
+            if existing_track.get("id"):
+                merged_track["id"] = existing_track["id"]
+            for field in audio_fields:
+                if existing_track.get(field) is not None:
+                    merged_track[field] = existing_track.get(field)
+        merged_tracks.append(merged_track)
+
+    if merged_tracks and release_audio_path and not merged_tracks[0].get("audio_path"):
+        merged_tracks[0]["audio_path"] = release_audio_path
+        merged_tracks[0]["audio_url"] = build_public_upload_url(release_audio_path)
+        merged_tracks[0]["audio_uploaded"] = True
+
+    return merged_tracks
+
+
+async def reclaim_release_audio_links(release: Optional[dict]) -> Optional[dict]:
+    if not release:
+        return release
+
+    resolved_audio_path = resolve_release_audio_path(release)
+    if not resolved_audio_path:
+        return release
+
+    update_fields = {}
+    updated_release = dict(release)
+
+    if updated_release.get("audio_path") != resolved_audio_path:
+        updated_release["audio_path"] = resolved_audio_path
+        update_fields["audio_path"] = resolved_audio_path
+
+    tracks = updated_release.get("tracks") or []
+    if isinstance(tracks, list) and tracks:
+        normalized_tracks = [dict(track) if isinstance(track, dict) else track for track in tracks]
+        first_track = normalized_tracks[0] if isinstance(normalized_tracks[0], dict) else None
+        if first_track is not None:
+            expected_audio_url = build_public_upload_url(resolved_audio_path)
+            track_changed = False
+            if first_track.get("audio_path") != resolved_audio_path:
+                first_track["audio_path"] = resolved_audio_path
+                track_changed = True
+            if first_track.get("audio_url") != expected_audio_url:
+                first_track["audio_url"] = expected_audio_url
+                track_changed = True
+            if not first_track.get("audio_uploaded"):
+                first_track["audio_uploaded"] = True
+                track_changed = True
+            if track_changed:
+                normalized_tracks[0] = first_track
+                updated_release["tracks"] = normalized_tracks
+                update_fields["tracks"] = normalized_tracks
+
+    if update_fields and updated_release.get("id"):
+        update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+        updated_release["updated_at"] = update_fields["updated_at"]
+        await db.releases.update_one({"id": updated_release["id"]}, {"$set": update_fields})
+
+    return updated_release
 
 
 async def send_takedown_requested_email(release: dict) -> None:
@@ -17019,6 +17138,13 @@ async def update_release(
             language=language_value,
             primary_artists=normalized_primary_artists,
         )
+        update_dict["tracks"] = preserve_existing_track_audio_metadata(
+            update_dict["tracks"],
+            release.get("tracks"),
+            release_audio_path=release.get("audio_path"),
+        )
+        first_track_audio_path = update_dict["tracks"][0].get("audio_path") if update_dict["tracks"] else None
+        update_dict["audio_path"] = first_track_audio_path or None
         if update_dict["tracks"]:
             update_dict["isrc"] = update_dict.get("isrc") or update_dict["tracks"][0].get("isrc") or release.get("isrc")
             merged_featured = normalize_featured_artist_entries(update_dict.get("featured_artists_full") or release.get("featured_artists_full") or [])
@@ -20073,6 +20199,7 @@ async def get_admin_release_library(request: Request):
     }
 
     for release in releases:
+        release = await reclaim_release_audio_links(release)
         serialized = serialize_release(release)
         owner = owner_map.get(str(release.get("user_id") or ""), build_admin_owner_payload(None, fallback={
             "id": release.get("user_id"),
@@ -22584,6 +22711,7 @@ async def export_csv(request: Request):
     
     release_ids = []
     for r in releases:
+        r = await reclaim_release_audio_links(r)
         release_ids.append(r.get("id"))
         is_new = r.get("is_new_artist", False)
         
