@@ -90,6 +90,7 @@ const steps = [
 ];
 
 const createEmptyTrack = (trackNumber = 1) => ({
+  existingTrackId: null,
   title: '',
   isrc: '',
   audioFile: null,
@@ -688,6 +689,7 @@ export default function Upload({ enterpriseMode = false }) {
 
         if (Array.isArray(data.tracks) && data.tracks.length > 0) {
           setTracks(data.tracks.map((track, index) => ({
+            existingTrackId: track.id || null,
             title: track.title || '',
             isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
             audioFile: null,
@@ -1351,6 +1353,7 @@ export default function Upload({ enterpriseMode = false }) {
           .filter((artist) => artist.name?.trim());
 
         return {
+          id: track.existingTrackId || null,
           title: track.title,
           isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
           featured_artists: trackContributors

@@ -890,6 +890,20 @@ export default function AdminQueue() {
                     </p>
                   </div>
                 )}
+                {release.edit_pending_review && Array.isArray(release.edit_change_summary) && release.edit_change_summary.length > 0 && (
+                  <div className="mb-4 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/5 p-3">
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">Edited Fields</p>
+                    <div className="space-y-2">
+                      {release.edit_change_summary.map((change) => (
+                        <div key={`${release.id}-${change.field}`} className="rounded border border-white/5 bg-black/20 p-2">
+                          <p className="text-sm font-medium text-white">{change.label}</p>
+                          <p className="text-xs text-gray-400 mt-1">Before: <span className="text-gray-300 whitespace-pre-wrap">{change.before}</span></p>
+                          <p className="text-xs text-gray-400 mt-1">After: <span className="text-white whitespace-pre-wrap">{change.after}</span></p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-col lg:flex-row lg:items-center gap-6">
                   {/* Artwork */}
                   <div className="w-24 h-24 rounded bg-surface-elevated flex items-center justify-center shrink-0">

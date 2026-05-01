@@ -349,6 +349,55 @@ def test_build_export_audio_url_uses_release_id_and_track_audio_when_release_aud
     assert server.build_export_audio_url(release) == "https://api.therecordbase.com/uploads/audio/release-1_audio.mp3"
 
 
+def test_get_track_audio_file_path_preserves_first_track_extension():
+    path = server.get_track_audio_file_path("release-1", 1, "mp3")
+    assert path.name == "release-1_audio.mp3"
+
+
+def test_preserve_existing_track_audio_metadata_matches_album_tracks_by_track_id_when_reordered():
+    normalized_tracks = [
+        {
+            "id": "track-b",
+            "track_number": 1,
+            "title": "Second Song",
+            "audio_path": None,
+            "audio_url": None,
+            "audio_uploaded": False,
+        },
+        {
+            "id": "track-a",
+            "track_number": 2,
+            "title": "First Song",
+            "audio_path": None,
+            "audio_url": None,
+            "audio_uploaded": False,
+        },
+    ]
+    existing_tracks = [
+        {
+            "id": "track-a",
+            "track_number": 1,
+            "title": "First Song",
+            "audio_path": "/secure/audio/release-ep_audio.mp3",
+            "audio_url": "/uploads/audio/release-ep_audio.mp3",
+            "audio_uploaded": True,
+        },
+        {
+            "id": "track-b",
+            "track_number": 2,
+            "title": "Second Song",
+            "audio_path": "/secure/audio/release-ep_track_2.mp3",
+            "audio_url": "/uploads/audio/release-ep_track_2.mp3",
+            "audio_uploaded": True,
+        },
+    ]
+
+    merged_tracks = server.preserve_existing_track_audio_metadata(normalized_tracks, existing_tracks)
+
+    assert merged_tracks[0]["audio_path"] == "/secure/audio/release-ep_track_2.mp3"
+    assert merged_tracks[1]["audio_path"] == "/secure/audio/release-ep_audio.mp3"
+
+
 def test_spotify_pre_save_callback_sends_link_email_once(monkeypatch):
     class FakeSignupsCollection:
         def __init__(self):

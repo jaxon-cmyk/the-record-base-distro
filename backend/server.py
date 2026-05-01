@@ -1290,6 +1290,12 @@ def get_audio_file_candidates(release_id: str) -> List[Path]:
     return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_audio.*"))
 
 
+def get_track_audio_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    if track_number == 1:
+        return get_audio_file_candidates(release_id)
+    return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_track_{track_number}.*"))
+
+
 def get_artwork_file_candidates(release_id: str) -> List[Path]:
     return sorted(ARTWORK_UPLOAD_DIR.glob(f"{release_id}_artwork.*"))
 
@@ -3470,7 +3476,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing a title")
         title = normalize_tier_title(title)
         normalized_tracks.append({
-            "id": str(uuid.uuid4()),
+            "id": str(track.get("id") or "").strip() or str(uuid.uuid4()),
             "track_number": index + 1,
             "title": title,
             "audio_path": None,
@@ -3524,10 +3530,20 @@ def preserve_existing_track_audio_metadata(
     release_audio_path: Optional[str] = None,
 ) -> List[dict]:
     existing_track_list = existing_tracks if isinstance(existing_tracks, list) else []
+    existing_by_track_id = {
+        str(track.get("id") or "").strip(): track
+        for track in existing_track_list
+        if isinstance(track, dict) and str(track.get("id") or "").strip()
+    }
     existing_by_track_number = {
         int(track.get("track_number")): track
         for track in existing_track_list
         if isinstance(track, dict) and str(track.get("track_number") or "").isdigit()
+    }
+    existing_by_title = {
+        normalize_tier_title(str(track.get("title") or "").strip()).lower(): track
+        for track in existing_track_list
+        if isinstance(track, dict) and str(track.get("title") or "").strip()
     }
     audio_fields = (
         "audio_path",
@@ -3540,13 +3556,15 @@ def preserve_existing_track_audio_metadata(
 
     merged_tracks = []
     for index, track in enumerate(normalized_tracks):
-        existing_track = None
+        existing_track = existing_by_track_id.get(str(track.get("id") or "").strip())
         if index < len(existing_track_list) and isinstance(existing_track_list[index], dict):
             candidate = existing_track_list[index]
-            if int(candidate.get("track_number") or 0) == int(track.get("track_number") or 0):
+            if existing_track is None and int(candidate.get("track_number") or 0) == int(track.get("track_number") or 0):
                 existing_track = candidate
         if existing_track is None:
             existing_track = existing_by_track_number.get(int(track.get("track_number") or 0))
+        if existing_track is None:
+            existing_track = existing_by_title.get(normalize_tier_title(str(track.get("title") or "").strip()).lower())
 
         merged_track = dict(track)
         if existing_track:
@@ -3563,6 +3581,142 @@ def preserve_existing_track_audio_metadata(
         merged_tracks[0]["audio_uploaded"] = True
 
     return merged_tracks
+
+
+RELEASE_EDIT_FIELD_LABELS = {
+    "title": "Title",
+    "primary_artists": "Primary artists",
+    "featured_artists": "Featured artists",
+    "genre": "Genre",
+    "language": "Language",
+    "release_date": "Release date",
+    "release_time": "Release time",
+    "label_name": "Label",
+    "sublabel_name": "Sublabel",
+    "upc": "UPC",
+    "isrc": "ISRC",
+    "spotify_uri": "Spotify artist link",
+    "apple_uri": "Apple artist link",
+    "explicit": "Explicit",
+    "social_media_sound_pack": "Social media sound pack",
+    "social_media_sound_pack_rights_confirmed": "Sound pack rights confirmed",
+    "collaborator_splits": "Collaborator splits",
+    "tracks": "Tracks",
+    "artwork_path": "Artwork file",
+    "agreement_document": "Agreement document",
+    "video_path": "Video file",
+    "p_line": "P-line",
+    "c_line": "C-line",
+    "assigned_artist_name": "Assigned artist",
+    "vevo_channel_action": "Vevo channel action",
+    "vevo_channel_reference": "Vevo channel reference",
+}
+
+RELEASE_EDIT_SUMMARY_FIELDS = tuple(RELEASE_EDIT_FIELD_LABELS.keys())
+
+
+def _stringify_release_edit_value(value: Optional[str]) -> str:
+    text = str(value or "").strip()
+    return text or "Not set"
+
+
+def _format_release_edit_boolean(value: Optional[bool]) -> str:
+    if value is None:
+        return "Not set"
+    return "Yes" if value else "No"
+
+
+def summarize_release_tracks_for_edit_summary(release: dict) -> str:
+    tracks = release.get("tracks") or []
+    lines = []
+    for index, track in enumerate(tracks):
+        if not isinstance(track, dict):
+            continue
+        track_number = track.get("track_number") or index + 1
+        title = (track.get("title") or f"Track {track_number}").strip()
+        isrc = sanitize_display_code(track.get("isrc"))
+        audio_name = (
+            track.get("audio_original_filename")
+            or (Path(track.get("audio_path")).name if track.get("audio_path") else "")
+            or "No audio"
+        )
+        lines.append(f'{track_number}. {title} | ISRC: {isrc} | Audio: {audio_name}')
+    return "; ".join(lines) if lines else "No tracks"
+
+
+def summarize_release_collaborator_splits_for_edit_summary(release: dict) -> str:
+    splits = []
+    for split in release.get("collaborator_splits") or []:
+        email = normalize_split_email(split.get("email"))
+        if not email:
+            continue
+        share_percent = round(float(split.get("share_percent", 0) or 0), 4)
+        splits.append(f"{email} ({share_percent:g}%)")
+    return ", ".join(sorted(splits)) if splits else "No collaborator splits"
+
+
+def capture_release_edit_snapshot(release: dict) -> dict:
+    featured_artists = release.get("featured_artists") or []
+    if not featured_artists and release.get("featured_artists_full"):
+        featured_artists = [
+            artist.get("name", "").strip()
+            for artist in release.get("featured_artists_full") or []
+            if isinstance(artist, dict) and artist.get("name", "").strip()
+        ]
+
+    agreement_document_name = (
+        release.get("agreement_document_original_filename")
+        or (Path(release.get("agreement_document_path")).name if release.get("agreement_document_path") else "")
+    )
+
+    return {
+        "title": _stringify_release_edit_value(release.get("title")),
+        "primary_artists": ", ".join(release.get("primary_artists") or []) or "Not set",
+        "featured_artists": ", ".join(featured_artists) or "Not set",
+        "genre": _stringify_release_edit_value(release.get("genre")),
+        "language": _stringify_release_edit_value(release.get("language")),
+        "release_date": _stringify_release_edit_value(release.get("release_date")),
+        "release_time": _stringify_release_edit_value(release.get("release_time")),
+        "label_name": _stringify_release_edit_value(release.get("label_name")),
+        "sublabel_name": _stringify_release_edit_value(release.get("sublabel_name")),
+        "upc": sanitize_display_code(release.get("upc")),
+        "isrc": sanitize_display_code(release.get("isrc")),
+        "spotify_uri": _stringify_release_edit_value(release.get("spotify_uri")),
+        "apple_uri": _stringify_release_edit_value(release.get("apple_uri")),
+        "explicit": _format_release_edit_boolean(release.get("is_explicit") if release.get("is_explicit") is not None else release.get("explicit")),
+        "social_media_sound_pack": _format_release_edit_boolean(release.get("social_media_sound_pack")),
+        "social_media_sound_pack_rights_confirmed": _format_release_edit_boolean(release.get("social_media_sound_pack_rights_confirmed")),
+        "collaborator_splits": summarize_release_collaborator_splits_for_edit_summary(release),
+        "tracks": summarize_release_tracks_for_edit_summary(release),
+        "artwork_path": _stringify_release_edit_value(Path(release.get("artwork_path")).name if release.get("artwork_path") else ""),
+        "agreement_document": _stringify_release_edit_value(agreement_document_name),
+        "video_path": _stringify_release_edit_value(Path(release.get("video_path")).name if release.get("video_path") else ""),
+        "p_line": _stringify_release_edit_value(release.get("p_line")),
+        "c_line": _stringify_release_edit_value(release.get("c_line")),
+        "assigned_artist_name": _stringify_release_edit_value(release.get("assigned_artist_name")),
+        "vevo_channel_action": _stringify_release_edit_value(release.get("vevo_channel_action")),
+        "vevo_channel_reference": _stringify_release_edit_value(release.get("vevo_channel_reference")),
+    }
+
+
+def build_release_edit_change_summary(baseline_snapshot: Optional[dict], release: dict) -> List[dict]:
+    if not baseline_snapshot:
+        return []
+
+    current_snapshot = capture_release_edit_snapshot(release)
+    changes = []
+    for field in RELEASE_EDIT_SUMMARY_FIELDS:
+        before = baseline_snapshot.get(field, "Not set")
+        after = current_snapshot.get(field, "Not set")
+        if before == after:
+            continue
+        changes.append({
+            "field": field,
+            "label": RELEASE_EDIT_FIELD_LABELS[field],
+            "before": before,
+            "after": after,
+        })
+    return changes
 
 
 async def reclaim_release_audio_links(release: Optional[dict]) -> Optional[dict]:
@@ -3607,6 +3761,26 @@ async def reclaim_release_audio_links(release: Optional[dict]) -> Optional[dict]
         await db.releases.update_one({"id": updated_release["id"]}, {"$set": update_fields})
 
     return updated_release
+
+
+async def sync_release_edit_change_summary(release_id: str) -> Optional[dict]:
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        return None
+
+    baseline_snapshot = release.get("edit_baseline_snapshot")
+    change_summary = build_release_edit_change_summary(baseline_snapshot, release)
+    updated_at = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "edit_change_summary": change_summary,
+            "edit_change_summary_updated_at": updated_at,
+        }},
+    )
+    release["edit_change_summary"] = change_summary
+    release["edit_change_summary_updated_at"] = updated_at
+    return release
 
 
 async def send_takedown_requested_email(release: dict) -> None:
@@ -17233,13 +17407,26 @@ async def update_release(
         )
 
     should_resubmit_for_review = release.get("status") != "draft"
+    final_tracks = update_dict.get("tracks") if "tracks" in update_dict else (release.get("tracks") or [])
+    final_artwork_path = update_dict.get("artwork_path") if "artwork_path" in update_dict else release.get("artwork_path")
+    final_video_path = update_dict.get("video_path") if "video_path" in update_dict else release.get("video_path")
     if should_resubmit_for_review:
+        if distribution_mode == "video":
+            if not final_video_path:
+                raise HTTPException(status_code=400, detail="A video file must be uploaded before resubmitting this release")
+        else:
+            if not final_artwork_path:
+                raise HTTPException(status_code=400, detail="Artwork must be uploaded before resubmitting this release")
+            if final_tracks and any(not track.get("audio_path") for track in final_tracks if isinstance(track, dict)):
+                raise HTTPException(status_code=400, detail="Every track must have uploaded audio before resubmitting this release")
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
+        edit_baseline_snapshot = release.get("edit_baseline_snapshot") or capture_release_edit_snapshot(release)
         update_dict.update({
             "status": next_status,
             "edit_pending_review": True,
             "edit_submitted_at": now,
             "edit_revision_count": int(release.get("edit_revision_count", 0) or 0) + 1,
+            "edit_baseline_snapshot": edit_baseline_snapshot,
             "rejection_reason": None,
             "rejected_at": None,
             "rejected_by": None,
@@ -17267,6 +17454,8 @@ async def update_release(
     await sync_release_split_records(updated_release)
     if "collaborator_splits" in update_dict:
         await notify_collaborator_split_invites(release=updated_release, actor=user, previous_splits=previous_splits)
+    if should_resubmit_for_review:
+        updated_release = await sync_release_edit_change_summary(release_id) or updated_release
     await log_activity_event(
         action="release_updated",
         message=f'Updated release "{updated_release.get("title", "Untitled Release")}".',
@@ -17318,8 +17507,11 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
             raise HTTPException(status_code=400, detail="A Vevo channel must be set up before submitting this video release")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
-    elif tracks and any(not track.get("audio_path") for track in tracks):
-        raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
+    else:
+        if not release.get("artwork_path"):
+            raise HTTPException(status_code=400, detail="Artwork must be uploaded before submission")
+        if tracks and any(not track.get("audio_path") for track in tracks):
+            raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
@@ -17497,6 +17689,8 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }}
         )
+        if release.get("edit_baseline_snapshot"):
+            await sync_release_edit_change_summary(release_id)
 
         return {"message": "Artwork uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
     except HTTPException:
@@ -17567,6 +17761,8 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }}
         )
+        if release.get("edit_baseline_snapshot"):
+            await sync_release_edit_change_summary(release_id)
 
         return {"message": "Video uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
     except HTTPException:
@@ -17645,6 +17841,8 @@ async def upload_release_agreement_document(release_id: str, request: Request, f
                 "updated_at": uploaded_at,
             }}
         )
+        if release.get("edit_baseline_snapshot"):
+            await sync_release_edit_change_summary(release_id)
 
         return {"message": "Agreement document uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
     except HTTPException:
@@ -17683,12 +17881,18 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         content = await file.read()
         if len(content) > 200 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Audio file exceeds the 200MB upload limit")
-        existing_path = tracks[track_number - 1].get("audio_path")
-        if existing_path:
-            remove_file_if_exists(Path(existing_path))
 
-        path = get_audio_file_path(release_id) if track_number == 1 else get_track_audio_file_path(release_id, track_number, extension)
-        path.write_bytes(content)
+        path = get_track_audio_file_path(release_id, track_number, extension)
+        temp_path = path.with_name(f"{path.name}.part")
+        try:
+            temp_path.write_bytes(content)
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
+        for candidate in get_track_audio_file_candidates(release_id, track_number):
+            if candidate != path:
+                remove_file_if_exists(candidate)
 
         stored_path = str(path)
         track_entry["audio_path"] = stored_path
@@ -17711,6 +17915,8 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }}
         )
+        if release.get("edit_baseline_snapshot"):
+            await sync_release_edit_change_summary(release_id)
         if not release.get("owner_approval_required"):
             background_tasks.add_task(run_release_moderation_pipeline, release_id)
 
