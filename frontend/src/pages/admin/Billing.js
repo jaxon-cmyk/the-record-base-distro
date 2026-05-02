@@ -88,11 +88,10 @@ function canSendTrialReminder(user) {
   if (subscriptionStatus === 'trialing' && hasFutureDate(user?.subscription_current_period_end)) {
     return true;
   }
-  return Boolean(
-    user?.has_paid_subscription &&
-    trialOfferStatus === 'preselected' &&
-    hasFutureDate(user?.subscription_current_period_end),
-  );
+  if (trialOfferStatus === 'preselected' && hasFutureDate(user?.trial_offer_expires_at)) {
+    return true;
+  }
+  return Boolean(hasFutureDate(user?.subscription_current_period_end));
 }
 
 export default function AdminBilling() {

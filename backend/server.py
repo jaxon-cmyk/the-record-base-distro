@@ -22738,16 +22738,22 @@ async def send_user_trial_reminder(user_id: str, request: Request):
     subscription_status = (target.get("subscription_status") or "").strip().lower()
     trial_offer_status = (target.get("trial_offer_status") or "").strip().lower()
     active_subscription = await get_active_paid_subscription(target)
-    is_trialing_subscription = subscription_status == "trialing"
+    subscription_trial_ends_at = parse_iso_datetime(target.get("subscription_current_period_end"))
+    trial_offer_ends_at = parse_iso_datetime(target.get("trial_offer_expires_at"))
+    effective_trial_ends_at = subscription_trial_ends_at or trial_offer_ends_at
+
+    is_trialing_subscription = subscription_status == "trialing" and subscription_trial_ends_at is not None
     has_trial_offer_subscription = bool(
-        active_subscription
-        and trial_offer_status == "preselected"
-        and target.get("subscription_current_period_end")
+        trial_offer_status == "preselected"
+        and trial_offer_ends_at is not None
     )
-    if not is_trialing_subscription and not has_trial_offer_subscription:
+    has_future_trial_window = bool(
+        effective_trial_ends_at and effective_trial_ends_at > datetime.now(timezone.utc)
+    )
+    if not is_trialing_subscription and not has_trial_offer_subscription and not has_future_trial_window:
         raise HTTPException(status_code=400, detail="This account is not currently in a live Stripe trial")
 
-    ends_at = parse_iso_datetime(target.get("subscription_current_period_end"))
+    ends_at = effective_trial_ends_at
     if not ends_at:
         raise HTTPException(status_code=400, detail="This account does not have a trial end date on file")
 

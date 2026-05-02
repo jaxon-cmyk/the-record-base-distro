@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './Prote
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Sparkles
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Sparkles, FileSearch
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -39,6 +39,7 @@ const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
   { path: '/admin/releases', label: 'Releases', roles: adminPanelRoles.releaseManager, group: 'Operations' },
+  { path: '/admin/releases?tool=catalog-import', label: 'Catalog Import', roles: adminPanelRoles.releaseManager, icon: FileSearch, group: 'Operations' },
   { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank, group: 'Operations' },
   { path: '/admin/billing', label: 'Billing', roles: adminPanelRoles.billing, icon: CreditCard, group: 'Finance' },
   { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns, group: 'Operations' },

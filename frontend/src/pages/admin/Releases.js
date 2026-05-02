@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { getPlanSortRank } from '../../lib/entitlements';
@@ -71,6 +71,8 @@ const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
 }));
 
 export default function AdminReleases() {
+  const [searchParams] = useSearchParams();
+  const catalogPanelRef = useRef(null);
   const [sections, setSections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -128,6 +130,14 @@ export default function AdminReleases() {
   useEffect(() => {
     loadLibrary();
   }, [loadLibrary]);
+
+  useEffect(() => {
+    if (searchParams.get('tool') !== 'catalog-import') return;
+    const timer = window.setTimeout(() => {
+      catalogPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [searchParams]);
 
   const handleMarkStoreRejected = async (release) => {
     const reason = window.prompt('Why was this rejected by stores?', release.store_rejection_reason || 'Rejected by stores');
@@ -293,7 +303,7 @@ export default function AdminReleases() {
           </div>
         </div>
 
-        <div className="mb-8 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-[#0070f3]/[0.05] p-5">
+        <div ref={catalogPanelRef} className="mb-8 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-[#0070f3]/[0.05] p-5">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
             <div className="max-w-2xl">
               <div className="flex items-center gap-2 text-sm text-[#66a8ff]">
