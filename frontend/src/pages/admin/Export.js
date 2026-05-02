@@ -818,58 +818,6 @@ export default function AdminExport() {
                   ))}
                 </div>
 
-                {(selectedRelease.agreement_document_original_filename || selectedRelease.agreement_document_url) && (
-                  <div className="rounded-xl border border-white/10 bg-surface-elevated p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">License / Beat Agreement</p>
-                        <p className="text-white">{selectedRelease.agreement_document_original_filename || 'Uploaded agreement document'}</p>
-                        {selectedRelease.agreement_document_review?.summary && (
-                          <p className="text-sm text-gray-300 mt-2 whitespace-pre-wrap">
-                            {selectedRelease.agreement_document_review.summary}
-                          </p>
-                        )}
-                        {selectedRelease.agreement_document_review?.status && (
-                          <div className={`inline-flex mt-2 px-2.5 py-1 rounded-full text-[11px] uppercase tracking-[0.18em] ${
-                            agreementReviewConfig[selectedRelease.agreement_document_review.status]?.className || 'bg-white/5 text-gray-300 border border-white/10'
-                          }`}>
-                            {agreementReviewConfig[selectedRelease.agreement_document_review.status]?.label || selectedRelease.agreement_document_review.status.replace(/_/g, ' ')}
-                          </div>
-                        )}
-                        {Array.isArray(selectedRelease.agreement_document_review?.missing_items) && selectedRelease.agreement_document_review.missing_items.length > 0 && (
-                          <p className="text-xs text-amber-200 mt-2">
-                            Missing: {selectedRelease.agreement_document_review.missing_items.join(', ')}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex flex-col gap-2 sm:items-end">
-                        {selectedRelease.agreement_document_url && (
-                          <>
-                            <a
-                              href={selectedRelease.agreement_document_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
-                            >
-                              <Download className="w-4 h-4 mr-2" />
-                              Download License
-                            </a>
-                            <a
-                              href={selectedRelease.agreement_document_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
-                            >
-                              <Eye className="w-4 h-4 mr-2" />
-                              Open License
-                            </a>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
                 <div className="grid sm:grid-cols-2 gap-4">
                   <a
                     href={adminAPI.downloadAssetsZipUrl(selectedRelease.id)}
@@ -889,6 +837,75 @@ export default function AdminExport() {
                     <Download className="w-4 h-4 mr-2" />
                     Download Artwork
                   </a>
+                  {selectedRelease.agreement_document_url ? (
+                    <a
+                      href={selectedRelease.agreement_document_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
+                    >
+                      <Download className="w-4 h-4 mr-2" />
+                      Download License
+                    </a>
+                  ) : (
+                    <div className="inline-flex items-center justify-center rounded-md border border-dashed border-white/10 px-4 py-2 text-sm text-gray-500">
+                      No license uploaded
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-surface-elevated p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-1">License / Beat Agreement</p>
+                      <p className="text-white">
+                        {selectedRelease.agreement_document_original_filename || (selectedRelease.agreement_document_url ? 'Uploaded agreement document' : 'No license uploaded')}
+                      </p>
+                      {selectedRelease.agreement_document_review?.summary && (
+                        <p className="text-sm text-gray-300 mt-2 whitespace-pre-wrap">
+                          {selectedRelease.agreement_document_review.summary}
+                        </p>
+                      )}
+                      {selectedRelease.agreement_document_review?.status && (
+                        <div className={`inline-flex mt-2 px-2.5 py-1 rounded-full text-[11px] uppercase tracking-[0.18em] ${
+                          agreementReviewConfig[selectedRelease.agreement_document_review.status]?.className || 'bg-white/5 text-gray-300 border border-white/10'
+                        }`}>
+                          {agreementReviewConfig[selectedRelease.agreement_document_review.status]?.label || selectedRelease.agreement_document_review.status.replace(/_/g, ' ')}
+                        </div>
+                      )}
+                      {Array.isArray(selectedRelease.agreement_document_review?.missing_items) && selectedRelease.agreement_document_review.missing_items.length > 0 && (
+                        <p className="text-xs text-amber-200 mt-2">
+                          Missing: {selectedRelease.agreement_document_review.missing_items.join(', ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-2 sm:items-end">
+                      {selectedRelease.agreement_document_url ? (
+                        <>
+                          <a
+                            href={selectedRelease.agreement_document_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
+                          >
+                            <Download className="w-4 h-4 mr-2" />
+                            Download License
+                          </a>
+                          <a
+                            href={selectedRelease.agreement_document_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center justify-center rounded-md border border-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/5"
+                          >
+                            <Eye className="w-4 h-4 mr-2" />
+                            Open License
+                          </a>
+                        </>
+                      ) : (
+                        <span className="text-sm text-gray-500">No document attached to this release.</span>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {trackRows.length > 0 && (
