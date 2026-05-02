@@ -24334,6 +24334,14 @@ def build_live_catalog_existing_release_index(releases: List[dict]) -> dict:
     }
 
 
+def _collect_catalog_track_isrcs(tracks: List[dict]) -> List[str]:
+    return sorted({
+        sanitize_export_code(track.get("isrc"))
+        for track in (tracks or [])
+        if sanitize_export_code(track.get("isrc"))
+    })
+
+
 def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]:
     def resolve_unique(candidates: List[str], reason: str) -> Optional[dict]:
         unique_ids = sorted({candidate for candidate in candidates if candidate})
@@ -24374,15 +24382,6 @@ def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]
         if resolved:
             return resolved
 
-    track_isrc_candidates: List[str] = []
-    for track in group.get("tracks") or []:
-        track_isrc = sanitize_export_code(track.get("isrc"))
-        if track_isrc:
-            track_isrc_candidates.extend(index["by_track_isrc"].get(track_isrc, []))
-    resolved = resolve_unique(track_isrc_candidates, "track_isrc")
-    if resolved:
-        return resolved
-
     signature = build_live_catalog_release_signature(group)
     resolved = resolve_unique(index["by_signature"].get(signature, []), "title_artist_date")
     if resolved:
@@ -24391,6 +24390,36 @@ def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]
     resolved = resolve_unique(index["by_loose_signature"].get(signature[:2], []), "title_artist")
     if resolved:
         return resolved
+
+    group_track_isrcs = _collect_catalog_track_isrcs(group.get("tracks") or [])
+    if group_track_isrcs:
+        group_track_count = len(group.get("tracks") or [])
+        group_release_format = normalize_release_format_label(group.get("release_format"))
+        candidate_overlap_counts: dict[str, int] = {}
+        for track_isrc in group_track_isrcs:
+            for candidate_id in index["by_track_isrc"].get(track_isrc, []):
+                if candidate_id:
+                    candidate_overlap_counts[candidate_id] = candidate_overlap_counts.get(candidate_id, 0) + 1
+
+        compatible_candidates: List[str] = []
+        for candidate_id, overlap_count in candidate_overlap_counts.items():
+            candidate_release = index["release_lookup"].get(candidate_id) or {}
+            candidate_tracks = candidate_release.get("tracks") or []
+            candidate_track_count = len(candidate_tracks)
+            if candidate_track_count != group_track_count:
+                continue
+            if overlap_count < len(group_track_isrcs):
+                continue
+
+            candidate_release_format = infer_release_format(candidate_release)
+            if group_release_format and candidate_release_format and group_release_format != candidate_release_format:
+                continue
+
+            compatible_candidates.append(candidate_id)
+
+        resolved = resolve_unique(compatible_candidates, "track_isrc")
+        if resolved:
+            return resolved
 
     return None
 
@@ -24426,6 +24455,8 @@ async def build_live_catalog_scan_result(decoded_csv: str) -> dict:
             "primary_artists": 1,
             "primary_artists_full": 1,
             "assigned_artist_name": 1,
+            "release_format": 1,
+            "genre": 1,
             "tracks": 1,
             "imported_from_catalog": 1,
         },
@@ -25377,6 +25408,8 @@ async def import_live_catalog_releases(payload: AdminCatalogImportRequest, reque
             "primary_artists": 1,
             "primary_artists_full": 1,
             "assigned_artist_name": 1,
+            "release_format": 1,
+            "genre": 1,
             "tracks": 1,
             "imported_from_catalog": 1,
         },

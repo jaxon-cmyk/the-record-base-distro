@@ -659,6 +659,89 @@ def test_serialize_release_prefers_genre_when_it_contains_release_format():
     assert serialized["release_format"] == "EP"
 
 
+def test_live_catalog_scan_does_not_treat_album_with_same_song_isrc_as_existing_single(monkeypatch):
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Release Format,Track Listing,Track ID,Track Title,ISRC",
+        "artist@example.com,single-100,CAT-SINGLE-100,111111111111,Daniel Mennenga,Hard Times (Faith),2026-04-10,Single,1,track-1,Hard Times (Faith),QZTB32668768",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeCollection([
+            {
+                "id": "album-200",
+                "title": "Come Alive",
+                "release_date": "2026-04-10",
+                "release_format": "Album",
+                "primary_artists": ["Daniel Mennenga"],
+                "tracks": [
+                    {"id": "track-a", "track_number": 1, "title": "Hard Times (Faith)", "isrc": "QZTB32668768"},
+                    {"id": "track-b", "track_number": 2, "title": "Another Day", "isrc": "QT4K32675983"},
+                ],
+            }
+        ]),
+        users=FakeCollection([
+            {
+                "_id": "artist-user-1",
+                "email": "artist@example.com",
+                "name": "Artist User",
+                "artist_name": "Daniel Mennenga",
+                "label_name": None,
+                "role": "artist",
+                "team_id": None,
+            }
+        ]),
+    )
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server.build_live_catalog_scan_result(csv_content))
+
+    assert result["matched_count"] == 0
+    assert result["missing_count"] == 1
+    assert result["missing"][0]["release_title"] == "Hard Times (Faith)"
+
+
+def test_live_catalog_scan_still_matches_single_when_existing_single_has_same_isrc(monkeypatch):
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Release Format,Track Listing,Track ID,Track Title,ISRC",
+        "artist@example.com,single-100,CAT-SINGLE-100,111111111111,Daniel Mennenga,Hard Times (Faith),2026-04-10,Single,1,track-1,Hard Times (Faith),QZTB32668768",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeCollection([
+            {
+                "id": "single-200",
+                "title": "Hard Times (Faith)",
+                "release_date": "2026-04-10",
+                "release_format": "Single",
+                "primary_artists": ["Daniel Mennenga"],
+                "tracks": [
+                    {"id": "track-a", "track_number": 1, "title": "Hard Times (Faith)", "isrc": "QZTB32668768"},
+                ],
+            }
+        ]),
+        users=FakeCollection([
+            {
+                "_id": "artist-user-1",
+                "email": "artist@example.com",
+                "name": "Artist User",
+                "artist_name": "Daniel Mennenga",
+                "label_name": None,
+                "role": "artist",
+                "team_id": None,
+            }
+        ]),
+    )
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server.build_live_catalog_scan_result(csv_content))
+
+    assert result["matched_count"] == 1
+    assert result["missing_count"] == 0
+    assert result["matched"][0]["match_reason"] in {"title_artist_date", "track_isrc"}
+
+
 def test_preserve_existing_track_audio_metadata_keeps_audio_links_on_release_edits():
     normalized_tracks = [
         {
