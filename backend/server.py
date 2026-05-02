@@ -24180,8 +24180,7 @@ def _sort_catalog_tracks(tracks: List[dict]) -> List[dict]:
         ),
     )
     for index, track in enumerate(ordered, start=1):
-        if not isinstance(track.get("track_number"), int):
-            track["track_number"] = index
+        track["track_number"] = index
     return ordered
 
 
@@ -24491,6 +24490,48 @@ async def resolve_catalog_import_target_user(selection: AdminCatalogImportReleas
     return None
 
 
+async def send_catalog_imported_email(*, to_email: str, target_user: dict, release: dict) -> Optional[dict]:
+    if not to_email:
+        return None
+
+    recipient_name = escape(target_user.get("artist_name") or target_user.get("name") or "there")
+    release_title = escape(release.get("title") or "Your release")
+    artist_names = escape(", ".join(extract_artist_names(release)) or "your catalog")
+    music_url = f"{FRONTEND_URL}/music"
+    release_link = escape((release.get("release_link") or release.get("smart_link_url") or "").strip())
+    imported_at = escape((release.get("imported_at") or "")[:10] or datetime.now(timezone.utc).date().isoformat())
+    track_count = len(release.get("tracks") or [])
+    artwork_url = escape((release.get("artwork_external_url") or "").strip())
+
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 12px 0; font-size: 22px;">A catalog release was added to your account</h2>
+        <p style="color: #9ca3af; font-size: 15px; line-height: 1.6; margin: 0 0 20px 0;">
+            Hi {recipient_name}, <strong>{release_title}</strong> by {artist_names} was imported into your The Record Base account from the live catalog.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #ffffff; margin: 0 0 8px 0; font-size: 14px; font-weight: 600;">Import details</p>
+            <p style="color: #9ca3af; margin: 0; font-size: 14px;">Imported on: {imported_at}</p>
+            <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">Tracks: {track_count}</p>
+            <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">UPC: {escape(sanitize_display_code(release.get("upc")) or "Not listed")}</p>
+            <p style="color: #9ca3af; margin: 6px 0 0 0; font-size: 14px;">Catalog number: {escape((release.get("catalog_number") or "Not listed"))}</p>
+        </div>
+        <div style="text-align: center; margin: 24px 0;">
+            <a href="{escape(music_url)}" style="display:inline-block;background:#0070f3;color:#ffffff;text-decoration:none;padding:14px 22px;border-radius:8px;font-weight:600;">
+                Open Your Music Library
+            </a>
+        </div>
+        <p style="color: #9ca3af; font-size: 13px; line-height: 1.6; margin: 0;">
+            This import preserves the live catalog entry inside your account so it appears alongside your other releases.
+            {f' We also found a live release link: <a href="{release_link}" style="color: #9fc8ff; text-decoration: none;">open release</a>.' if release_link else ''}
+            {f' Artwork source: <a href="{artwork_url}" style="color: #9fc8ff; text-decoration: none;">view artwork</a>.' if artwork_url else ''}
+        </p>
+    </div>
+    """
+    subject = f'Catalog release imported: {release.get("title") or "Your release"}'
+    return await send_notification_email(to_email, subject, html)
+
+
 async def build_imported_catalog_release_doc(selection: AdminCatalogImportReleaseSelection, target_user: dict, actor_user: dict) -> dict:
     release_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
@@ -24504,13 +24545,21 @@ async def build_imported_catalog_release_doc(selection: AdminCatalogImportReleas
 
     tracks = []
     normalized_tracks = selection.tracks or []
-    for index, track in enumerate(normalized_tracks, start=1):
+    sorted_tracks = sorted(
+        normalized_tracks,
+        key=lambda track: (
+            0 if isinstance(track.track_number, int) and track.track_number > 0 else 1,
+            int(track.track_number or 0) if isinstance(track.track_number, int) else 0,
+            normalize_import_text(track.title or ""),
+        ),
+    )
+    for index, track in enumerate(sorted_tracks, start=1):
         track_title = normalize_tier_title(track.title or selection.release_title or f"Track {index}")
         tracks.append({
             "id": str(uuid.uuid4()),
             "source_id": (track.source_track_id or "").strip() or None,
             "track_id": (track.source_track_id or "").strip() or None,
-            "track_number": track.track_number or index,
+            "track_number": index,
             "title": track_title,
             "version": (track.version or "").strip() or None,
             "isrc": sanitize_export_code(track.isrc) or None,
@@ -25351,6 +25400,17 @@ async def import_live_catalog_releases(payload: AdminCatalogImportRequest, reque
         existing_releases.append(release_doc)
         existing_index = build_live_catalog_existing_release_index(existing_releases)
         imported_releases.append(summarize_catalog_release_match(release_doc))
+
+        target_email = normalize_split_email(target_user.get("email"))
+        if target_email:
+            try:
+                await send_catalog_imported_email(
+                    to_email=target_email,
+                    target_user=target_user,
+                    release=release_doc,
+                )
+            except Exception as exc:
+                logger.warning("Catalog import email failed for %s on release %s: %s", target_email, release_doc.get("id"), exc)
 
         await log_activity_event(
             action="release_imported",
