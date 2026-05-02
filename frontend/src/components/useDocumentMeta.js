@@ -55,6 +55,7 @@ export function useDocumentMeta({
   const serializedStructuredData = structuredData ? JSON.stringify(structuredData) : '';
 
   useEffect(() => {
+    const resolvedStructuredData = serializedStructuredData ? JSON.parse(serializedStructuredData) : null;
     const previousTitle = document.title;
     const selectors = {
       description: 'meta[name="description"]',
@@ -107,8 +108,8 @@ export function useDocumentMeta({
     upsertNamedMeta('twitter:description', resolvedDescription);
     upsertNamedMeta('twitter:image', resolvedImage);
 
-    if (structuredData) {
-      upsertStructuredData(structuredData);
+    if (resolvedStructuredData) {
+      upsertStructuredData(resolvedStructuredData);
     }
 
     return () => {

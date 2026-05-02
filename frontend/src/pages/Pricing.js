@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
@@ -440,22 +440,6 @@ export default function Pricing() {
     loadReferral();
   }, [referralSlug]);
 
-  useEffect(() => {
-    if (locationState.openInquiry && inquiryContent[locationState.openInquiry]) {
-      openInquiry(locationState.openInquiry);
-    }
-  }, [locationState.openInquiry]);
-
-  useEffect(() => {
-    if (!locationState.focusPlan) return;
-    const el = planRefs.current[locationState.focusPlan];
-    if (!el) return;
-    const timer = window.setTimeout(() => {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [locationState.focusPlan]);
-
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
@@ -467,10 +451,26 @@ export default function Pricing() {
     setForm(initialInquiryState);
   };
 
-  const openInquiry = (planType) => {
+  const openInquiry = useCallback((planType) => {
     setActiveInquiry(planType);
     resetInquiryState();
-  };
+  }, []);
+
+  useEffect(() => {
+    if (locationState.openInquiry && inquiryContent[locationState.openInquiry]) {
+      openInquiry(locationState.openInquiry);
+    }
+  }, [locationState.openInquiry, openInquiry]);
+
+  useEffect(() => {
+    if (!locationState.focusPlan) return;
+    const el = planRefs.current[locationState.focusPlan];
+    if (!el) return;
+    const timer = window.setTimeout(() => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [locationState.focusPlan]);
 
   const closeInquiry = (open) => {
     if (!open) {

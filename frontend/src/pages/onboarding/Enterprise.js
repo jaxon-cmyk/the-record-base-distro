@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -91,7 +91,7 @@ export default function OnboardingEnterprise() {
     setSeatContacts((current) => current.filter((_, seatIndex) => seatIndex !== index));
   };
 
-  const fetchEnterpriseApplication = async () => {
+  const fetchEnterpriseApplication = useCallback(async () => {
     if (!user) return;
     setLoadingApplication(true);
     try {
@@ -106,11 +106,11 @@ export default function OnboardingEnterprise() {
     } finally {
       setLoadingApplication(false);
     }
-  };
+  }, [user, checkoutApplicationId]);
 
   useEffect(() => {
     fetchEnterpriseApplication();
-  }, [user, checkoutApplicationId]);
+  }, [fetchEnterpriseApplication]);
 
   const startCheckout = async (applicationId) => {
     const origin = window.location.origin;

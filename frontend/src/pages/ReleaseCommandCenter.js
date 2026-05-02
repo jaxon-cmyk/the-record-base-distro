@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { releasesAPI } from '../lib/api';
@@ -81,7 +81,7 @@ export default function ReleaseCommandCenter() {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const { data: response } = await releasesAPI.getCommandCenter(releaseId);
@@ -93,11 +93,11 @@ export default function ReleaseCommandCenter() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [releaseId]);
 
   useEffect(() => {
     load();
-  }, [releaseId]);
+  }, [load]);
 
   const release = data?.release;
   const readiness = data?.readiness;

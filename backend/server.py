@@ -1339,6 +1339,24 @@ def resolve_release_audio_path(release: Optional[dict]) -> Optional[str]:
     return None
 
 
+def resolve_track_audio_path(release_id: str, track: Optional[dict]) -> Optional[str]:
+    if not release_id or not isinstance(track, dict):
+        return None
+
+    track_audio_path = str(track.get("audio_path") or "").strip()
+    if track_audio_path and Path(track_audio_path).exists():
+        return track_audio_path
+
+    track_number = int(track.get("track_number") or 0)
+    if track_number <= 0:
+        return None
+
+    for candidate in get_track_audio_file_candidates(release_id, track_number):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
 def get_video_file_path(release_id: str, extension: str = "mp4") -> Path:
     return VIDEO_UPLOAD_DIR / f"{release_id}_video.{extension}"
 
@@ -3865,42 +3883,56 @@ async def reclaim_release_audio_links(release: Optional[dict]) -> Optional[dict]
     if not release:
         return release
 
+    release_id = str(release.get("id") or "").strip()
     resolved_audio_path = resolve_release_audio_path(release)
-    if not resolved_audio_path:
+    tracks = release.get("tracks") or []
+    has_tracks = isinstance(tracks, list) and len(tracks) > 0
+
+    if not resolved_audio_path and not has_tracks:
         return release
 
     update_fields = {}
     updated_release = dict(release)
 
-    if updated_release.get("audio_path") != resolved_audio_path:
+    if resolved_audio_path and updated_release.get("audio_path") != resolved_audio_path:
         updated_release["audio_path"] = resolved_audio_path
         update_fields["audio_path"] = resolved_audio_path
 
-    tracks = updated_release.get("tracks") or []
-    if isinstance(tracks, list) and tracks:
+    if has_tracks:
         normalized_tracks = [dict(track) if isinstance(track, dict) else track for track in tracks]
-        first_track = normalized_tracks[0] if isinstance(normalized_tracks[0], dict) else None
-        if first_track is not None:
-            expected_audio_url = build_public_upload_url(resolved_audio_path)
+        tracks_changed = False
+        for index, track in enumerate(normalized_tracks):
+            if not isinstance(track, dict):
+                continue
+            resolved_track_audio_path = resolve_track_audio_path(release_id, track)
+            if not resolved_track_audio_path and index == 0:
+                resolved_track_audio_path = resolved_audio_path
+            if not resolved_track_audio_path:
+                continue
+
+            expected_audio_url = build_public_upload_url(resolved_track_audio_path)
             track_changed = False
-            if first_track.get("audio_path") != resolved_audio_path:
-                first_track["audio_path"] = resolved_audio_path
+            if track.get("audio_path") != resolved_track_audio_path:
+                track["audio_path"] = resolved_track_audio_path
                 track_changed = True
-            if first_track.get("audio_url") != expected_audio_url:
-                first_track["audio_url"] = expected_audio_url
+            if track.get("audio_url") != expected_audio_url:
+                track["audio_url"] = expected_audio_url
                 track_changed = True
-            if not first_track.get("audio_uploaded"):
-                first_track["audio_uploaded"] = True
+            if not track.get("audio_uploaded"):
+                track["audio_uploaded"] = True
                 track_changed = True
             if track_changed:
-                normalized_tracks[0] = first_track
-                updated_release["tracks"] = normalized_tracks
-                update_fields["tracks"] = normalized_tracks
+                normalized_tracks[index] = track
+                tracks_changed = True
 
-    if update_fields and updated_release.get("id"):
+        if tracks_changed:
+            updated_release["tracks"] = normalized_tracks
+            update_fields["tracks"] = normalized_tracks
+
+    if update_fields and release_id:
         update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
         updated_release["updated_at"] = update_fields["updated_at"]
-        await db.releases.update_one({"id": updated_release["id"]}, {"$set": update_fields})
+        await db.releases.update_one({"id": release_id}, {"$set": update_fields})
 
     return updated_release
 
@@ -23624,6 +23656,7 @@ async def export_pending_releases(request: Request):
     owner_map = {str(owner["_id"]): owner for owner in owners if owner}
     serialized = []
     for release in releases:
+        release = await reclaim_release_audio_links(release)
         item = serialize_release(release)
         owner = owner_map.get(str(release.get("user_id")))
         if owner:

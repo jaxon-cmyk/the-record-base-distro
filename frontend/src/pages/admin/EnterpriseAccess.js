@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
@@ -60,7 +60,7 @@ export default function AdminEnterpriseAccess() {
     return Number.isFinite(parsed) && parsed >= 0 ? String(parsed) : '';
   };
 
-  const loadUsers = async () => {
+  const loadUsers = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -76,11 +76,11 @@ export default function AdminEnterpriseAccess() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadUsers();
-  }, []);
+  }, [loadUsers]);
 
   const updateAccess = async (user, nextEnabled) => {
     if (!user) return;

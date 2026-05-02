@@ -207,7 +207,7 @@ export default function AdminExport() {
     return [...new Set(handles.filter(Boolean))].join(', ');
   };
 
-  const buildTrackUploadUrl = (track) => track?.audio_url || '';
+  const buildTrackUploadUrl = (track) => track?.audio_url || track?.download_audio_url || '';
 
   const renderAcoustIdInsight = (release, compact = false) => {
     const acoustIdInsight = getAcoustIdInsight(release);
