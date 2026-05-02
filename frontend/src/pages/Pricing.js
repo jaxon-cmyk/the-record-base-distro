@@ -15,6 +15,7 @@ import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 const planComparisonOrder = ['artist', 'partner', 'manager', 'growth', 'label', 'enterprise'];
 
@@ -416,6 +417,11 @@ export default function Pricing() {
   useDocumentMeta({
     title: 'Pricing | The Record Base',
     description: 'Start free, compare plan tiers, or move into label and enterprise workflows with clear pricing and public inquiry paths.',
+    canonicalPath: '/pricing',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Pricing', path: '/pricing' },
+    ]),
   });
 
   useEffect(() => {

@@ -15,6 +15,7 @@ import { publicAPI, statusAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { useAuth } from '../contexts/AuthContext';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 const SUPPORT_DESK_ROLES = new Set(['owner', 'admin', 'support_agent', 'qc_officer']);
 
@@ -26,6 +27,11 @@ export default function Support() {
   useDocumentMeta({
     title: 'Support Center | The Record Base',
     description: 'Browse public support articles, check live status, and contact the right team without logging in.',
+    canonicalPath: '/support',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Support', path: '/support' },
+    ]),
   });
 
   useEffect(() => {

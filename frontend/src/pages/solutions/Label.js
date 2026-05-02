@@ -3,6 +3,7 @@ import { ArrowRight, Check, ClipboardList, Layers3, ShieldCheck, SplitSquareHori
 import { Button } from '../../components/ui/button';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
 import { PublicPageShell } from '../../components/PublicPageShell';
+import { createBreadcrumbSchema } from '../../lib/seo';
 
 const features = [
   {
@@ -44,6 +45,11 @@ export default function LabelSolutions() {
   useDocumentMeta({
     title: 'Label Release Workflow | The Record Base',
     description: 'Run a label with roster management, branding, split tools, and team collaboration built into one public-facing workflow.',
+    canonicalPath: '/labels',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Labels', path: '/labels' },
+    ]),
   });
 
   return (

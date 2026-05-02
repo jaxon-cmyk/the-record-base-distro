@@ -7,6 +7,7 @@ import { publicAPI } from '../lib/api';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema } from '../lib/seo';
 
 const features = [
   {
@@ -116,6 +117,12 @@ export default function Home() {
   useDocumentMeta({
     title: 'The Record Base | Music Distribution',
     description: 'Distribute music, launch smarter releases, and manage label workflows with a public-facing platform built for artists, labels, and managers.',
+    canonicalPath: '/',
+    structuredData: [
+      createOrganizationSchema(),
+      createWebSiteSchema(),
+      createBreadcrumbSchema([{ name: 'Home', path: '/' }]),
+    ],
   });
 
   useEffect(() => {

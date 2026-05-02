@@ -3,6 +3,7 @@ import { ArrowRight, Check, ClipboardCheck, Rocket, Repeat, Shield, Users } from
 import { Button } from '../../components/ui/button';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
 import { PublicPageShell } from '../../components/PublicPageShell';
+import { createBreadcrumbSchema } from '../../lib/seo';
 
 const features = [
   {
@@ -44,6 +45,11 @@ export default function ManagerSolutions() {
   useDocumentMeta({
     title: 'Manager Workflow Tools | The Record Base',
     description: 'Manage multiple artists with reusable templates, release readiness tracking, and a workflow designed for managers and agencies.',
+    canonicalPath: '/managers',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Managers', path: '/managers' },
+    ]),
   });
 
   return (

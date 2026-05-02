@@ -4,11 +4,17 @@ import { Button } from '../components/ui/button';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 export default function Contact() {
   useDocumentMeta({
     title: 'Contact | The Record Base',
     description: 'Reach support, corporate, and enterprise teams at The Record Base through the right public contact paths.',
+    canonicalPath: '/contact',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Contact', path: '/contact' },
+    ]),
   });
 
   return (

@@ -4,6 +4,8 @@ import { Loader2, Mail, Globe, Instagram, Youtube, Users, Music2, Sparkles, Exte
 import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
 import AffiliateLanding from './AffiliateLanding';
 import PublicNotFound from './PublicNotFound';
 
@@ -261,6 +263,48 @@ export default function PublicSlugLanding() {
   const [useAffiliateFallback, setUseAffiliateFallback] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [artistProfile, setArtistProfile] = useState(null);
+  const pageTitle = site?.label_name
+    ? `${site.label_name} | Label Site | The Record Base`
+    : site?.artist_name
+      ? `${site.artist_name} | Artist Site | The Record Base`
+      : artistProfile?.name
+        ? `${artistProfile.name} | Artist Site | The Record Base`
+        : 'Public Page | The Record Base';
+  const pageDescription = site?.headline
+    || site?.about
+    || artistProfile?.headline
+    || artistProfile?.notes
+    || 'Public artist and label pages powered by The Record Base.';
+  const pageImage = site?.hero_image_url || artistProfile?.featured_release?.artwork_url || undefined;
+  const sameAs = [
+    normalizeExternalUrl('website', site?.website_url),
+    normalizeExternalUrl('spotify', site?.spotify_url || artistProfile?.spotify_uri),
+    normalizeExternalUrl('instagram', site?.instagram_url || artistProfile?.instagram),
+    normalizeExternalUrl('tiktok', site?.tiktok_url || artistProfile?.tiktok),
+    normalizeExternalUrl('youtube', site?.youtube_url || artistProfile?.youtube),
+  ].filter(Boolean);
+
+  useDocumentMeta({
+    title: pageTitle,
+    description: pageDescription,
+    canonicalPath: `/${affiliateSlug}`,
+    noindex: notFound,
+    image: pageImage,
+    structuredData: site || artistProfile ? [
+      createBreadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: site?.label_name || site?.artist_name || artistProfile?.name || affiliateSlug, path: `/${affiliateSlug}` },
+      ]),
+      createProfileSchema({
+        type: site?.label_name ? 'Organization' : 'Person',
+        name: site?.label_name || site?.artist_name || artistProfile?.name || affiliateSlug,
+        description: pageDescription,
+        path: `/${affiliateSlug}`,
+        image: pageImage,
+        sameAs,
+      }),
+    ] : undefined,
+  });
 
   useEffect(() => {
     let active = true;

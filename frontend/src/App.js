@@ -218,20 +218,20 @@ function App() {
           <Route path="/accept-invite" element={<InvitePage />} />
           <Route path="/takedown" element={<TakedownPage />} />
           <Route path="/careers" element={<Careers />} />
-          <Route path="/carrers" element={<Careers />} />
+          <Route path="/carrers" element={<Navigate to="/careers" replace />} />
           <Route path="/news" element={<News />} />
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
-          <Route path="/solutions/artist" element={<ArtistSolutions />} />
+          <Route path="/solutions/artist" element={<Navigate to="/artists" replace />} />
           <Route path="/artists" element={<ArtistSolutions />} />
-          <Route path="/solutions/label" element={<LabelSolutions />} />
+          <Route path="/solutions/label" element={<Navigate to="/labels" replace />} />
           <Route path="/labels" element={<LabelSolutions />} />
-          <Route path="/solutions/manager" element={<ManagerSolutions />} />
+          <Route path="/solutions/manager" element={<Navigate to="/managers" replace />} />
           <Route path="/managers" element={<ManagerSolutions />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-          <Route path="/privacy" element={<PrivacyPolicy />} />
+          <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/terms-of-service" element={<TermsOfService />} />
-          <Route path="/terms" element={<TermsOfService />} />
+          <Route path="/terms" element={<Navigate to="/terms-of-service" replace />} />
           <Route path="/dmca" element={<DMCA />} />
           <Route path="/trust" element={<TrustSafety />} />
           <Route path="/copyright-policy" element={<CopyrightPolicy />} />

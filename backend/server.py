@@ -1532,6 +1532,132 @@ def serialize_news_post(post: dict) -> dict:
     return serialized
 
 
+def build_sitemap_url_entry(path: str, *, lastmod: Optional[str] = None, changefreq: Optional[str] = None, priority: Optional[str] = None) -> dict:
+    return {
+        "loc": f"{FRONTEND_URL}{path}",
+        "lastmod": lastmod,
+        "changefreq": changefreq,
+        "priority": priority,
+    }
+
+
+def render_sitemap_xml(entries: list[dict]) -> str:
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for entry in entries:
+        lines.append("  <url>")
+        lines.append(f"    <loc>{escape(entry['loc'])}</loc>")
+        if entry.get("lastmod"):
+            lines.append(f"    <lastmod>{escape(entry['lastmod'])}</lastmod>")
+        if entry.get("changefreq"):
+            lines.append(f"    <changefreq>{escape(entry['changefreq'])}</changefreq>")
+        if entry.get("priority"):
+            lines.append(f"    <priority>{escape(entry['priority'])}</priority>")
+        lines.append("  </url>")
+    lines.append("</urlset>")
+    return "\n".join(lines)
+
+
+async def build_public_sitemap_entries() -> list[dict]:
+    entries: list[dict] = [
+        build_sitemap_url_entry("/", changefreq="daily", priority="1.0"),
+        build_sitemap_url_entry("/pricing", changefreq="weekly", priority="0.9"),
+        build_sitemap_url_entry("/compare", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/artists", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/labels", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/managers", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/music-note-badge", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/support", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/news", changefreq="daily", priority="0.8"),
+        build_sitemap_url_entry("/careers", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/contact", changefreq="monthly", priority="0.6"),
+        build_sitemap_url_entry("/privacy-policy", changefreq="yearly", priority="0.3"),
+        build_sitemap_url_entry("/terms-of-service", changefreq="yearly", priority="0.3"),
+        build_sitemap_url_entry("/copyright-policy", changefreq="yearly", priority="0.3"),
+        build_sitemap_url_entry("/dmca", changefreq="yearly", priority="0.3"),
+        build_sitemap_url_entry("/trust", changefreq="monthly", priority="0.5"),
+    ]
+
+    help_articles = await db.help_articles.find({"published": True}, {"_id": 0, "slug": 1, "updated_at": 1, "created_at": 1}).to_list(500)
+    for article in help_articles:
+        slug = (article.get("slug") or "").strip()
+        if not slug:
+            continue
+        entries.append(build_sitemap_url_entry(
+            f"/support/articles/{slug}",
+            lastmod=article.get("updated_at") or article.get("created_at"),
+            changefreq="monthly",
+            priority="0.6",
+        ))
+
+    news_posts = await db.news_posts.find({"published": True}, {"_id": 0, "slug": 1, "updated_at": 1, "published_at": 1}).to_list(500)
+    for post in news_posts:
+        slug = (post.get("slug") or "").strip()
+        if not slug:
+            continue
+        entries.append(build_sitemap_url_entry(
+            f"/news/{slug}",
+            lastmod=post.get("updated_at") or post.get("published_at"),
+            changefreq="monthly",
+            priority="0.7",
+        ))
+
+    artist_profiles = await db.artist_profiles.find({}, {"_id": 0, "id": 1, "public_slug": 1, "name": 1, "key": 1, "updated_at": 1, "created_at": 1}).to_list(2000)
+    for artist in artist_profiles:
+        slug = (artist.get("public_slug") or "").strip() or build_artist_profile_slug(artist.get("name"), artist.get("key"))
+        if not slug:
+            continue
+        entries.append(build_sitemap_url_entry(
+            f"/artist/{slug}",
+            lastmod=artist.get("updated_at") or artist.get("created_at"),
+            changefreq="weekly",
+            priority="0.7",
+        ))
+
+    label_sites = await db.label_sites.find({"active": True}, {"_id": 0, "slug": 1, "updated_at": 1, "created_at": 1}).to_list(2000)
+    for site in label_sites:
+        slug = (site.get("slug") or "").strip()
+        if not slug:
+            continue
+        entries.append(build_sitemap_url_entry(
+            f"/{slug}",
+            lastmod=site.get("updated_at") or site.get("created_at"),
+            changefreq="weekly",
+            priority="0.7",
+        ))
+
+    artist_sites = await db.artist_sites.find(
+        {"active": True, "payment_status": "paid"},
+        {"_id": 0, "slug": 1, "updated_at": 1, "created_at": 1},
+    ).to_list(2000)
+    for site in artist_sites:
+        slug = (site.get("slug") or "").strip()
+        if not slug:
+            continue
+        entries.append(build_sitemap_url_entry(
+            f"/{slug}",
+            lastmod=site.get("updated_at") or site.get("created_at"),
+            changefreq="weekly",
+            priority="0.7",
+        ))
+
+    affiliate_pages = await db.affiliate_pages.find({"active": True}, {"_id": 0, "slug": 1, "updated_at": 1, "created_at": 1}).to_list(2000)
+    for page in affiliate_pages:
+        slug = (page.get("slug") or "").strip()
+        if not slug:
+            continue
+        entries.append(build_sitemap_url_entry(
+            f"/{slug}",
+            lastmod=page.get("updated_at") or page.get("created_at"),
+            changefreq="weekly",
+            priority="0.6",
+        ))
+
+    deduped: dict[str, dict] = {}
+    for entry in entries:
+        deduped[entry["loc"]] = entry
+    return list(deduped.values())
+
+
 def get_default_announcement_banner() -> dict:
     return {
         "enabled": False,
@@ -13871,6 +13997,47 @@ async def serve_public_upload(category: str, filename: str):
         ".m4v": "video/x-m4v",
     }.get(path.suffix.lower(), "application/octet-stream")
     return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+@app.get("/robots.txt", include_in_schema=False)
+async def robots_txt():
+    content = "\n".join([
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /login",
+        "Disallow: /signup",
+        "Disallow: /forgot-password",
+        "Disallow: /reset-password",
+        "Disallow: /invite/",
+        "Disallow: /accept-invite",
+        "Disallow: /payment/",
+        "Disallow: /onboarding/",
+        "Disallow: /dashboard",
+        "Disallow: /upload",
+        "Disallow: /music",
+        "Disallow: /videos",
+        "Disallow: /overview",
+        "Disallow: /catalog",
+        "Disallow: /vevo",
+        "Disallow: /finance",
+        "Disallow: /oac-request",
+        "Disallow: /bank",
+        "Disallow: /billing",
+        "Disallow: /account",
+        "Disallow: /tools",
+        "Disallow: /fans",
+        "Disallow: /support/new",
+        "Disallow: /support/tickets/",
+        "Sitemap: https://therecordbase.com/sitemap.xml",
+        "",
+    ])
+    return Response(content=content, media_type="text/plain; charset=utf-8")
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+async def sitemap_xml():
+    entries = await build_public_sitemap_entries()
+    return Response(content=render_sitemap_xml(entries), media_type="application/xml; charset=utf-8")
 
 
 @app.middleware("http")

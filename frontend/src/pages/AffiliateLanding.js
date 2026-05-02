@@ -6,6 +6,8 @@ import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from '../components/ui/sonner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 const planCards = {
   artist: {
@@ -72,6 +74,18 @@ export default function AffiliateLanding() {
       active = false;
     };
   }, [affiliateSlug]);
+
+  useDocumentMeta({
+    title: page?.name ? `${page.name} | Offer | The Record Base` : 'Referral Offer | The Record Base',
+    description: page?.headline || page?.description || 'Referral offer for The Record Base plans and pricing.',
+    canonicalPath: `/${affiliateSlug}`,
+    noindex: Boolean(error) || (!loading && !page),
+    image: page?.image_url || undefined,
+    structuredData: page ? createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: page.name, path: `/${affiliateSlug}` },
+    ]) : undefined,
+  });
 
   const handleClaim = async () => {
     if (!page?.slug) return;

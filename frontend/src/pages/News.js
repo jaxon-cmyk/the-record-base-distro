@@ -7,6 +7,7 @@ import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 export default function News() {
   const [posts, setPosts] = useState([]);
@@ -14,6 +15,11 @@ export default function News() {
   useDocumentMeta({
     title: 'News | The Record Base',
     description: 'Read updates, launch notes, and product announcements from The Record Base team.',
+    canonicalPath: '/news',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'News', path: '/news' },
+    ]),
   });
 
   useEffect(() => {

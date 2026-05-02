@@ -5,11 +5,41 @@ import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createArticleSchema, createBreadcrumbSchema } from '../lib/seo';
 
 export default function NewsArticle() {
   const { slug } = useParams();
   const [article, setArticle] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  useDocumentMeta({
+    title: article?.title ? `${article.title} | The Record Base` : 'News | The Record Base',
+    description: article?.summary || 'Read updates, launch notes, and product announcements from The Record Base team.',
+    canonicalPath: article?.slug ? `/news/${article.slug}` : `/news/${slug}`,
+    noindex: !loading && !article,
+    image: article?.cover_image_url || undefined,
+    ogType: 'article',
+    structuredData: article ? [
+      createBreadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: 'News', path: '/news' },
+        { name: article.title, path: `/news/${article.slug}` },
+      ]),
+      createArticleSchema({
+        headline: article.title,
+        description: article.summary,
+        path: `/news/${article.slug}`,
+        image: article.cover_image_url || undefined,
+        datePublished: article.published_at,
+        dateModified: article.updated_at || article.published_at,
+        section: article.category,
+      }),
+    ] : createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'News', path: '/news' },
+    ]),
+  });
 
   useEffect(() => {
     const loadArticle = async () => {

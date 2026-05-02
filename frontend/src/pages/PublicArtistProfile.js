@@ -5,9 +5,11 @@ import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
 import TrackList from '../components/TrackList';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 import {
   ExternalLink, Globe, Loader2, Mail, MapPin, Music, Radio, Send, Sparkles,
 } from 'lucide-react';
+import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
 
 export default function PublicArtistProfilePage() {
   const { artistRef } = useParams();
@@ -41,6 +43,27 @@ export default function PublicArtistProfilePage() {
     ['TikTok', normalizeExternalUrl('tiktok', artist?.tiktok), ExternalLink],
     ['YouTube', normalizeExternalUrl('youtube', artist?.youtube), ExternalLink],
   ].filter(([, value]) => value)), [artist]);
+
+  useDocumentMeta({
+    title: artist?.name ? `${artist.name} | Artist Profile | The Record Base` : 'Artist Profile | The Record Base',
+    description: artist?.headline || artist?.notes || 'Independent artist profile powered by The Record Base.',
+    canonicalPath: artist?.public_slug ? `/artist/${artist.public_slug}` : `/artist/${artistRef}`,
+    noindex: !loading && !artist,
+    image: artist?.featured_release?.artwork_url || undefined,
+    structuredData: artist ? [
+      createBreadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: 'Artist Profile', path: `/artist/${artist.public_slug || artistRef}` },
+      ]),
+      createProfileSchema({
+        name: artist.name,
+        description: artist.headline || artist.notes,
+        path: `/artist/${artist.public_slug || artistRef}`,
+        image: artist.featured_release?.artwork_url || undefined,
+        sameAs: socialLinks.map(([, href]) => href),
+      }),
+    ] : undefined,
+  });
 
   const handleSignup = async (event) => {
     event.preventDefault();

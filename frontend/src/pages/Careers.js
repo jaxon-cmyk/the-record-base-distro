@@ -12,6 +12,8 @@ import { careersAPI, publicAPI } from '../lib/api';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { toast } from '../components/ui/sonner';
 import { useAuth } from '../contexts/AuthContext';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 const initialForm = {
   fullName: '',
@@ -261,6 +263,16 @@ export default function Careers() {
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState(initialForm);
   const [staffMembers, setStaffMembers] = useState(fallbackStaffMembers);
+
+  useDocumentMeta({
+    title: 'Careers | The Record Base',
+    description: 'Explore open roles at The Record Base and learn how the team works across artist support, release operations, and product execution.',
+    canonicalPath: '/careers',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Careers', path: '/careers' },
+    ]),
+  });
 
   useEffect(() => {
     if (user) {

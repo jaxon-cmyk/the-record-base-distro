@@ -4,11 +4,37 @@ import { ArrowLeft, BookOpen, ShieldCheck } from 'lucide-react';
 import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { Button } from '../components/ui/button';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createArticleSchema, createBreadcrumbSchema } from '../lib/seo';
 
 export default function SupportArticle() {
   const { slug } = useParams();
   const [article, setArticle] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  useDocumentMeta({
+    title: article?.title ? `${article.title} | Support | The Record Base` : 'Support | The Record Base',
+    description: article?.summary || 'Browse public support articles from The Record Base.',
+    canonicalPath: article?.slug ? `/support/articles/${article.slug}` : `/support/articles/${slug}`,
+    noindex: !loading && !article,
+    ogType: 'article',
+    structuredData: article ? [
+      createBreadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: 'Support', path: '/support' },
+        { name: article.title, path: `/support/articles/${article.slug}` },
+      ]),
+      createArticleSchema({
+        headline: article.title,
+        description: article.summary,
+        path: `/support/articles/${article.slug}`,
+        section: article.category,
+      }),
+    ] : createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Support', path: '/support' },
+    ]),
+  });
 
   useEffect(() => {
     let active = true;

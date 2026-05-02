@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, CheckCircle2, ExternalLink, Loader2, Music, RefreshCw, Sparkles, AlertTriangle } from 'lucide-react';
@@ -7,6 +7,8 @@ import { SiteFooter } from '../components/SiteFooter';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
+import { useDocumentMeta } from '../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../lib/seo';
 
 const checkStyles = {
   pass: {
@@ -44,9 +46,15 @@ export default function MusicNoteBadge() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    document.title = 'Music Note Badge Check | The Record Base';
-  }, []);
+  useDocumentMeta({
+    title: 'Music Note Badge Check | The Record Base',
+    description: 'Check whether a YouTube artist presence looks ready for a Music Note badge review before you launch a campaign.',
+    canonicalPath: '/music-note-badge',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Music Note Badge Check', path: '/music-note-badge' },
+    ]),
+  });
 
   const handleSubmit = async (event) => {
     event.preventDefault();

@@ -3,6 +3,7 @@ import { ArrowRight, Check, Shield, Sparkles } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { PublicPageShell } from '../components/PublicPageShell';
+import { createBreadcrumbSchema, createFaqSchema } from '../lib/seo';
 
 const rows = [
   {
@@ -72,6 +73,14 @@ export default function Compare() {
   useDocumentMeta({
     title: 'Compare Music Distribution Tools | The Record Base',
     description: 'Compare The Record Base to typical distributors and patchwork stacks with a simple feature matrix, FAQ, and clear plan guidance.',
+    canonicalPath: '/compare',
+    structuredData: [
+      createBreadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: 'Compare', path: '/compare' },
+      ]),
+      createFaqSchema(faqs),
+    ],
   });
 
   return (

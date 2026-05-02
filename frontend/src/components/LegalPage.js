@@ -22,7 +22,7 @@ export function LegalPage({
   const [page, setPage] = useState(defaultPage);
   const [loading, setLoading] = useState(true);
 
-  useDocumentMeta({ title: metaTitle, noindex: true });
+  useDocumentMeta({ title: metaTitle });
 
   useEffect(() => {
     let active = true;

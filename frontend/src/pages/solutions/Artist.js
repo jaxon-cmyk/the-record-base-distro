@@ -3,6 +3,7 @@ import { ArrowRight, BadgeCheck, Check, Music, Radio, Sparkles, Workflow } from 
 import { Button } from '../../components/ui/button';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
 import { PublicPageShell } from '../../components/PublicPageShell';
+import { createBreadcrumbSchema } from '../../lib/seo';
 
 const features = [
   {
@@ -50,6 +51,11 @@ export default function ArtistSolutions() {
   useDocumentMeta({
     title: 'Artist Release Tools | The Record Base',
     description: 'Launch music with smart links, badge eligibility checks, fan capture, and a simple release workflow built for independent artists.',
+    canonicalPath: '/artists',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Artists', path: '/artists' },
+    ]),
   });
 
   return (
