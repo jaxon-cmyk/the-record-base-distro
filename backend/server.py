@@ -10763,28 +10763,41 @@ async def send_trial_activation_email_for_transaction(transaction: dict) -> Opti
     return subject_result
 
 
-async def send_trial_reminder_email_for_user(user: dict, *, days_left: int) -> Optional[dict]:
+async def send_trial_reminder_email_for_user(user: dict, *, days_left: int, force: bool = False) -> Optional[dict]:
     user_id = str(user.get("_id") or "").strip()
     if not user_id:
         return None
 
     now = datetime.now(timezone.utc).isoformat()
-    locked_user = await db.users.find_one_and_update(
-        {
-            "_id": resolve_user_record_id(user_id),
-            "$or": [
-                {"trial_reminder_email_status": {"$exists": False}},
-                {"trial_reminder_email_status": None},
-                {"trial_reminder_email_status": {"$in": ["failed"]}},
-            ],
-        },
-        {"$set": {
-            "trial_reminder_email_status": "processing",
-            "trial_reminder_email_attempted_at": now,
-            "updated_at": now,
-        }},
-        return_document=ReturnDocument.BEFORE,
-    )
+    if force:
+        locked_user = await db.users.find_one_and_update(
+            {"_id": resolve_user_record_id(user_id)},
+            {"$set": {
+                "trial_reminder_email_status": "processing",
+                "trial_reminder_email_attempted_at": now,
+                "updated_at": now,
+            }},
+            return_document=ReturnDocument.BEFORE,
+        )
+    else:
+        locked_user = await db.users.find_one_and_update(
+            {
+                "_id": resolve_user_record_id(user_id),
+                "$or": [
+                    {"trial_reminder_email_status": {"$exists": False}},
+                    {"trial_reminder_email_status": None},
+                    {"trial_reminder_email_status": {"$in": ["failed"]}},
+                ],
+            },
+            {"$set": {
+                "trial_reminder_email_status": "processing",
+                "trial_reminder_email_attempted_at": now,
+                "updated_at": now,
+            }},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not locked_user:
+            return None
     if not locked_user:
         return None
 
@@ -22271,6 +22284,40 @@ async def revoke_user_trial_offer(user_id: str, payload: AdminTrialOfferRevokeRe
     return {
         "message": "Trial offer revoked",
         **result,
+    }
+
+
+@api_router.post("/admin/users/{user_id}/send-trial-reminder")
+async def send_user_trial_reminder(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "billing")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    subscription_status = (target.get("subscription_status") or "").strip().lower()
+    if subscription_status != "trialing":
+        raise HTTPException(status_code=400, detail="This account is not currently in a live Stripe trial")
+
+    ends_at = parse_iso_datetime(target.get("subscription_current_period_end"))
+    if not ends_at:
+        raise HTTPException(status_code=400, detail="This account does not have a trial end date on file")
+
+    now = datetime.now(timezone.utc)
+    remaining = ends_at - now
+    if remaining <= timedelta(0):
+        raise HTTPException(status_code=400, detail="This trial has already ended")
+
+    days_left = max(1, int(-(-remaining.total_seconds() // 86400)))
+    result = await send_trial_reminder_email_for_user(target, days_left=days_left, force=True)
+    if not result:
+        raise HTTPException(status_code=500, detail="Trial reminder email could not be sent")
+
+    return {
+        "message": "Trial reminder email sent",
+        "days_left": days_left,
+        "trial_ends_at": ends_at.isoformat(),
     }
 
 

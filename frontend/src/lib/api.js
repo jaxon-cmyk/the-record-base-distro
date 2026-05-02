@@ -496,6 +496,7 @@ export const adminAPI = {
   cancelUserSubscription: (id, data = {}) => api.post(`/admin/users/${id}/cancel-subscription`, data),
   grantTrialOffer: (id, data = {}) => api.post(`/admin/users/${id}/trial-offer`, data),
   revokeTrialOffer: (id, data = {}) => api.post(`/admin/users/${id}/trial-offer/revoke`, data),
+  sendTrialReminder: (id) => api.post(`/admin/users/${id}/send-trial-reminder`),
   getComplianceQueue: () => api.get('/admin/compliance'),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   getOwnerVaultDocument: (userId) => api.get(`/admin/owner-vault/${userId}/document`, { responseType: 'blob' }),

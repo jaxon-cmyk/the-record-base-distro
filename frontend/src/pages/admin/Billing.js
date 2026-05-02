@@ -83,6 +83,7 @@ export default function AdminBilling() {
   const [cancelingUserId, setCancelingUserId] = useState(null);
   const [grantingTrialUserId, setGrantingTrialUserId] = useState(null);
   const [revokingTrialUserId, setRevokingTrialUserId] = useState(null);
+  const [sendingTrialReminderUserId, setSendingTrialReminderUserId] = useState(null);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
@@ -238,6 +239,23 @@ export default function AdminBilling() {
       setError(err.response?.data?.detail || 'Failed to revoke trial offer.');
     } finally {
       setRevokingTrialUserId(null);
+    }
+  };
+
+  const sendTrialReminder = async (user) => {
+    if (!user) return;
+    if (!window.confirm(`Send the trial ending reminder email to ${user.name || user.email}?`)) return;
+    setSendingTrialReminderUserId(user.id);
+    setMessage('');
+    setError('');
+    try {
+      const { data } = await adminAPI.sendTrialReminder(user.id);
+      setMessage(`Sent the trial reminder to ${user.name || user.email} with ${data?.days_left ?? 'the current'} day(s) left.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to send trial reminder.');
+    } finally {
+      setSendingTrialReminderUserId(null);
     }
   };
 
@@ -501,9 +519,25 @@ export default function AdminBilling() {
                             'Revoke Trial'
                           )}
                         </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => sendTrialReminder(selectedUser)}
+                          disabled={!selectedUser || sendingTrialReminderUserId === selectedUser?.id || (selectedUser.subscription_status || '').toLowerCase() !== 'trialing'}
+                          className="border-white/10 bg-transparent text-white hover:bg-white/5"
+                        >
+                          {sendingTrialReminderUserId === selectedUser?.id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Sending...
+                            </>
+                          ) : (
+                            'Send Trial Reminder'
+                          )}
+                        </Button>
                       </div>
                       <p className="mt-3 text-xs text-gray-400">
-                        Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout. This does not change the account's current plan.
+                        Granting a trial sends an email with a Billing Center link and lets the user start a real Stripe 7-day trial checkout. The reminder button resends the “trial ending soon” email for accounts already in a live Stripe trial.
                       </p>
                     </div>
                   )}
