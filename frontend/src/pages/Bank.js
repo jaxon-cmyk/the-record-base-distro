@@ -25,6 +25,35 @@ const payoutMethods = [
   { value: 'cash_app', label: 'Cash App', hint: 'Use your Cash App tag if you prefer app-based payouts.' },
 ];
 
+const usagePlatforms = new Set(['spotify', 'deezer', 'meta', 'tiktok', 'apple music', 'shazam', 'other']);
+
+function formatMoney(value) {
+  return `$${Number(value || 0).toFixed(2)}`;
+}
+
+function formatShortDate(value) {
+  if (!value) return 'N/A';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return 'N/A';
+  return parsed.toLocaleDateString();
+}
+
+function formatLongDate(value) {
+  if (!value) return 'N/A';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return 'N/A';
+  return parsed.toLocaleString();
+}
+
+function formatPlatformName(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized) return 'Imported usage';
+  return normalized
+    .split(' ')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
 export default function Bank() {
   const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState(null);
@@ -52,6 +81,51 @@ export default function Bank() {
   const selectedMethod = payoutMethods.find((method) => method.value === paymentMethod);
   const displayPaymentMethod = paymentMethod || savedPayoutProfile?.payment_method || '';
   const displayPaymentDetails = paymentDetails || savedPayoutProfile?.payment_details || '';
+  const usageImportEntries = (summary?.transaction_history || []).filter((entry) => {
+    const sourcePlatform = String(entry.source_platform || '').trim().toLowerCase();
+    const hasUsageStreams = Number(entry.stream_count || 0) > 0;
+    const looksLikeUsageEstimate = String(entry.type || '').trim().toLowerCase() === 'estimate' && usagePlatforms.has(sourcePlatform);
+    return hasUsageStreams || looksLikeUsageEstimate;
+  });
+  const groupedUsageImportEntries = Object.values(usageImportEntries.reduce((acc, entry) => {
+    const key = [
+      entry.created_at || '',
+      entry.release_id || '',
+      entry.period || '',
+      entry.source_platform || '',
+      entry.description || entry.source || '',
+      entry.stream_count || 0,
+      entry.split_role || '',
+      entry.split_email || '',
+    ].join('::');
+    const bucket = acc[key] || {
+      id: entry.id || key,
+      created_at: entry.created_at,
+      release_id: entry.release_id,
+      period: entry.period || entry.source || 'Royalty Import',
+      source_platform: entry.source_platform,
+      description: entry.description || entry.source,
+      stream_count: Number(entry.stream_count || 0),
+      credited_amount: 0,
+      estimated_amount: 0,
+    };
+    const entryType = String(entry.type || '').trim().toLowerCase();
+    if (entryType === 'estimate') {
+      bucket.estimated_amount = Number(bucket.estimated_amount || 0) + Number(entry.estimated_amount || entry.amount || 0);
+    } else {
+      bucket.credited_amount = Number(bucket.credited_amount || 0) + Math.max(0, Number(entry.amount || 0));
+    }
+    acc[key] = bucket;
+    return acc;
+  }, {})).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  const totalImportedStreams = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.stream_count || 0), 0);
+  const totalImportedCredits = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.credited_amount || 0), 0);
+  const totalImportedEstimated = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.estimated_amount || 0), 0);
+  const latestUsageImportAt = groupedUsageImportEntries.reduce((latest, entry) => {
+    if (!entry?.created_at) return latest;
+    if (!latest) return entry.created_at;
+    return entry.created_at > latest ? entry.created_at : latest;
+  }, '');
 
   const loadSummary = useCallback(async () => {
     try {
@@ -603,6 +677,67 @@ export default function Bank() {
               </motion.div>
             </div>
 
+            <div className="grid sm:grid-cols-3 gap-6 mb-8">
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-cyan-500/20 flex items-center justify-center">
+                    <Upload className="w-5 h-5 text-cyan-300" />
+                  </div>
+                  <span className="text-gray-400">Imported Streams</span>
+                </div>
+                <p className="font-unbounded text-3xl font-bold text-white">
+                  {totalImportedStreams.toLocaleString()}
+                </p>
+                <p className="mt-3 text-xs text-gray-400">
+                  Stream rows credited through usage and royalty imports.
+                </p>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                    <PiggyBank className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <span className="text-gray-400">Imported Earnings</span>
+                </div>
+                <p className="font-unbounded text-3xl font-bold text-white">
+                  {formatMoney(totalImportedCredits)}
+                </p>
+                <p className="mt-3 text-xs text-gray-400">
+                  Real credited earnings currently tied to imported stream rows.
+                </p>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2 }}
+                className="p-6 rounded-lg bg-surface border border-white/10"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                    <Clock className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <span className="text-gray-400">Last Import</span>
+                </div>
+                <p className="font-unbounded text-3xl font-bold text-white">
+                  {latestUsageImportAt ? formatShortDate(latestUsageImportAt) : 'N/A'}
+                </p>
+                <p className="mt-3 text-xs text-gray-400">
+                  Most recent stream import date reflected in your earnings.
+                </p>
+              </motion.div>
+            </div>
+
             {canManageArtistEarnings && (
               <>
                 <div className="grid sm:grid-cols-3 gap-6 mb-8">
@@ -781,6 +916,65 @@ export default function Bank() {
             </div>
 
             <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
+              <h2 className="font-unbounded font-semibold text-white mb-2">Imported Stream Activity</h2>
+              <p className="text-sm text-gray-400 mb-6">
+                This shows the stream counts and import dates that were applied to your earnings from Spotify, Apple Music, and other usage summaries.
+              </p>
+
+              <div className="grid gap-4 sm:grid-cols-2 mb-6">
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Imported credits</p>
+                  <p className="mt-2 font-unbounded text-2xl text-emerald-400">{formatMoney(totalImportedCredits)}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Estimated usage value</p>
+                  <p className="mt-2 font-unbounded text-2xl text-cyan-300">{formatMoney(totalImportedEstimated)}</p>
+                </div>
+              </div>
+
+              {groupedUsageImportEntries.length === 0 ? (
+                <div className="text-center py-12">
+                  <Upload className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                  <p className="text-gray-400">No imported stream activity yet</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-left text-gray-500 border-b border-white/10">
+                        <th className="pb-3 font-medium">Import Date</th>
+                        <th className="pb-3 font-medium">Platform</th>
+                        <th className="pb-3 font-medium">Period</th>
+                        <th className="pb-3 font-medium">Streams</th>
+                        <th className="pb-3 font-medium">Release / Note</th>
+                        <th className="pb-3 font-medium">Credited</th>
+                        <th className="pb-3 font-medium">Estimated</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {groupedUsageImportEntries.map((entry) => {
+                        return (
+                          <tr key={entry.id} className="border-b border-white/5 last:border-b-0">
+                            <td className="py-4 pr-4 text-gray-300">
+                              <div>{formatShortDate(entry.created_at)}</div>
+                              <div className="mt-1 text-xs text-gray-500">{formatLongDate(entry.created_at)}</div>
+                            </td>
+                            <td className="py-4 pr-4 text-white">{formatPlatformName(entry.source_platform)}</td>
+                            <td className="py-4 pr-4 text-gray-300">{entry.period || entry.source || 'Royalty Import'}</td>
+                            <td className="py-4 pr-4 text-white">{Number(entry.stream_count || 0).toLocaleString()}</td>
+                            <td className="py-4 pr-4 text-gray-300">{entry.description || entry.source}</td>
+                            <td className="py-4 pr-4 text-emerald-400 font-semibold">{formatMoney(entry.credited_amount || 0)}</td>
+                            <td className="py-4 text-cyan-300 font-semibold">{formatMoney(entry.estimated_amount || 0)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg bg-surface border border-white/10 p-6 mb-8">
               <h2 className="font-unbounded font-semibold text-white mb-6">Transaction History</h2>
 
               {(summary?.transaction_history || []).length === 0 ? (
@@ -795,6 +989,7 @@ export default function Bank() {
                       <tr className="text-left text-gray-500 border-b border-white/10">
                         <th className="pb-3 font-medium">Date</th>
                         <th className="pb-3 font-medium">Description</th>
+                        <th className="pb-3 font-medium">Streams</th>
                         <th className="pb-3 font-medium">Amount</th>
                         <th className="pb-3 font-medium">Status</th>
                       </tr>
@@ -806,7 +1001,17 @@ export default function Bank() {
                         return (
                           <tr key={entry.id} className="border-b border-white/5 last:border-b-0">
                             <td className="py-4 pr-4 text-gray-400">{new Date(entry.created_at).toLocaleDateString()}</td>
-                            <td className="py-4 pr-4 text-white">{entry.description || entry.source}</td>
+                            <td className="py-4 pr-4 text-white">
+                              <div>{entry.description || entry.source}</div>
+                              {entry.source_platform && (
+                                <div className="mt-1 text-xs text-gray-500">
+                                  {formatPlatformName(entry.source_platform)} import
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-4 pr-4 text-gray-300">
+                              {Number(entry.stream_count || 0) > 0 ? Number(entry.stream_count || 0).toLocaleString() : '—'}
+                            </td>
                             <td className={`py-4 pr-4 font-semibold ${isCredit ? 'text-emerald-400' : 'text-amber-300'}`}>
                               {isCredit ? '+' : '-'}${Math.abs(amount).toFixed(2)}
                             </td>
