@@ -75,6 +75,26 @@ function formatDate(value) {
   }
 }
 
+function hasFutureDate(value) {
+  if (!value) return false;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return parsed.getTime() > Date.now();
+}
+
+function canSendTrialReminder(user) {
+  const subscriptionStatus = (user?.subscription_status || '').toLowerCase();
+  const trialOfferStatus = (user?.trial_offer_status || '').toLowerCase();
+  if (subscriptionStatus === 'trialing' && hasFutureDate(user?.subscription_current_period_end)) {
+    return true;
+  }
+  return Boolean(
+    user?.has_paid_subscription &&
+    trialOfferStatus === 'preselected' &&
+    hasFutureDate(user?.subscription_current_period_end),
+  );
+}
+
 export default function AdminBilling() {
   const { user } = useAuth();
   const [users, setUsers] = useState([]);
@@ -523,7 +543,7 @@ export default function AdminBilling() {
                           type="button"
                           variant="outline"
                           onClick={() => sendTrialReminder(selectedUser)}
-                          disabled={!selectedUser || sendingTrialReminderUserId === selectedUser?.id || (selectedUser.subscription_status || '').toLowerCase() !== 'trialing'}
+                          disabled={!selectedUser || sendingTrialReminderUserId === selectedUser?.id || !canSendTrialReminder(selectedUser)}
                           className="border-white/10 bg-transparent text-white hover:bg-white/5"
                         >
                           {sendingTrialReminderUserId === selectedUser?.id ? (

@@ -8718,9 +8718,244 @@ def get_payment_receipt_item_label(transaction: dict) -> str:
         return "Vevo Setup Fee"
     if purpose == "priority_release":
         return "Priority Release"
-    if plan in {"label", "manager"}:
+    if purpose == "artist_site_purchase":
+        return "Artist Website"
+    if purpose == "release_addons":
+        addons = transaction.get("selected_addons") or []
+        labels = []
+        if "priority_release" in addons or transaction.get("priority_release_selected"):
+            labels.append("Priority Release")
+        if "cover_song_license" in addons or transaction.get("cover_song_license_selected"):
+            labels.append("Cover Song Licensing")
+        if labels:
+            return " + ".join(labels)
+        return "Release Add-Ons"
+    if plan in {"label", "manager", "growth", "enterprise"}:
         return f"{plan.title()} Plan Subscription"
     return "Subscription Payment"
+
+
+def format_receipt_money(amount_minor: Optional[int], currency: Optional[str]) -> str:
+    if amount_minor is None:
+        return "Paid"
+    normalized_currency = (currency or "usd").upper()
+    return f"${(int(amount_minor) / 100):,.2f} {normalized_currency}"
+
+
+def format_receipt_date(value: Optional[str]) -> str:
+    if not value:
+        return "—"
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%B %d, %Y")
+    except Exception:
+        return str(value)
+
+
+def parse_receipt_date_from_timestamp(value) -> Optional[str]:
+    if value in (None, ""):
+        return None
+    try:
+        return datetime.fromtimestamp(int(value), tz=timezone.utc).isoformat()
+    except Exception:
+        return None
+
+
+def normalize_receipt_line_description(description: Optional[str]) -> str:
+    cleaned = " ".join(str(description or "").strip().split())
+    return cleaned or "Purchase"
+
+
+def build_receipt_address_lines(address: Optional[dict]) -> List[str]:
+    if not isinstance(address, dict):
+        return []
+    lines = []
+    for value in [
+        address.get("line1"),
+        address.get("line2"),
+        ", ".join([item for item in [address.get("city"), address.get("state"), address.get("postal_code")] if item]),
+        address.get("country"),
+    ]:
+        text = str(value or "").strip()
+        if text:
+            lines.append(text)
+    return lines
+
+
+def build_fallback_receipt_line_items(transaction: dict) -> List[dict]:
+    purpose = (transaction.get("purpose") or "").strip().lower()
+    currency = (transaction.get("currency") or "usd").strip().lower()
+    line_items: List[dict] = []
+
+    if purpose == "release_addons":
+        if transaction.get("priority_release_selected") or "priority_release" in (transaction.get("selected_addons") or []):
+            line_items.append({
+                "description": "Priority Release",
+                "quantity": 1,
+                "unit_amount": PRIORITY_RELEASE_CONFIG["amount_cents"],
+                "amount_subtotal": PRIORITY_RELEASE_CONFIG["amount_cents"],
+                "amount_total": PRIORITY_RELEASE_CONFIG["amount_cents"],
+                "currency": currency,
+            })
+        if transaction.get("cover_song_license_selected") or "cover_song_license" in (transaction.get("selected_addons") or []):
+            line_items.append({
+                "description": "Cover Song Licensing",
+                "quantity": 1,
+                "unit_amount": COVER_SONG_LICENSE_CONFIG["amount_cents"],
+                "amount_subtotal": COVER_SONG_LICENSE_CONFIG["amount_cents"],
+                "amount_total": COVER_SONG_LICENSE_CONFIG["amount_cents"],
+                "currency": currency,
+            })
+    else:
+        line_items.append({
+            "description": get_payment_receipt_item_label(transaction),
+            "quantity": 1,
+            "unit_amount": transaction.get("amount_total") if isinstance(transaction.get("amount_total"), int) else int(round(float(transaction.get("amount", 0) or 0) * 100)),
+            "amount_subtotal": transaction.get("amount_total") if isinstance(transaction.get("amount_total"), int) else int(round(float(transaction.get("amount", 0) or 0) * 100)),
+            "amount_total": transaction.get("amount_total") if isinstance(transaction.get("amount_total"), int) else int(round(float(transaction.get("amount", 0) or 0) * 100)),
+            "currency": currency,
+        })
+
+    release_title = (transaction.get("release_title") or "").strip()
+    for item in line_items:
+        if release_title and purpose in {"priority_release", "release_addons", "video_distribution", "vevo_channel_creation"}:
+            item["description"] = f'{item["description"]} for "{release_title}"'
+
+    return line_items
+
+
+def build_receipt_seller_details() -> dict:
+    return {
+        "name": "The Record Base",
+        "email": SENDER_EMAIL,
+        "website": FRONTEND_URL,
+    }
+
+
+async def fetch_stripe_receipt_details_for_transaction(transaction: dict) -> dict:
+    session_id = (transaction.get("session_id") or transaction.get("checkout_session_id") or "").strip()
+    if not session_id or not STRIPE_API_KEY:
+        return {}
+
+    try:
+        session = await asyncio.to_thread(
+            stripe.checkout.Session.retrieve,
+            session_id,
+            expand=[
+                "line_items",
+                "payment_intent.latest_charge",
+                "invoice",
+                "invoice.lines",
+                "invoice.payment_intent.latest_charge",
+                "subscription",
+                "subscription.latest_invoice",
+                "subscription.latest_invoice.lines",
+                "subscription.latest_invoice.payment_intent.latest_charge",
+            ],
+        )
+    except Exception as exc:
+        logger.warning("Unable to retrieve Stripe receipt details for session %s: %s", session_id, exc)
+        return {}
+
+    session_currency = (get_stripe_object_field(session, "currency") or transaction.get("currency") or "usd").strip().lower()
+    invoice = get_stripe_object_field(session, "invoice")
+    subscription = get_stripe_object_field(session, "subscription")
+    if not invoice and subscription:
+        invoice = get_stripe_object_field(subscription, "latest_invoice")
+
+    payment_intent = None
+    if invoice:
+        payment_intent = get_stripe_object_field(invoice, "payment_intent")
+    if not payment_intent:
+        payment_intent = get_stripe_object_field(session, "payment_intent")
+
+    charge = get_stripe_object_field(payment_intent, "latest_charge") if payment_intent else None
+    customer_details = get_stripe_object_field(session, "customer_details") or {}
+    line_items_container = get_stripe_object_field(invoice, "lines") if invoice else None
+    if not line_items_container:
+        line_items_container = get_stripe_object_field(session, "line_items")
+    raw_line_items = get_stripe_object_field(line_items_container, "data") or []
+
+    line_items = []
+    for line in raw_line_items:
+        quantity = int(get_stripe_object_field(line, "quantity") or 1)
+        amount_total = get_stripe_object_field(line, "amount")
+        amount_subtotal = get_stripe_object_field(line, "amount_excluding_tax")
+        if amount_subtotal is None:
+            amount_subtotal = get_stripe_object_field(line, "amount_subtotal")
+        price = get_stripe_object_field(line, "price")
+        unit_amount = get_stripe_object_field(price, "unit_amount")
+        description = get_stripe_object_field(line, "description")
+        if not description and price:
+            product = get_stripe_object_field(price, "product")
+            description = get_stripe_object_field(product, "name") if product else None
+        period = get_stripe_object_field(line, "period") or {}
+        period_start = parse_receipt_date_from_timestamp(get_stripe_object_field(period, "start"))
+        period_end = parse_receipt_date_from_timestamp(get_stripe_object_field(period, "end"))
+        tax_amounts = get_stripe_object_field(line, "tax_amounts") or []
+        tax_total = sum(int(get_stripe_object_field(item, "amount") or 0) for item in tax_amounts)
+        line_items.append({
+            "description": normalize_receipt_line_description(description),
+            "quantity": quantity,
+            "unit_amount": unit_amount if isinstance(unit_amount, int) else (int(amount_total / quantity) if isinstance(amount_total, int) and quantity else None),
+            "amount_subtotal": amount_subtotal if isinstance(amount_subtotal, int) else amount_total,
+            "amount_total": amount_total if isinstance(amount_total, int) else amount_subtotal,
+            "tax_amount": tax_total,
+            "currency": session_currency,
+            "period_start": period_start,
+            "period_end": period_end,
+        })
+
+    invoice_status_transitions = get_stripe_object_field(invoice, "status_transitions") if invoice else None
+    paid_at = (
+        parse_receipt_date_from_timestamp(get_stripe_object_field(invoice_status_transitions, "paid_at"))
+        or parse_receipt_date_from_timestamp(get_stripe_object_field(charge, "created"))
+        or transaction.get("updated_at")
+        or transaction.get("created_at")
+    )
+
+    total_tax_amounts = get_stripe_object_field(invoice, "total_tax_amounts") if invoice else None
+    if not total_tax_amounts:
+        total_details = get_stripe_object_field(session, "total_details") or {}
+        session_tax = get_stripe_object_field(total_details, "amount_tax")
+        total_tax_amounts = [{"amount": session_tax}] if isinstance(session_tax, int) else []
+
+    tax_total = sum(int(get_stripe_object_field(item, "amount") or 0) for item in (total_tax_amounts or []))
+    subtotal = get_stripe_object_field(invoice, "subtotal") if invoice else get_stripe_object_field(session, "amount_subtotal")
+    total = get_stripe_object_field(invoice, "total") if invoice else get_stripe_object_field(session, "amount_total")
+    if subtotal is None and isinstance(total, int):
+        subtotal = total - tax_total
+
+    receipt_url = get_stripe_object_field(charge, "receipt_url") if charge else None
+    hosted_invoice_url = get_stripe_object_field(invoice, "hosted_invoice_url") if invoice else None
+    invoice_pdf = get_stripe_object_field(invoice, "invoice_pdf") if invoice else None
+    invoice_number = get_stripe_object_field(invoice, "number") if invoice else None
+    invoice_due_date = parse_receipt_date_from_timestamp(get_stripe_object_field(invoice, "due_date")) if invoice else None
+    payment_method_details = get_stripe_object_field(charge, "payment_method_details") if charge else None
+    card_details = get_stripe_object_field(payment_method_details, "card") if payment_method_details else None
+    card_brand = (get_stripe_object_field(card_details, "brand") or "").strip()
+    card_last4 = (get_stripe_object_field(card_details, "last4") or "").strip()
+    card_summary = f"{card_brand.title()} ending in {card_last4}" if card_brand and card_last4 else None
+
+    return {
+        "session_id": session_id,
+        "invoice_id": extract_stripe_object_id(invoice),
+        "invoice_number": invoice_number,
+        "invoice_status": (get_stripe_object_field(invoice, "status") or "").strip() or None,
+        "hosted_invoice_url": hosted_invoice_url,
+        "invoice_pdf": invoice_pdf,
+        "receipt_url": receipt_url,
+        "currency": session_currency,
+        "subtotal": subtotal if isinstance(subtotal, int) else None,
+        "tax_total": tax_total,
+        "total": total if isinstance(total, int) else None,
+        "paid_at": paid_at,
+        "due_date": invoice_due_date,
+        "customer_name": (get_stripe_object_field(customer_details, "name") or "").strip() or None,
+        "customer_email": (get_stripe_object_field(customer_details, "email") or "").strip() or None,
+        "customer_address_lines": build_receipt_address_lines(get_stripe_object_field(customer_details, "address")),
+        "payment_method_summary": card_summary,
+        "line_items": line_items,
+    }
 
 
 def render_priority_release_alert_html(*, release_title: str, artist_names: str, release_id: str, distribution_mode: str, user_email: str, amount_total: Optional[int], payment_session_id: str) -> str:
@@ -8926,49 +9161,173 @@ async def apply_release_addons_checkout(transaction: dict, *, amount_total: Opti
         await apply_cover_song_license_checkout(transaction, amount_total=amount_total, currency=currency, session_id=session_id)
 
 
-def render_payment_receipt_html(*, recipient_name: str, item_label: str, amount_total: Optional[int], currency: str, paid_at: str, transaction_id: str, status_label: str) -> str:
-    amount_label = "Paid" if amount_total is None else f"${(amount_total / 100):,.2f}"
-    currency_label = (currency or "usd").upper()
-    paid_on = paid_at
+def render_payment_receipt_html(
+    *,
+    recipient_name: str,
+    item_label: str,
+    amount_total: Optional[int],
+    currency: str,
+    paid_at: str,
+    transaction_id: str,
+    status_label: str,
+    invoice_number: Optional[str] = None,
+    invoice_due_date: Optional[str] = None,
+    subtotal: Optional[int] = None,
+    tax_total: Optional[int] = None,
+    line_items: Optional[List[dict]] = None,
+    customer_email: Optional[str] = None,
+    customer_address_lines: Optional[List[str]] = None,
+    payment_method_summary: Optional[str] = None,
+    receipt_url: Optional[str] = None,
+    hosted_invoice_url: Optional[str] = None,
+) -> str:
+    amount_label = format_receipt_money(amount_total, currency)
     safe_name = escape(recipient_name or "there")
     safe_item = escape(item_label)
     safe_transaction_id = escape(transaction_id or "N/A")
-    safe_paid_on = escape(paid_on or "recently")
+    safe_paid_on = escape(format_receipt_date(paid_at))
     safe_status = escape(status_label)
-    return f"""
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 640px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
-        <div style="text-align: center; margin-bottom: 24px;">
-            <div style="display: inline-block; background: #0070f3; width: 44px; height: 44px; border-radius: 10px; line-height: 44px; color: white; font-weight: bold; font-size: 20px;">R</div>
+    safe_invoice_number = escape(invoice_number or f"TRB-{transaction_id[:8].upper()}" if transaction_id else "TRB-RECEIPT")
+    safe_due_date = escape(format_receipt_date(invoice_due_date or paid_at))
+    safe_receipt_url = escape(receipt_url or hosted_invoice_url or "")
+    display_line_items = line_items or []
+    safe_customer_email = escape(customer_email or "")
+    address_lines = customer_address_lines or []
+    seller = build_receipt_seller_details()
+    safe_seller_name = escape(seller["name"])
+    safe_seller_email = escape(seller["email"])
+    safe_seller_website = escape(seller["website"])
+    subtotal_amount = subtotal if isinstance(subtotal, int) else amount_total
+    tax_amount = tax_total if isinstance(tax_total, int) else 0
+    total_amount = amount_total if isinstance(amount_total, int) else subtotal_amount
+    safe_subtotal = escape(format_receipt_money(subtotal_amount, currency))
+    safe_tax_total = escape(format_receipt_money(tax_amount, currency))
+    safe_total = escape(format_receipt_money(total_amount, currency))
+    safe_payment_method_summary = escape(payment_method_summary or "")
+
+    line_items_rows = ""
+    for item in display_line_items:
+        description = normalize_receipt_line_description(item.get("description"))
+        quantity = int(item.get("quantity") or 1)
+        unit_amount = item.get("unit_amount")
+        line_total = item.get("amount_total")
+        period_start = item.get("period_start")
+        period_end = item.get("period_end")
+        period_text = ""
+        if period_start and period_end:
+            period_text = f"<div style=\"color: #6b7280; font-size: 12px; margin-top: 4px;\">{escape(format_receipt_date(period_start))} - {escape(format_receipt_date(period_end))}</div>"
+        line_items_rows += f"""
+        <tr>
+            <td style="padding: 14px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top;">
+                <div style="color: #111827; font-size: 14px; font-weight: 600;">{escape(description)}</div>
+                {period_text}
+            </td>
+            <td style="padding: 14px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top; text-align: right; color: #111827; font-size: 14px;">{quantity}</td>
+            <td style="padding: 14px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top; text-align: right; color: #111827; font-size: 14px;">{escape(format_receipt_money(unit_amount, currency)) if isinstance(unit_amount, int) else "—"}</td>
+            <td style="padding: 14px 0; border-bottom: 1px solid #e5e7eb; vertical-align: top; text-align: right; color: #111827; font-size: 14px; font-weight: 600;">{escape(format_receipt_money(line_total, currency)) if isinstance(line_total, int) else "—"}</td>
+        </tr>
+        """
+
+    customer_address_html = "".join(
+        f"<div style=\"color: #374151; font-size: 14px; line-height: 1.6;\">{escape(line)}</div>"
+        for line in address_lines
+    )
+    customer_email_html = (
+        f"<div style=\"color: #374151; font-size: 14px; line-height: 1.6;\">{safe_customer_email}</div>"
+        if safe_customer_email else ""
+    )
+    payment_method_html = ""
+    if payment_method_summary:
+        payment_method_html = f"""
+        <div style="margin-top: 18px; color: #374151; font-size: 14px;">
+            <strong style="color: #111827;">Payment method:</strong> {safe_payment_method_summary}
         </div>
-        <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 22px;">Your receipt from The Record Base</h2>
-        <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
-            Thanks, {safe_name}. We’ve received your payment and recorded it in your account.
-        </p>
-        <div style="background: #111111; border: 1px solid #222222; border-radius: 10px; padding: 20px; margin-bottom: 20px;">
+        """
+    receipt_button_html = ""
+    if safe_receipt_url:
+        receipt_button_html = f"""
+        <div style="margin-top: 24px; text-align: center;">
+            <a href="{safe_receipt_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 26px; border-radius: 8px; font-weight: 600; font-size: 14px;">Open Stripe Receipt</a>
+        </div>
+        """
+
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 860px; margin: 0 auto; background: #ffffff; padding: 40px; border-radius: 18px; color: #111827;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 28px;">
+            <div>
+                <h1 style="margin: 0 0 18px 0; font-size: 44px; line-height: 1; color: #111827;">Invoice</h1>
+                <div style="display: grid; grid-template-columns: auto auto; gap: 8px 18px; font-size: 15px;">
+                    <div style="color: #374151; font-weight: 600;">Invoice number</div>
+                    <div style="color: #111827;">{safe_invoice_number}</div>
+                    <div style="color: #374151; font-weight: 600;">Date paid</div>
+                    <div style="color: #111827;">{safe_paid_on}</div>
+                    <div style="color: #374151; font-weight: 600;">Status</div>
+                    <div style="color: #059669; font-weight: 700;">{safe_status}</div>
+                    <div style="color: #374151; font-weight: 600;">Reference</div>
+                    <div style="color: #111827; font-family: monospace;">{safe_transaction_id}</div>
+                </div>
+            </div>
+            <div style="text-align: right;">
+                <div style="display: inline-block; background: #0070f3; width: 68px; height: 68px; border-radius: 18px; line-height: 68px; color: #ffffff; font-weight: 800; font-size: 26px;">TRB</div>
+            </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-bottom: 30px;">
+            <div>
+                <div style="color: #111827; font-weight: 700; font-size: 20px; margin-bottom: 10px;">From</div>
+                <div style="color: #111827; font-size: 15px; line-height: 1.7; font-weight: 600;">{safe_seller_name}</div>
+                <div style="color: #374151; font-size: 14px; line-height: 1.7;">{safe_seller_email}</div>
+                <div style="color: #374151; font-size: 14px; line-height: 1.7;">{safe_seller_website}</div>
+            </div>
+            <div>
+                <div style="color: #111827; font-weight: 700; font-size: 20px; margin-bottom: 10px;">Bill to</div>
+                <div style="color: #111827; font-size: 15px; line-height: 1.7; font-weight: 600;">{safe_name}</div>
+                {customer_address_html}
+                {customer_email_html}
+            </div>
+        </div>
+
+        <div style="margin-bottom: 26px;">
+            <div style="font-size: 38px; font-weight: 800; color: #111827; line-height: 1.1;">{escape(amount_label)}</div>
+            <div style="color: #4b5563; font-size: 15px; margin-top: 8px;">{safe_item} • Due {safe_due_date}</div>
+            {payment_method_html}
+            {receipt_button_html}
+        </div>
+
+        <div style="margin-top: 24px;">
             <table style="width: 100%; border-collapse: collapse;">
+                <thead>
+                    <tr>
+                        <th style="text-align: left; color: #6b7280; font-size: 13px; font-weight: 600; border-bottom: 2px solid #d1d5db; padding: 10px 0;">Description</th>
+                        <th style="text-align: right; color: #6b7280; font-size: 13px; font-weight: 600; border-bottom: 2px solid #d1d5db; padding: 10px 0;">Qty</th>
+                        <th style="text-align: right; color: #6b7280; font-size: 13px; font-weight: 600; border-bottom: 2px solid #d1d5db; padding: 10px 0;">Unit price</th>
+                        <th style="text-align: right; color: #6b7280; font-size: 13px; font-weight: 600; border-bottom: 2px solid #d1d5db; padding: 10px 0;">Amount</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {line_items_rows}
+                </tbody>
+            </table>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; margin-top: 28px;">
+            <table style="width: 320px; border-collapse: collapse;">
                 <tr>
-                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Item</td>
-                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{safe_item}</td>
+                    <td style="padding: 8px 0; color: #374151; font-size: 14px;">Subtotal</td>
+                    <td style="padding: 8px 0; color: #111827; font-size: 14px; text-align: right;">{safe_subtotal}</td>
                 </tr>
                 <tr>
-                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Amount</td>
-                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{escape(amount_label)} {escape(currency_label)}</td>
+                    <td style="padding: 8px 0; color: #374151; font-size: 14px;">Tax</td>
+                    <td style="padding: 8px 0; color: #111827; font-size: 14px; text-align: right;">{safe_tax_total}</td>
                 </tr>
                 <tr>
-                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Paid On</td>
-                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right;">{safe_paid_on}</td>
-                </tr>
-                <tr>
-                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Status</td>
-                    <td style="color: #10b981; font-size: 13px; padding: 8px 0; text-align: right; font-weight: 600;">{safe_status}</td>
-                </tr>
-                <tr>
-                    <td style="color: #6b7280; font-size: 13px; padding: 8px 0;">Transaction ID</td>
-                    <td style="color: #ffffff; font-size: 13px; padding: 8px 0; text-align: right; font-family: monospace;">{safe_transaction_id}</td>
+                    <td style="padding: 10px 0; color: #111827; font-size: 18px; font-weight: 700; border-top: 1px solid #d1d5db;">Total</td>
+                    <td style="padding: 10px 0; color: #111827; font-size: 18px; font-weight: 800; text-align: right; border-top: 1px solid #d1d5db;">{safe_total}</td>
                 </tr>
             </table>
         </div>
-        <p style="color: #9ca3af; text-align: center; font-size: 13px; margin: 0;">
+
+        <p style="color: #6b7280; text-align: center; font-size: 13px; margin: 28px 0 0 0;">
             You can review your billing activity anytime inside Billing Center.
         </p>
     </div>
@@ -9023,23 +9382,64 @@ async def send_payment_receipt_email_for_transaction(transaction: dict) -> Optio
         )
         return None
 
-    paid_at = (locked_transaction.get("updated_at") or locked_transaction.get("created_at") or now)
+    receipt_details = await fetch_stripe_receipt_details_for_transaction(locked_transaction)
+    paid_at = receipt_details.get("paid_at") or (locked_transaction.get("updated_at") or locked_transaction.get("created_at") or now)
     item_label = get_payment_receipt_item_label(locked_transaction)
-    amount_total = locked_transaction.get("amount_total")
-    currency = (locked_transaction.get("currency") or "usd").strip().lower()
+    amount_total = receipt_details.get("total")
+    if amount_total is None:
+        amount_total = locked_transaction.get("amount_total")
+    currency = (receipt_details.get("currency") or locked_transaction.get("currency") or "usd").strip().lower()
     status_label = "Paid"
     if (locked_transaction.get("payment_status") or "").strip().lower() == "paid":
         status_label = "Paid"
 
+    line_items = receipt_details.get("line_items") or build_fallback_receipt_line_items(locked_transaction)
+    subtotal = receipt_details.get("subtotal")
+    if subtotal is None and line_items:
+        subtotal = sum(int(item.get("amount_subtotal") or 0) for item in line_items)
+    tax_total = receipt_details.get("tax_total")
+    if tax_total is None:
+        tax_total = 0
+
+    receipt_metadata_update = {
+        "receipt_invoice_number": receipt_details.get("invoice_number"),
+        "receipt_invoice_id": receipt_details.get("invoice_id"),
+        "receipt_invoice_status": receipt_details.get("invoice_status"),
+        "receipt_hosted_invoice_url": receipt_details.get("hosted_invoice_url"),
+        "receipt_invoice_pdf_url": receipt_details.get("invoice_pdf"),
+        "receipt_url": receipt_details.get("receipt_url"),
+        "receipt_customer_email": receipt_details.get("customer_email") or recipient_email,
+        "receipt_customer_name": receipt_details.get("customer_name") or recipient_name,
+        "receipt_customer_address_lines": receipt_details.get("customer_address_lines") or [],
+        "receipt_payment_method_summary": receipt_details.get("payment_method_summary"),
+        "receipt_line_items": line_items,
+        "receipt_subtotal": subtotal,
+        "receipt_tax_total": tax_total,
+        "receipt_total": amount_total,
+        "receipt_currency": currency,
+        "receipt_paid_at": paid_at,
+    }
+    await db.payment_transactions.update_one({"id": txn_id}, {"$set": {**receipt_metadata_update, "updated_at": now}})
+
     subject = f"Your receipt for {item_label} - The Record Base"
     html = render_payment_receipt_html(
-        recipient_name=recipient_name or recipient_email.split("@", 1)[0],
+        recipient_name=receipt_details.get("customer_name") or recipient_name or recipient_email.split("@", 1)[0],
         item_label=item_label,
         amount_total=amount_total if isinstance(amount_total, int) else None,
         currency=currency,
         paid_at=paid_at,
         transaction_id=txn_id,
         status_label=status_label,
+        invoice_number=receipt_details.get("invoice_number"),
+        invoice_due_date=receipt_details.get("due_date"),
+        subtotal=subtotal if isinstance(subtotal, int) else None,
+        tax_total=tax_total if isinstance(tax_total, int) else None,
+        line_items=line_items,
+        customer_email=receipt_details.get("customer_email") or recipient_email,
+        customer_address_lines=receipt_details.get("customer_address_lines") or [],
+        payment_method_summary=receipt_details.get("payment_method_summary"),
+        receipt_url=receipt_details.get("receipt_url"),
+        hosted_invoice_url=receipt_details.get("hosted_invoice_url") or receipt_details.get("invoice_pdf"),
     )
 
     try:
@@ -11863,6 +12263,41 @@ class ReleaseUpdate(BaseModel):
     vevo_channel_review_status: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
     marketing_settings: Optional[MarketingSettings] = None
+
+
+class AdminCatalogImportTrack(BaseModel):
+    source_track_id: Optional[str] = None
+    track_number: Optional[int] = None
+    title: str
+    version: Optional[str] = None
+    isrc: Optional[str] = None
+    preview_url: Optional[str] = None
+
+
+class AdminCatalogImportReleaseSelection(BaseModel):
+    source_release_id: Optional[str] = None
+    user_email: Optional[str] = None
+    catalog_number: Optional[str] = None
+    upc: Optional[str] = None
+    primary_artist: Optional[str] = None
+    release_title: str
+    release_date: Optional[str] = None
+    original_release_date: Optional[str] = None
+    release_format: Optional[str] = None
+    label_name: Optional[str] = None
+    language: Optional[str] = None
+    explicit: Optional[bool] = None
+    c_line: Optional[str] = None
+    p_line: Optional[str] = None
+    artwork_url: Optional[str] = None
+    release_link: Optional[str] = None
+    tracks: List[AdminCatalogImportTrack] = []
+    target_user_id: Optional[str] = None
+    target_user_email: Optional[str] = None
+
+
+class AdminCatalogImportRequest(BaseModel):
+    releases: List[AdminCatalogImportReleaseSelection]
 
 
 class CollaboratorSplitResponseUpdate(BaseModel):
@@ -17492,6 +17927,8 @@ async def update_release(
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
+    if release.get("imported_from_catalog"):
+        raise HTTPException(status_code=400, detail="Imported catalog releases are read-only")
 
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
     now = datetime.now(timezone.utc).isoformat()
@@ -17741,6 +18178,8 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
+    if release.get("imported_from_catalog"):
+        raise HTTPException(status_code=400, detail="Imported catalog releases cannot be submitted for review")
 
     distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
     tracks = release.get("tracks") or []
@@ -22297,7 +22736,15 @@ async def send_user_trial_reminder(user_id: str, request: Request):
         raise HTTPException(status_code=404, detail="User not found")
 
     subscription_status = (target.get("subscription_status") or "").strip().lower()
-    if subscription_status != "trialing":
+    trial_offer_status = (target.get("trial_offer_status") or "").strip().lower()
+    active_subscription = await get_active_paid_subscription(target)
+    is_trialing_subscription = subscription_status == "trialing"
+    has_trial_offer_subscription = bool(
+        active_subscription
+        and trial_offer_status == "preselected"
+        and target.get("subscription_current_period_end")
+    )
+    if not is_trialing_subscription and not has_trial_offer_subscription:
         raise HTTPException(status_code=400, detail="This account is not currently in a live Stripe trial")
 
     ends_at = parse_iso_datetime(target.get("subscription_current_period_end"))
@@ -23679,6 +24126,547 @@ def _split_import_cell(value: Optional[str]) -> List[str]:
     return [part.strip() for part in parts if part and part.strip()]
 
 
+def _parse_catalog_explicit_value(value: Optional[str]) -> bool:
+    normalized = (value or "").strip().lower()
+    return normalized in {"yes", "y", "true", "1", "explicit"}
+
+
+def _format_catalog_rights_line(symbol: str, year: Optional[str], holder: Optional[str]) -> Optional[str]:
+    normalized_holder = (holder or "").strip()
+    normalized_year = (year or "").strip()
+    if normalized_holder.startswith(("℗", "©")):
+        return normalized_holder
+    if normalized_holder and normalized_year:
+        return f"{symbol} {normalized_year} {normalized_holder}"
+    if normalized_holder:
+        return normalized_holder
+    if normalized_year:
+        return f"{symbol} {normalized_year}"
+    return None
+
+
+def _build_live_catalog_group_key(row: dict, row_index: int) -> str:
+    release_id = get_csv_value(row, "release id")
+    if release_id:
+        return f"release_id:{release_id}"
+    catalog_number = get_csv_value(row, "catalog number")
+    if catalog_number:
+        return f"catalog_number:{normalize_import_text(catalog_number)}"
+    upc = sanitize_export_code(get_csv_value(row, "upc"))
+    if upc:
+        return f"upc:{upc}"
+    return "|".join([
+        "fallback",
+        normalize_import_text(get_csv_value(row, "release title")),
+        normalize_import_artist_text(get_csv_value(row, "primary artist")),
+        normalize_import_date(get_csv_value(row, "release date")),
+        str(row_index),
+    ])
+
+
+def _sort_catalog_tracks(tracks: List[dict]) -> List[dict]:
+    ordered = sorted(
+        tracks,
+        key=lambda track: (
+            0 if isinstance(track.get("track_number"), int) else 1,
+            int(track.get("track_number") or 0) if isinstance(track.get("track_number"), int) else 0,
+            int(track.get("row_number") or 0),
+        ),
+    )
+    for index, track in enumerate(ordered, start=1):
+        if not isinstance(track.get("track_number"), int):
+            track["track_number"] = index
+    return ordered
+
+
+def parse_live_catalog_release_groups(decoded_csv: str) -> List[dict]:
+    reader = csv.DictReader(io.StringIO(decoded_csv))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file is missing headers")
+
+    groups: dict[str, dict] = {}
+    for row_index, row in enumerate(reader, start=1):
+        if not any((value or "").strip() for value in row.values()):
+            continue
+
+        group_key = _build_live_catalog_group_key(row, row_index)
+        release_title = get_csv_value(row, "release title")
+        primary_artist = get_csv_value(row, "primary artist")
+        group = groups.setdefault(group_key, {
+            "source_release_id": get_csv_value(row, "release id") or None,
+            "user_email": normalize_split_email(get_csv_value(row, "user email")) or None,
+            "catalog_number": get_csv_value(row, "catalog number") or None,
+            "upc": sanitize_export_code(get_csv_value(row, "upc")) or None,
+            "primary_artist": primary_artist or None,
+            "primary_artists": split_catalog_artists(primary_artist),
+            "release_title": release_title or "Untitled Release",
+            "release_date": normalize_import_date(get_csv_value(row, "release date")) or None,
+            "original_release_date": normalize_import_date(get_csv_value(row, "original release date")) or None,
+            "release_format": get_csv_value(row, "release format") or None,
+            "label_name": get_csv_value(row, "label name") or None,
+            "language": get_csv_value(row, "language") or None,
+            "explicit": _parse_catalog_explicit_value(get_csv_value(row, "explicit lyrics")),
+            "c_line": _format_catalog_rights_line("©", get_csv_value(row, "c-year"), get_csv_value(row, "c-line")),
+            "p_line": _format_catalog_rights_line("℗", get_csv_value(row, "p-year"), get_csv_value(row, "p-line")),
+            "artwork_url": get_csv_value(row, "artwork file") or None,
+            "release_link": get_csv_value(row, "release link") or None,
+            "tracks": [],
+            "row_count": 0,
+        })
+        group["row_count"] += 1
+        if not group.get("primary_artists"):
+            group["primary_artists"] = split_catalog_artists(group.get("primary_artist"))
+
+        track_number = None
+        track_listing = get_csv_value(row, "track listing", "track number", "track")
+        if track_listing.isdigit():
+            track_number = int(track_listing)
+
+        track_title = get_csv_value(row, "track title") or release_title or "Untitled Track"
+        group["tracks"].append({
+            "row_number": row_index,
+            "source_track_id": get_csv_value(row, "track id", "track_id", "source id") or None,
+            "track_number": track_number,
+            "title": track_title,
+            "version": get_csv_value(row, "track version") or None,
+            "isrc": sanitize_export_code(get_csv_value(row, "isrc", "track_isrc")) or None,
+            "preview_url": get_csv_value(row, "track preview link") or None,
+        })
+
+    releases = []
+    for group in groups.values():
+        group["tracks"] = _sort_catalog_tracks(group.get("tracks") or [])
+        releases.append(group)
+
+    releases.sort(key=lambda item: (
+        normalize_import_artist_text(item.get("primary_artist")),
+        normalize_import_text(item.get("release_title")),
+        item.get("release_date") or "",
+    ))
+    return releases
+
+
+def build_live_catalog_release_signature(group: dict) -> tuple[str, str, str]:
+    return (
+        normalize_import_text(group.get("release_title")),
+        normalize_import_artist_text(group.get("primary_artist")),
+        normalize_import_date(group.get("release_date")),
+    )
+
+
+def summarize_catalog_release_match(release: dict) -> dict:
+    return {
+        "id": release.get("id"),
+        "title": release.get("title"),
+        "primary_artists": extract_artist_names(release),
+        "status": release.get("status"),
+        "release_date": release.get("release_date"),
+        "label_name": release.get("label_name"),
+        "imported_from_catalog": bool(release.get("imported_from_catalog")),
+        "catalog_source_release_id": release.get("catalog_source_release_id"),
+        "catalog_number": release.get("catalog_number"),
+        "upc": sanitize_display_code(release.get("upc")),
+    }
+
+
+def build_live_catalog_existing_release_index(releases: List[dict]) -> dict:
+    release_lookup: dict[str, dict] = {}
+    by_source_release_id: dict[str, list[str]] = {}
+    by_catalog_number: dict[str, list[str]] = {}
+    by_upc: dict[str, list[str]] = {}
+    by_track_isrc: dict[str, list[str]] = {}
+    by_signature: dict[tuple[str, str, str], list[str]] = {}
+    by_loose_signature: dict[tuple[str, str], list[str]] = {}
+
+    for release in releases:
+        release_id = str(release.get("id") or "").strip()
+        if not release_id:
+            continue
+        release_lookup[release_id] = release
+
+        source_release_id = str(release.get("catalog_source_release_id") or "").strip()
+        if source_release_id:
+            by_source_release_id.setdefault(source_release_id, []).append(release_id)
+
+        catalog_number = normalize_import_text(release.get("catalog_number"))
+        if catalog_number:
+            by_catalog_number.setdefault(catalog_number, []).append(release_id)
+
+        upc = sanitize_export_code(release.get("upc"))
+        if upc:
+            by_upc.setdefault(upc, []).append(release_id)
+
+        signature = build_import_release_signature(release)
+        by_signature.setdefault(signature, []).append(release_id)
+        by_loose_signature.setdefault(signature[:2], []).append(release_id)
+
+        for track in release.get("tracks") or []:
+            track_isrc = sanitize_export_code(track.get("isrc"))
+            if track_isrc:
+                by_track_isrc.setdefault(track_isrc, []).append(release_id)
+
+    return {
+        "release_lookup": release_lookup,
+        "by_source_release_id": by_source_release_id,
+        "by_catalog_number": by_catalog_number,
+        "by_upc": by_upc,
+        "by_track_isrc": by_track_isrc,
+        "by_signature": by_signature,
+        "by_loose_signature": by_loose_signature,
+    }
+
+
+def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]:
+    def resolve_unique(candidates: List[str], reason: str) -> Optional[dict]:
+        unique_ids = sorted({candidate for candidate in candidates if candidate})
+        if not unique_ids:
+            return None
+        if len(unique_ids) == 1:
+            release = index["release_lookup"].get(unique_ids[0])
+            return {
+                "kind": "matched",
+                "reason": reason,
+                "release": summarize_catalog_release_match(release) if release else {"id": unique_ids[0]},
+            }
+        return {
+            "kind": "ambiguous",
+            "reason": reason,
+            "candidates": [
+                summarize_catalog_release_match(index["release_lookup"][candidate_id])
+                for candidate_id in unique_ids
+                if candidate_id in index["release_lookup"]
+            ][:10],
+        }
+
+    source_release_id = str(group.get("source_release_id") or "").strip()
+    if source_release_id:
+        resolved = resolve_unique(index["by_source_release_id"].get(source_release_id, []), "source_release_id")
+        if resolved:
+            return resolved
+
+    catalog_number = normalize_import_text(group.get("catalog_number"))
+    if catalog_number:
+        resolved = resolve_unique(index["by_catalog_number"].get(catalog_number, []), "catalog_number")
+        if resolved:
+            return resolved
+
+    upc = sanitize_export_code(group.get("upc"))
+    if upc:
+        resolved = resolve_unique(index["by_upc"].get(upc, []), "upc")
+        if resolved:
+            return resolved
+
+    track_isrc_candidates: List[str] = []
+    for track in group.get("tracks") or []:
+        track_isrc = sanitize_export_code(track.get("isrc"))
+        if track_isrc:
+            track_isrc_candidates.extend(index["by_track_isrc"].get(track_isrc, []))
+    resolved = resolve_unique(track_isrc_candidates, "track_isrc")
+    if resolved:
+        return resolved
+
+    signature = build_live_catalog_release_signature(group)
+    resolved = resolve_unique(index["by_signature"].get(signature, []), "title_artist_date")
+    if resolved:
+        return resolved
+
+    resolved = resolve_unique(index["by_loose_signature"].get(signature[:2], []), "title_artist")
+    if resolved:
+        return resolved
+
+    return None
+
+
+def serialize_catalog_import_user(user: Optional[dict]) -> Optional[dict]:
+    if not user:
+        return None
+    return {
+        "id": str(user.get("_id")) if user.get("_id") is not None else None,
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "artist_name": user.get("artist_name"),
+        "label_name": user.get("label_name"),
+        "role": user.get("role"),
+        "team_id": user.get("team_id"),
+    }
+
+
+async def build_live_catalog_scan_result(decoded_csv: str) -> dict:
+    grouped_releases = parse_live_catalog_release_groups(decoded_csv)
+    existing_releases = await db.releases.find(
+        {},
+        {
+            "_id": 0,
+            "id": 1,
+            "title": 1,
+            "release_date": 1,
+            "status": 1,
+            "label_name": 1,
+            "catalog_number": 1,
+            "catalog_source_release_id": 1,
+            "upc": 1,
+            "primary_artists": 1,
+            "primary_artists_full": 1,
+            "assigned_artist_name": 1,
+            "tracks": 1,
+            "imported_from_catalog": 1,
+        },
+    ).to_list(10000)
+    existing_index = build_live_catalog_existing_release_index(existing_releases)
+
+    emails = sorted({
+        normalize_split_email(release.get("user_email"))
+        for release in grouped_releases
+        if normalize_split_email(release.get("user_email"))
+    })
+    users_by_email: dict[str, dict] = {}
+    if emails:
+        users = await db.users.find(
+            {"email": {"$in": emails}},
+            {"email": 1, "name": 1, "artist_name": 1, "label_name": 1, "role": 1, "team_id": 1},
+        ).to_list(len(emails))
+        users_by_email = {
+            normalize_split_email(user.get("email")): user
+            for user in users
+            if normalize_split_email(user.get("email"))
+        }
+
+    matched: List[dict] = []
+    missing: List[dict] = []
+    ambiguous: List[dict] = []
+
+    for release in grouped_releases:
+        suggested_user = users_by_email.get(normalize_split_email(release.get("user_email")))
+        payload = {
+            **release,
+            "suggested_user": serialize_catalog_import_user(suggested_user),
+            "target_user_email": (suggested_user or {}).get("email") or release.get("user_email"),
+        }
+        match = find_live_catalog_existing_match(release, existing_index)
+        if not match:
+            missing.append(payload)
+            continue
+        if match["kind"] == "ambiguous":
+            ambiguous.append({
+                **payload,
+                "match_reason": match.get("reason"),
+                "candidate_releases": match.get("candidates") or [],
+            })
+            continue
+        matched.append({
+            **payload,
+            "match_reason": match.get("reason"),
+            "existing_release": match.get("release"),
+        })
+
+    return {
+        "total_releases_in_file": len(grouped_releases),
+        "matched_count": len(matched),
+        "missing_count": len(missing),
+        "ambiguous_count": len(ambiguous),
+        "matched": matched,
+        "missing": missing,
+        "ambiguous": ambiguous,
+        "detected_user_count": len(users_by_email),
+        "match_rules": "Catalog release ID, catalog number, UPC, track ISRC, exact title + artist + date, then title + artist",
+    }
+
+
+async def resolve_catalog_import_target_user(selection: AdminCatalogImportReleaseSelection) -> Optional[dict]:
+    target_user_id = str(selection.target_user_id or "").strip()
+    target_email = normalize_split_email(selection.target_user_email or selection.user_email)
+
+    if target_user_id and ObjectId.is_valid(target_user_id):
+        user = await db.users.find_one({"_id": ObjectId(target_user_id)})
+        if user:
+            return user
+    if target_email:
+        return await db.users.find_one({"email": target_email})
+    return None
+
+
+async def build_imported_catalog_release_doc(selection: AdminCatalogImportReleaseSelection, target_user: dict, actor_user: dict) -> dict:
+    release_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    parent_label_name = get_release_brand_name(target_user)
+    assigned_artist_name = (target_user.get("artist_name") or target_user.get("name") or "").strip() or None
+    primary_artists = split_catalog_artists(selection.primary_artist) or ([assigned_artist_name] if assigned_artist_name else [])
+    if not primary_artists:
+        primary_artists = ["Unknown Artist"]
+    primary_artists_full = [{"name": name, "isNewArtist": False} for name in primary_artists if name]
+    explicit_value = bool(selection.explicit)
+
+    tracks = []
+    normalized_tracks = selection.tracks or []
+    for index, track in enumerate(normalized_tracks, start=1):
+        track_title = normalize_tier_title(track.title or selection.release_title or f"Track {index}")
+        tracks.append({
+            "id": str(uuid.uuid4()),
+            "source_id": (track.source_track_id or "").strip() or None,
+            "track_id": (track.source_track_id or "").strip() or None,
+            "track_number": track.track_number or index,
+            "title": track_title,
+            "version": (track.version or "").strip() or None,
+            "isrc": sanitize_export_code(track.isrc) or None,
+            "preview_url": (track.preview_url or "").strip() or None,
+            "audio_path": None,
+            "audio_original_filename": None,
+            "audio_external_url": (track.preview_url or "").strip() or None,
+            "audio_uploaded_at": None,
+            "audio_size_bytes": None,
+            "artists": primary_artists,
+            "artists_full": primary_artists_full,
+            "featured_artists": [],
+            "featured_artists_full": [],
+            "genre": (selection.release_format or "Unknown").strip() or "Unknown",
+            "language": (selection.language or "en").strip() or "en",
+            "explicit": explicit_value,
+            "is_explicit": explicit_value,
+            "credits": [],
+            "songwriter_names": [],
+        })
+
+    if not tracks:
+        tracks.append({
+            "id": str(uuid.uuid4()),
+            "source_id": None,
+            "track_id": None,
+            "track_number": 1,
+            "title": normalize_tier_title(selection.release_title or "Untitled Track"),
+            "version": None,
+            "isrc": None,
+            "preview_url": None,
+            "audio_path": None,
+            "audio_original_filename": None,
+            "audio_external_url": None,
+            "audio_uploaded_at": None,
+            "audio_size_bytes": None,
+            "artists": primary_artists,
+            "artists_full": primary_artists_full,
+            "featured_artists": [],
+            "featured_artists_full": [],
+            "genre": (selection.release_format or "Unknown").strip() or "Unknown",
+            "language": (selection.language or "en").strip() or "en",
+            "explicit": explicit_value,
+            "is_explicit": explicit_value,
+            "credits": [],
+            "songwriter_names": [],
+        })
+
+    release_doc = {
+        "id": release_id,
+        "user_id": resolve_label_finance_owner_id(target_user),
+        "team_id": get_effective_team_id(target_user),
+        "parent_label_name": parent_label_name,
+        "sublabel_name": None,
+        "label_name": (selection.label_name or parent_label_name or "The Record Base").strip(),
+        "title": normalize_tier_title(selection.release_title or "Untitled Release"),
+        "distribution_mode": "music",
+        "genre": (selection.release_format or "Unknown").strip() or "Unknown",
+        "language": (selection.language or "en").strip() or "en",
+        "release_date": normalize_import_date(selection.release_date) or now[:10],
+        "release_time": "00:00",
+        "primary_artists": primary_artists,
+        "primary_artists_full": primary_artists_full,
+        "featured_artists": [],
+        "featured_artists_full": [],
+        "producers": [],
+        "remixers": [],
+        "spotify_uri": None,
+        "apple_uri": None,
+        "is_transfer": False,
+        "original_release_date": normalize_import_date(selection.original_release_date) or None,
+        "original_upc": None,
+        "original_isrc": None,
+        "upc": sanitize_export_code(selection.upc) or None,
+        "isrc": sanitize_export_code((tracks[0] if tracks else {}).get("isrc")) or None,
+        "catalog_number": (selection.catalog_number or "").strip() or None,
+        "catalog_source_release_id": (selection.source_release_id or "").strip() or None,
+        "catalog_source_user_email": normalize_split_email(selection.user_email) or None,
+        "tracks": tracks,
+        "collaborator_splits": [],
+        "owner_split_percent": 100.0,
+        "credits": [],
+        "songwriter_names": [],
+        "is_new_artist": False,
+        "instagram_handle": None,
+        "tiktok_handle": None,
+        "explicit": explicit_value,
+        "is_explicit": explicit_value,
+        "is_cover_song": False,
+        "cover_song_license_requested": False,
+        "cover_song_license_payment_status": None,
+        "cover_song_license_paid_at": None,
+        "cover_song_license_checkout_session_id": None,
+        "cover_song_license_amount_total": None,
+        "cover_song_license_currency": None,
+        "rights_certified": True,
+        "social_media_sound_pack": False,
+        "social_media_sound_pack_rights_confirmed": False,
+        "assigned_artist_key": None,
+        "assigned_artist_name": assigned_artist_name,
+        "internal_notes": f'Imported from live catalog by {(actor_user.get("email") or actor_user.get("name") or "admin").strip()}.',
+        "vevo_channel_action": None,
+        "vevo_channel_reference": None,
+        "vevo_channel_review_status": None,
+        "vevo_channel_reviewed_at": None,
+        "vevo_channel_reviewed_by": None,
+        "vevo_channel_review_notes": None,
+        "vevo_channel_payment_status": None,
+        "vevo_channel_paid_at": None,
+        "vevo_channel_checkout_session_id": None,
+        "vevo_channel_price_id": None,
+        "vevo_channel_product_id": None,
+        "video_beta_acknowledged": None,
+        "video_distribution_payment_status": None,
+        "video_distribution_paid_at": None,
+        "video_distribution_checkout_session_id": None,
+        "video_distribution_amount_total": None,
+        "video_distribution_currency": None,
+        "video_distribution_price_id": None,
+        "admin_priority": "normal",
+        "admin_internal_notes": None,
+        "marketing_settings": normalize_marketing_settings(None),
+        "owner_approval_required": False,
+        "rights_certified_at": now,
+        "rights_certified_ip": None,
+        "artwork_path": None,
+        "artwork_external_url": (selection.artwork_url or "").strip() or None,
+        "video_path": None,
+        "audio_path": None,
+        "agreement_document_path": None,
+        "agreement_document_original_filename": None,
+        "agreement_document_size_bytes": None,
+        "agreement_document_uploaded_at": None,
+        "status": "distributed",
+        "takedown_date": None,
+        "moderation_status": "APPROVED",
+        "moderation_reason": None,
+        "moderation_checked_at": now,
+        "moderation_details": None,
+        "verification_status": None,
+        "verification_requested_at": None,
+        "verification_notes": None,
+        "verification_response_at": None,
+        "verification_response_message": None,
+        "is_exported": True,
+        "exported_at": now,
+        "p_line": (selection.p_line or "").strip() or None,
+        "c_line": (selection.c_line or "").strip() or None,
+        "streams": 0,
+        "revenue": 0.0,
+        "created_at": now,
+        "updated_at": now,
+        "imported_from_catalog": True,
+        "import_source": "too_lost_catalog",
+        "imported_at": now,
+        "imported_by_email": normalize_split_email(actor_user.get("email")) or None,
+        "release_link": (selection.release_link or "").strip() or None,
+    }
+    release_doc["promo_slug"] = await build_release_slug(release_doc["title"], release_doc["primary_artists"], release_id=release_id)
+    return release_doc
+
+
 def _parse_import_boolean(value: Optional[str]) -> Optional[bool]:
     normalized = (value or "").strip().lower()
     if not normalized:
@@ -24282,6 +25270,102 @@ async def import_admin_song_metadata(request: Request, file: UploadFile = File(.
     require_admin_panel_access(user, "release_manager")
 
     return await _process_song_metadata_import(file, user, apply_updates=apply_updates)
+
+
+@api_router.post("/admin/catalog/live-releases/scan")
+async def scan_live_catalog_releases(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    content = await file.read()
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = content.decode("latin-1")
+    return await build_live_catalog_scan_result(decoded)
+
+
+@api_router.post("/admin/catalog/live-releases/import")
+async def import_live_catalog_releases(payload: AdminCatalogImportRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    if not payload.releases:
+        raise HTTPException(status_code=400, detail="Choose at least one catalog release to import")
+
+    existing_releases = await db.releases.find(
+        {},
+        {
+            "_id": 0,
+            "id": 1,
+            "title": 1,
+            "release_date": 1,
+            "status": 1,
+            "label_name": 1,
+            "catalog_number": 1,
+            "catalog_source_release_id": 1,
+            "upc": 1,
+            "primary_artists": 1,
+            "primary_artists_full": 1,
+            "assigned_artist_name": 1,
+            "tracks": 1,
+            "imported_from_catalog": 1,
+        },
+    ).to_list(10000)
+    existing_index = build_live_catalog_existing_release_index(existing_releases)
+
+    imported_releases: List[dict] = []
+    skipped: List[dict] = []
+
+    for selection in payload.releases:
+        target_user = await resolve_catalog_import_target_user(selection)
+        if not target_user:
+            skipped.append({
+                "release_title": selection.release_title,
+                "catalog_number": selection.catalog_number,
+                "reason": "target_user_not_found",
+                "target_user_email": selection.target_user_email or selection.user_email,
+            })
+            continue
+
+        match = find_live_catalog_existing_match(selection.model_dump(), existing_index)
+        if match:
+            skipped.append({
+                "release_title": selection.release_title,
+                "catalog_number": selection.catalog_number,
+                "reason": "already_exists" if match.get("kind") == "matched" else "ambiguous_existing_match",
+                "match_reason": match.get("reason"),
+                "existing_release": match.get("release"),
+                "candidate_releases": match.get("candidates") or [],
+            })
+            continue
+
+        release_doc = await build_imported_catalog_release_doc(selection, target_user, user)
+        await db.releases.insert_one(release_doc)
+        existing_releases.append(release_doc)
+        existing_index = build_live_catalog_existing_release_index(existing_releases)
+        imported_releases.append(summarize_catalog_release_match(release_doc))
+
+        await log_activity_event(
+            action="release_imported",
+            message=f'Imported live catalog release "{release_doc["title"]}".',
+            actor=user,
+            release=release_doc,
+            metadata={
+                "import_source": "too_lost_catalog",
+                "catalog_number": release_doc.get("catalog_number"),
+                "catalog_source_release_id": release_doc.get("catalog_source_release_id"),
+                "target_user_email": target_user.get("email"),
+            },
+        )
+
+    return {
+        "message": "Live catalog import completed",
+        "imported_count": len(imported_releases),
+        "skipped_count": len(skipped),
+        "imported_releases": imported_releases,
+        "skipped": skipped,
+    }
 
 
 # Admin Special Access Requests

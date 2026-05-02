@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import TrackList from '../../components/TrackList';
 import { motion } from 'framer-motion';
-import { Building2, Disc3, Loader2, Pencil, Search, Users } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCheck, Disc3, FileUp, Loader2, Pencil, Search, Users } from 'lucide-react';
 
 const categoryStyles = {
   manager_managed: {
@@ -43,6 +43,19 @@ const statusLabels = {
 };
 
 const getGroupPlan = (group) => group?.owner?.plan || group?.owner?.subscription_plan || group?.owner?.current_plan || 'artist';
+const getCatalogPreviewKey = (item) => [
+  item?.source_release_id || '',
+  item?.catalog_number || '',
+  item?.upc || '',
+  item?.release_title || '',
+  item?.primary_artist || '',
+  item?.release_date || '',
+].join('::');
+
+const getSuggestedUserLabel = (user) => {
+  if (!user) return '';
+  return user.artist_name || user.label_name || user.name || user.email || '';
+};
 
 const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
   const leftRank = left?.plan_rank ?? Math.min(...(left?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
@@ -63,6 +76,13 @@ export default function AdminReleases() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState('');
+  const [catalogFile, setCatalogFile] = useState(null);
+  const [catalogScan, setCatalogScan] = useState(null);
+  const [catalogTargetEmails, setCatalogTargetEmails] = useState({});
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogImportingKey, setCatalogImportingKey] = useState('');
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogSuccess, setCatalogSuccess] = useState('');
 
   const loadLibrary = useCallback(async () => {
     setError('');
@@ -75,6 +95,33 @@ export default function AdminReleases() {
       setSections([]);
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const scanCatalogFile = useCallback(async (fileToScan) => {
+    if (!fileToScan) {
+      setCatalogError('Choose a catalog CSV file first.');
+      return;
+    }
+
+    setCatalogLoading(true);
+    setCatalogError('');
+    setCatalogSuccess('');
+    try {
+      const { data } = await adminAPI.scanLiveCatalogReleases(fileToScan);
+      setCatalogScan(data);
+      setCatalogTargetEmails(Object.fromEntries(
+        (data?.missing || []).map((item) => [
+          getCatalogPreviewKey(item),
+          item?.target_user_email || item?.user_email || '',
+        ]),
+      ));
+    } catch (err) {
+      console.error('Failed to scan live catalog CSV:', err);
+      setCatalogError(err.response?.data?.detail || 'Failed to scan the live catalog CSV.');
+      setCatalogScan(null);
+    } finally {
+      setCatalogLoading(false);
     }
   }, []);
 
@@ -161,6 +208,70 @@ export default function AdminReleases() {
       .filter((section) => section.groups.length > 0));
   }, [sections, search]);
 
+  const readyMissingCatalogItems = useMemo(
+    () => (catalogScan?.missing || []).filter((item) => {
+      const targetEmail = (catalogTargetEmails[getCatalogPreviewKey(item)] || '').trim();
+      return targetEmail.length > 0;
+    }),
+    [catalogScan, catalogTargetEmails],
+  );
+
+  const handleImportCatalogItems = useCallback(async (items, importKey = 'bulk') => {
+    if (!items.length) return;
+
+    setCatalogImportingKey(importKey);
+    setCatalogError('');
+    setCatalogSuccess('');
+    try {
+      const payload = {
+        releases: items.map((item) => ({
+          source_release_id: item.source_release_id || undefined,
+          user_email: item.user_email || undefined,
+          catalog_number: item.catalog_number || undefined,
+          upc: item.upc || undefined,
+          primary_artist: item.primary_artist || undefined,
+          release_title: item.release_title,
+          release_date: item.release_date || undefined,
+          original_release_date: item.original_release_date || undefined,
+          release_format: item.release_format || undefined,
+          label_name: item.label_name || undefined,
+          language: item.language || undefined,
+          explicit: Boolean(item.explicit),
+          c_line: item.c_line || undefined,
+          p_line: item.p_line || undefined,
+          artwork_url: item.artwork_url || undefined,
+          release_link: item.release_link || undefined,
+          target_user_email: (catalogTargetEmails[getCatalogPreviewKey(item)] || item.target_user_email || item.user_email || '').trim(),
+          tracks: (item.tracks || []).map((track) => ({
+            source_track_id: track.source_track_id || undefined,
+            track_number: track.track_number || undefined,
+            title: track.title,
+            version: track.version || undefined,
+            isrc: track.isrc || undefined,
+            preview_url: track.preview_url || undefined,
+          })),
+        })),
+      };
+      const { data } = await adminAPI.importLiveCatalogReleases(payload);
+      const importedCount = Number(data?.imported_count || 0);
+      const skippedCount = Number(data?.skipped_count || 0);
+      setCatalogSuccess(
+        importedCount > 0
+          ? `Imported ${importedCount} live catalog release${importedCount === 1 ? '' : 's'}${skippedCount ? ` and skipped ${skippedCount}.` : '.'}`
+          : `No releases were imported${skippedCount ? ` and ${skippedCount} were skipped.` : '.'}`,
+      );
+      await Promise.all([
+        loadLibrary(),
+        catalogFile ? scanCatalogFile(catalogFile) : Promise.resolve(),
+      ]);
+    } catch (err) {
+      console.error('Failed to import live catalog releases:', err);
+      setCatalogError(err.response?.data?.detail || 'Failed to import the selected live catalog releases.');
+    } finally {
+      setCatalogImportingKey('');
+    }
+  }, [catalogFile, catalogTargetEmails, loadLibrary, scanCatalogFile]);
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -180,6 +291,189 @@ export default function AdminReleases() {
               className="pl-10 bg-surface border-white/10 text-white"
             />
           </div>
+        </div>
+
+        <div className="mb-8 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-[#0070f3]/[0.05] p-5">
+          <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+            <div className="max-w-2xl">
+              <div className="flex items-center gap-2 text-sm text-[#66a8ff]">
+                <FileUp className="h-4 w-4" />
+                Live Catalog Import
+              </div>
+              <h2 className="mt-2 font-unbounded text-xl text-white">Scan the live catalog before importing anything</h2>
+              <p className="mt-2 text-sm text-gray-400">
+                Upload a catalog export, check what already exists in the system, and then attach only the missing releases to the right user by email.
+              </p>
+            </div>
+            <div className="w-full max-w-xl space-y-3">
+              <Input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={(event) => {
+                  const nextFile = event.target.files?.[0] || null;
+                  setCatalogFile(nextFile);
+                  setCatalogScan(null);
+                  setCatalogError('');
+                  setCatalogSuccess('');
+                }}
+                className="bg-surface border-white/10 text-white file:mr-4 file:rounded-md file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:font-medium file:text-white"
+              />
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  onClick={() => scanCatalogFile(catalogFile)}
+                  disabled={!catalogFile || catalogLoading}
+                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                >
+                  {catalogLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                  Scan Catalog
+                </Button>
+                {catalogScan?.missing?.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleImportCatalogItems(readyMissingCatalogItems)}
+                    disabled={!readyMissingCatalogItems.length || catalogImportingKey === 'bulk'}
+                    className="border-emerald-500/20 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15"
+                  >
+                    {catalogImportingKey === 'bulk' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCheck className="mr-2 h-4 w-4" />}
+                    Import All Ready
+                  </Button>
+                )}
+              </div>
+              {catalogError && (
+                <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                  {catalogError}
+                </div>
+              )}
+              {catalogSuccess && (
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                  {catalogSuccess}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {catalogScan && (
+            <div className="mt-6 space-y-5">
+              <div className="flex flex-wrap gap-3 text-xs">
+                <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-gray-300">
+                  {catalogScan.total_releases_in_file} releases in file
+                </span>
+                <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-emerald-300">
+                  {catalogScan.matched_count} already in system
+                </span>
+                <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-1 text-[#8fc2ff]">
+                  {catalogScan.missing_count} missing
+                </span>
+                {!!catalogScan.ambiguous_count && (
+                  <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-amber-300">
+                    {catalogScan.ambiguous_count} need review
+                  </span>
+                )}
+              </div>
+
+              {!!catalogScan.missing?.length && (
+                <div className="rounded-xl border border-white/10 bg-black/20">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+                    <div>
+                      <h3 className="text-white font-semibold">Missing Releases</h3>
+                      <p className="text-xs text-gray-400">These are the catalog releases that do not appear to exist in the system yet.</p>
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      {readyMissingCatalogItems.length} of {catalogScan.missing.length} ready to import
+                    </p>
+                  </div>
+                  <div className="max-h-[34rem] overflow-y-auto divide-y divide-white/5">
+                    {catalogScan.missing.map((item) => {
+                      const itemKey = getCatalogPreviewKey(item);
+                      const targetEmail = catalogTargetEmails[itemKey] || '';
+                      const suggestedUser = item.suggested_user;
+                      return (
+                        <div key={itemKey} className="px-4 py-4">
+                          <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-white font-medium">{item.release_title}</p>
+                                <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-gray-300">
+                                  {item.release_format || 'Release'}
+                                </span>
+                                {item.upc && (
+                                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-gray-400">
+                                    {item.upc}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-sm text-gray-400">
+                                {item.primary_artist || 'Unknown artist'}
+                                {item.release_date ? ` • ${item.release_date}` : ''}
+                                {item.label_name ? ` • ${item.label_name}` : ''}
+                              </p>
+                              <p className="mt-2 text-xs text-gray-500">
+                                {item.tracks?.length || 0} track{item.tracks?.length === 1 ? '' : 's'}
+                                {item.user_email ? ` • Catalog email: ${item.user_email}` : ''}
+                              </p>
+                              {!!item.tracks?.length && (
+                                <p className="mt-2 text-xs text-gray-400">
+                                  {(item.tracks || []).slice(0, 4).map((track) => `${track.track_number || '?'}: ${track.title}`).join(' • ')}
+                                  {item.tracks.length > 4 ? ` • +${item.tracks.length - 4} more` : ''}
+                                </p>
+                              )}
+                            </div>
+                            <div className="w-full max-w-sm space-y-3">
+                              {suggestedUser && (
+                                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                                  Suggested account: {getSuggestedUserLabel(suggestedUser)}
+                                  {suggestedUser.email ? ` • ${suggestedUser.email}` : ''}
+                                </div>
+                              )}
+                              <Input
+                                value={targetEmail}
+                                onChange={(event) => setCatalogTargetEmails((current) => ({
+                                  ...current,
+                                  [itemKey]: event.target.value,
+                                }))}
+                                placeholder="Target user email"
+                                className="bg-surface border-white/10 text-white"
+                              />
+                              <Button
+                                type="button"
+                                onClick={() => handleImportCatalogItems([item], itemKey)}
+                                disabled={!targetEmail.trim() || catalogImportingKey === itemKey}
+                                className="w-full bg-white text-black hover:bg-white/90"
+                              >
+                                {catalogImportingKey === itemKey ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                                Import To User
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {!!catalogScan.ambiguous?.length && (
+                <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4">
+                  <div className="flex items-center gap-2 text-amber-300">
+                    <AlertTriangle className="h-4 w-4" />
+                    <h3 className="font-semibold">Needs Review</h3>
+                  </div>
+                  <div className="mt-3 space-y-2 text-sm text-amber-100/90">
+                    {catalogScan.ambiguous.slice(0, 6).map((item) => (
+                      <div key={getCatalogPreviewKey(item)} className="rounded-lg border border-amber-500/20 bg-black/10 px-3 py-2">
+                        <p className="font-medium">{item.release_title} • {item.primary_artist || 'Unknown artist'}</p>
+                        <p className="text-xs text-amber-100/70">
+                          Match rule: {String(item.match_reason || 'ambiguous').replace(/_/g, ' ')}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {loading ? (
@@ -258,6 +552,11 @@ export default function AdminReleases() {
                                   <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-white/10 text-gray-300">
                                     {statusLabels[release.status] || release.status}
                                   </span>
+                                  {release.imported_from_catalog && (
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300">
+                                      Imported
+                                    </span>
+                                  )}
                                   <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#0070f3]/10 text-[#66a8ff]">
                                     {release.label_name || 'The Record Base'}
                                   </span>
@@ -278,12 +577,14 @@ export default function AdminReleases() {
                               </div>
 
                               <div className="flex flex-wrap gap-2">
-                                <Link to={`/upload?releaseId=${release.id}`}>
-                                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                                    <Pencil className="w-4 h-4 mr-2" />
-                                    Edit Release
-                                  </Button>
-                                </Link>
+                                {!release.imported_from_catalog && (
+                                  <Link to={`/upload?releaseId=${release.id}`}>
+                                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                                      <Pencil className="w-4 h-4 mr-2" />
+                                      Edit Release
+                                    </Button>
+                                  </Link>
+                                )}
                                 {release.status === 'distributed' && (
                                   <Button
                                     variant="outline"
@@ -329,10 +630,10 @@ export default function AdminReleases() {
                                   ) : null}
                                   Delete Release
                                 </Button>
-                                {release.smart_link_url && (
-                                  <a href={release.smart_link_url} target="_blank" rel="noreferrer">
+                                {(release.release_link || release.smart_link_url) && (
+                                  <a href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : release.smart_link_url} target="_blank" rel="noreferrer">
                                     <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                                      Open Promo Link
+                                      {release.imported_from_catalog ? 'Open Live Link' : 'Open Promo Link'}
                                     </Button>
                                   </a>
                                 )}

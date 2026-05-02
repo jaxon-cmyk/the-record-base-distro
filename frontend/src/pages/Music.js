@@ -653,6 +653,11 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         <StatusIcon className="w-3 h-3" />
                         {status.label}
                       </span>
+                      {release.imported_from_catalog && (
+                        <span className="px-3 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300">
+                          Imported
+                        </span>
+                      )}
 
                       {release.status === 'draft' && !isViewer && (
                         <Button
@@ -713,7 +718,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Button>
                       </Link>
 
-                      {release.status !== 'takedown_requested' && !isViewer && (
+                      {release.status !== 'takedown_requested' && !isViewer && !release.imported_from_catalog && (
                         <Link to={`/upload?releaseId=${release.id}`}>
                           <Button
                             size="sm"
@@ -725,8 +730,8 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Link>
                       )}
 
-                      {release.smart_link_url && (
-                        <a href={release.smart_link_url} target="_blank" rel="noreferrer">
+                      {(release.release_link || release.smart_link_url) && (
+                        <a href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : release.smart_link_url} target="_blank" rel="noreferrer">
                           <Button
                             size="sm"
                             variant="ghost"

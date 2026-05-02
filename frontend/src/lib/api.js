@@ -421,6 +421,14 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  scanLiveCatalogReleases: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/catalog/live-releases/scan', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  importLiveCatalogReleases: (data) => api.post('/admin/catalog/live-releases/import', data),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   getVevoChannels: (status) => api.get('/admin/vevo-channels', { params: status ? { status } : undefined }),
