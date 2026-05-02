@@ -41,6 +41,7 @@ import stripe
 from functools import lru_cache
 from email.message import EmailMessage
 from pymongo import ReturnDocument
+import xml.etree.ElementTree as ET
 import google.auth
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
@@ -8484,6 +8485,16 @@ async def set_release_moderation_state(release_id: str, status: str, reason: Opt
             })
     update_query["$push"] = {"moderation_history": history_entry}
     await db.releases.update_one({"id": release_id}, update_query)
+    try:
+        release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+        if release:
+            await maybe_refresh_release_agreement_document_review(
+                release_id,
+                release=release,
+                moderation_details=details if isinstance(details, dict) else None,
+            )
+    except Exception as exc:
+        logger.warning("Agreement document review refresh failed for %s: %s", release_id, exc)
     if status == "FLAGGED" and not internal_manual_review:
         release = await db.releases.find_one({"id": release_id})
         if release:
@@ -8556,6 +8567,342 @@ def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
         "risk_signals": [item for item in evidence if item.get("evidence_type") not in {"verified_original"}],
         "evidence": evidence,
     }
+
+
+def extract_release_agreement_review_signal(release: dict, moderation_details: Optional[dict] = None) -> Optional[dict]:
+    details = moderation_details or release.get("moderation_details") or {}
+    scan_decision = details.get("scan_decision") or {}
+    evidence = list(scan_decision.get("evidence") or []) + list(scan_decision.get("risk_signals") or [])
+    evidence_types = {
+        (item.get("evidence_type") or "").strip().lower()
+        for item in evidence
+        if isinstance(item, dict)
+    }
+    scan_status = (scan_decision.get("scan_status") or "").strip().lower()
+
+    if "direct_reupload" in evidence_types:
+        return {
+            "kind": "direct_reupload",
+            "reason": scan_decision.get("reason") or "Possible direct reupload was detected.",
+            "scan_status": scan_status or "source_mismatch",
+            "evidence_types": sorted(evidence_types),
+        }
+    if "sample_or_reuse" in evidence_types:
+        return {
+            "kind": "sample_or_reuse",
+            "reason": scan_decision.get("reason") or "Possible sample or beat reuse was detected.",
+            "scan_status": scan_status or "source_mismatch",
+            "evidence_types": sorted(evidence_types),
+        }
+    if scan_status in {"source_mismatch", "needs_review"}:
+        return {
+            "kind": "needs_review",
+            "reason": scan_decision.get("reason") or "Audio verification needs review.",
+            "scan_status": scan_status,
+            "evidence_types": sorted(evidence_types),
+        }
+    if release.get("is_cover_song") and release.get("agreement_document_path"):
+        return {
+            "kind": "cover_song",
+            "reason": "Cover-song paperwork was uploaded and should be reviewed.",
+            "scan_status": scan_status or "cover_song",
+            "evidence_types": sorted(evidence_types),
+        }
+    return None
+
+
+def extract_printable_document_text(data: bytes) -> str:
+    utf_text = data.decode("utf-8", errors="ignore")
+    latin_text = data.decode("latin-1", errors="ignore")
+    text = "\n".join([utf_text, latin_text])
+    text = re.sub(r"\\[rn]", "\n", text)
+    text = re.sub(r"[^\x09\x0A\x0D\x20-\x7E]", " ", text)
+    chunks = re.findall(r"[A-Za-z0-9@#&()_.,:/'\"+\-\s]{4,}", text)
+    normalized_chunks = []
+    for chunk in chunks:
+        cleaned = re.sub(r"\s+", " ", chunk).strip()
+        if len(cleaned) < 4:
+            continue
+        if not re.search(r"[A-Za-z]{2,}", cleaned):
+            continue
+        normalized_chunks.append(cleaned)
+    return "\n".join(normalized_chunks[:400]).strip()
+
+
+def extract_docx_document_text(path: Path) -> str:
+    with zipfile.ZipFile(path) as archive:
+        xml_parts = []
+        for member in archive.namelist():
+            if not member.startswith("word/") or not member.endswith(".xml"):
+                continue
+            try:
+                xml_parts.append(archive.read(member).decode("utf-8", errors="ignore"))
+            except Exception:
+                continue
+    text_parts = []
+    for xml_text in xml_parts:
+        try:
+            root = ET.fromstring(xml_text)
+            text_parts.extend(node.text or "" for node in root.iter() if node.text)
+        except ET.ParseError:
+            text_parts.append(re.sub(r"<[^>]+>", " ", xml_text))
+    return re.sub(r"\s+\n", "\n", re.sub(r"[ \t]+", " ", "\n".join(text_parts))).strip()
+
+
+def extract_agreement_document_text(path: Path) -> dict:
+    suffix = path.suffix.lower()
+    data = path.read_bytes()
+    extracted_text = ""
+    extraction_method = "binary"
+    extraction_warning = None
+
+    try:
+        if suffix == ".docx":
+            extracted_text = extract_docx_document_text(path)
+            extraction_method = "docx_xml"
+        elif suffix in {".pdf", ".doc"}:
+            extracted_text = extract_printable_document_text(data)
+            extraction_method = "binary_strings"
+        elif suffix in {".jpg", ".jpeg", ".png", ".webp"}:
+            extracted_text = ""
+            extraction_method = "image_requires_vision"
+            extraction_warning = "Image-based agreements need manual or vision review because text extraction is limited."
+        else:
+            extracted_text = extract_printable_document_text(data)
+    except Exception as exc:
+        extraction_warning = f"Document text extraction failed: {str(exc)[:180]}"
+        extracted_text = extract_printable_document_text(data)
+
+    cleaned = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", extracted_text or "")).strip()
+    if len(cleaned) > 12000:
+        cleaned = cleaned[:12000].rstrip() + "…"
+
+    return {
+        "text": cleaned,
+        "method": extraction_method,
+        "warning": extraction_warning,
+    }
+
+
+def build_agreement_document_review_fallback(release: dict, trigger: dict, extracted: dict, now: str) -> dict:
+    text = (extracted.get("text") or "").strip()
+    normalized = text.lower()
+    artists = [item.lower() for item in extract_artist_names(release) if item]
+    release_title = (release.get("title") or "").strip().lower()
+
+    has_license_term = any(token in normalized for token in ["license", "licence", "lease", "agreement", "contract"])
+    has_distribution_term = any(token in normalized for token in ["distribution", "streaming", "spotify", "apple music", "youtube", "commercial use", "monetiz", "release"])
+    has_beat_term = any(token in normalized for token in ["beat", "instrumental", "producer", "prod.", "non-exclusive", "exclusive"])
+    has_signature_term = any(token in normalized for token in ["signature", "signed", "effective date", "date", "invoice", "order id", "receipt"])
+    matched_release_signals = []
+
+    if release_title and release_title in normalized:
+        matched_release_signals.append("release_title")
+    if any(artist and artist in normalized for artist in artists):
+        matched_release_signals.append("artist_name")
+
+    missing_items = []
+    if not has_license_term:
+        missing_items.append("Clear license or agreement wording")
+    if not has_distribution_term:
+        missing_items.append("Language granting distribution, streaming, or commercial release rights")
+    if not matched_release_signals:
+        missing_items.append("Artist or release identifiers that connect the document to this submission")
+    if not has_signature_term:
+        missing_items.append("Signature, invoice, order confirmation, or dated proof")
+
+    if not text:
+        status = "manual_review_required"
+        summary = "A document was uploaded, but text extraction could not verify the license terms. Manual review is still needed."
+    elif has_license_term and has_distribution_term and (matched_release_signals or has_beat_term):
+        status = "appears_valid"
+        summary = "The uploaded agreement appears to describe a usable beat/license arrangement for this release, but staff should still confirm the commercial rights scope."
+    elif has_license_term and (has_distribution_term or has_beat_term):
+        status = "needs_manual_review"
+        summary = "The uploaded agreement looks relevant, but it is missing enough detail that staff should confirm the rights before approval."
+    else:
+        status = "insufficient"
+        summary = "The uploaded document does not clearly show a license or distribution right for the flagged audio."
+
+    findings = []
+    if has_license_term:
+        findings.append("License/agreement language detected")
+    if has_distribution_term:
+        findings.append("Commercial/distribution language detected")
+    if has_beat_term:
+        findings.append("Beat or producer terminology detected")
+    if matched_release_signals:
+        findings.append(f"Matched release signals: {', '.join(matched_release_signals)}")
+    if extracted.get("warning"):
+        findings.append(extracted["warning"])
+
+    return {
+        "status": status,
+        "summary": summary,
+        "confidence": 0.42 if status == "manual_review_required" else (0.72 if status == "appears_valid" else 0.55),
+        "findings": findings[:6],
+        "missing_items": missing_items[:6],
+        "matched_release_signals": matched_release_signals,
+        "concerns": [] if status == "appears_valid" else missing_items[:4],
+        "trigger": trigger,
+        "document_path": release.get("agreement_document_path"),
+        "document_uploaded_at": release.get("agreement_document_uploaded_at"),
+        "moderation_checked_at": release.get("moderation_checked_at"),
+        "extraction_method": extracted.get("method"),
+        "extraction_warning": extracted.get("warning"),
+        "text_excerpt": text[:1200] if text else "",
+        "provider": "heuristic",
+        "model": None,
+        "reviewed_at": now,
+        "source_version": 1,
+    }
+
+
+async def generate_release_agreement_document_review(release: dict, moderation_details: Optional[dict] = None) -> Optional[dict]:
+    trigger = extract_release_agreement_review_signal(release, moderation_details)
+    if not trigger:
+        return None
+
+    stored_path = (release.get("agreement_document_path") or "").strip()
+    if not stored_path:
+        return None
+
+    path = Path(stored_path)
+    if not path.exists() or not path.is_file():
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    extracted = await asyncio.to_thread(extract_agreement_document_text, path)
+    fallback = build_agreement_document_review_fallback(release, trigger, extracted, now)
+
+    model = (
+        os.environ.get("AGREEMENT_DOCUMENT_REVIEW_MODEL")
+        or os.environ.get("ADMIN_QUEUE_AI_MODEL")
+        or ""
+    ).strip()
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    enabled = os.environ.get("AGREEMENT_DOCUMENT_REVIEW_ENABLED", "true").lower() not in {"0", "false", "no"}
+
+    if not enabled or not model or not api_key or not extracted.get("text"):
+        return fallback
+
+    try:
+        from openai import OpenAI  # type: ignore
+
+        client = OpenAI(api_key=api_key)
+        payload = {
+            "release_title": release.get("title"),
+            "artists": extract_artist_names(release),
+            "label_name": release.get("label_name"),
+            "is_cover_song": bool(release.get("is_cover_song")),
+            "cover_song_license_requested": bool(release.get("cover_song_license_requested")),
+            "trigger": trigger,
+            "document_name": release.get("agreement_document_original_filename"),
+            "document_excerpt": extracted.get("text"),
+        }
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You review beat leases, producer agreements, and license documents for music distribution compliance.\n"
+                        "Return JSON only with keys: status, summary, confidence, findings, missing_items, matched_release_signals, concerns.\n"
+                        "Allowed status values: appears_valid, needs_manual_review, insufficient.\n"
+                        "Do not quote long document passages. Keep summary under 240 characters. Base your answer only on the provided JSON."
+                    ),
+                },
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
+            temperature=0.1,
+            max_tokens=350,
+            response_format={"type": "json_object"},
+        )
+        raw_text = (completion.choices[0].message.content or "").strip()
+        parsed = json.loads(raw_text)
+        return {
+            "status": (parsed.get("status") or fallback["status"]).strip(),
+            "summary": (parsed.get("summary") or fallback["summary"]).strip()[:240],
+            "confidence": max(0.0, min(1.0, float(parsed.get("confidence") or fallback["confidence"] or 0.0))),
+            "findings": [str(item).strip() for item in (parsed.get("findings") or []) if str(item).strip()][:6],
+            "missing_items": [str(item).strip() for item in (parsed.get("missing_items") or []) if str(item).strip()][:6],
+            "matched_release_signals": [str(item).strip() for item in (parsed.get("matched_release_signals") or []) if str(item).strip()][:6],
+            "concerns": [str(item).strip() for item in (parsed.get("concerns") or []) if str(item).strip()][:6],
+            "trigger": trigger,
+            "document_path": release.get("agreement_document_path"),
+            "document_uploaded_at": release.get("agreement_document_uploaded_at"),
+            "moderation_checked_at": release.get("moderation_checked_at"),
+            "extraction_method": extracted.get("method"),
+            "extraction_warning": extracted.get("warning"),
+            "text_excerpt": (extracted.get("text") or "")[:1200],
+            "provider": "openai",
+            "model": model,
+            "reviewed_at": now,
+            "source_version": 1,
+        }
+    except Exception as exc:
+        fallback["provider"] = "fallback_error"
+        fallback["model"] = model or None
+        fallback["error"] = str(exc)[:220]
+        return fallback
+
+
+async def maybe_refresh_release_agreement_document_review(
+    release_id: str,
+    *,
+    release: Optional[dict] = None,
+    moderation_details: Optional[dict] = None,
+    force: bool = False,
+) -> Optional[dict]:
+    release = release or await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        return None
+
+    if not release.get("agreement_document_path"):
+        await db.releases.update_one({"id": release_id}, {"$set": {"agreement_document_review": None}})
+        return None
+
+    trigger = extract_release_agreement_review_signal(release, moderation_details)
+    if not trigger and not force:
+        return None
+
+    existing = release.get("agreement_document_review") or {}
+    if (
+        not force
+        and existing.get("source_version") == 1
+        and existing.get("document_path") == release.get("agreement_document_path")
+        and existing.get("document_uploaded_at") == release.get("agreement_document_uploaded_at")
+        and existing.get("moderation_checked_at") == release.get("moderation_checked_at")
+    ):
+        return existing
+
+    review = await generate_release_agreement_document_review(release, moderation_details)
+    if review is None and force:
+        review = {
+            "status": "manual_review_required",
+            "summary": "The document was uploaded, but there is not enough moderation context yet to auto-review it.",
+            "confidence": 0.25,
+            "findings": [],
+            "missing_items": [],
+            "matched_release_signals": [],
+            "concerns": [],
+            "trigger": trigger,
+            "document_path": release.get("agreement_document_path"),
+            "document_uploaded_at": release.get("agreement_document_uploaded_at"),
+            "moderation_checked_at": release.get("moderation_checked_at"),
+            "extraction_method": None,
+            "extraction_warning": None,
+            "text_excerpt": "",
+            "provider": "manual_context_missing",
+            "model": None,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "source_version": 1,
+        }
+    if review is None:
+        return None
+
+    await db.releases.update_one({"id": release_id}, {"$set": {"agreement_document_review": review}})
+    return review
 
 
 async def run_release_moderation_pipeline(release_id: str):
@@ -11432,7 +11779,11 @@ async def send_trial_reminder_email_for_user(user: dict, *, days_left: int, forc
     recipient_email = (locked_user.get("email") or "").strip()
     user_name = (locked_user.get("name") or locked_user.get("artist_name") or locked_user.get("label_name") or "").strip() or None
     plan = (locked_user.get("subscription_plan") or locked_user.get("active_paid_plan") or locked_user.get("plan") or "").strip().lower()
-    trial_ends_at = (locked_user.get("subscription_current_period_end") or "").strip() or None
+    trial_ends_at = (
+        (locked_user.get("subscription_current_period_end") or "").strip()
+        or (locked_user.get("trial_offer_expires_at") or "").strip()
+        or None
+    )
 
     if not recipient_email or not trial_ends_at:
         await db.users.update_one(
@@ -12692,6 +13043,7 @@ def serialize_release(release: dict) -> dict:
         if serialized.get("id") and serialized.get("agreement_document_path")
         else None
     )
+    serialized["agreement_document_review"] = _json_safe_value(serialized.get("agreement_document_review"))
     serialized["platform_links"] = build_platform_links(serialized)
     serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
     serialized["release_format"] = infer_release_format(serialized)
@@ -18824,7 +19176,7 @@ async def download_release_agreement_document(release_id: str, request: Request)
 
 
 @api_router.post("/releases/{release_id}/agreement-document")
-async def upload_release_agreement_document(release_id: str, request: Request, file: UploadFile = File(...)):
+async def upload_release_agreement_document(release_id: str, request: Request, background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload release documents")
@@ -18859,11 +19211,29 @@ async def upload_release_agreement_document(release_id: str, request: Request, f
                 "agreement_document_original_filename": file.filename,
                 "agreement_document_size_bytes": len(content),
                 "agreement_document_uploaded_at": uploaded_at,
+                "agreement_document_review": None,
                 "updated_at": uploaded_at,
             }}
         )
         if release.get("edit_baseline_snapshot"):
             await sync_release_edit_change_summary(release_id)
+        if release.get("moderation_details") or release.get("is_cover_song"):
+            merged_release = {
+                **release,
+                "agreement_document_path": stored_path,
+                "agreement_document_original_filename": file.filename,
+                "agreement_document_size_bytes": len(content),
+                "agreement_document_uploaded_at": uploaded_at,
+                "updated_at": uploaded_at,
+                "agreement_document_review": None,
+            }
+            background_tasks.add_task(
+                maybe_refresh_release_agreement_document_review,
+                release_id,
+                release=merged_release,
+                moderation_details=release.get("moderation_details"),
+                force=True,
+            )
 
         return {"message": "Agreement document uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
     except HTTPException:
@@ -23175,6 +23545,25 @@ async def send_user_trial_reminder(user_id: str, request: Request):
     days_left = max(1, int(-(-remaining.total_seconds() // 86400)))
     result = await send_trial_reminder_email_for_user(target, days_left=days_left, force=True)
     if not result:
+        refreshed_target = await db.users.find_one(
+            {"_id": ObjectId(user_id)},
+            {"_id": 0, "trial_reminder_email_error": 1, "trial_reminder_email_status": 1},
+        )
+        reminder_error = (refreshed_target or {}).get("trial_reminder_email_error")
+        reminder_status = ((refreshed_target or {}).get("trial_reminder_email_status") or "").strip().lower()
+
+        if reminder_error:
+            status_code = 500
+            normalized_error = reminder_error.strip().lower()
+            if "missing recipient email" in normalized_error or "trial end date" in normalized_error:
+                status_code = 400
+            elif "not configured" in normalized_error:
+                status_code = 503
+            raise HTTPException(status_code=status_code, detail=reminder_error)
+
+        if reminder_status == "processing":
+            raise HTTPException(status_code=409, detail="Trial reminder is already being processed")
+
         raise HTTPException(status_code=500, detail="Trial reminder email could not be sent")
 
     return {

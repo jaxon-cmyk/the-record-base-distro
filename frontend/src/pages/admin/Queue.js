@@ -136,6 +136,13 @@ const moderationConfig = {
   PENDING: { label: 'Pending Scan', className: 'bg-surface-elevated text-gray-300 border border-white/10' },
 };
 
+const agreementReviewConfig = {
+  appears_valid: { label: 'AI license check: looks usable', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
+  needs_manual_review: { label: 'AI license check: review needed', className: 'bg-amber-500/10 text-amber-200 border border-amber-500/30' },
+  manual_review_required: { label: 'AI license check: manual review', className: 'bg-amber-500/10 text-amber-200 border border-amber-500/30' },
+  insufficient: { label: 'AI license check: weak proof', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
+};
+
 export default function AdminQueue() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
@@ -1040,7 +1047,7 @@ export default function AdminQueue() {
                       <div className="mt-3 p-3 rounded bg-surface-elevated border border-white/5">
                         <div className="flex items-center gap-2 mb-2">
                           <FileText className="w-4 h-4 text-emerald-300" />
-                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">Release Document</p>
+                          <p className="text-xs text-gray-500 uppercase tracking-[0.2em]">License / Beat Agreement</p>
                         </div>
                         <p className="text-sm text-white">
                           {release.agreement_document_original_filename || 'Beat / license agreement'}
@@ -1050,16 +1057,50 @@ export default function AdminQueue() {
                             Uploaded {new Date(release.agreement_document_uploaded_at).toLocaleString()}
                           </p>
                         )}
+                        {release.agreement_document_review?.status && (
+                          <>
+                            <div className={`inline-flex mt-2 px-2.5 py-1 rounded-full text-[11px] uppercase tracking-[0.18em] ${
+                              agreementReviewConfig[release.agreement_document_review.status]?.className || 'bg-white/5 text-gray-300 border border-white/10'
+                            }`}>
+                              {agreementReviewConfig[release.agreement_document_review.status]?.label || `AI license check: ${release.agreement_document_review.status.replace(/_/g, ' ')}`}
+                            </div>
+                            {release.agreement_document_review.summary && (
+                              <p className="text-xs text-gray-300 mt-2 whitespace-pre-wrap">
+                                {release.agreement_document_review.summary}
+                              </p>
+                            )}
+                            {Array.isArray(release.agreement_document_review.missing_items) && release.agreement_document_review.missing_items.length > 0 && (
+                              <p className="text-xs text-amber-200 mt-2">
+                                Missing: {release.agreement_document_review.missing_items.join(', ')}
+                              </p>
+                            )}
+                            {release.agreement_document_review.reviewed_at && (
+                              <p className="text-xs text-gray-500 mt-1">
+                                Reviewed {new Date(release.agreement_document_review.reviewed_at).toLocaleString()}
+                              </p>
+                            )}
+                          </>
+                        )}
                         {release.agreement_document_url && (
-                          <a
-                            href={release.agreement_document_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 mt-2 text-xs text-[#66a8ff] hover:text-white"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            Open document
-                          </a>
+                          <div className="flex flex-wrap items-center gap-3 mt-2">
+                            <a
+                              href={release.agreement_document_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-xs text-[#66a8ff] hover:text-white"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Open document
+                            </a>
+                            <a
+                              href={release.agreement_document_url}
+                              className="inline-flex items-center gap-1 text-xs text-[#66a8ff] hover:text-white"
+                              download
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              Download document
+                            </a>
+                          </div>
                         )}
                       </div>
                     )}
