@@ -81,6 +81,7 @@ import AdminExport from "./pages/admin/Export";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
 import AdminSiteStaff from "./pages/admin/SiteStaff";
+import AdminAccountManagers from "./pages/admin/AccountManagers";
 import AdminUsers from "./pages/admin/Users";
 import AdminLyrics from "./pages/admin/Lyrics";
 import AdminCareers from "./pages/admin/Careers";
@@ -481,6 +482,11 @@ function App() {
           <Route path="/admin/site-staff" element={
             <AdminRoute requiredRoles={adminPanelRoles.siteStaff}>
               <AdminSiteStaff />
+            </AdminRoute>
+          } />
+          <Route path="/admin/account-managers" element={
+            <AdminRoute requiredRoles={adminPanelRoles.accountManagers}>
+              <AdminAccountManagers />
             </AdminRoute>
           } />
           <Route path="/admin/careers" element={

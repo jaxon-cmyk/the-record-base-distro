@@ -184,6 +184,7 @@ LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
 ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
+ACCOUNT_MANAGER_UPLOAD_DIR = UPLOADS_ROOT / "account-managers"
 CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
@@ -265,6 +266,7 @@ PUBLIC_UPLOAD_DIRECTORIES = {
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
     "site-staff": SITE_STAFF_UPLOAD_DIR,
     "affiliates": AFFILIATE_UPLOAD_DIR,
+    "account-managers": ACCOUNT_MANAGER_UPLOAD_DIR,
 }
 
 
@@ -300,6 +302,7 @@ def ensure_upload_dirs() -> None:
     ARTIST_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    ACCOUNT_MANAGER_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CHROMAPRINT_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -4635,6 +4638,106 @@ async def load_site_staff_cards(include_inactive: bool = False) -> List[dict]:
 def resolve_site_staff_image_url(image_url: Optional[str]) -> Optional[str]:
     value = (image_url or "").strip()
     return value or None
+
+
+def resolve_account_manager_image_url(image_url: Optional[str]) -> Optional[str]:
+    value = (image_url or "").strip()
+    return value or None
+
+
+def serialize_account_manager(card: Optional[dict]) -> Optional[dict]:
+    if not card:
+        return None
+    return {
+        "id": str(card.get("_id")) if card.get("_id") else card.get("id"),
+        "name": card.get("name"),
+        "title": card.get("title"),
+        "email": card.get("email"),
+        "phone": card.get("phone"),
+        "image_url": card.get("image_url"),
+        "bio": card.get("bio"),
+        "calendar_url": card.get("calendar_url"),
+        "active": bool(card.get("active", True)),
+        "created_at": card.get("created_at"),
+        "updated_at": card.get("updated_at"),
+    }
+
+
+def is_user_account_manager_eligible(user: Optional[dict]) -> bool:
+    if not user:
+        return False
+    plan_values = [
+        user.get("active_paid_plan"),
+        user.get("plan"),
+        user.get("current_plan"),
+        user.get("subscription_plan"),
+        user.get("plan_type"),
+    ]
+    normalized_plans = {str(value or "").strip().lower() for value in plan_values if str(value or "").strip()}
+    if normalized_plans.intersection({"label", "enterprise", "partner"}):
+        return True
+    if user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"):
+        return True
+    if user.get("team_id") and user.get("role") in {"label_owner", "label_manager", "artist", "viewer"}:
+        return True
+    return False
+
+
+async def load_account_manager_by_id(manager_id: Optional[str]) -> Optional[dict]:
+    normalized = str(manager_id or "").strip()
+    if not normalized:
+        return None
+    return await db.account_managers.find_one({"id": normalized}, {"_id": 0})
+
+
+async def get_account_manager_assignment_for_user(user: Optional[dict]) -> dict:
+    if not user:
+        return {"eligible": False, "source": None, "manager": None}
+
+    eligible = is_user_account_manager_eligible(user)
+    direct_manager = await load_account_manager_by_id(user.get("account_manager_id"))
+    if direct_manager and direct_manager.get("active", True):
+        return {
+            "eligible": eligible,
+            "source": "direct",
+            "manager": serialize_account_manager(direct_manager),
+        }
+
+    team_id = str(get_effective_team_id(user) or "").strip()
+    if team_id:
+        team_members = await db.users.find(
+            {
+                "team_id": team_id,
+                "account_manager_id": {"$exists": True, "$nin": [None, ""]},
+            },
+            {
+                "_id": 1,
+                "role": 1,
+                "account_manager_id": 1,
+            },
+        ).to_list(25)
+        prioritized_members = sorted(
+            team_members,
+            key=lambda member: (
+                0 if member.get("role") == "label_owner" else 1,
+                0 if str(member.get("_id") or "") == team_id else 1,
+                str(member.get("_id") or ""),
+            ),
+        )
+        for member in prioritized_members:
+            inherited_manager = await load_account_manager_by_id(member.get("account_manager_id"))
+            if inherited_manager and inherited_manager.get("active", True):
+                return {
+                    "eligible": eligible,
+                    "source": "team",
+                    "manager": serialize_account_manager(inherited_manager),
+                }
+
+    return {
+        "eligible": eligible,
+        "source": None,
+        "manager": None,
+    }
 
 
 def normalize_affiliate_slug(value: Optional[str], name: str = "") -> str:
@@ -11421,6 +11524,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "lyrics": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
     "staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "site_staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "account_managers": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo", "support_agent"},
     "marketing": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
     "compliance": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo"},
     "affiliates": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
@@ -13225,6 +13329,28 @@ class SiteStaffCardUpdate(BaseModel):
     active: Optional[bool] = None
 
 
+class AccountManagerCreate(BaseModel):
+    name: str
+    title: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    image_url: Optional[str] = None
+    bio: Optional[str] = None
+    calendar_url: Optional[str] = None
+    active: bool = True
+
+
+class AccountManagerUpdate(BaseModel):
+    name: Optional[str] = None
+    title: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    image_url: Optional[str] = None
+    bio: Optional[str] = None
+    calendar_url: Optional[str] = None
+    active: Optional[bool] = None
+
+
 class AffiliatePageCreate(BaseModel):
     slug: Optional[str] = None
     name: str
@@ -14002,6 +14128,7 @@ async def accept_agreement(request: Request):
 @api_router.get("/auth/me")
 async def get_me(request: Request):
     user = await get_current_user(request)
+    account_manager_assignment = await get_account_manager_assignment_for_user(user)
     return {
         "id": user["_id"],
         "email": user["email"],
@@ -14033,7 +14160,10 @@ async def get_me(request: Request):
         "w9_verified": is_w9_verified(user),
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
-        "created_at": user.get("created_at")
+        "created_at": user.get("created_at"),
+        "account_manager_eligible": account_manager_assignment.get("eligible", False),
+        "account_manager_assignment_source": account_manager_assignment.get("source"),
+        "account_manager": account_manager_assignment.get("manager"),
     }
 
 
@@ -19748,6 +19878,92 @@ async def upload_site_staff_image(request: Request, file: UploadFile = File(...)
     }
 
 
+@api_router.get("/admin/account-managers")
+async def get_admin_account_managers(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "account_managers")
+    managers = await db.account_managers.find({}, {"_id": 0}).sort([("active", -1), ("name", 1)]).to_list(500)
+    return [serialize_account_manager(manager) for manager in managers]
+
+
+@api_router.post("/admin/account-managers")
+async def create_account_manager(payload: AccountManagerCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "account_managers")
+
+    now = datetime.now(timezone.utc).isoformat()
+    manager_doc = {
+        "id": str(uuid.uuid4()),
+        "name": payload.name.strip(),
+        "title": (payload.title or "").strip() or None,
+        "email": (payload.email or "").strip() or None,
+        "phone": (payload.phone or "").strip() or None,
+        "image_url": resolve_account_manager_image_url(payload.image_url),
+        "bio": (payload.bio or "").strip() or None,
+        "calendar_url": (payload.calendar_url or "").strip() or None,
+        "active": bool(payload.active),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.account_managers.insert_one(manager_doc)
+    return serialize_account_manager(manager_doc)
+
+
+@api_router.patch("/admin/account-managers/{manager_id}")
+async def update_account_manager(manager_id: str, payload: AccountManagerUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "account_managers")
+
+    existing = await db.account_managers.find_one({"id": manager_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Account manager not found")
+
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "name" in update_dict:
+        update_dict["name"] = update_dict["name"].strip()
+    if "title" in update_dict:
+        update_dict["title"] = (update_dict["title"] or "").strip() or None
+    if "email" in update_dict:
+        update_dict["email"] = (update_dict["email"] or "").strip() or None
+    if "phone" in update_dict:
+        update_dict["phone"] = (update_dict["phone"] or "").strip() or None
+    if "image_url" in update_dict:
+        update_dict["image_url"] = resolve_account_manager_image_url(update_dict["image_url"])
+    if "bio" in update_dict:
+        update_dict["bio"] = (update_dict["bio"] or "").strip() or None
+    if "calendar_url" in update_dict:
+        update_dict["calendar_url"] = (update_dict["calendar_url"] or "").strip() or None
+    if "active" in update_dict:
+        update_dict["active"] = bool(update_dict["active"])
+
+    if not update_dict:
+        raise HTTPException(status_code=400, detail="No valid fields to update")
+
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.account_managers.update_one({"id": manager_id}, {"$set": update_dict})
+    updated = await db.account_managers.find_one({"id": manager_id}, {"_id": 0})
+    return serialize_account_manager(updated)
+
+
+@api_router.delete("/admin/account-managers/{manager_id}")
+async def delete_account_manager(manager_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "account_managers")
+
+    result = await db.account_managers.delete_one({"id": manager_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Account manager not found")
+    await db.users.update_many({"account_manager_id": manager_id}, {"$set": {"account_manager_id": None}})
+    return {"message": "Account manager deleted"}
+
+
+@api_router.post("/admin/account-managers/upload-image")
+async def upload_account_manager_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "account_managers")
+    return await upload_image_file(file, upload_dir=ACCOUNT_MANAGER_UPLOAD_DIR, url_prefix="/uploads/account-managers")
+
+
 @api_router.get("/public/affiliates/{slug}")
 async def get_public_affiliate_page(slug: str):
     page = await db.affiliate_pages.find_one({"slug": normalize_affiliate_slug(slug)}, {"_id": 0})
@@ -22039,6 +22255,10 @@ async def get_all_users(request: Request):
         u["active_paid_plan"] = subscription.get("plan") if subscription else None
         u["has_paid_subscription"] = bool(subscription)
         u["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
+        account_manager_assignment = await get_account_manager_assignment_for_user(u)
+        u["account_manager_eligible"] = account_manager_assignment.get("eligible", False)
+        u["account_manager_assignment_source"] = account_manager_assignment.get("source")
+        u["account_manager"] = account_manager_assignment.get("manager")
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list
@@ -22619,6 +22839,15 @@ async def update_user(user_id: str, request: Request):
         update_fields["enterprise_access_enabled"] = bool(body["enterprise_access_enabled"])
     if "enterprise_partner" in body:
         update_fields["enterprise_partner"] = bool(body["enterprise_partner"])
+    if "account_manager_id" in body:
+        manager_id = str(body.get("account_manager_id") or "").strip()
+        if manager_id:
+            manager = await db.account_managers.find_one({"id": manager_id}, {"_id": 0, "id": 1})
+            if not manager:
+                raise HTTPException(status_code=400, detail="Account manager not found")
+            update_fields["account_manager_id"] = manager_id
+        else:
+            update_fields["account_manager_id"] = None
     if "team_seat_limit" in body or "seat_limit" in body or "max_team_seats" in body:
         seat_limit = normalize_seat_limit(body.get("team_seat_limit", body.get("seat_limit", body.get("max_team_seats"))))
         update_fields["team_seat_limit"] = seat_limit

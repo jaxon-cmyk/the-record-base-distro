@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './Prote
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Sparkles, FileSearch
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Sparkles, FileSearch, Phone, CalendarDays, UserRound
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -32,6 +32,7 @@ import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
 import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
+import { getBackendBaseUrl } from '../lib/backendUrl';
 import { paymentsAPI } from '../lib/api';
 import { toast } from './ui/sonner';
 
@@ -55,6 +56,7 @@ const adminNavItems = [
   { path: '/admin/legal', label: 'Legal', roles: adminPanelRoles.legal, icon: FileText, group: 'Publishing' },
   { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff, group: 'People' },
   { path: '/admin/site-staff', label: 'Public Staff', roles: adminPanelRoles.siteStaff, icon: Crown, group: 'People' },
+  { path: '/admin/account-managers', label: 'Account Managers', roles: adminPanelRoles.accountManagers, icon: UserRound, group: 'People' },
   { path: '/admin/tickets', label: 'Tickets', roles: adminPanelRoles.tickets, group: 'People' },
   { path: '/admin/users', label: 'Users', roles: adminPanelRoles.users, group: 'People' },
   { path: '/admin/compliance', label: 'Compliance', roles: adminPanelRoles.compliance, icon: Shield, group: 'Security' },
@@ -118,6 +120,16 @@ if (typeof window !== 'undefined') {
   }
 }
 
+function buildManagedImageUrl(imageUrl) {
+  const value = (imageUrl || '').trim();
+  if (!value) return '';
+  if (/^https?:\/\//i.test(value)) return value;
+  if (value.startsWith('/')) {
+    return `${getBackendBaseUrl()}${value}`;
+  }
+  return value;
+}
+
 export function Layout({ children }) {
   const { user, logout } = useAuth();
   const location = useLocation();
@@ -147,6 +159,24 @@ export function Layout({ children }) {
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
   const canAccessTeamManagement = isLabelPlan;
   const canAccessArtistRoster = canAccessRoster(user) || isAdmin;
+  const accountManager = user?.account_manager || null;
+  const accountManagerPlanLabel = ['label', 'enterprise', 'partner'].includes((displayPlan || '').toLowerCase())
+    ? (displayPlan || '').toLowerCase()
+    : (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner)
+      ? 'enterprise'
+      : user?.team_id
+        ? 'label'
+        : (displayPlan || '').toLowerCase();
+  const accountManagerEligible = Boolean(
+    user?.account_manager_eligible
+    && (
+      ['label', 'enterprise', 'partner'].includes((displayPlan || '').toLowerCase())
+      || Boolean(user?.team_id)
+      || Boolean(user?.enterprise_portal_enabled)
+      || Boolean(user?.enterprise_access_enabled)
+      || Boolean(user?.enterprise_partner)
+    )
+  );
 
   useEffect(() => {
     if (!isAdminHost || typeof document === 'undefined') return undefined;
@@ -839,6 +869,91 @@ export function Layout({ children }) {
           </div>
         )}
         <AnnouncementBanner />
+        {accountManagerEligible && (
+          <div className="px-4 sm:px-6 lg:px-8 pt-6">
+            <div className="mx-auto max-w-[1680px] rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.16),transparent_32%),linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.02))] p-5 sm:p-6">
+              <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-4">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-white/[0.05]">
+                    {accountManager?.image_url ? (
+                      <img src={buildManagedImageUrl(accountManager.image_url)} alt={accountManager.name || 'Account manager'} className="h-full w-full object-cover" />
+                    ) : (
+                      <UserRound className="h-7 w-7 text-[#66a8ff]" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Badge className="border-[#66a8ff]/30 bg-[#0070f3]/10 text-[#9fc8ff]">Account Manager</Badge>
+                      <Badge className="border-white/10 bg-white/[0.04] text-white/70 capitalize">{accountManagerPlanLabel} plan</Badge>
+                    </div>
+                    {accountManager ? (
+                      <>
+                        <h2 className="mt-3 font-unbounded text-xl text-white">{accountManager.name}</h2>
+                        <p className="mt-1 text-sm text-gray-300">{accountManager.title || 'Dedicated account support'}</p>
+                        {accountManager.bio && (
+                          <p className="mt-3 max-w-3xl text-sm leading-6 text-gray-400">{accountManager.bio}</p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <h2 className="mt-3 font-unbounded text-xl text-white">Your Account Manager</h2>
+                        <p className="mt-2 max-w-3xl text-sm leading-6 text-gray-400">
+                          Your plan includes a dedicated account contact. We&apos;re still assigning the right person to your account right now.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {accountManager && (
+                  <div className="flex w-full max-w-md flex-col gap-3 lg:items-end">
+                    <div className="grid w-full gap-3 sm:grid-cols-2">
+                      <div className="rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
+                        <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-gray-500">
+                          <Mail className="h-3.5 w-3.5" />
+                          Email
+                        </p>
+                        <p className="mt-2 truncate text-sm text-white">{accountManager.email || 'Not set'}</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
+                        <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-gray-500">
+                          <Phone className="h-3.5 w-3.5" />
+                          Phone
+                        </p>
+                        <p className="mt-2 truncate text-sm text-white">{accountManager.phone || 'Not set'}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      {accountManager.email && (
+                        <a href={`mailto:${accountManager.email}`}>
+                          <Button className="bg-white text-black hover:bg-white/90">
+                            <Mail className="mr-2 h-4 w-4" />
+                            Email Manager
+                          </Button>
+                        </a>
+                      )}
+                      {accountManager.phone && (
+                        <a href={`tel:${accountManager.phone}`}>
+                          <Button variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+                            <Phone className="mr-2 h-4 w-4" />
+                            Call
+                          </Button>
+                        </a>
+                      )}
+                      {accountManager.calendar_url && (
+                        <a href={accountManager.calendar_url} target="_blank" rel="noreferrer">
+                          <Button variant="outline" className="border-[#66a8ff]/20 bg-[#0070f3]/10 text-[#9fc8ff] hover:bg-[#0070f3]/15">
+                            <CalendarDays className="mr-2 h-4 w-4" />
+                            Book Time
+                          </Button>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
         {children}
       </main>
       <SiteFooter />

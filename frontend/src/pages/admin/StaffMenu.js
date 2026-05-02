@@ -76,6 +76,7 @@ const sections = [
     items: [
       { label: 'Staff', href: '/admin/staff', icon: Users, tone: 'from-blue-500/20 to-cyan-400/10', roles: adminPanelRoles.staff },
       { label: 'Public Staff', href: '/admin/site-staff', icon: Users, tone: 'from-indigo-500/20 to-violet-400/10', roles: adminPanelRoles.siteStaff },
+      { label: 'Account Managers', href: '/admin/account-managers', icon: HeartHandshake, tone: 'from-sky-500/20 to-cyan-400/10', roles: adminPanelRoles.accountManagers },
       { label: 'Tickets', href: '/admin/tickets', icon: BellRing, tone: 'from-amber-500/20 to-orange-400/10', roles: adminPanelRoles.tickets },
       { label: 'Users', href: '/admin/users', icon: Users, tone: 'from-violet-500/20 to-fuchsia-400/10', roles: adminPanelRoles.users },
     ],

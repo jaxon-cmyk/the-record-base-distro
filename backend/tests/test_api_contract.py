@@ -742,6 +742,130 @@ def test_live_catalog_scan_still_matches_single_when_existing_single_has_same_is
     assert result["matched"][0]["match_reason"] in {"title_artist_date", "track_isrc"}
 
 
+def test_get_account_manager_assignment_for_user_prefers_direct_assignment(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if all(doc.get(key) == value for key, value in query.items()):
+                    return dict(doc)
+            return None
+
+        def find(self, query=None, projection=None):
+            query = query or {}
+            results = []
+            for doc in self.docs:
+                include = True
+                for key, value in query.items():
+                    doc_value = doc.get(key)
+                    if isinstance(value, dict):
+                        if "$exists" in value:
+                            exists = key in doc and doc_value is not None
+                            if exists != bool(value["$exists"]):
+                                include = False
+                                break
+                        if "$nin" in value and doc_value in value["$nin"]:
+                            include = False
+                            break
+                    elif doc_value != value:
+                        include = False
+                        break
+                if include:
+                    results.append(dict(doc))
+            return FakeCursor(results)
+
+    fake_db = SimpleNamespace(
+        account_managers=FakeCollection([
+            {"id": "mgr-1", "name": "Taylor Support", "active": True},
+        ]),
+        users=FakeCollection([]),
+    )
+    monkeypatch.setattr(server, "db", fake_db)
+
+    assignment = asyncio.run(server.get_account_manager_assignment_for_user({
+        "_id": "user-1",
+        "plan": "label",
+        "account_manager_id": "mgr-1",
+    }))
+
+    assert assignment["eligible"] is True
+    assert assignment["source"] == "direct"
+    assert assignment["manager"]["id"] == "mgr-1"
+
+
+def test_get_account_manager_assignment_for_user_inherits_from_label_team(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if all(doc.get(key) == value for key, value in query.items()):
+                    return dict(doc)
+            return None
+
+        def find(self, query=None, projection=None):
+            query = query or {}
+            results = []
+            for doc in self.docs:
+                include = True
+                for key, value in query.items():
+                    doc_value = doc.get(key)
+                    if isinstance(value, dict):
+                        if "$exists" in value:
+                            exists = key in doc and doc_value is not None
+                            if exists != bool(value["$exists"]):
+                                include = False
+                                break
+                        if "$nin" in value and doc_value in value["$nin"]:
+                            include = False
+                            break
+                    elif doc_value != value:
+                        include = False
+                        break
+                if include:
+                    results.append(dict(doc))
+            return FakeCursor(results)
+
+    fake_db = SimpleNamespace(
+        account_managers=FakeCollection([
+            {"id": "mgr-1", "name": "Taylor Support", "active": True},
+        ]),
+        users=FakeCollection([
+            {"_id": "owner-1", "team_id": "team-1", "role": "label_owner", "account_manager_id": "mgr-1"},
+            {"_id": "member-1", "team_id": "team-1", "role": "artist"},
+        ]),
+    )
+    monkeypatch.setattr(server, "db", fake_db)
+
+    assignment = asyncio.run(server.get_account_manager_assignment_for_user({
+        "_id": "member-1",
+        "team_id": "team-1",
+        "role": "artist",
+        "plan": "artist",
+    }))
+
+    assert assignment["eligible"] is True
+    assert assignment["source"] == "team"
+    assert assignment["manager"]["id"] == "mgr-1"
+
+
 def test_preserve_existing_track_audio_metadata_keeps_audio_links_on_release_edits():
     normalized_tracks = [
         {

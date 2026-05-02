@@ -542,6 +542,17 @@ export const adminAPI = {
   createSiteStaff: (data) => api.post('/admin/site-staff', data),
   updateSiteStaff: (id, data) => api.patch(`/admin/site-staff/${id}`, data),
   deleteSiteStaff: (id) => api.delete(`/admin/site-staff/${id}`),
+  getAccountManagers: () => api.get('/admin/account-managers'),
+  createAccountManager: (data) => api.post('/admin/account-managers', data),
+  updateAccountManager: (id, data) => api.patch(`/admin/account-managers/${id}`, data),
+  deleteAccountManager: (id) => api.delete(`/admin/account-managers/${id}`),
+  uploadAccountManagerImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/account-managers/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getYoutubeResolutionCenter: () => api.get('/admin/youtube-resolution'),
   getYoutubeReleaseOptions: () => api.get('/admin/youtube-resolution/releases'),
   createYoutubeWhitelistRequest: (data) => api.post('/admin/youtube-resolution/whitelist', data),

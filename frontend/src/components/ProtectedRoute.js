@@ -98,6 +98,7 @@ export const adminPanelRoles = {
   lyrics: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'qc_officer'],
   staff: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   siteStaff: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
+  accountManagers: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
   careers: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   users: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   marketing: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
