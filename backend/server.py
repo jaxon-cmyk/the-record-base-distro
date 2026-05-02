@@ -12464,9 +12464,41 @@ def serialize_release(release: dict) -> dict:
     )
     serialized["platform_links"] = build_platform_links(serialized)
     serialized["marketing_settings"] = normalize_marketing_settings(serialized.get("marketing_settings"))
+    serialized["release_format"] = infer_release_format(serialized)
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
     serialized["workflow_status"] = normalize_release_workflow_status(serialized)
     return serialized
+
+
+def normalize_release_format_label(value: Optional[str]) -> Optional[str]:
+    normalized = (value or "").strip()
+    if not normalized:
+        return None
+    lowered = normalized.lower()
+    if lowered == "ep":
+        return "EP"
+    if lowered == "single":
+        return "Single"
+    if lowered == "album":
+        return "Album"
+    return normalized
+
+
+def infer_release_format(release: dict) -> Optional[str]:
+    explicit_value = normalize_release_format_label(release.get("release_format"))
+    if explicit_value:
+        return explicit_value
+
+    genre_value = normalize_release_format_label(release.get("genre"))
+    if genre_value in {"Single", "EP", "Album"}:
+        return genre_value
+
+    tracks = release.get("tracks") or []
+    if len(tracks) <= 1:
+        return "Single"
+    if len(tracks) <= 6:
+        return "EP"
+    return "Album"
 
 
 def normalize_admin_priority(value: Optional[str]) -> str:
@@ -24598,6 +24630,7 @@ async def build_imported_catalog_release_doc(selection: AdminCatalogImportReleas
         "label_name": (selection.label_name or parent_label_name or "The Record Base").strip(),
         "title": normalize_tier_title(selection.release_title or "Untitled Release"),
         "distribution_mode": "music",
+        "release_format": normalize_release_format_label(selection.release_format) or infer_release_format({"tracks": tracks}),
         "genre": (selection.release_format or "Unknown").strip() or "Unknown",
         "language": (selection.language or "en").strip() or "en",
         "release_date": normalize_import_date(selection.release_date) or now[:10],

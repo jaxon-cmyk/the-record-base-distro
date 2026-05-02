@@ -617,6 +617,46 @@ def test_live_catalog_import_sends_notification_email(monkeypatch):
     assert len(sent) == 1
     assert sent[0]["to_email"] == "artist2@example.com"
     assert sent[0]["release"]["title"] == "Imported Song"
+    assert fake_db.releases.docs[0]["release_format"] == "Single"
+
+
+def test_serialize_release_infers_release_format_for_older_imported_album():
+    release = {
+        "id": "release-album-1",
+        "title": "Beginning-End",
+        "genre": "Unknown",
+        "tracks": [
+            {"id": "t1", "title": "Track 1"},
+            {"id": "t2", "title": "Track 2"},
+            {"id": "t3", "title": "Track 3"},
+            {"id": "t4", "title": "Track 4"},
+            {"id": "t5", "title": "Track 5"},
+            {"id": "t6", "title": "Track 6"},
+            {"id": "t7", "title": "Track 7"},
+        ],
+        "imported_from_catalog": True,
+    }
+
+    serialized = server.serialize_release(release)
+
+    assert serialized["release_format"] == "Album"
+
+
+def test_serialize_release_prefers_genre_when_it_contains_release_format():
+    release = {
+        "id": "release-ep-1",
+        "title": "Come Alive",
+        "genre": "EP",
+        "tracks": [
+            {"id": "t1", "title": "Track 1"},
+            {"id": "t2", "title": "Track 2"},
+            {"id": "t3", "title": "Track 3"},
+        ],
+    }
+
+    serialized = server.serialize_release(release)
+
+    assert serialized["release_format"] == "EP"
 
 
 def test_preserve_existing_track_audio_metadata_keeps_audio_links_on_release_edits():

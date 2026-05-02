@@ -247,6 +247,15 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     return Object.entries(groups);
   }, [filteredReleases]);
 
+  const getReleaseTypeLabel = (release) => {
+    const explicitType = (release.release_format || '').trim();
+    if (explicitType) return explicitType;
+    const trackCount = Array.isArray(release.tracks) ? release.tracks.length : 0;
+    if (trackCount <= 1) return 'Single';
+    if (trackCount <= 6) return 'EP';
+    return 'Album';
+  };
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -639,7 +648,8 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           <Calendar className="w-3 h-3" />
                           {release.release_date}
                         </span>
-                        <span>{release.genre}</span>
+                        <span>{getReleaseTypeLabel(release)}</span>
+                        {release.genre && release.genre !== release.release_format && <span>{release.genre}</span>}
                         {release.assigned_artist_name && <span>Artist: {release.assigned_artist_name}</span>}
                         {release.upc && !String(release.upc).startsWith('TRB') && (
                           <span className="font-mono">UPC: {release.upc}</span>
