@@ -470,6 +470,155 @@ def test_live_catalog_import_creates_read_only_distributed_release_for_target_us
     assert imported_release["promo_slug"].startswith("imported-")
 
 
+def test_live_catalog_scan_renumbers_absolute_track_listing_per_release(monkeypatch):
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Track Listing,Track ID,Track Title,Track Version,ISRC,Release Link",
+        "jaxon@therecordbase.com,album-1,CAT-ALBUM,999999999999,Daniel Mennenga,Beginning-End,2026-04-13,11,track-11,Beginning To The End,,ISRC001,https://too.fm/album-1",
+        "jaxon@therecordbase.com,album-1,CAT-ALBUM,999999999999,Daniel Mennenga,Beginning-End,2026-04-13,12,track-12,Love Like HIM,,ISRC002,https://too.fm/album-1",
+        "jaxon@therecordbase.com,album-1,CAT-ALBUM,999999999999,Daniel Mennenga,Beginning-End,2026-04-13,13,track-13,Name of Jesus,,ISRC003,https://too.fm/album-1",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeCollection([]),
+        users=FakeCollection([
+            {
+                "_id": "artist-user-1",
+                "email": "jaxon@therecordbase.com",
+                "name": "Jaxon West",
+                "artist_name": "Daniel Mennenga",
+                "label_name": None,
+                "role": "artist",
+                "team_id": None,
+            }
+        ]),
+    )
+
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = asyncio.run(server.build_live_catalog_scan_result(csv_content))
+
+    assert result["missing_count"] == 1
+    missing_release = result["missing"][0]
+    assert [track["track_number"] for track in missing_release["tracks"]] == [1, 2, 3]
+    assert [track["title"] for track in missing_release["tracks"]] == [
+        "Beginning To The End",
+        "Love Like HIM",
+        "Name of Jesus",
+    ]
+
+
+def test_live_catalog_import_sends_notification_email(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeReleasesCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query=None, projection=None):
+            return FakeCursor(self.docs)
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+            return SimpleNamespace(inserted_id=doc.get("id"))
+
+    class FakeUsersCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query=None, projection=None):
+            return FakeCursor(self.docs)
+
+        async def find_one(self, query, projection=None):
+            if "email" in query:
+                for doc in self.docs:
+                    if str(doc.get("email") or "").lower() == str(query["email"]).lower():
+                        return dict(doc)
+            if "_id" in query:
+                for doc in self.docs:
+                    if str(doc.get("_id")) == str(query["_id"]):
+                        return dict(doc)
+            return None
+
+    fake_db = SimpleNamespace(
+        releases=FakeReleasesCollection([]),
+        users=FakeUsersCollection([
+            {
+                "_id": "artist-user-1",
+                "email": "artist2@example.com",
+                "name": "Artist Two User",
+                "artist_name": "Artist Two",
+                "label_name": None,
+                "role": "artist",
+                "team_id": None,
+            }
+        ]),
+    )
+
+    sent = []
+
+    async def fake_get_current_user(_request):
+        return {"_id": "admin-1", "email": "admin@therecordbase.com", "role": "admin", "plan": "enterprise"}
+
+    async def fake_build_release_slug(_title, _artists, release_id=None):
+        return f"imported-{release_id}"
+
+    async def fake_log_activity_event(**_kwargs):
+        return None
+
+    async def fake_send_catalog_imported_email(**kwargs):
+        sent.append(kwargs)
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "build_release_slug", fake_build_release_slug)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+    monkeypatch.setattr(server, "send_catalog_imported_email", fake_send_catalog_imported_email)
+
+    payload = server.AdminCatalogImportRequest(
+        releases=[
+            {
+                "source_release_id": "live-300",
+                "user_email": "artist2@example.com",
+                "catalog_number": "CAT-300",
+                "upc": "333333333333",
+                "primary_artist": "Artist Two",
+                "release_title": "Imported Song",
+                "release_date": "2026-04-11",
+                "release_format": "Single",
+                "label_name": "Label Two",
+                "language": "en",
+                "target_user_email": "artist2@example.com",
+                "tracks": [
+                    {
+                        "source_track_id": "track-300",
+                        "track_number": 7,
+                        "title": "Imported Song",
+                        "isrc": "QZCCC3333333",
+                        "preview_url": "https://toolost.com/track/300",
+                    }
+                ],
+            }
+        ]
+    )
+
+    result = asyncio.run(server.import_live_catalog_releases(payload, request=SimpleNamespace()))
+
+    assert result["imported_count"] == 1
+    assert len(sent) == 1
+    assert sent[0]["to_email"] == "artist2@example.com"
+    assert sent[0]["release"]["title"] == "Imported Song"
+
+
 def test_preserve_existing_track_audio_metadata_keeps_audio_links_on_release_edits():
     normalized_tracks = [
         {

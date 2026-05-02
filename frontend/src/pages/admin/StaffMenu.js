@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminPanelRoles } from '../../components/ProtectedRoute';
+import { useAuth } from '../../contexts/AuthContext';
 
 const sections = [
   {
@@ -120,7 +121,16 @@ function MenuCard({ item }) {
 }
 
 export default function AdminStaffMenu() {
-  const totalItems = sections.reduce((count, section) => count + section.items.length, 0);
+  const { user } = useAuth();
+  const canOpenBoardroom = adminPanelRoles.boardroom.includes(user?.role);
+  const canOpenQueue = adminPanelRoles.queue.includes(user?.role);
+  const visibleSections = sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => item.roles.includes(user?.role)),
+    }))
+    .filter((section) => section.items.length > 0);
+  const totalItems = visibleSections.reduce((count, section) => count + section.items.length, 0);
 
   return (
     <Layout>
@@ -144,19 +154,25 @@ export default function AdminStaffMenu() {
             people, or enterprise operations.
           </p>
 
-          <div className="mt-6 flex flex-wrap gap-3">
-            <Button asChild className="bg-white text-black hover:bg-white/90">
-              <Link to="/admin/boardroom">Open boardroom</Link>
-            </Button>
-            <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-              <Link to="/admin/queue">Go to queue</Link>
-            </Button>
-          </div>
+          {(canOpenBoardroom || canOpenQueue) && (
+            <div className="mt-6 flex flex-wrap gap-3">
+              {canOpenBoardroom && (
+                <Button asChild className="bg-white text-black hover:bg-white/90">
+                  <Link to="/admin/boardroom">Open boardroom</Link>
+                </Button>
+              )}
+              {canOpenQueue && (
+                <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+                  <Link to="/admin/queue">Go to queue</Link>
+                </Button>
+              )}
+            </div>
+          )}
         </motion.div>
       </div>
 
       <div className="mt-8 grid gap-8">
-        {sections.map((section, index) => (
+        {visibleSections.map((section, index) => (
           <motion.section
             key={section.title}
             initial={{ opacity: 0, y: 16 }}

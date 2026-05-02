@@ -12,14 +12,23 @@ import {
 } from '../../components/ui/dialog';
 import { 
   Users, UserPlus, Loader2, Crown, Shield, 
-  ClipboardCheck, Headphones, Trash2
+  ClipboardCheck, Headphones, Trash2, Briefcase, Megaphone, DollarSign
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
 const internalRoles = [
+  { value: 'coo', label: 'COO', icon: Crown, color: 'text-amber-400', description: 'Executive operations access' },
+  { value: 'cao', label: 'CAO', icon: Briefcase, color: 'text-cyan-300', description: 'Administrative leadership access' },
+  { value: 'aceo', label: 'ACEO', icon: Crown, color: 'text-fuchsia-300', description: 'Executive office access' },
+  { value: 'acoo', label: 'ACOO', icon: Briefcase, color: 'text-sky-300', description: 'Assistant operations access' },
+  { value: 'cmo', label: 'CMO', icon: Megaphone, color: 'text-pink-300', description: 'Marketing and publishing access' },
+  { value: 'cto', label: 'CTO', icon: Shield, color: 'text-indigo-300', description: 'Technology leadership access' },
+  { value: 'cfo', label: 'CFO', icon: DollarSign, color: 'text-emerald-300', description: 'Finance and billing access' },
+  { value: 'cro', label: 'CRO', icon: Briefcase, color: 'text-orange-300', description: 'Revenue and release operations access' },
+  { value: 'cco', label: 'CCO', icon: Shield, color: 'text-rose-300', description: 'Compliance and queue oversight access' },
   { value: 'admin', label: 'Admin', icon: Shield, color: 'text-[#0070f3]', description: 'Full operations access' },
   { value: 'qc_officer', label: 'QC Officer', icon: ClipboardCheck, color: 'text-amber-400', description: 'Release review only' },
-  { value: 'support_agent', label: 'Support Agent', icon: Headphones, color: 'text-emerald-400', description: 'Ticket management only' }
+  { value: 'support_agent', label: 'Support Agent', icon: Headphones, color: 'text-emerald-400', description: 'Ticket and billing support access' }
 ];
 
 export default function AdminStaff() {

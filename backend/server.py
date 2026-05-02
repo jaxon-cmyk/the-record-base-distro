@@ -545,8 +545,7 @@ async def get_owner_vault_file_password_hash() -> Optional[str]:
 
 async def require_owner_vault_access(request: Request) -> dict:
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
 
     access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
     if not access_token:
@@ -11408,23 +11407,28 @@ def has_branding_access(user: dict) -> bool:
 
 
 ADMIN_PANEL_ROLE_ACCESS = {
-    "queue": {"owner", "admin", "qc_officer", "cco"},
-    "release_manager": {"owner", "admin", "qc_officer", "cco"},
-    "takedowns": {"owner", "admin", "qc_officer"},
-    "partners": {"owner", "admin"},
-    "careers": {"owner", "admin"},
-    "tickets": {"owner", "admin", "support_agent"},
-    "users": {"owner", "admin"},
-    "export": {"owner", "admin", "qc_officer"},
-    "bank": {"owner", "admin", "cfo"},
-    "billing": {"owner", "admin", "cfo", "support_agent"},
-    "special_access": {"owner", "admin", "qc_officer"},
-    "lyrics": {"owner", "admin", "qc_officer"},
-    "staff": {"owner"},
-    "marketing": {"owner", "admin"},
-    "compliance": {"owner", "admin"},
-    "affiliates": {"owner"},
-    "content_id": {"owner", "cao", "cco", "admin", "qc_officer", "support_agent"},
+    "queue": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
+    "release_manager": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
+    "takedowns": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
+    "partners": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "careers": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "tickets": {"owner", "coo", "cao", "aceo", "acoo", "admin", "support_agent"},
+    "users": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "export": {"owner", "coo", "cao", "aceo", "acoo", "cro", "admin", "qc_officer"},
+    "bank": {"owner", "coo", "aceo", "acoo", "admin", "cfo"},
+    "billing": {"owner", "coo", "aceo", "acoo", "admin", "cfo", "support_agent"},
+    "special_access": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
+    "lyrics": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
+    "staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "site_staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "marketing": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "compliance": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo"},
+    "affiliates": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "news": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "legal": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "users_admin": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "owner_vault": {"owner", "coo", "aceo", "acoo"},
+    "content_id": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
 }
 
 
@@ -11436,6 +11440,11 @@ def has_admin_panel_access(user: dict, panel: str) -> bool:
 def require_admin_panel_access(user: dict, panel: str) -> None:
     if not has_admin_panel_access(user, panel):
         raise HTTPException(status_code=403, detail="Admin access required")
+
+
+def require_owner_vault_role(user: dict) -> None:
+    if not has_admin_panel_access(user, "owner_vault"):
+        raise HTTPException(status_code=403, detail="Owner access required")
 
 
 def classify_release_admin_bucket(owner: dict, release: dict) -> tuple[str, str]:
@@ -19572,8 +19581,7 @@ async def upload_artist_site_image(request: Request, file: UploadFile = File(...
 @api_router.get("/admin/site-staff")
 async def get_admin_site_staff(request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "site_staff")
     cards = await load_site_staff_cards(include_inactive=True)
     return cards
 
@@ -19581,8 +19589,7 @@ async def get_admin_site_staff(request: Request):
 @api_router.post("/admin/site-staff")
 async def create_site_staff_card(payload: SiteStaffCardCreate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "site_staff")
 
     now = datetime.now(timezone.utc).isoformat()
     slot_key = normalize_site_staff_slot_key(payload.slot_key, payload.name, payload.title)
@@ -19611,8 +19618,7 @@ async def create_site_staff_card(payload: SiteStaffCardCreate, request: Request)
 @api_router.patch("/admin/site-staff/{card_id}")
 async def update_site_staff_card(card_id: str, payload: SiteStaffCardUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "site_staff")
 
     defaults = _site_staff_default_map()
     existing = await db.site_staff_cards.find_one({"$or": [{"id": card_id}, {"slot_key": card_id}]})
@@ -19663,8 +19669,7 @@ async def update_site_staff_card(card_id: str, payload: SiteStaffCardUpdate, req
 @api_router.delete("/admin/site-staff/{card_id}")
 async def delete_site_staff_card(card_id: str, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "site_staff")
 
     defaults = _site_staff_default_map()
     result = await db.site_staff_cards.delete_one({"$or": [{"id": card_id}, {"slot_key": card_id}]})
@@ -19690,8 +19695,7 @@ async def delete_site_staff_card(card_id: str, request: Request):
 @api_router.post("/admin/site-staff/upload-image")
 async def upload_site_staff_image(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "site_staff")
 
     extension = validate_upload_file(file, allowed_extensions={"jpg", "jpeg", "png", "webp"}, max_bytes=8 * 1024 * 1024, label="Image")
     image_dir = SITE_STAFF_UPLOAD_DIR
@@ -20056,8 +20060,7 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
 @api_router.get("/admin/help-articles")
 async def admin_get_help_articles(request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin", "support_agent"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "help_articles")
     articles = await db.help_articles.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
     return [serialize_help_article(article) for article in articles]
 
@@ -20065,8 +20068,7 @@ async def admin_get_help_articles(request: Request):
 @api_router.post("/admin/help-articles")
 async def admin_create_help_article(payload: HelpArticleCreate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin", "support_agent"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "help_articles")
 
     now = datetime.now(timezone.utc).isoformat()
     title = payload.title.strip()
@@ -20095,8 +20097,7 @@ async def admin_create_help_article(payload: HelpArticleCreate, request: Request
 @api_router.patch("/admin/help-articles/{article_id}")
 async def admin_update_help_article(article_id: str, payload: HelpArticleUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin", "support_agent"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "help_articles")
 
     article = await db.help_articles.find_one({"id": article_id}, {"_id": 0})
     if not article:
@@ -20124,8 +20125,7 @@ async def admin_update_help_article(article_id: str, payload: HelpArticleUpdate,
 @api_router.get("/admin/news")
 async def admin_get_news_posts(request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "news")
     posts = await db.news_posts.find({}, {"_id": 0}).sort("updated_at", -1).to_list(200)
     return [serialize_news_post(post) for post in posts]
 
@@ -20133,8 +20133,7 @@ async def admin_get_news_posts(request: Request):
 @api_router.post("/admin/news")
 async def admin_create_news_post(payload: NewsPostCreate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "news")
 
     now = datetime.now(timezone.utc).isoformat()
     title = payload.title.strip()
@@ -20167,8 +20166,7 @@ async def admin_create_news_post(payload: NewsPostCreate, request: Request):
 @api_router.patch("/admin/news/{post_id}")
 async def admin_update_news_post(post_id: str, payload: NewsPostUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "news")
 
     post = await db.news_posts.find_one({"id": post_id}, {"_id": 0})
     if not post:
@@ -20202,8 +20200,7 @@ async def admin_update_news_post(post_id: str, payload: NewsPostUpdate, request:
 @api_router.delete("/admin/news/{post_id}")
 async def admin_delete_news_post(post_id: str, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "news")
 
     result = await db.news_posts.delete_one({"id": post_id})
     if result.deleted_count == 0:
@@ -20214,8 +20211,7 @@ async def admin_delete_news_post(post_id: str, request: Request):
 @api_router.get("/admin/site-announcement")
 async def admin_get_site_announcement(request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "news")
     banner = await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
     return serialize_announcement_banner(banner)
 
@@ -20223,8 +20219,7 @@ async def admin_get_site_announcement(request: Request):
 @api_router.patch("/admin/site-announcement")
 async def admin_update_site_announcement(payload: AnnouncementBannerUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "news")
 
     existing = await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
     now = datetime.now(timezone.utc).isoformat()
@@ -20281,8 +20276,7 @@ async def get_public_legal_page(slug: str):
 @api_router.get("/admin/legal-pages")
 async def get_admin_legal_pages(request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "legal")
 
     pages = []
     for slug in LEGAL_PAGE_ORDER:
@@ -20294,8 +20288,7 @@ async def get_admin_legal_pages(request: Request):
 @api_router.patch("/admin/legal-pages/{slug}")
 async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") not in {"owner", "admin"}:
-        raise HTTPException(status_code=403, detail="Access denied")
+    require_admin_panel_access(user, "legal")
 
     normalized_slug = slug.strip().lower()
     if normalized_slug not in LEGAL_PAGE_DEFAULTS:
@@ -22004,7 +21997,7 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
 @api_router.get("/admin/users")
 async def get_all_users(request: Request):
     user = await get_current_user(request)
-    if not (has_admin_panel_access(user, "users") or has_admin_panel_access(user, "billing")):
+    if not (has_admin_panel_access(user, "users_admin") or has_admin_panel_access(user, "billing")):
         raise HTTPException(status_code=403, detail="Admin access required")
     
     users_cursor = await db.users.find({}, {"password_hash": 0}).sort("created_at", -1).to_list(500)
@@ -22190,8 +22183,7 @@ async def get_owner_vault(request: Request):
 @api_router.get("/admin/owner-vault/access")
 async def get_owner_vault_access(request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
     password_hash = await get_owner_vault_password_hash()
     unlocked = False
     access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
@@ -22210,8 +22202,7 @@ async def get_owner_vault_access(request: Request):
 @api_router.get("/admin/owner-vault/file-access")
 async def get_owner_vault_file_access(request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
     password_hash = await get_owner_vault_file_password_hash()
     unlocked = False
     access_token = request.cookies.get(OWNER_VAULT_FILE_ACCESS_COOKIE)
@@ -22230,8 +22221,7 @@ async def get_owner_vault_file_access(request: Request):
 @api_router.post("/admin/owner-vault/unlock")
 async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Response, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
 
     password_hash = await get_owner_vault_password_hash()
     if not password_hash:
@@ -22251,8 +22241,7 @@ async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Respons
 @api_router.post("/admin/owner-vault/file-unlock")
 async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, response: Response, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
 
     vault_access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
     if not vault_access_token:
@@ -22282,8 +22271,7 @@ async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, respons
 @api_router.post("/admin/owner-vault/file-lock")
 async def lock_owner_vault_files(response: Response, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
 
     response.delete_cookie(OWNER_VAULT_FILE_ACCESS_COOKIE, path="/")
     return {
@@ -22295,8 +22283,7 @@ async def lock_owner_vault_files(response: Response, request: Request):
 @api_router.post("/admin/owner-vault/password")
 async def set_owner_vault_password(payload: OwnerVaultPasswordUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
 
     new_password = (payload.new_password or "").strip()
     if len(new_password) < 8:
@@ -22330,8 +22317,7 @@ async def set_owner_vault_password(payload: OwnerVaultPasswordUpdate, request: R
 @api_router.post("/admin/owner-vault/file-password")
 async def set_owner_vault_file_password(payload: OwnerVaultFilePasswordUpdate, request: Request):
     user = await get_current_user(request)
-    if user.get("role") != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_owner_vault_role(user)
 
     new_password = (payload.new_password or "").strip()
     if len(new_password) < 8:
@@ -22565,8 +22551,7 @@ async def send_marketing_broadcast_endpoint(payload: MarketingBroadcastRequest, 
 @api_router.patch("/admin/users/{user_id}")
 async def update_user(user_id: str, request: Request):
     admin = await get_current_user(request)
-    if admin["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(admin, "users_admin")
     
     body = await request.json()
     update_fields = {}
@@ -22644,8 +22629,7 @@ async def update_user(user_id: str, request: Request):
 @api_router.post("/admin/users/{user_id}/ban")
 async def ban_user(user_id: str, payload: AdminBanUserRequest, request: Request):
     admin = await get_current_user(request)
-    if admin["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(admin, "users_admin")
 
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
@@ -22695,8 +22679,7 @@ async def cancel_user_subscription(user_id: str, payload: AdminCancelSubscriptio
 @api_router.post("/admin/users/{user_id}/trial-offer")
 async def grant_user_trial_offer(user_id: str, payload: AdminTrialOfferRequest, request: Request):
     admin = await get_current_user(request)
-    if admin["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(admin, "users_admin")
 
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
@@ -22712,8 +22695,7 @@ async def grant_user_trial_offer(user_id: str, payload: AdminTrialOfferRequest, 
 @api_router.post("/admin/users/{user_id}/trial-offer/revoke")
 async def revoke_user_trial_offer(user_id: str, payload: AdminTrialOfferRevokeRequest, request: Request):
     admin = await get_current_user(request)
-    if admin["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(admin, "users_admin")
 
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
@@ -22777,8 +22759,7 @@ async def send_user_trial_reminder(user_id: str, request: Request):
 @api_router.post("/admin/users/{user_id}/unban")
 async def unban_user(user_id: str, request: Request):
     admin = await get_current_user(request)
-    if admin["role"] not in ["owner", "admin"]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    require_admin_panel_access(admin, "users_admin")
 
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
@@ -25585,8 +25566,7 @@ class StaffCreate(BaseModel):
 @api_router.get("/admin/staff")
 async def get_staff(request: Request):
     user = await get_current_user(request)
-    if user["role"] != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "staff")
     
     staff_cursor = await db.users.find(
         {"role": {"$in": INTERNAL_ROLES}},
@@ -25603,10 +25583,10 @@ async def get_staff(request: Request):
 @api_router.post("/admin/staff")
 async def create_staff(staff_data: StaffCreate, request: Request):
     user = await get_current_user(request)
-    if user["role"] != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "staff")
     
-    if staff_data.role not in ["admin", "qc_officer", "support_agent"]:
+    allowed_staff_roles = [role for role in INTERNAL_ROLES if role != "owner"]
+    if staff_data.role not in allowed_staff_roles:
         raise HTTPException(status_code=400, detail="Invalid role")
     
     email = staff_data.email.lower()
@@ -25641,8 +25621,7 @@ async def create_staff(staff_data: StaffCreate, request: Request):
 @api_router.delete("/admin/staff/{user_id}")
 async def delete_staff(user_id: str, request: Request):
     user = await get_current_user(request)
-    if user["role"] != "owner":
-        raise HTTPException(status_code=403, detail="Owner access required")
+    require_admin_panel_access(user, "staff")
     
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
