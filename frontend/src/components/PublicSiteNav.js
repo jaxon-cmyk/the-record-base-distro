@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ChevronDown, Headphones, LifeBuoy, Music, ShieldCheck, Sparkles, Upload, Users2, Workflow } from 'lucide-react';
+import { ChevronDown, Headphones, Music, ShieldCheck, Sparkles, Upload, Users2, Workflow } from 'lucide-react';
 import { Button } from './ui/button';
 
 const productSuiteItems = [
@@ -52,8 +52,8 @@ export function ProductSuiteMenu() {
         <ChevronDown className="h-4 w-4 transition-transform duration-200 group-hover:rotate-180" />
       </button>
 
-      <div className="pointer-events-none absolute left-1/2 top-full z-50 mt-3 w-[min(92vw,1020px)] -translate-x-1/2 opacity-0 transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
-        <div className="overflow-hidden rounded-[28px] border border-white/10 bg-[#0b0c13]/98 shadow-[0_24px_90px_rgba(0,0,0,0.52)] backdrop-blur-xl">
+      <div className="pointer-events-none absolute left-1/2 top-full z-50 pt-4 w-[min(92vw,960px)] -translate-x-1/2 opacity-0 transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
+        <div className="overflow-hidden rounded-[28px] border border-white/10 bg-[#0b0c13] shadow-[0_24px_90px_rgba(0,0,0,0.52)]">
           <div className="grid md:grid-cols-[280px_1fr]">
             <div className="border-b border-white/10 bg-[#0f1017] p-8 md:border-b-0 md:border-r">
               <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-gray-500">Product Suite</p>

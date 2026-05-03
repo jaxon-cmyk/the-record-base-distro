@@ -6,7 +6,6 @@ import { motion } from 'framer-motion';
 import { publicAPI } from '../lib/api';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { PublicSiteNav } from '../components/PublicSiteNav';
-import { ReleaseCommandCenterMockup, SmartLinksMockup, TeamWorkflowMockup } from '../components/ProductMockups';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema } from '../lib/seo';
@@ -36,8 +35,8 @@ const features = [
 
 const stats = [
   { value: "150+", label: "Platforms" },
-  { value: "6", label: "Product Surfaces" },
-  { value: "1", label: "Connected Workflow" },
+  { value: "100%", label: "Royalties" },
+  { value: "Fast", label: "Distribution" },
   { value: "24/7", label: "Support" }
 ];
 
@@ -156,8 +155,8 @@ const workflowSteps = [
 export default function Home() {
   const [newsPosts, setNewsPosts] = useState([]);
   useDocumentMeta({
-    title: 'The Record Base | Release Operations Product Suite',
-    description: 'Run releases, smart links, pre-save, fan capture, label branding, and team workflow from one connected product suite for artists, labels, and managers.',
+    title: 'The Record Base | Music Distribution',
+    description: 'Distribute music, launch smarter releases, and manage label workflows with a public-facing platform built for artists, labels, and managers.',
     canonicalPath: '/',
     structuredData: [
       createOrganizationSchema(),
@@ -208,66 +207,60 @@ export default function Home() {
       <AnnouncementBanner />
 
       {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-white/10 pt-32 pb-20">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.22),transparent_28%),radial-gradient(circle_at_bottom_right,rgba(111,89,255,0.18),transparent_28%),linear-gradient(180deg,rgba(255,255,255,0.03),transparent)]" />
+      <section className="relative pt-32 pb-20 overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-30"
+          style={{
+            backgroundImage: 'url(https://static.prod-images.emergentagent.com/jobs/4a129c39-5f53-4086-8e25-9cc60a78911c/images/c1e382282360e5d182b4e65bc7ce70fadfd9f07ae25907922f936e118fe920ce.png)'
+          }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#0a0a0a]/80 to-[#0a0a0a]" />
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6 }}
-            className="grid items-center gap-10 lg:grid-cols-[0.9fr_1.1fr]"
           >
-            <div className="text-left">
-              <span className="inline-block rounded-full bg-[#0070f3]/20 px-4 py-1 text-sm font-medium text-[#66a8ff] mb-6" data-testid="hero-badge">
-                Product Suite For Release Operations
-              </span>
-              <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight mb-6" data-testid="hero-title">
-                Run the launch,
-                <br />
-                <span className="text-[#0070f3]">the team,</span>
-                <br />
-                and the fan flow.
-              </h1>
-              <p className="text-lg sm:text-xl text-gray-400 max-w-2xl mb-8">
-                The Record Base is more than music distribution. It is a connected system for release operations, smart links, pre-save, fan capture, branding, roster workflow, and support visibility.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-4">
-                <Link to="/product-suite">
-                  <Button
-                    size="lg"
-                    className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8 py-6 text-lg glow-blue-hover"
-                    data-testid="hero-cta"
-                  >
-                    Explore Product Suite
-                    <ArrowRight className="ml-2 w-5 h-5" />
-                  </Button>
-                </Link>
-                <Link to="/pricing">
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    className="border-white/20 text-white hover:bg-white/10 px-8 py-6 text-lg"
-                    data-testid="hero-pricing-cta"
-                  >
-                    Match Features To Plans
-                  </Button>
-                </Link>
-              </div>
-              <div className="mt-5 flex flex-wrap gap-4 text-sm text-gray-400">
-                <Link to="/features/release-command-center" className="inline-flex items-center gap-2 text-[#9fc8ff] hover:text-white transition-colors">
-                  Release Command Center
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-                <Link to="/features/fan-crm" className="inline-flex items-center gap-2 text-[#9fc8ff] hover:text-white transition-colors">
-                  Fan CRM
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-              </div>
+            <span className="inline-block px-4 py-1 rounded-full bg-[#0070f3]/20 text-[#0070f3] text-sm font-medium mb-6" data-testid="hero-badge">
+              Music Distribution Reimagined
+            </span>
+            <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight mb-6" data-testid="hero-title">
+              Your Music.<br />
+              <span className="text-[#0070f3]">Your Label.</span><br />
+              Everywhere.
+            </h1>
+            <p className="text-lg sm:text-xl text-gray-400 max-w-2xl mx-auto mb-8">
+              Distribute your music to 150+ streaming platforms, keep 100% of your royalties,
+              and build your brand with custom label branding.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-4 justify-center">
+              <Link to="/signup" state={{ plan: 'artist' }}>
+                <Button
+                  size="lg"
+                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8 py-6 text-lg glow-blue-hover"
+                  data-testid="hero-cta"
+                >
+                  Start Distributing Free
+                  <ArrowRight className="ml-2 w-5 h-5" />
+                </Button>
+              </Link>
+              <Link to="/pricing">
+                <Button
+                  size="lg"
+                  variant="outline"
+                  className="border-white/20 text-white hover:bg-white/10 px-8 py-6 text-lg"
+                  data-testid="hero-pricing-cta"
+                >
+                  View Pricing
+                </Button>
+              </Link>
             </div>
-
-            <div className="grid gap-4">
-              <ReleaseCommandCenterMockup />
+            <div className="mt-5">
+              <Link to="/product-suite" className="inline-flex items-center gap-2 text-sm text-[#9fc8ff] hover:text-white transition-colors">
+                Explore Product Suite
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             </div>
           </motion.div>
 
@@ -348,10 +341,24 @@ export default function Home() {
                 </Link>
               ))}
             </div>
-
-            <div className="grid gap-4">
-              <SmartLinksMockup />
-              <TeamWorkflowMockup />
+            <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),rgba(10,10,10,0.96)_60%)] p-8">
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Why it works</p>
+              <h3 className="font-unbounded text-3xl text-white mb-4">The suite becomes easier to trust when every feature has a public story.</h3>
+              <p className="text-gray-400 leading-7 mb-6">
+                Product pages, launch tools, team workflow, and pricing all reinforce the same message: The Record Base is not just a distributor, it is an operating system for releases.
+              </p>
+              <div className="space-y-3">
+                {[
+                  'Release pages make the product feel deeper immediately.',
+                  'Team workflow and branding create a stronger label story.',
+                  'Pricing now maps upgrades to real suite capabilities.',
+                ].map((item) => (
+                  <div key={item} className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-gray-200">
+                    <Check className="w-4 h-4 text-[#66a8ff] inline mr-2" />
+                    {item}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
