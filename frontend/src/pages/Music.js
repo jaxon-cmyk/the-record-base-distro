@@ -22,6 +22,7 @@ const statusConfig = {
   owner_review: { label: 'Owner Review', color: 'badge-pending', icon: Clock },
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
+  pending_distribution: { label: 'Pending Distribution', color: 'badge-pending', icon: Clock },
   distributed: { label: 'Distributed', color: 'badge-approved', icon: CheckCircle2 },
   store_rejected: { label: 'Rejected by Stores', color: 'badge-rejected', icon: XCircle },
   rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle },
@@ -539,6 +540,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               <SelectItem value="owner_review" className="text-white">Owner Review</SelectItem>
               <SelectItem value="pending" className="text-white">Pending</SelectItem>
               <SelectItem value="approved" className="text-white">Approved</SelectItem>
+              <SelectItem value="pending_distribution" className="text-white">Pending Distribution</SelectItem>
               <SelectItem value="distributed" className="text-white">Distributed</SelectItem>
               <SelectItem value="store_rejected" className="text-white">Rejected by Stores</SelectItem>
               <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
@@ -703,6 +705,18 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           ) : (
                             'Approve For Review'
                           )}
+                        </Button>
+                      )}
+
+                      {release.status === 'pending_distribution' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled
+                          className="border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/10 hover:text-amber-200"
+                        >
+                          <Clock className="w-4 h-4 mr-2" />
+                          Pending Distribution
                         </Button>
                       )}
 

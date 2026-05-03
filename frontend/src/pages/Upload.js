@@ -14,6 +14,9 @@ import { Progress } from '../components/ui/progress';
 import { Calendar } from '../components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '../components/ui/dialog';
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -487,6 +490,7 @@ export default function Upload({ enterpriseMode = false }) {
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
   const [rightsCertified, setRightsCertified] = useState(false);
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [socialMediaSoundPack, setSocialMediaSoundPack] = useState(false);
   const [socialMediaSoundPackRights, setSocialMediaSoundPackRights] = useState(false);
   const [assignedArtistKey, setAssignedArtistKey] = useState('');
@@ -1314,7 +1318,7 @@ export default function Upload({ enterpriseMode = false }) {
     if (!validateStep()) return;
     
     if (currentStep === 6) {
-      await handleSubmit();
+      setPublishConfirmOpen(true);
     } else {
       setCurrentStep(currentStep + 1);
     }
@@ -1325,6 +1329,11 @@ export default function Upload({ enterpriseMode = false }) {
     setError('');
     setSuccessMessage('');
     setCurrentStep(targetStep);
+  };
+
+  const handlePublishConfirm = async () => {
+    setPublishConfirmOpen(false);
+    await handleSubmit();
   };
 
   const handleSubmit = async () => {
@@ -3701,7 +3710,7 @@ export default function Upload({ enterpriseMode = false }) {
                 <>
                   {isVideoDistribution
                     ? videoSubmitButtonLabel
-                    : (isEditMode ? 'Save Changes' : 'Create Release')}
+                    : (isEditMode ? 'Save Changes' : 'Publish Release')}
                   <Check className="w-4 h-4 ml-2" />
                 </>
               ) : (
@@ -3716,6 +3725,92 @@ export default function Upload({ enterpriseMode = false }) {
           </>
         )}
       </div>
+      <Dialog open={publishConfirmOpen} onOpenChange={(open) => !isSubmitting && setPublishConfirmOpen(open)}>
+        <DialogContent className="border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-2xl">
+          <DialogHeader className="space-y-3">
+            <DialogTitle className="font-unbounded text-2xl">Publish Release</DialogTitle>
+            <DialogDescription className="text-sm leading-7 text-gray-300">
+              Double-check your spelling, cover artwork, credits, and audio files before publishing. Once submitted, your release enters our review queue for quality control, rights checks, and store-readiness review. Most reviews are completed within 1-7 days depending on release complexity and any issues we need you to fix.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 border-y border-white/10 py-5">
+            <div className="rounded-xl border border-[#66a8ff]/20 bg-[#66a8ff]/8 p-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 rounded-full border border-[#66a8ff]/30 bg-[#66a8ff]/15 p-2">
+                  <Info className="h-4 w-4 text-[#8bbcff]" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-white">What happens after submission</p>
+                  <p className="mt-1 text-sm leading-6 text-gray-300">
+                    We review metadata, artwork, audio quality, rights certification, and delivery formatting before your release moves forward.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated Review Time</p>
+                <p className="mt-2 font-unbounded text-xl text-white">1-7 Days</p>
+                <p className="mt-2 text-sm text-gray-400">Faster when files, rights, and credits are complete on first submission.</p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Queue Status</p>
+                <p className="mt-2 font-unbounded text-xl text-white">{priorityReleaseSelected || priorityReleaseActive ? 'Priority Review' : 'Standard Review'}</p>
+                <p className="mt-2 text-sm text-gray-400">
+                  {priorityReleaseSelected || priorityReleaseActive
+                    ? 'This release is flagged for priority handling once checkout clears.'
+                    : 'We will email you if anything needs to be corrected before delivery.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-start gap-3">
+                <Checkbox checked disabled className="mt-1 opacity-100" />
+                <p className="text-sm text-gray-200">You have certified that you own the necessary rights to distribute this release.</p>
+              </div>
+              <div className="flex items-start gap-3">
+                <Checkbox checked disabled className="mt-1 opacity-100" />
+                <p className="text-sm text-gray-200">
+                  You agree to the <Link to="/terms" target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white underline underline-offset-4">Distribution Terms</Link>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-3 sm:gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setPublishConfirmOpen(false)}
+              disabled={isSubmitting}
+              className="text-gray-300 hover:text-white"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handlePublishConfirm}
+              disabled={isSubmitting}
+              className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  {uploadPhase || 'Publishing...'}
+                </>
+              ) : (
+                <>
+                  Publish Release
+                  <Check className="ml-2 h-4 w-4" />
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Shell>
   );
 }

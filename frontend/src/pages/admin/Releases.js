@@ -35,6 +35,7 @@ const statusLabels = {
   owner_review: 'Owner Review',
   pending: 'Pending',
   approved: 'Approved',
+  pending_distribution: 'Pending Distribution',
   distributed: 'Distributed',
   store_rejected: 'Rejected by Stores',
   rejected: 'Rejected',
@@ -83,6 +84,7 @@ export default function AdminReleases() {
   const [catalogTargetEmails, setCatalogTargetEmails] = useState({});
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogImportingKey, setCatalogImportingKey] = useState('');
+  const [catalogSyncingStatuses, setCatalogSyncingStatuses] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [catalogSuccess, setCatalogSuccess] = useState('');
 
@@ -282,6 +284,33 @@ export default function AdminReleases() {
     }
   }, [catalogFile, catalogTargetEmails, loadLibrary, scanCatalogFile]);
 
+  const handleSyncCatalogStatuses = useCallback(async () => {
+    if (!catalogFile) {
+      setCatalogError('Choose a catalog CSV file first.');
+      return;
+    }
+
+    setCatalogSyncingStatuses(true);
+    setCatalogError('');
+    setCatalogSuccess('');
+    try {
+      const { data } = await adminAPI.syncLiveCatalogReleaseStatuses(catalogFile);
+      setCatalogSuccess(
+        `Status sync complete: ${Number(data?.matched_distributed_count || 0)} release${Number(data?.matched_distributed_count || 0) === 1 ? '' : 's'} confirmed distributed, `
+        + `${Number(data?.pending_distribution_count || 0)} set to pending distribution.`
+      );
+      await Promise.all([
+        loadLibrary(),
+        scanCatalogFile(catalogFile),
+      ]);
+    } catch (err) {
+      console.error('Failed to sync live catalog statuses:', err);
+      setCatalogError(err.response?.data?.detail || 'Failed to sync distribution statuses from the live catalog CSV.');
+    } finally {
+      setCatalogSyncingStatuses(false);
+    }
+  }, [catalogFile, loadLibrary, scanCatalogFile]);
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -337,6 +366,16 @@ export default function AdminReleases() {
                 >
                   {catalogLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
                   Scan Catalog
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleSyncCatalogStatuses}
+                  disabled={!catalogFile || catalogLoading || catalogSyncingStatuses}
+                  className="border-amber-500/20 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
+                >
+                  {catalogSyncingStatuses ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCheck className="mr-2 h-4 w-4" />}
+                  Sync Distribution Statuses
                 </Button>
                 {catalogScan?.missing?.length > 0 && (
                   <Button

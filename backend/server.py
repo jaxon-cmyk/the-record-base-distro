@@ -1487,7 +1487,7 @@ def serialize_public_release(release: dict) -> dict:
     release_day_reached = is_release_live_by_date(release_date)
     is_live = release.get("status") == "distributed" and release_day_reached
     can_stream = is_live and bool(release.get("audio_path"))
-    pre_save_eligible = release.get("status") in {"approved", "distributed"} and not release_day_reached
+    pre_save_eligible = release.get("status") in {"approved", "pending_distribution", "distributed"} and not release_day_reached
 
     return {
         "id": release["id"],
@@ -23693,7 +23693,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
             owner = None
     distributed_at = datetime.now(timezone.utc).isoformat()
     update_fields = {
-        "status": "distributed",
+        "status": "pending_distribution",
         "edit_pending_review": False,
         "is_exported": True,
         "exported_at": distributed_at,
@@ -23716,42 +23716,23 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
     await log_activity_event(
-        action="release_marked_distributed",
-        message=f'Marked "{release.get("title", "Untitled Release")}" as distributed.',
+        action="release_sent_to_distribution",
+        message=f'Sent "{release.get("title", "Untitled Release")}" to distribution.',
         actor=user,
         release=updated_release,
-        metadata={"status": "distributed", "override_used": override_used, "moderation_status": moderation_status},
+        metadata={"status": "pending_distribution", "override_used": override_used, "moderation_status": moderation_status},
     )
     await log_audit_event(
         actor_user=user,
         action="authorized",
         subject=f"Release {release.get('title', 'Untitled Release')}",
-        note="Marked as distributed by override" if override_used else "Marked as distributed",
+        note="Sent to distribution by override" if override_used else "Sent to distribution",
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
-    spotify_result = {"configured": False, "album_found": False, "saved_count": 0}
-    notified_count = 0
-    side_effect_warnings = []
-
-    try:
-        spotify_result = await attempt_spotify_presaves_for_release(updated_release)
-    except Exception as exc:
-        logger.error("Failed post-distribution Spotify pre-save sync for %s: %s", release_id, exc)
-        side_effect_warnings.append("Spotify pre-save sync could not be completed automatically.")
-
-    try:
-        notified_count = await notify_pre_save_signups_release_live(updated_release)
-    except Exception as exc:
-        logger.error("Failed post-distribution live notification send for %s: %s", release_id, exc)
-        side_effect_warnings.append("Release-live notifications could not be sent automatically.")
-
     return {
-        "message": "Release marked as distributed",
+        "message": "Release sent to distribution",
         "exported_at": distributed_at,
-        "spotify_pre_saves": spotify_result,
-        "live_notification_count": notified_count,
-        "warnings": side_effect_warnings,
         "override_used": override_used,
     }
 
@@ -24535,9 +24516,15 @@ async def export_csv(request: Request):
     
     # Stamp exported releases
     if release_ids:
+        exported_at = datetime.now(timezone.utc).isoformat()
         await db.releases.update_many(
             {"id": {"$in": release_ids}},
-            {"$set": {"is_exported": True, "exported_at": datetime.now(timezone.utc).isoformat()}}
+            {"$set": {
+                "status": "pending_distribution",
+                "is_exported": True,
+                "exported_at": exported_at,
+                "updated_at": exported_at,
+            }}
         )
     
     output.seek(0)
@@ -25240,6 +25227,170 @@ def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]
             return resolved
 
     return None
+
+
+def should_reconcile_distribution_status(release: Optional[dict]) -> bool:
+    if not release or release.get("imported_from_catalog"):
+        return False
+    normalized_status = str(release.get("status") or "").strip().lower()
+    return bool(release.get("is_exported")) or normalized_status in {"pending_distribution", "distributed"}
+
+
+async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: dict) -> dict:
+    grouped_releases = parse_live_catalog_release_groups(decoded_csv)
+    existing_releases = await db.releases.find(
+        {},
+        {
+            "_id": 0,
+            "id": 1,
+            "title": 1,
+            "release_date": 1,
+            "status": 1,
+            "label_name": 1,
+            "catalog_number": 1,
+            "catalog_source_release_id": 1,
+            "upc": 1,
+            "primary_artists": 1,
+            "primary_artists_full": 1,
+            "assigned_artist_name": 1,
+            "release_format": 1,
+            "genre": 1,
+            "tracks": 1,
+            "imported_from_catalog": 1,
+            "is_exported": 1,
+            "exported_at": 1,
+            "distributed_at": 1,
+            "release_link": 1,
+            "smart_link_url": 1,
+        },
+    ).to_list(10000)
+    existing_index = build_live_catalog_existing_release_index(existing_releases)
+    release_lookup = existing_index["release_lookup"]
+
+    matched_release_ids: set[str] = set()
+    matched_updates: List[dict] = []
+    pending_updates: List[dict] = []
+    unchanged_matched_count = 0
+    now = datetime.now(timezone.utc).isoformat()
+
+    for group in grouped_releases:
+        match = find_live_catalog_existing_match(group, existing_index)
+        if not match or match.get("kind") != "matched":
+            continue
+
+        matched_release = match.get("release") or {}
+        release_id = str(matched_release.get("id") or "").strip()
+        if not release_id:
+            continue
+        matched_release_ids.add(release_id)
+
+        release = release_lookup.get(release_id)
+        if not release:
+            continue
+
+        update_fields = {}
+        if release.get("status") != "distributed":
+            update_fields["status"] = "distributed"
+        if not release.get("is_exported"):
+            update_fields["is_exported"] = True
+        if not release.get("exported_at"):
+            update_fields["exported_at"] = now
+        if not release.get("distributed_at"):
+            update_fields["distributed_at"] = now
+
+        source_release_id = str(group.get("source_release_id") or "").strip()
+        if source_release_id and source_release_id != str(release.get("catalog_source_release_id") or "").strip():
+            update_fields["catalog_source_release_id"] = source_release_id
+
+        catalog_number = str(group.get("catalog_number") or "").strip()
+        if catalog_number and catalog_number != str(release.get("catalog_number") or "").strip():
+            update_fields["catalog_number"] = catalog_number
+
+        release_link = str(group.get("release_link") or "").strip()
+        if release_link and release_link != str(release.get("release_link") or "").strip():
+            update_fields["release_link"] = release_link
+
+        catalog_upc = sanitize_export_code(group.get("upc"))
+        existing_upc = sanitize_export_code(release.get("upc"))
+        if catalog_upc and catalog_upc != existing_upc:
+            update_fields["upc"] = catalog_upc
+
+        update_fields["catalog_last_seen_at"] = now
+
+        if update_fields:
+            update_fields["updated_at"] = now
+            await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+            updated_release = {**release, **update_fields}
+            release_lookup[release_id] = updated_release
+            matched_updates.append({
+                "release_id": release_id,
+                "title": updated_release.get("title"),
+                "status": updated_release.get("status"),
+                "match_reason": match.get("reason"),
+            })
+            await log_activity_event(
+                action="release_distribution_confirmed",
+                message=f'Confirmed "{updated_release.get("title", "Untitled Release")}" in the live catalog.',
+                actor=actor_user,
+                release=updated_release,
+                metadata={"status": "distributed", "match_reason": match.get("reason"), "sync_source": "live_catalog_csv"},
+            )
+            if str(release.get("status") or "").strip().lower() != "distributed":
+                try:
+                    await attempt_spotify_presaves_for_release(updated_release)
+                except Exception as exc:
+                    logger.error("Failed live-catalog Spotify pre-save sync for %s: %s", release_id, exc)
+                try:
+                    await notify_pre_save_signups_release_live(updated_release)
+                except Exception as exc:
+                    logger.error("Failed live-catalog release-live notification send for %s: %s", release_id, exc)
+        else:
+            unchanged_matched_count += 1
+
+    for release in existing_releases:
+        release_id = str(release.get("id") or "").strip()
+        if not release_id or release_id in matched_release_ids:
+            continue
+        if not should_reconcile_distribution_status(release):
+            continue
+        if str(release.get("status") or "").strip().lower() == "pending_distribution":
+            continue
+
+        update_fields = {
+            "status": "pending_distribution",
+            "is_exported": True,
+            "updated_at": now,
+            "catalog_last_checked_at": now,
+        }
+        if not release.get("exported_at"):
+            update_fields["exported_at"] = now
+
+        await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+        updated_release = {**release, **update_fields}
+        pending_updates.append({
+            "release_id": release_id,
+            "title": updated_release.get("title"),
+            "previous_status": release.get("status"),
+            "status": "pending_distribution",
+        })
+        await log_activity_event(
+            action="release_pending_distribution",
+            message=f'Set "{updated_release.get("title", "Untitled Release")}" to pending distribution after live catalog sync.',
+            actor=actor_user,
+            release=updated_release,
+            metadata={"status": "pending_distribution", "sync_source": "live_catalog_csv"},
+        )
+
+    return {
+        "message": "Live catalog distribution sync completed",
+        "catalog_release_count": len(grouped_releases),
+        "matched_distributed_count": len(matched_updates),
+        "matched_unchanged_count": unchanged_matched_count,
+        "pending_distribution_count": len(pending_updates),
+        "matched_release_ids": sorted(matched_release_ids),
+        "distributed_releases": matched_updates[:50],
+        "pending_distribution_releases": pending_updates[:50],
+    }
 
 
 def serialize_catalog_import_user(user: Optional[dict]) -> Optional[dict]:
@@ -26201,6 +26352,19 @@ async def scan_live_catalog_releases(request: Request, file: UploadFile = File(.
     except UnicodeDecodeError:
         decoded = content.decode("latin-1")
     return await build_live_catalog_scan_result(decoded)
+
+
+@api_router.post("/admin/catalog/live-releases/sync-statuses")
+async def sync_live_catalog_release_statuses(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    content = await file.read()
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = content.decode("latin-1")
+    return await sync_live_catalog_distribution_statuses(decoded, user)
 
 
 @api_router.post("/admin/catalog/live-releases/import")

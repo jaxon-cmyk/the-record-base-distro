@@ -428,6 +428,13 @@ export const adminAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  syncLiveCatalogReleaseStatuses: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/catalog/live-releases/sync-statuses', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   importLiveCatalogReleases: (data) => api.post('/admin/catalog/live-releases/import', data),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),

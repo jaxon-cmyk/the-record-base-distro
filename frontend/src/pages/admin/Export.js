@@ -73,10 +73,11 @@ function formatCreditsList(credits = []) {
     .join(', ');
 }
 
-function formatTrackSummary(track) {
+function formatTrackSummary(track, releaseUpc) {
   const parts = [];
   if (track?.genre) parts.push(`Genre: ${track.genre}`);
   if (track?.language) parts.push(`Language: ${track.language}`);
+  if (releaseUpc) parts.push(`UPC: ${sanitizeDisplayCode(releaseUpc)}`);
   if (track?.isrc) parts.push(`ISRC: ${sanitizeDisplayCode(track.isrc)}`);
   return parts.join(' • ') || '—';
 }
@@ -479,13 +480,14 @@ export default function AdminExport() {
     if (!selectedRelease) return [];
     return (selectedRelease.tracks || []).map((track) => ({
       ...track,
+      upc: selectedRelease.upc,
       artistsText: [
         ...(track.primary_artists || []),
         ...(track.featured_artists || []).map((artist) => `feat. ${artist}`),
       ].filter(Boolean).join(', ') || '—',
       creditsText: formatCreditsList(track.credits),
       songwritersText: (track.songwriter_names || []).join(', ') || '—',
-      summaryText: formatTrackSummary(track),
+      summaryText: formatTrackSummary(track, selectedRelease.upc),
       audioUrl: buildTrackUploadUrl(track),
     }));
   }, [selectedRelease]);
@@ -524,8 +526,8 @@ export default function AdminExport() {
       const { data } = await adminAPI.markDistributed(release.id, { ...values, force });
       setSuccessMessage(
         force
-          ? `${release.title} marked as distributed with admin override.`
-          : `${release.title} marked as distributed and sent to stores.`
+          ? `${release.title} sent to distribution with admin override.`
+          : `${release.title} moved to pending distribution.`
       );
       if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
         setErrorMessage(data.warnings.join(' '));
@@ -599,7 +601,7 @@ export default function AdminExport() {
       const results = await Promise.all(
         eligibleReleaseIds.map((releaseId) => adminAPI.markDistributed(releaseId, formState[releaseId] || { upc: '', isrc: '' }))
       );
-      setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length !== 1 ? 's' : ''} marked as distributed and sent to stores.`);
+      setSuccessMessage(`${eligibleReleaseIds.length} release${eligibleReleaseIds.length !== 1 ? 's' : ''} moved to pending distribution.`);
       const warnings = results.flatMap((result) => (Array.isArray(result.data?.warnings) ? result.data.warnings : []));
       if (warnings.length > 0) {
         setErrorMessage([...new Set(warnings)].join(' '));
@@ -690,7 +692,7 @@ export default function AdminExport() {
               ) : (
                 <Save className="w-4 h-4 mr-2" />
               )}
-              Bulk Mark as Distributed
+              Bulk Send to Distribution
             </Button>
           </div>
         )}
@@ -927,6 +929,9 @@ export default function AdminExport() {
                               <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} Title`, track.title)} className="text-gray-300 hover:text-white">
                                 <Clipboard className="w-4 h-4" />
                               </Button>
+                              <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} UPC`, sanitizeDisplayCode(track.upc))} className="text-gray-300 hover:text-white">
+                                <Clipboard className="w-4 h-4" />
+                              </Button>
                               <Button type="button" size="sm" variant="ghost" onClick={() => handleCopy(`Track ${track.track_number} ISRC`, sanitizeDisplayCode(track.isrc))} className="text-gray-300 hover:text-white">
                                 <Clipboard className="w-4 h-4" />
                               </Button>
@@ -1024,7 +1029,7 @@ export default function AdminExport() {
                   ) : (
                     <Save className="w-4 h-4 mr-2" />
                   )}
-                  Mark as Distributed
+                  Send to Distribution
                   </Button>
                   {selectedRelease.moderation_status !== 'CLEARED' && (
                     <Button
@@ -1038,7 +1043,7 @@ export default function AdminExport() {
                       ) : (
                         <Save className="w-4 h-4 mr-2" />
                       )}
-                      Override & Distribute
+                      Override & Send
                     </Button>
                   )}
                   <Button type="button" variant="ghost" onClick={() => setSelectedRelease(null)} className="text-gray-300 hover:text-white">
