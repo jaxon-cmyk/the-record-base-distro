@@ -34,6 +34,10 @@ import DMCA from "./pages/DMCA";
 import TrustSafety from "./pages/TrustSafety";
 import Maintenance from "./pages/Maintenance";
 import ProductSuite from "./pages/ProductSuite";
+import CaseStudies from "./pages/CaseStudies";
+import BookDemo from "./pages/BookDemo";
+import HowDistributionWorks from "./pages/HowDistributionWorks";
+import WhySwitch from "./pages/WhySwitch";
 import ReleaseCommandCenterFeature from "./pages/features/ReleaseCommandCenterFeature";
 import SmartLinksFeature from "./pages/features/SmartLinksFeature";
 import TeamWorkflowFeature from "./pages/features/TeamWorkflowFeature";
@@ -231,6 +235,10 @@ function App() {
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/product-suite" element={<ProductSuite />} />
+          <Route path="/case-studies" element={<CaseStudies />} />
+          <Route path="/book-demo" element={<BookDemo />} />
+          <Route path="/how-distribution-works" element={<HowDistributionWorks />} />
+          <Route path="/why-switch" element={<WhySwitch />} />
           <Route path="/product" element={<Navigate to="/product-suite" replace />} />
           <Route path="/features" element={<Navigate to="/product-suite" replace />} />
           <Route path="/features/release-command-center" element={<ReleaseCommandCenterFeature />} />

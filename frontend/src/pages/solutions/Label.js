@@ -58,7 +58,7 @@ export default function LabelSolutions() {
       title={<>Keep the roster, brand, and release workflow in one place.</>}
       description="The label path is built for teams that need more than uploads. It centers on shared visibility, brand presentation, and the tools that make multi-artist operations easier to run."
       primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
-      secondaryCta={{ to: '/pricing', label: 'Talk Enterprise', state: { openInquiry: 'enterprise' } }}
+      secondaryCta={{ to: '/book-demo', label: 'Book Enterprise Demo' }}
       tertiaryLink={{ to: '/contact', label: 'Contact the team' }}
       navLinks={navLinks}
       heroAside={(
@@ -150,9 +150,9 @@ export default function LabelSolutions() {
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </Link>
-              <Link to="/pricing" state={{ openInquiry: 'enterprise' }}>
+              <Link to="/book-demo">
                 <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                  Talk Enterprise
+                  Book Enterprise Demo
                 </Button>
               </Link>
             </div>

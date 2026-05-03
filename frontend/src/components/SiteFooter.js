@@ -34,8 +34,10 @@ export function SiteFooter() {
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Company</p>
             <div className="flex flex-col gap-2">
               <Link to="/news" className="text-gray-400 transition-colors hover:text-white">News</Link>
+              <Link to="/case-studies" className="text-gray-400 transition-colors hover:text-white">Case Studies</Link>
               <Link to="/careers" className="text-gray-400 transition-colors hover:text-white">Careers</Link>
               <Link to="/contact" className="text-gray-400 transition-colors hover:text-white">Contact</Link>
+              <Link to="/book-demo" className="text-gray-400 transition-colors hover:text-white">Enterprise Demo</Link>
               <Link to="/music-note-badge" className="text-gray-400 transition-colors hover:text-white">Music Note Badge</Link>
               <Link to={user ? '/music' : '/takedown'} onClick={handleTakedownClick} className="text-gray-400 transition-colors hover:text-white">
                 Takedown Request
@@ -47,10 +49,12 @@ export function SiteFooter() {
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Solutions</p>
             <div className="flex flex-col gap-2">
               <Link to="/product-suite" className="text-gray-400 transition-colors hover:text-white">Product Suite</Link>
+              <Link to="/how-distribution-works" className="text-gray-400 transition-colors hover:text-white">How Distribution Works</Link>
               <Link to="/artists" className="text-gray-400 transition-colors hover:text-white">Artists</Link>
               <Link to="/labels" className="text-gray-400 transition-colors hover:text-white">Labels</Link>
               <Link to="/managers" className="text-gray-400 transition-colors hover:text-white">Managers</Link>
               <Link to="/compare" className="text-gray-400 transition-colors hover:text-white">Compare</Link>
+              <Link to="/why-switch" className="text-gray-400 transition-colors hover:text-white">Why Switch</Link>
               <Link to="/pricing" className="text-gray-400 transition-colors hover:text-white">Pricing</Link>
             </div>
           </div>

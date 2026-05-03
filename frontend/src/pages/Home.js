@@ -9,6 +9,7 @@ import { PublicSiteNav } from '../components/PublicSiteNav';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema } from '../lib/seo';
+import { publicTestimonials, trustBullets, trustStats } from '../lib/publicProof';
 
 const features = [
   {
@@ -40,13 +41,6 @@ const stats = [
   { value: "24/7", label: "Support" }
 ];
 
-const trustSignals = [
-  "Built for independent artists, managers, and labels",
-  "Smart links and pre-save pages included",
-  "Custom branding on higher-tier workflows",
-  "Team access built into the platform itself",
-];
-
 const proofCards = [
   {
     title: 'Release Command Center',
@@ -67,16 +61,16 @@ const proofCards = [
 
 const caseStudies = [
   {
-    name: 'Label Ops',
-    result: 'One command center replaces scattered docs, chat threads, and status questions.',
+    name: 'Jaxon West',
+    result: '“It is simply the best distributor in the business.”',
   },
   {
-    name: 'Artist Growth',
-    result: 'Pre-save capture, smart links, campaign kits, and public artist pages create one tighter launch loop.',
+    name: 'Holy House Records',
+    result: '“The Record Base has helped us with all of our releases.”',
   },
   {
-    name: 'Roster Teams',
-    result: 'Managers and label owners finally get shared workflow instead of juggling separate artist accounts.',
+    name: 'Mennenga Records',
+    result: '“The Record Base helped transfer our releases from DistroKid and save money in the process.”',
   },
 ];
 
@@ -286,10 +280,52 @@ export default function Home() {
       <section className="py-8 border-y border-white/10 bg-white/[0.02]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {trustSignals.map((signal) => (
+            {trustBullets.map((signal) => (
               <div key={signal} className="rounded-lg border border-white/10 bg-surface-elevated px-4 py-4 text-sm text-gray-300">
                 <span className="text-[#66a8ff] mr-2">✓</span>
                 {signal}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="py-20 border-b border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
+            <div>
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Social Proof</p>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">Proof that feels real on first visit.</h2>
+              <p className="text-gray-400 max-w-3xl mt-4">
+                These quotes and trust signals make the public site feel more credible for artists, labels, and enterprise teams who are comparing options online.
+              </p>
+            </div>
+            <Link to="/case-studies">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                View Case Studies
+                <ArrowRight className="ml-2 w-4 h-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-3 mb-8">
+            {publicTestimonials.map((item) => (
+              <div key={item.name} className="rounded-3xl border border-white/10 bg-surface p-6">
+                <p className="text-[11px] uppercase tracking-[0.22em] text-[#66a8ff]">{item.segment}</p>
+                <p className="mt-4 text-xl leading-8 text-white">&ldquo;{item.quote}&rdquo;</p>
+                <div className="mt-5 text-sm text-gray-400">
+                  <div className="font-semibold text-white">{item.name}</div>
+                  <div>{item.company}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {trustStats.map((item) => (
+              <div key={item.label} className="rounded-2xl border border-white/10 bg-surface-elevated px-5 py-5">
+                <div className="font-unbounded text-2xl text-white">{item.value}</div>
+                <div className="mt-1 text-xs uppercase tracking-[0.18em] text-gray-500">{item.label}</div>
               </div>
             ))}
           </div>
@@ -636,10 +672,10 @@ export default function Home() {
               <h3 className="font-unbounded text-xl text-white mb-2">See pricing</h3>
               <p className="text-gray-400 text-sm leading-6">Review label, manager, and enterprise options in one place.</p>
             </Link>
-            <Link to="/contact" className="rounded-2xl border border-white/10 bg-surface p-6 text-left transition-colors hover:border-[#0070f3]/40">
+            <Link to="/book-demo" className="rounded-2xl border border-white/10 bg-surface p-6 text-left transition-colors hover:border-[#0070f3]/40">
               <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Enterprises</p>
-              <h3 className="font-unbounded text-xl text-white mb-2">Talk to sales</h3>
-              <p className="text-gray-400 text-sm leading-6">Reach the right team for migration, onboarding, or white-label conversations.</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Book enterprise demo</h3>
+              <p className="text-gray-400 text-sm leading-6">Open the enterprise-only path for migration, onboarding, white-label, and larger roster workflow conversations.</p>
             </Link>
           </div>
 

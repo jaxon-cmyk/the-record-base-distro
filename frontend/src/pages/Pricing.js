@@ -17,6 +17,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { PublicSiteNav } from '../components/PublicSiteNav';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
+import { publicTestimonials, trustStats } from '../lib/publicProof';
 
 const planComparisonOrder = ['artist', 'partner', 'manager', 'growth', 'label', 'enterprise'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
@@ -243,8 +244,8 @@ const pricingShowcasePlans = [
     surface: 'bg-surface-elevated',
     buttonClass: 'bg-amber-500 hover:bg-amber-400 text-black',
     description: 'For labels and agencies that want a white-label portal, migration support, and a private branded experience.',
-    cta: 'Start Now',
-    ctaAction: 'enterprise_checkout',
+    cta: 'Book Enterprise Demo',
+    ctaAction: 'book_demo',
     layer: 'team',
     bestFor: 'Larger rosters, migrations, and white-label operations',
     solves: 'Add private operating support, custom onboarding, and higher-touch service.',
@@ -288,12 +289,12 @@ const inquiryContent = {
     successText: "We'll review your manager inquiry and follow up by email.",
   },
   enterprise: {
-    title: 'Talk About Enterprise',
-    intro: 'Tell us about your roster size, migration needs, and white-label goals so we can route you to the right onboarding path.',
+    title: 'Book an Enterprise Demo',
+    intro: 'Tell us about your roster size, migration needs, and white-label goals so we can route you to the right enterprise walkthrough.',
     icon: Building2,
-    submitLabel: 'Send Inquiry',
-    successTitle: 'Inquiry Submitted',
-    successText: "We'll review your enterprise inquiry and follow up by email.",
+    submitLabel: 'Send Request',
+    successTitle: 'Demo Request Submitted',
+    successText: "We'll review your enterprise demo request and follow up by email.",
   },
 };
 
@@ -428,7 +429,7 @@ function getPlanCtaAction(planId) {
     manager: 'manager_checkout',
     growth: 'growth_checkout',
     label: 'label',
-    enterprise: 'enterprise',
+    enterprise: 'book_demo',
   }[planId] || 'signup';
 }
 
@@ -532,6 +533,9 @@ export default function Pricing() {
         }
         navigate(`/onboarding/enterprise${referralQuery}`);
         break;
+      case 'book_demo':
+        navigate('/book-demo');
+        break;
       case 'manager_checkout':
       case 'growth_checkout':
       case 'label':
@@ -628,6 +632,7 @@ export default function Pricing() {
         extraLinks={[
           { to: '/news', label: 'News', testId: 'pricing-nav-news' },
           { to: '/compare', label: 'Compare', testId: 'pricing-nav-compare' },
+          { to: '/book-demo', label: 'Enterprise Demo', testId: 'pricing-nav-demo' },
           { to: '/pricing', label: 'Pricing', testId: 'pricing-nav-pricing' },
         ]}
         trailing={user ? (
@@ -824,10 +829,10 @@ export default function Pricing() {
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={() => openInquiry('enterprise')}
+                          onClick={() => navigate('/book-demo')}
                           className="mt-3 w-full rounded-xl border-white/10 bg-white/5 py-6 text-sm font-semibold text-white hover:bg-white/10"
                         >
-                          Talk to Enterprise
+                          View Enterprise Demo
                         </Button>
                       )}
                     </div>
@@ -952,6 +957,38 @@ export default function Pricing() {
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-16">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
+            <div className="rounded-3xl border border-white/10 bg-surface p-6">
+              <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Social proof</p>
+              <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Proof that supports the plan story.</h2>
+              <p className="mt-4 text-sm leading-7 text-gray-400">
+                The pricing page now carries the same trust layer as the rest of the site: artist confidence, label consistency, and an enterprise migration story.
+              </p>
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                {trustStats.map((item) => (
+                  <div key={item.label} className="rounded-2xl border border-white/10 bg-surface-elevated px-4 py-4">
+                    <div className="font-unbounded text-2xl text-white">{item.value}</div>
+                    <div className="mt-1 text-xs uppercase tracking-[0.18em] text-gray-500">{item.label}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              {publicTestimonials.map((item) => (
+                <div key={item.name} className="rounded-3xl border border-white/10 bg-surface p-5">
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">{item.segment}</p>
+                  <p className="mt-4 text-sm leading-7 text-white">&ldquo;{item.quote}&rdquo;</p>
+                  <div className="mt-4 text-xs uppercase tracking-[0.18em] text-gray-500">{item.name}</div>
+                </div>
+              ))}
             </div>
           </div>
         </div>

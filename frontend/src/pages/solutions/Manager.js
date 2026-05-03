@@ -155,6 +155,11 @@ export default function ManagerSolutions() {
                   See Pricing
                 </Button>
               </Link>
+              <Link to="/book-demo">
+                <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                  Book Enterprise Demo
+                </Button>
+              </Link>
             </div>
           </div>
         </div>
