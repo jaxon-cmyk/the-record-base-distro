@@ -24,7 +24,7 @@ const features = [
   {
     icon: Sparkles,
     title: 'Fan capture',
-    body: 'Turn interest into a usable audience list for launch-day reminders and future releases.',
+    body: 'Turn interest into a fan list you can actually use for reminders and future releases.',
   },
 ];
 
@@ -50,7 +50,7 @@ const navLinks = [
 export default function ArtistSolutions() {
   useDocumentMeta({
     title: 'Artist Release Tools | The Record Base',
-    description: 'Launch music with smart links, badge eligibility checks, fan capture, and a simple release workflow built for independent artists.',
+    description: 'Launch music with smart links, badge eligibility checks, fan capture, and a simple release setup built for independent artists.',
     canonicalPath: '/artists',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -61,8 +61,8 @@ export default function ArtistSolutions() {
   return (
     <PublicPageShell
       eyebrow="For independent artists"
-      title={<>Release music with a cleaner launch path.</>}
-      description="Move from signup to distribution with fewer moving parts. The artist flow keeps the process light while still giving you smart links, fan capture, and the tools needed to grow."
+      title={<>Release music without making it harder than it needs to be.</>}
+      description="Move from signup to distribution with fewer moving parts. The artist plan stays simple, but still gives you smart links, fan capture, and the basics you need to grow."
       primaryCta={{ to: '/signup', label: 'Start Free', state: { plan: 'artist' } }}
       secondaryCta={{ to: '/pricing', label: 'See Pricing' }}
       tertiaryLink={{ to: '/music-note-badge', label: 'Check badge eligibility' }}
@@ -133,7 +133,7 @@ export default function ArtistSolutions() {
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">How it works</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Four steps from signup to release day.</h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-gray-400">
-              The artist path keeps the process simple: create the account, prepare the release, publish your fan touchpoints, and keep momentum after launch.
+              The artist path keeps the process simple: create the account, prep the release, publish the fan-facing pages, and keep some momentum after launch.
             </p>
           </div>
 
@@ -155,7 +155,7 @@ export default function ArtistSolutions() {
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next step</p>
               <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Launch free, then layer on the extras you actually need.</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                Start on the artist plan, then move into pricing, support, or the badge eligibility flow if you want to understand what comes next.
+                Start on the artist plan, then move into pricing, support, or the badge check if you want to see what comes next.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">

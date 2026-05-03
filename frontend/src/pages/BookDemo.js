@@ -19,10 +19,10 @@ const navLinks = [
 ];
 
 const demoTopics = [
-  'How the release workflow works from intake to launch',
-  'How migration off DistroKid or another distributor would be handled',
-  'What enterprise changes for branding, access, and roster operations',
-  'What plan or onboarding path best fits your team',
+  'How releases move from intake to launch inside the platform',
+  'How a move off DistroKid or another distributor would be handled',
+  'What Enterprise changes for branding, permissions, and roster management',
+  'Whether Enterprise is the right fit or if Label is enough',
 ];
 
 export default function BookDemo() {
@@ -39,7 +39,7 @@ export default function BookDemo() {
 
   useDocumentMeta({
     title: 'Book a Demo | The Record Base',
-    description: 'Book an enterprise demo to review release workflow, migration support, branding, and roster operations in The Record Base.',
+    description: 'Book an enterprise demo to review release setup, migration support, branding, and roster management in The Record Base.',
     canonicalPath: '/book-demo',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -54,7 +54,7 @@ export default function BookDemo() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!form.companyName.trim() || !form.description.trim()) {
-      setError('Please add your company name and a short note about your workflow.');
+      setError('Please add your company name and a short note about what you need.');
       return;
     }
 
@@ -83,8 +83,8 @@ export default function BookDemo() {
   return (
     <PublicPageShell
       eyebrow="Enterprise demo"
-      title={<>Book a demo for the private, high-touch version of The Record Base.</>}
-      description="This path is for labels, agencies, and roster teams that want migration help, branded workflow, and a better operating model than a basic distributor can offer."
+      title={<>Book a demo for the private, higher-touch side of The Record Base.</>}
+      description="This page is for labels, agencies, and larger roster teams that want migration help, a branded setup, and more support than a basic distributor usually gives."
       primaryCta={{ to: '/pricing', label: 'See Enterprise Pricing', state: { focusPlan: 'enterprise' } }}
       secondaryCta={{ to: '/case-studies', label: 'Read Enterprise Case Studies' }}
       tertiaryLink={{ to: '/how-distribution-works', label: 'See how distribution works' }}
@@ -109,9 +109,9 @@ export default function BookDemo() {
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15">
               <Building2 className="h-6 w-6 text-amber-300" />
             </div>
-            <h2 className="mt-5 font-unbounded text-2xl text-white">Built for more serious setups.</h2>
+            <h2 className="mt-5 font-unbounded text-2xl text-white">Built for bigger setups.</h2>
             <p className="mt-3 text-sm leading-7 text-gray-400">
-              Enterprise is the best fit when you need migration planning, branding, private portal support, or a clearer release operating model for a larger roster.
+              Enterprise is the best fit when you need migration help, branding, private portal support, or a better setup for a larger roster.
             </p>
           </div>
 
@@ -119,7 +119,7 @@ export default function BookDemo() {
             <div className="rounded-3xl border border-white/10 bg-surface p-5">
               <MonitorPlay className="h-5 w-5 text-[#66a8ff]" />
               <h3 className="mt-4 font-unbounded text-xl text-white">Live walkthrough</h3>
-              <p className="mt-2 text-sm leading-7 text-gray-400">See the release workflow, team paths, and migration angle in a practical tour.</p>
+              <p className="mt-2 text-sm leading-7 text-gray-400">See the release flow, team setup, and migration angle in a practical tour.</p>
             </div>
             <div className="rounded-3xl border border-white/10 bg-surface p-5">
               <Users2 className="h-5 w-5 text-[#66a8ff]" />
@@ -202,7 +202,7 @@ export default function BookDemo() {
                   value={form.description}
                   onChange={(e) => updateField('description', e.target.value)}
                   className="mt-2 min-h-36 border-white/10 bg-surface-elevated text-white"
-                  placeholder="Tell us about your current distributor, migration goals, branding needs, or release workflow."
+                  placeholder="Tell us about your current distributor, migration goals, branding needs, or roster setup."
                 />
               </div>
 

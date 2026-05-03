@@ -17,17 +17,17 @@ const cards = [
   {
     icon: Building2,
     title: 'Put the label front and center',
-    body: 'Replace a generic distributor feel with your label identity across releases and public presentation.',
+    body: 'Replace the generic distributor feel with your own label identity across releases and public pages.',
   },
   {
     icon: Tag,
     title: 'Control P-line and C-line presentation',
-    body: 'Make branding part of the workflow instead of an afterthought handled manually at the end.',
+    body: 'Make branding part of the release instead of something handled manually at the end.',
   },
   {
     icon: Layers3,
     title: 'Keep branding tied to roster operations',
-    body: 'The public look works better when it comes from the same system managing releases and staff roles.',
+    body: 'The public look works better when it comes from the same place that manages releases and staff roles.',
   },
   {
     icon: Shield,
@@ -53,8 +53,8 @@ export default function LabelBrandingFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Branding Suite'}
-      title={<>Branding Suite makes the product feel like it belongs to the roster, not just the distributor.</>}
-      description="Branding should not stop at a logo. The Branding Suite carries identity through release presentation, label naming, and the way the roster appears publicly across launch surfaces."
+      title={<>Branding Suite makes the product feel like it belongs to your label.</>}
+      description="Branding should not stop at a logo. This page shows how identity carries through release presentation, label naming, and the way the roster appears in public."
       primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/bulk-upload', label: 'See Bulk Upload next' }}
@@ -82,16 +82,16 @@ export default function LabelBrandingFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div className="rounded-3xl border border-white/10 bg-surface p-6">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Perception shift</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Branding changes how complete the platform looks.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Branding changes how the whole platform feels.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              A public product that clearly supports label identity feels more premium, more roster-ready, and more credible to artists evaluating the stack.
+              A product that clearly supports label identity feels more credible to artists, managers, and partners right away.
             </p>
           </div>
           <div className="grid gap-4">
             {[
-              'Artists see the label identity reinforced across the release workflow.',
-              'Managers and owners get a public-facing system that reflects the roster structure.',
-              'The site can sell branding as a feature page instead of burying it inside pricing copy.',
+              'Artists see the label identity carried across the release.',
+              'Managers and owners get a public-facing setup that reflects the roster.',
+              'Branding becomes something the site can explain clearly, not a hidden bullet in pricing.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 <BadgeCheck className="mb-3 h-4 w-4 text-[#66a8ff]" />
@@ -107,7 +107,7 @@ export default function LabelBrandingFeature() {
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next in the suite</p>
           <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Scale the roster with Bulk Upload.</h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            Once branding and team structure are visible, the next clear story is operational scale across larger catalogs.
+            Once branding and team structure are visible, the next story is handling larger catalogs without making the product messy.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/features/bulk-upload">
@@ -118,7 +118,7 @@ export default function LabelBrandingFeature() {
             </Link>
             <Link to="/pricing" state={{ openInquiry: 'enterprise' }}>
               <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                Talk Enterprise
+                Book Enterprise Demo
               </Button>
             </Link>
           </div>

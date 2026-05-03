@@ -308,7 +308,7 @@ export default function AffiliateLanding() {
         <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[1.1fr_0.9fr]">
           <div className="rounded-[2rem] border border-white/10 bg-white/[0.03] p-7">
             <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">About The Record Base</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">A cleaner home for releases, royalties, and team workflows.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">A better home for releases, royalties, and team tools.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
               The Record Base is built for artists, managers, and labels that want a calmer release process, clearer ownership, and fewer random handoffs.
               You get distribution tools, royalty tracking, team access, and an interface that keeps the important stuff easy to find.

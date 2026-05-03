@@ -44,17 +44,17 @@ const stats = [
 const proofCards = [
   {
     title: 'Release Command Center',
-    body: 'Each release gets a single operating view for readiness, fan capture, links, campaign copy, splits, and team activity.',
+    body: 'See what is ready, what is missing, who needs to approve, and what still needs to go out before release day.',
     icon: Workflow,
   },
   {
     title: 'Artist Mini-Sites',
-    body: 'Give each artist a clean public page with releases, links, roster context, and a stronger label presentation.',
+    body: 'Give each artist a clean public page with their music, links, and a better-looking home base than a plain distributor profile.',
     icon: Music,
   },
   {
     title: 'Fan CRM Lite',
-    body: 'Turn pre-save signups into a usable audience list with notes, tags, and release-day follow-up.',
+    body: 'Collect pre-saves, keep track of fans, and have something useful to follow up with when the release goes live.',
     icon: Radio,
   },
 ];
@@ -75,9 +75,9 @@ const caseStudies = [
 ];
 
 const comparisonPoints = [
-  'Built for branded roster operations, not just one-off uploads',
-  'Public artist pages and campaign assets included in the workspace flow',
-  'Team activity, approvals, and readiness tracking in one product',
+  'Better for labels and teams than a basic upload-only distributor',
+  'Artist pages, smart links, and campaign pieces are part of the release, not separate chores',
+  'Approvals, status, and team activity stay easier to follow',
 ];
 
 const platformPills = ['Spotify', 'Apple Music', 'YouTube Music', 'TikTok', 'Amazon Music', 'Deezer'];
@@ -85,17 +85,17 @@ const platformPills = ['Spotify', 'Apple Music', 'YouTube Music', 'TikTok', 'Ama
 const solutionCards = [
   {
     title: 'Artists',
-    body: 'Start free, publish smarter links, and keep the release workflow light.',
+    body: 'Start free, get your music out, and keep the process simple.',
     to: '/artists',
   },
   {
     title: 'Labels',
-    body: 'Manage roster releases, branding, and splits without a patchwork stack.',
+    body: 'Manage roster releases, branding, and splits without juggling five different tools.',
     to: '/labels',
   },
   {
     title: 'Managers',
-    body: 'Run multi-artist launches with reusable templates and clearer oversight.',
+    body: 'Keep multiple artists moving without rebuilding the same release process every time.',
     to: '/managers',
   },
 ];
@@ -124,26 +124,26 @@ const suiteCards = [
 const suiteLayers = [
   {
     title: 'Launch Layer',
-    body: 'Distribution, smart links, pre-save, and public release surfaces that make every launch look more deliberate.',
+    body: 'Distribution, smart links, and pre-save tools for getting a release out and giving fans one place to go.',
     to: '/features/smart-links',
   },
   {
     title: 'Operations Layer',
-    body: 'Release command center, approvals, readiness, and campaign kits that keep launches moving in one place.',
+    body: 'Release status, approvals, and launch prep for teams that need more control.',
     to: '/features/release-command-center',
   },
   {
     title: 'Team Layer',
-    body: 'Branding, roster workflow, bulk upload, and shared visibility for managers, labels, and enterprise teams.',
+    body: 'Branding, roster tools, and team access for labels, managers, and enterprise accounts.',
     to: '/features/team-workflow',
   },
 ];
 
 const workflowSteps = [
-  ['Sign up', 'Choose the artist path or move into pricing when your workflow grows.'],
-  ['Prepare the release', 'Lock metadata, artwork, and timing into one release workflow.'],
-  ['Publish the assets', 'Launch smart links, pre-save pages, and public artist pages together.'],
-  ['Review the result', 'Use the same system to capture fans, support the roster, and improve the next drop.'],
+  ['Sign up', 'Start free if you are an artist, or go to pricing if you already know you need a bigger setup.'],
+  ['Prepare the release', 'Add the metadata, artwork, credits, and release date before anything goes live.'],
+  ['Publish the assets', 'Send fans to smart links, pre-save pages, and public artist pages from the same release.'],
+  ['Keep it moving', 'Use the same account to track progress, support the release, and prep the next one.'],
 ];
 
 export default function Home() {
@@ -337,9 +337,9 @@ export default function Home() {
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Product Suite</p>
-              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">The suite is easiest to understand in three layers.</h2>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">Three parts of the product matter most.</h2>
               <p className="text-gray-400 max-w-3xl mt-4">
-                Instead of selling a generic distributor with hidden extras, we can show the system as launch, operations, and team workflow working together.
+                Most people do not need a long product tour. They just need to know what helps them release, what helps them stay organized, and what helps a team work together.
               </p>
             </div>
             <Link to="/product-suite">
@@ -379,15 +379,15 @@ export default function Home() {
             </div>
             <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),rgba(10,10,10,0.96)_60%)] p-8">
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Why it works</p>
-              <h3 className="font-unbounded text-3xl text-white mb-4">The suite becomes easier to trust when every feature has a public story.</h3>
+              <h3 className="font-unbounded text-3xl text-white mb-4">People trust what they can understand quickly.</h3>
               <p className="text-gray-400 leading-7 mb-6">
-                Product pages, launch tools, team workflow, and pricing all reinforce the same message: The Record Base is not just a distributor, it is an operating system for releases.
+                When the site shows what the product actually does, the pitch gets simpler. Upload the release, get the links out, keep the team aligned, and move on to the next drop.
               </p>
               <div className="space-y-3">
                 {[
-                  'Release pages make the product feel deeper immediately.',
-                  'Team workflow and branding create a stronger label story.',
-                  'Pricing now maps upgrades to real suite capabilities.',
+                  'You can see the release tools before you ever sign in.',
+                  'Labels can tell right away that this is not built for solo uploads only.',
+                  'Pricing makes more sense when each upgrade maps to a real use case.',
                 ].map((item) => (
                   <div key={item} className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-gray-200">
                     <Check className="w-4 h-4 text-[#66a8ff] inline mr-2" />
@@ -531,9 +531,9 @@ export default function Home() {
           <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-8 items-start">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Why Teams Switch</p>
-              <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-5">The product now sells the workflow, not just the distribution.</h2>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-5">Uploading is easy. Everything around it is where teams get stuck.</h2>
               <p className="text-gray-400 max-w-2xl mb-6">
-                The strongest difference is operational clarity: release readiness, public artist presentation, fan capture, campaign packaging, and collaboration all live in the same place.
+                That is where The Record Base helps. It gives artists and teams a better way to handle release prep, public pages, fan capture, and day-of-launch details.
               </p>
               <div className="space-y-3">
                 {comparisonPoints.map((point) => (
@@ -566,8 +566,8 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-14">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">How it works</p>
-            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From setup to launch in one connected system.</h2>
-            <p className="text-gray-400 max-w-2xl mx-auto">The flow is short on purpose, but the story is bigger now: launches, fan capture, and team workflow all connect.</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From signup to release day.</h2>
+            <p className="text-gray-400 max-w-2xl mx-auto">The flow is pretty simple. Get the release ready, get the links out, and keep the details from slipping through the cracks.</p>
           </div>
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {workflowSteps.map(([title, body], index) => (
@@ -591,7 +591,7 @@ export default function Home() {
                 <span className="text-[#0070f3]">Not a generic distributor</span>
               </h2>
               <p className="text-gray-400 mb-8">
-                Higher-conviction labels care about how the roster appears in public. Branding gives the suite a visible label identity instead of making every release look like it belongs to someone else.
+                If you run a label, you probably do not want every release to feel like it belongs to the distributor. Branding keeps your name in front and makes the roster look more intentional.
               </p>
               <ul className="space-y-3">
                 {[
@@ -623,9 +623,9 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-14">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Proof & Reach</p>
-            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">Trusted delivery surfaces plus a cleaner public story.</h2>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">Broad reach, plus better presentation.</h2>
             <p className="text-gray-400 max-w-2xl mx-auto">
-              The platform reach is broad, but the message is simple: release, support, and roster workflow stay in the same system.
+              You still want the big platforms. You also want the release to look organized when fans, artists, managers, and labels touch it.
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-3 mb-8">
@@ -654,10 +654,10 @@ export default function Home() {
           <div className="text-center mb-14">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Next step</p>
             <h2 className="font-unbounded text-3xl sm:text-4xl font-bold text-white mb-4" data-testid="cta-title">
-              Choose the layer that matches your workflow.
+              Pick the path that fits.
             </h2>
             <p className="text-gray-400 max-w-2xl mx-auto">
-              Start with the launch layer if you are early, move into operations when releases get more serious, and unlock team workflow when the roster expands.
+              Most artists should start free. Labels can go straight to pricing. Bigger teams that need migration or white-label support can book an enterprise demo.
             </p>
           </div>
 

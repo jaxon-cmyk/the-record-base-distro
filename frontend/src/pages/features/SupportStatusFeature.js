@@ -17,12 +17,12 @@ const cards = [
   {
     icon: LifeBuoy,
     title: 'Visible support paths',
-    body: 'A stronger public support story makes the platform feel more mature before the first issue ever happens.',
+    body: 'A better public support page makes the platform feel more dependable before the first issue ever happens.',
   },
   {
     icon: CheckCircle2,
     title: 'Public status visibility',
-    body: 'Operational transparency adds trust, especially for labels and teams evaluating a higher-stakes workflow.',
+    body: 'Public status adds trust, especially for labels and teams evaluating a higher-stakes setup.',
   },
   {
     icon: TimerReset,
@@ -47,7 +47,7 @@ const supportRoles = [
   },
   {
     role: 'Label',
-    access: 'Sees a more mature operating model that supports multiple launches and roster needs at once.',
+    access: 'Sees a support setup that can handle multiple launches and roster needs at once.',
   },
   {
     role: 'Enterprise',
@@ -95,8 +95,8 @@ export default function SupportStatusFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Support Suite'}
-      title={<>Support Suite makes the platform feel dependable, not just feature-rich.</>}
-      description="A serious product does not only show what it can do on a good day. The Support Suite shows how teams get help, how service health stays visible, and how release operations stay accountable when something matters."
+      title={<>Support Suite shows how the platform holds up when people need help.</>}
+      description="A serious product should not only show what it can do on a good day. This page shows how teams get help, how service health stays visible, and where to go when something matters."
       primaryCta={{ to: '/support', label: 'Visit Support' }}
       secondaryCta={{ to: '/status', label: 'View Status' }}
       tertiaryLink={{ to: '/product-suite', label: 'Return to product suite' }}
@@ -124,16 +124,16 @@ export default function SupportStatusFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why it matters</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Trust is part of the product architecture.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Trust is part of the product too.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              When support and status are presented clearly, the rest of the suite feels safer to adopt for serious launches and larger teams.
+              When support and status are easy to find, the rest of the product feels safer to adopt for serious launches and larger teams.
             </p>
           </div>
           <div className="grid gap-4">
             {[
-              'Operational clarity lowers anxiety for artists and labels during live releases.',
-              'Visible status and support routes raise confidence without adding net-new product.',
-              'This page strengthens comparisons because it shows maturity, not just features.',
+              'Clear support lowers anxiety for artists and labels during live releases.',
+              'Visible status and support routes raise confidence without adding a bunch of extra product.',
+              'This page helps comparisons because it shows maturity, not just features.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 <BellRing className="mb-3 h-4 w-4 text-[#66a8ff]" />
@@ -149,7 +149,7 @@ export default function SupportStatusFeature() {
           <p className="suite-kicker">Support workflow</p>
           <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How trust shows up around a live release.</h2>
           <p className="mt-4 suite-prose">
-            Support is not a footer link. It is part of the release experience, especially when the platform is serving labels, managers, and higher-stakes launches.
+            Support is not just a footer link. It becomes part of the release experience, especially for labels, managers, and higher-stakes launches.
           </p>
         </div>
 
@@ -168,9 +168,9 @@ export default function SupportStatusFeature() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
           <div>
             <p className="suite-kicker">Role coverage</p>
-            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show the support path for every customer type.</h2>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show the support path for each kind of customer.</h2>
             <p className="mt-4 suite-prose">
-              Trust becomes easier to believe when the page explains who this layer is for and why that support story matters to each role.
+              Trust gets easier to believe when the page explains who this is for and why the support story matters to each role.
             </p>
           </div>
           <div className="grid gap-4">
@@ -192,9 +192,9 @@ export default function SupportStatusFeature() {
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.2),rgba(10,10,10,0.96)_60%)] p-8 sm:p-10">
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Complete the suite</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Phase 2 gives the product more depth and more proof.</h2>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">This gives the product more proof, not just more pages.</h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            With support and status now visible alongside release operations, public campaign tools, team workflow, and fan capture, the site reads like a full product suite.
+            Once support and status sit next to release tools, campaign pages, team features, and fan capture, the site feels much more complete.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/product-suite">

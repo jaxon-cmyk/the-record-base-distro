@@ -26,7 +26,7 @@ export function SiteFooter() {
               </span>
             </div>
             <p className="mt-3 max-w-md text-sm leading-6 text-gray-400">
-              Music distribution, label operations, and artist support for teams that want cleaner workflows.
+              Music distribution, label tools, and artist support for teams that want less chaos around release day.
             </p>
           </div>
 

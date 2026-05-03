@@ -54,7 +54,7 @@ export default function HowDistributionWorks() {
     <PublicPageShell
       eyebrow="How distribution works"
       title={<>A simple view of how a release moves from upload to launch day.</>}
-      description="This page is for artists, labels, and first-time visitors who want to understand the path clearly. The Record Base turns distribution into a workflow, not just a file handoff."
+      description="This page is for artists, labels, and first-time visitors who want to understand what actually happens between upload and release day."
       primaryCta={{ to: '/signup', label: 'Start Free', state: { plan: 'artist' } }}
       secondaryCta={{ to: '/book-demo', label: 'Book Enterprise Demo' }}
       tertiaryLink={{ to: '/why-switch', label: 'See why teams switch' }}
@@ -64,9 +64,9 @@ export default function HowDistributionWorks() {
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">What changes here</p>
           <div className="mt-5 space-y-3">
             {[
-              'Distribution is connected to release readiness, not isolated from it.',
-              'Smart links and pre-save live next to the release instead of in another tool.',
-              'Teams can understand what is happening without chasing status across chat and docs.',
+              'The upload is tied to the rest of the release, not floating on its own.',
+              'Smart links and pre-save are part of the same release, not a separate tool.',
+              'Teams can see what is happening without chasing updates in chat and docs.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface-elevated px-4 py-4 text-sm text-gray-200">
                 {item}
@@ -100,7 +100,7 @@ export default function HowDistributionWorks() {
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why this matters</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Most confusion comes from not seeing the whole release path.</h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-gray-400">
-              A lot of music websites say “distribution” without explaining what happens around it. The stronger explanation is that releases need preparation, approval, delivery, public rollout, and follow-through.
+              A lot of music websites say “distribution” without explaining the rest. In real life, releases need prep, approvals, delivery, public rollout, and follow-through.
             </p>
           </div>
 
@@ -108,8 +108,8 @@ export default function HowDistributionWorks() {
             {[
               'Artists understand what they need before launch day.',
               'Labels can align staff and artist responsibilities earlier.',
-              'Enterprise teams can evaluate migration and workflow fit faster.',
-              'The product feels more trustworthy when the process is visible.',
+              'Enterprise teams can evaluate migration and fit faster.',
+              'The product feels easier to trust when the process is visible.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 {item}
@@ -124,9 +124,9 @@ export default function HowDistributionWorks() {
           <div className="grid gap-8 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next step</p>
-              <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Want the workflow explained around your own catalog?</h2>
+              <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Want this explained around your own catalog?</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                Start free if you are an artist, or book an enterprise demo if you want to talk through team workflow, migration, or large-roster fit.
+                Start free if you are an artist, or book an enterprise demo if you want to talk through migration, team setup, or a larger roster.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">

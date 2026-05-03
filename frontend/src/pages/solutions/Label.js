@@ -9,7 +9,7 @@ const features = [
   {
     icon: Users2,
     title: 'Roster management',
-    body: 'Keep artists, releases, and role access organized around the same operating view.',
+    body: 'Keep artists, releases, and role access organized in one setup.',
   },
   {
     icon: Layers3,
@@ -19,7 +19,7 @@ const features = [
   {
     icon: SplitSquareHorizontal,
     title: 'Split tools',
-    body: 'Handle royalty splits with a workflow built for label releases and partner collaborations.',
+    body: 'Handle royalty splits in a way that fits label releases and partner collaborations.',
   },
   {
     icon: ClipboardList,
@@ -55,8 +55,8 @@ export default function LabelSolutions() {
   return (
     <PublicPageShell
       eyebrow="For labels and agencies"
-      title={<>Keep the roster, brand, and release workflow in one place.</>}
-      description="The label path is built for teams that need more than uploads. It centers on shared visibility, brand presentation, and the tools that make multi-artist operations easier to run."
+      title={<>Keep the roster, brand, and release work in one place.</>}
+      description="The label path is for teams that need more than uploads. It gives you better release oversight, label presentation, and the tools needed to manage more than one artist well."
       primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/book-demo', label: 'Book Enterprise Demo' }}
       tertiaryLink={{ to: '/contact', label: 'Contact the team' }}
@@ -118,7 +118,7 @@ export default function LabelSolutions() {
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">How labels move</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A workflow that scales with the roster.</h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-gray-400">
-              Keep the label in control without creating extra coordination overhead for every artist.
+              Keep the label in control without turning every release into extra coordination work.
             </p>
           </div>
 
@@ -140,7 +140,7 @@ export default function LabelSolutions() {
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next step</p>
               <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Open the label plan, then decide whether enterprise support fits.</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                If you want the team workflow without the white-label layer, the label plan is the cleanest entry point. If you need migration, onboarding, or a private portal, enterprise is ready too.
+                If you want team tools without the white-label layer, the Label plan is the easiest place to start. If you need migration, onboarding, or a private portal, Enterprise is there too.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">

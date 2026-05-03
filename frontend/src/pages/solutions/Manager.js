@@ -14,7 +14,7 @@ const features = [
   {
     icon: Repeat,
     title: 'Reusable templates',
-    body: 'Save common workflows so recurring releases move faster every time you launch.',
+    body: 'Save the common setup so recurring releases move faster every time.',
   },
   {
     icon: ClipboardCheck,
@@ -24,7 +24,7 @@ const features = [
   {
     icon: Rocket,
     title: 'Faster operations',
-    body: 'Use one workflow for campaign prep, distribution, and follow-up instead of repeated handoffs.',
+    body: 'Handle campaign prep, distribution, and follow-up without the usual repeated handoffs.',
   },
 ];
 
@@ -55,8 +55,8 @@ export default function ManagerSolutions() {
   return (
     <PublicPageShell
       eyebrow="For managers and agencies"
-      title={<>Keep every artist moving without rebuilding the workflow each time.</>}
-      description="The manager path is for people who need visibility across multiple artists, recurring launch steps, and a cleaner system for moving releases from planning into distribution."
+      title={<>Keep every artist moving without rebuilding the process every time.</>}
+      description="The manager path is for people who need visibility across multiple artists, repeatable launch steps, and a better way to move releases from planning into distribution."
       primaryCta={{ to: '/pricing', label: 'Talk Manager', state: { openInquiry: 'manager' } }}
       secondaryCta={{ to: '/pricing', label: 'See Pricing', state: { focusPlan: 'manager' } }}
       tertiaryLink={{ to: '/support', label: 'Open support center' }}
@@ -118,7 +118,7 @@ export default function ManagerSolutions() {
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">How managers move</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">One playbook, applied across the roster.</h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-gray-400">
-              The manager workflow is built to reduce repeat work and keep launch activity consistent from artist to artist.
+              The manager setup is meant to reduce repeat work and keep launch activity consistent from artist to artist.
             </p>
           </div>
 
@@ -140,7 +140,7 @@ export default function ManagerSolutions() {
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next step</p>
               <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Open the manager conversation, then decide whether pricing or enterprise fits best.</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                If your team needs a simple manager workflow, the pricing page is the fastest path. If the roster needs a private portal, custom onboarding, or migration help, enterprise is the next step.
+                If your team needs a lighter manager setup, pricing is the fastest path. If the roster needs a private portal, custom onboarding, or migration help, Enterprise is the next step.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">

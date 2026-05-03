@@ -17,7 +17,7 @@ const cards = [
   {
     icon: Upload,
     title: 'Scale catalog operations',
-    body: 'Bulk Upload reduces repetitive work when releases start arriving at a roster or enterprise pace.',
+    body: 'Bulk Upload cuts repetitive work when releases start arriving at label or enterprise pace.',
   },
   {
     icon: Database,
@@ -32,7 +32,7 @@ const cards = [
   {
     icon: Workflow,
     title: 'Pair scale with visibility',
-    body: 'Operational speed matters most when it still feeds the same command center, branding, and support stack.',
+    body: 'Speed matters most when it still feeds the same command center, branding, and support setup.',
   },
 ];
 
@@ -95,8 +95,8 @@ export default function BulkUploadFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Catalog Suite'}
-      title={<>Catalog Suite helps larger rosters move faster without making the product feel messy.</>}
-      description="As more releases enter the system, speed and structure need to grow together. The Catalog Suite turns scale into a stronger product story instead of a backend-only capability."
+      title={<>Catalog Suite helps larger rosters move faster without making things messy.</>}
+      description="As more releases enter the system, speed and structure have to grow together. This page shows that scale is part of the product, not just a hidden backend detail."
       primaryCta={{ to: '/pricing', label: 'See Label And Enterprise', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/fan-crm', label: 'See Fan CRM next' }}
@@ -124,16 +124,16 @@ export default function BulkUploadFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why it matters</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Scale belongs in the public story too.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Scale should be visible on the site too.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              If bigger teams can feel catalog scale on the site, the product reads as more serious before they ever book a call.
+              If bigger teams can see catalog scale on the site, the product looks more serious before they ever book a call.
             </p>
           </div>
           <div className="grid gap-4">
             {[
               'Enterprise and label buyers want evidence that the workflow can handle volume.',
               'Bulk Upload pairs naturally with branding, permissions, and release oversight.',
-              'Showing scale publicly makes the suite feel more complete and less hobby-tier.',
+              'Showing scale publicly makes the product feel more complete and less lightweight.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 <FileStack className="mb-3 h-4 w-4 text-[#66a8ff]" />
@@ -147,9 +147,9 @@ export default function BulkUploadFeature() {
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="mb-10 max-w-3xl">
           <p className="suite-kicker">Catalog workflow</p>
-          <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How large release volume still moves through one professional system.</h2>
-          <p className="mt-4 suite-prose">
-            Catalog scale should not look like a hidden backend utility. This page now shows how bigger release operations still connect to the same suite architecture.
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How larger release volume still moves through one system.</h2>
+            <p className="mt-4 suite-prose">
+            Catalog scale should not look like a hidden backend utility. This page shows how bigger release operations still connect to the rest of the product.
           </p>
         </div>
 
@@ -168,7 +168,7 @@ export default function BulkUploadFeature() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
           <div>
             <p className="suite-kicker">Role coverage</p>
-            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show who owns scale as the roster grows.</h2>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show who owns the work as the roster grows.</h2>
             <p className="mt-4 suite-prose">
               Catalog capability feels more believable when the page explains who uses it and how it supports the larger release operation.
             </p>

@@ -54,9 +54,9 @@ export function ProductSuiteMenu() {
           <div className="grid md:grid-cols-[280px_1fr]">
             <div className="border-b border-white/10 bg-[#0f1017] p-8 md:border-b-0 md:border-r">
               <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-gray-500">Product Suite</p>
-              <h3 className="mt-6 font-unbounded text-3xl text-white">A connected release system.</h3>
+              <h3 className="mt-6 font-unbounded text-3xl text-white">Everything around the release.</h3>
               <p className="mt-5 text-base leading-8 text-gray-400">
-                End-to-end tools for release operations, fan growth, team workflow, branding, and support visibility.
+                The pages, team tools, branding, support, and release prep that usually end up spread across too many apps.
               </p>
               <div className="mt-8">
                 <Link

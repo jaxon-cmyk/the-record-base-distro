@@ -47,19 +47,19 @@ const rows = [
 const faqs = [
   {
     q: 'Is The Record Base still rights-friendly?',
-    a: 'Yes. The platform is designed around you keeping your rights while the service handles the distribution workflow.',
+    a: 'Yes. You keep your rights. The service handles the distribution side.',
   },
   {
     q: 'Why not just use a generic distributor?',
-    a: 'Generic tools often handle only the upload itself. The Record Base adds the release workflow, public pages, fan capture, and team coordination in one product.',
+    a: 'A generic distributor may be enough if all you need is delivery. The Record Base is for people who also want better release pages, team coordination, and a cleaner launch process.',
   },
   {
     q: 'What if I only need help once in a while?',
-    a: 'That is exactly why the pricing page keeps the artist path simple and the support center public. You can start light and grow into more structured workflows later.',
+    a: 'Then keep it simple. Start on the artist path and upgrade later if your releases or team get more complicated.',
   },
   {
     q: 'How do labels and agencies fit in?',
-    a: 'Label and enterprise paths are designed for roster teams that need branding, split tools, onboarding help, and a stronger operating view.',
+    a: 'That is where the Label and Enterprise plans fit. They are built for roster management, branding, splits, onboarding, and bigger release operations.',
   },
 ];
 
@@ -87,7 +87,7 @@ export default function Compare() {
     <PublicPageShell
       eyebrow="Compare your options"
       title={<>Why teams move beyond a basic distributor.</>}
-      description="This page is for people who want a clearer view of the tradeoffs. The short version: The Record Base folds distribution, public presentation, and team workflow into one product."
+      description="If all you need is delivery, there are plenty of options. This page is for the moment when you need more than that."
       primaryCta={{ to: '/pricing', label: 'View Pricing' }}
       secondaryCta={{ to: '/signup', label: 'Start Free', state: { plan: 'artist' } }}
       tertiaryLink={{ to: '/support', label: 'Read support articles' }}
@@ -97,15 +97,15 @@ export default function Compare() {
           <div className="grid gap-3">
             <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
               <p className="text-[11px] uppercase tracking-[0.18em] text-[#66a8ff]">Best for</p>
-              <p className="mt-2 text-sm leading-6 text-gray-200">Artists, labels, managers, and agencies that want one workflow instead of a patchwork stack.</p>
+              <p className="mt-2 text-sm leading-6 text-gray-200">Artists, labels, managers, and agencies that are tired of spreading one release across too many tools.</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
               <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">What it adds</p>
               <div className="mt-3 space-y-2">
                 {[
                   'Public artist pages and smart links',
-                  'Team collaboration and roster support',
-                  'Enterprise inquiry for larger operations',
+                  'Team tools for labels and managers',
+                  'An enterprise path for bigger rosters and migrations',
                 ].map((item) => (
                   <div key={item} className="flex items-start gap-2 text-sm text-gray-200">
                     <Sparkles className="mt-0.5 h-4 w-4 text-[#66a8ff]" />
@@ -159,15 +159,15 @@ export default function Compare() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why it wins</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">The workflow is the product, not just the upload.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Uploading is only one part of the job.</h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-gray-400">
-              Most distributors stop at delivery. The Record Base keeps the release, the label, and the public presentation in the same system so teams can move faster.
+              Most distributors handle the delivery and leave the rest to you. The Record Base is better when you also care about links, pages, approvals, support, and team visibility.
             </p>
             <div className="mt-6 space-y-3">
               {[
                 'Artist pages, smart links, and pre-save pages live in the same product flow.',
-                'Label and enterprise teams get a cleaner path for brand and roster management.',
-                'Support, pricing, and inquiry paths stay public and easy to find.',
+                'Label and enterprise teams get a better setup for branding and roster management.',
+                'Support, pricing, and enterprise contact paths are easy to find.',
               ].map((point) => (
                 <div key={point} className="rounded-2xl border border-white/10 bg-surface px-4 py-4 text-sm text-gray-200">
                   <Check className="mr-2 inline h-4 w-4 text-[#66a8ff]" />
@@ -181,15 +181,15 @@ export default function Compare() {
             {[
               {
                 title: 'Rights stay with you',
-                body: 'Built around the artist or label keeping ownership while the platform handles the distribution path.',
+                body: 'You keep ownership while the platform handles the distribution side.',
               },
               {
                 title: 'Pricing stays transparent',
-                body: 'The pricing page shows the free artist entry point, plan upgrades, and the white-label path without hiding the structure.',
+                body: 'The pricing page shows the free plan, the paid upgrades, and the enterprise path without making you guess.',
               },
               {
                 title: 'Support stays reachable',
-                body: 'Public support, contact, and enterprise inquiry paths make it easy for first-time visitors to know what to do next.',
+                body: 'Support, contact, and enterprise demo options are easy to find when you need them.',
               },
             ].map((item) => (
               <div key={item.title} className="rounded-2xl border border-white/10 bg-surface p-6">

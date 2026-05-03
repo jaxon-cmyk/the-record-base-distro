@@ -66,8 +66,8 @@ export default function ReleaseCommandCenterFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Release Operations Suite'}
-      title={<>Release Operations Suite gives every launch one clear operating workflow.</>}
-      description="Instead of juggling docs, chat threads, and one-off status updates, the Release Operations Suite gives teams one place to check readiness, package campaign outputs, manage approvals, and keep release work moving."
+      title={<>Release Operations Suite gives every launch one clear place to work from.</>}
+      description="Instead of juggling docs, chat threads, and status updates, this page gives teams one place to check readiness, prep campaign materials, manage approvals, and keep the release moving."
       primaryCta={{ to: '/pricing', label: 'Find The Right Plan', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/smart-links', label: 'See Smart Links next' }}
@@ -91,7 +91,7 @@ export default function ReleaseCommandCenterFeature() {
             <p className="suite-kicker">Release lifecycle</p>
             <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How a professional release moves through the suite.</h2>
             <p className="mt-4 suite-prose">
-              This is the part prospects need to see. The workflow is not just “upload and wait.” It is intake, readiness, launch, and follow-through in one professional system.
+              This is the part prospects need to see. The job is not just “upload and wait.” It is intake, review, launch, and follow-through in one place.
             </p>
           </div>
 
@@ -111,9 +111,9 @@ export default function ReleaseCommandCenterFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">How it works</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A public story built around one strong workflow.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A page built around the part teams actually care about.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              This is one of the clearest pages to lead with because it makes the platform feel deeper than basic distribution on first glance.
+              This is one of the easiest pages to lead with because it quickly shows that the product goes further than a basic upload tool.
             </p>
           </div>
           <div className="grid gap-4">
@@ -132,7 +132,7 @@ export default function ReleaseCommandCenterFeature() {
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next in the suite</p>
           <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Pair it with Smart Links and Pre-Save.</h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            The strongest public story is operational control plus public campaign surfaces. That is what makes the suite feel complete.
+            The strongest combo is control behind the scenes plus clean public pages out front.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/features/smart-links">

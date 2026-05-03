@@ -9,7 +9,7 @@ import { createBreadcrumbSchema } from '../lib/seo';
 export default function Contact() {
   useDocumentMeta({
     title: 'Contact | The Record Base',
-    description: 'Reach support, corporate, and enterprise teams at The Record Base through the right public contact paths.',
+    description: 'Reach support, corporate, and enterprise teams at The Record Base through the right contact path.',
     canonicalPath: '/contact',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -37,7 +37,7 @@ export default function Contact() {
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Contact</p>
           <h1 className="mt-3 font-unbounded text-4xl text-white">Reach the right team</h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-gray-300">
-            For support, partnership questions, or corporate conversations, use the email addresses below.
+            For support, partnership questions, or enterprise conversations, use the contact options below.
           </p>
 
           <div className="mt-10 grid gap-5 md:grid-cols-2">
@@ -60,7 +60,7 @@ export default function Contact() {
               </div>
               <h2 className="mt-4 font-unbounded text-xl text-white">Corporate Inquiries</h2>
               <p className="mt-2 text-sm leading-6 text-gray-400">
-                Best for business development, white-label enterprise setups, and company-wide questions.
+                Best for business development, white-label setups, and company-wide questions.
               </p>
               <a href="mailto:corporate@therecordbase.com" className="mt-4 inline-flex text-sm font-medium text-white hover:text-[#66a8ff]">
                 corporate@therecordbase.com
@@ -68,7 +68,7 @@ export default function Contact() {
               <div className="mt-5">
                 <Link to="/pricing">
                   <Button className="bg-amber-500 text-black hover:bg-amber-400">
-                    Start Enterprise
+                    View Enterprise
                   </Button>
                 </Link>
               </div>

@@ -10,23 +10,23 @@ const studies = [
   {
     name: 'Jaxon West',
     type: 'Independent artist',
-    challenge: 'Needed a distributor that felt more complete than a plain upload tool.',
-    solution: 'Used The Record Base for release workflow, smart links, and a cleaner artist-facing launch path.',
-    result: 'Found a platform that feels like a stronger home base for releases and fan touchpoints.',
+    challenge: 'Wanted something better than a distributor that only handled the upload.',
+    solution: 'Used The Record Base for release setup, smart links, and a better-looking artist launch path.',
+    result: 'Ended up with a stronger home base for releases and fan touchpoints.',
   },
   {
     name: 'Holy House Records',
     type: 'Small label',
     challenge: 'Needed help keeping multiple releases organized without building a patchwork stack.',
-    solution: 'Used The Record Base as the shared release system for label launches and day-to-day catalog movement.',
-    result: 'The team now has one place to support releases across the roster.',
+    solution: 'Used The Record Base as the shared system for label launches and day-to-day catalog work.',
+    result: 'The team now has one place to keep releases moving across the roster.',
   },
   {
     name: 'Mennenga Records',
     type: 'Enterprise team',
     challenge: 'Wanted to move off DistroKid, reduce cost, and avoid a messy migration process.',
-    solution: 'Worked with The Record Base on release transfer and a more deliberate operating setup.',
-    result: 'Migrated releases, saved money, and landed in a system built for a more serious roster workflow.',
+    solution: 'Worked with The Record Base on release transfer and a better setup for the catalog.',
+    result: 'Migrated releases, saved money, and landed in a system that fits a bigger roster better.',
   },
 ];
 
@@ -39,7 +39,7 @@ const navLinks = [
 export default function CaseStudies() {
   useDocumentMeta({
     title: 'Case Studies | The Record Base',
-    description: 'See how artists, labels, and enterprise teams use The Record Base for release workflow, migration help, and cleaner distribution operations.',
+    description: 'See how artists, labels, and enterprise teams use The Record Base for release setup, migration help, and day-to-day catalog work.',
     canonicalPath: '/case-studies',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -51,7 +51,7 @@ export default function CaseStudies() {
     <PublicPageShell
       eyebrow="Case studies"
       title={<>Real teams using The Record Base in the wild.</>}
-      description="These stories make the product feel concrete: an artist who wants the strongest distributor experience, a label running active releases, and an enterprise team that needed migration support."
+      description="These stories show where the product fits best: artists who want more than delivery, labels with active releases, and enterprise teams that need migration help."
       primaryCta={{ to: '/book-demo', label: 'Book Enterprise Demo' }}
       secondaryCta={{ to: '/pricing', label: 'See Pricing' }}
       tertiaryLink={{ to: '/how-distribution-works', label: 'See how distribution works' }}
@@ -127,7 +127,7 @@ export default function CaseStudies() {
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next step</p>
               <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Want to see how this looks for your roster?</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                The best follow-up to these stories is a live walkthrough. We can show the release workflow, migration angle, and enterprise fit in one short conversation.
+                The best follow-up to these stories is a live walkthrough. We can show the release flow, the migration angle, and whether Enterprise is actually the right fit.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">

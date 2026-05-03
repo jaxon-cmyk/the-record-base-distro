@@ -248,7 +248,7 @@ const pricingShowcasePlans = [
     ctaAction: 'book_demo',
     layer: 'team',
     bestFor: 'Larger rosters, migrations, and white-label operations',
-    solves: 'Add private operating support, custom onboarding, and higher-touch service.',
+    solves: 'Add private support, custom onboarding, and a more hands-on setup.',
     features: planPerks.enterprise,
   },
 ];
@@ -266,7 +266,7 @@ const suiteLayerMeta = {
   },
   team: {
     label: 'Team Layer',
-    description: 'Branding, team management, bulk upload, fan CRM direction, and higher-touch support for roster workflows.',
+    description: 'Branding, team management, bulk upload, and more hands-on support for roster teams.',
     route: '/features/team-workflow',
   },
 };
@@ -282,7 +282,7 @@ const inquiryContent = {
   },
   manager: {
     title: 'Talk About Manager',
-    intro: 'Share your roster setup and release workflow. We’ll review how the manager path can fit your team structure and launch cadence.',
+    intro: 'Share your roster setup and release process. We’ll review how the manager path fits your team structure and launch cadence.',
     icon: Workflow,
     submitLabel: 'Send Inquiry',
     successTitle: 'Inquiry Submitted',
@@ -455,7 +455,7 @@ export default function Pricing() {
 
   useDocumentMeta({
     title: 'Pricing | The Record Base',
-    description: 'Choose pricing by product layer: launch, operations, or team workflow. Compare plans for release operations, fan growth, branding, and roster management.',
+    description: 'Choose pricing by what you actually need: release tools, more control, or full team features. Compare plans for fan growth, branding, and roster management.',
     canonicalPath: '/pricing',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -686,7 +686,7 @@ export default function Pricing() {
               Pricing that follows the product suite
             </h1>
               <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-              Start with the launch layer, move into release operations as your process matures, and unlock team workflow when the roster needs branding, permissions, and scale.
+              Start simple, add more control when the work gets busier, and move into team tools when the roster needs branding, permissions, and scale.
             </p>
           </motion.div>
         </div>
@@ -699,7 +699,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Upgrades should feel like unlocking the next layer of the product.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner open the launch layer, Artist+ and Growth add release operations, Label unlocks branding and staff workflow, and Enterprise adds a private operating model with higher-touch support.
+                Artist and Partner cover the basics. Artist+ and Growth add more control. Label adds branding and staff tools. Enterprise adds a private setup with more support.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -892,7 +892,7 @@ export default function Pricing() {
             <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Against the competition</p>
             <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Why teams move beyond a basic distributor</h2>
             <p className="mt-3 text-sm leading-7 text-gray-400">
-              We keep the comparison broad on purpose: most competitors are built around distribution only, while The Record Base folds the release, the roster, and the label workflow into one system.
+              We keep the comparison broad on purpose: most competitors focus on delivery, while The Record Base also covers the release, the roster, and the label side of the work.
             </p>
           </div>
 
@@ -942,14 +942,14 @@ export default function Pricing() {
                 Label and Enterprise carry more of the load, so lower tiers stay simple.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner stay light, Artist+ adds personal workflow upgrades, Growth adds analytics and release control, Label adds branding and split tools, and Enterprise stacks on migration help, custom implementation, and higher-touch support.
+                Artist and Partner stay light, Artist+ adds convenience, Growth adds analytics and release control, Label adds branding and split tools, and Enterprise adds migration help, custom setup, and more support.
               </p>
               <div className="mt-6 space-y-3">
                 {[
                   'Launch layer keeps the first step simple and low-risk.',
                   'Operations layer adds control once releases need more coordination.',
                   'Team layer adds branding, permissions, and roster scale when the workflow grows.',
-                  'Each upgrade unlocks a clearer operating model, not just more checkmarks.',
+                  'Each upgrade should feel like it solves a real problem, not just adds more checkmarks.',
                 ].map((item) => (
                   <div key={item} className="flex items-start gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-gray-200">
                     <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#66a8ff]" />
@@ -1046,7 +1046,7 @@ export default function Pricing() {
               },
               {
                 q: 'What does the Label plan include?',
-                a: 'Label gives you 100% royalties, custom branding, team management, royalty split tools, and the strongest day-to-day release workflow for a yearly Stripe subscription.',
+                a: 'Label gives you 100% royalties, custom branding, team management, royalty split tools, and the strongest day-to-day release setup for a yearly Stripe subscription.',
               },
               {
                 q: 'How does Enterprise work?',

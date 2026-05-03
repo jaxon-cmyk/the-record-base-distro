@@ -10,25 +10,25 @@ const switchReasons = [
   {
     icon: Workflow,
     title: 'You outgrew upload-only distribution',
-    body: 'The Record Base is designed around the release workflow itself: readiness, delivery, public launch surfaces, and follow-through.',
+    body: 'Getting music to stores is only part of the job. The harder part is keeping the release organized before and after it goes live.',
   },
   {
     icon: Shuffle,
     title: 'You want to leave a patchwork stack behind',
-    body: 'Instead of juggling extra tools for links, public pages, team coordination, and approvals, you can keep the release story more connected.',
+    body: 'If links, pages, approvals, and team updates all live in different places, even a simple release starts feeling messy.',
   },
   {
     icon: Wallet,
     title: 'You want a better migration and cost conversation',
-    body: 'For larger teams, migration help and a clearer operating model can matter as much as the base distribution feature list.',
+    body: 'For bigger teams, moving a catalog cleanly and not overspending matters just as much as the feature list.',
   },
 ];
 
 const comparisonRows = [
-  ['Release workflow', 'Usually ends at upload and delivery', 'Shows the full operating path around the release'],
-  ['Public launch surfaces', 'Often separate or secondary', 'Smart links, pre-save, and artist-facing surfaces connect to the workflow'],
-  ['Team support', 'Limited until higher tiers', 'Label and Enterprise are built to handle shared roster work'],
-  ['Migration story', 'Often left vague', 'Enterprise demo path is built to discuss transfer and onboarding clearly'],
+  ['Release workflow', 'Usually ends at upload and delivery', 'Covers release prep, links, approvals, and follow-through'],
+  ['Public launch surfaces', 'Often separate or secondary', 'Keeps smart links, pre-save, and artist pages closer to the release itself'],
+  ['Team support', 'Limited until higher tiers', 'Gives labels and enterprise teams a better setup for shared release work'],
+  ['Migration story', 'Often left vague', 'Makes migration part of the enterprise conversation instead of an afterthought'],
 ];
 
 const navLinks = [
@@ -40,7 +40,7 @@ const navLinks = [
 export default function WhySwitch() {
   useDocumentMeta({
     title: 'Why Switch Distributors | The Record Base',
-    description: 'Learn why artists, labels, and enterprise teams switch distributors for cleaner release workflow, migration support, and a more connected product.',
+    description: 'Learn why artists, labels, and enterprise teams switch distributors when they need better release tools, migration support, and less operational mess.',
     canonicalPath: '/why-switch',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -52,7 +52,7 @@ export default function WhySwitch() {
     <PublicPageShell
       eyebrow="Why switch"
       title={<>Why artists and teams move beyond a basic distributor.</>}
-      description="The main reason is not just price or platform count. It is that the release workflow eventually needs more structure, more visibility, and a better public-facing system around it."
+      description="Most people do not switch because of one feature. They switch because the release starts touching too many people, too many tools, and too many loose ends."
       primaryCta={{ to: '/book-demo', label: 'Book Enterprise Demo' }}
       secondaryCta={{ to: '/pricing', label: 'See Pricing' }}
       tertiaryLink={{ to: '/case-studies', label: 'Read Case Studies' }}
@@ -113,14 +113,14 @@ export default function WhySwitch() {
       <section className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[0.95fr_1.05fr] lg:px-8">
         <div>
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Common triggers</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Switching usually starts when the workflow gets bigger than the tool.</h2>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Usually, the tool did not change. The workload did.</h2>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           {[
-            'A label needs shared visibility across active releases.',
-            'A manager wants more than separate artist logins and manual reminders.',
-            'An enterprise team wants migration help and clearer brand control.',
-            'The public launch story needs smarter pages, not just delivery.',
+            'A label needs everyone looking at the same release status.',
+            'A manager is tired of separate artist logins and repeated checklists.',
+            'An enterprise team wants help moving a bigger catalog over.',
+            'The public side of the release needs better pages, not just delivery.',
           ].map((item) => (
             <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
               <Check className="mr-2 inline h-4 w-4 text-[#66a8ff]" />
@@ -137,7 +137,7 @@ export default function WhySwitch() {
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next step</p>
               <h2 className="mt-2 font-unbounded text-3xl font-black text-white">If your team is already asking these questions, an enterprise demo is the right next move.</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                We can walk through the enterprise path, talk through migration from DistroKid or another provider, and show how the release workflow fits your roster.
+                We can show you the enterprise path, talk through migration from DistroKid or another provider, and help you decide whether Enterprise is actually the right fit.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">

@@ -32,7 +32,7 @@ const cards = [
   {
     icon: Headphones,
     title: 'Keep fan data inside the product',
-    body: 'The audience layer belongs with the release system so marketing never feels disconnected from operations.',
+    body: 'The audience layer belongs next to the release so marketing does not feel disconnected from the rest of the work.',
   },
 ];
 
@@ -95,8 +95,8 @@ export default function FanCrmFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Audience Suite'}
-      title={<>Audience Suite turns launch traffic into a usable audience instead of a forgotten list.</>}
-      description="Pre-save and smart links should do more than route fans to stores. The Audience Suite helps labels and artists remember who showed intent, organize follow-up, and strengthen the next campaign."
+      title={<>Audience Suite turns launch traffic into a fan list you can actually use.</>}
+      description="Pre-save and smart links should do more than send fans to stores. This page shows how labels and artists can keep track of interest, follow up, and carry momentum into the next release."
       primaryCta={{ to: '/pricing', label: 'See Growth And Label Plans', state: { focusPlan: 'growth' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/support-status', label: 'See Support & Status next' }}
@@ -124,16 +124,16 @@ export default function FanCrmFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why this matters</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Fan capture is one of the most believable reasons to look like a larger product.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Fan capture is one of the easiest ways to make the product feel more useful.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              It bridges public marketing and internal workflow, which makes the suite feel like a system instead of a distributor with a few extra pages.
+              It bridges the public side of the release and the internal side, which makes the product feel more complete.
             </p>
           </div>
           <div className="grid gap-4">
             {[
               'Fans opt in before release day, not just after the song is already live.',
-              'Lists, notes, and campaign context stay tied to the same release workflow.',
-              'Labels and artists get a clearer reason to return to the product after launch.',
+              'Lists, notes, and campaign context stay tied to the same release.',
+              'Labels and artists get a better reason to come back after launch.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 {item}
@@ -148,7 +148,7 @@ export default function FanCrmFeature() {
           <p className="suite-kicker">Audience workflow</p>
           <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How a release becomes an audience asset instead of a one-day spike.</h2>
           <p className="mt-4 suite-prose">
-            The audience story needs to show a real operating loop. That makes the growth layer feel professional instead of sounding like vague marketing language.
+            The audience story needs to show a real loop. That is what keeps this from sounding like vague marketing copy.
           </p>
         </div>
 
@@ -167,9 +167,9 @@ export default function FanCrmFeature() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
           <div>
             <p className="suite-kicker">Role coverage</p>
-            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Audience growth should be understandable to every team around the release.</h2>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Audience growth should make sense to everyone around the release.</h2>
             <p className="mt-4 suite-prose">
-              This page now explains who benefits from fan capture so the suite feels more like a working system and less like a marketing add-on.
+              This page explains who benefits from fan capture so it feels like part of the product, not a throw-in feature.
             </p>
           </div>
           <div className="grid gap-4">
@@ -193,7 +193,7 @@ export default function FanCrmFeature() {
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next in the suite</p>
           <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Pair audience capture with visible support and service health.</h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            Once the product captures fans and coordinates releases, the next trust layer is showing that support and operations are equally deliberate.
+            Once the product captures fans and helps run releases, the next step is showing that support and operations are just as solid.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/features/support-status">

@@ -83,7 +83,7 @@ export default function Support() {
   const ticketTitle = hasSupportDeskAccess ? 'Support ticket desk' : 'Private support tickets';
   const ticketBody = hasSupportDeskAccess
     ? 'Jump straight into the admin support ticket queue from the support center.'
-    : 'Signed-in users can route account-specific or release-specific issues through the private ticket workflow.';
+    : 'Signed-in users can send account-specific or release-specific issues through the private ticket system.';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -148,15 +148,15 @@ export default function Support() {
                   <Sparkles className="h-5 w-5 text-[#66a8ff]" />
                 </div>
                 <div>
-                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Automatic overview</p>
-                  <h2 className="font-unbounded text-xl text-white">What is working right now</h2>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Status overview</p>
+                  <h2 className="font-unbounded text-xl text-white">What looks good right now</h2>
                 </div>
               </div>
 
               <div className="mt-5 rounded-2xl border border-white/10 bg-surface-elevated p-5">
-                <p className="text-sm text-gray-400">AI-style summary</p>
+                <p className="text-sm text-gray-400">Quick summary</p>
                 <p className="mt-2 text-base leading-7 text-gray-200">
-                  {overview.summary || 'We are gathering the latest status signals.'}
+                  {overview.summary || 'We are pulling the latest status details now.'}
                 </p>
               </div>
 
@@ -177,7 +177,7 @@ export default function Support() {
                   Secure by default
                 </p>
                 <p className="mt-2 leading-6 text-gray-300">
-                  Support content is public, while account-specific workflows stay behind the private portal.
+                  Support articles are public, but account-specific issues still stay behind the private portal.
                 </p>
               </div>
             </div>

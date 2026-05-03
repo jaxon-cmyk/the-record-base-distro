@@ -17,7 +17,7 @@ const columns = [
   {
     icon: Users2,
     title: 'Team management',
-    body: 'Invite owners, managers, artists, and viewers into a clearer shared workflow.',
+    body: 'Invite owners, managers, artists, and viewers into one shared setup.',
   },
   {
     icon: Building2,
@@ -32,7 +32,7 @@ const columns = [
   {
     icon: Headphones,
     title: 'Fan CRM direction',
-    body: 'Turn launch activity into a better audience list and cleaner release-day communication loop.',
+    body: 'Turn launch activity into a better audience list and better release-day follow-up.',
   },
 ];
 
@@ -67,7 +67,7 @@ export default function TeamWorkflowFeature() {
 
   useDocumentMeta({
     title: 'Roster Suite | The Record Base',
-    description: 'Run team management, branding, bulk upload, and release workflow from one label-ready system.',
+    description: 'Run team management, branding, bulk upload, and release work from one label-ready system.',
     canonicalPath: '/features/team-workflow',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -79,8 +79,8 @@ export default function TeamWorkflowFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Roster Suite'}
-      title={<>Roster Suite makes The Record Base feel like a real operating system for labels.</>}
-      description="When the work grows beyond one artist, the product needs shared visibility, branding control, scalable upload flow, and cleaner permissions. The Roster Suite gives the label story a more serious operating layer."
+      title={<>Roster Suite shows how The Record Base works for real label teams.</>}
+      description="When the work grows beyond one artist, you need shared visibility, branding control, scalable uploads, and better permissions. This page shows how the product handles that."
       primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/pricing', label: 'Talk Enterprise', state: { openInquiry: 'enterprise' } }}
       tertiaryLink={{ to: '/product-suite', label: 'Return to suite overview' }}
@@ -108,9 +108,9 @@ export default function TeamWorkflowFeature() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
           <div>
             <p className="suite-kicker">Role coverage</p>
-            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show every role clearly so the product feels enterprise-ready.</h2>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show every role clearly so buyers know how the team works.</h2>
             <p className="mt-4 suite-prose">
-              Buyers need to understand exactly how the roster operates. Clear role definitions make the suite feel safer, more organized, and more professional.
+              Buyers need to understand who can do what. Clear role definitions make the product easier to trust.
             </p>
           </div>
           <div className="grid gap-4">
@@ -133,9 +133,9 @@ export default function TeamWorkflowFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why it matters</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">This is the edge that most distributor sites never explain well.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">This is the part most distributor sites barely explain.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              Labels and managers do not just need delivery. They need shared operations. Making that visible changes how large the product feels.
+              Labels and managers do not just need delivery. They need a better way to work together. Showing that clearly changes how serious the product looks.
             </p>
           </div>
           <div className="grid gap-4">
@@ -160,7 +160,7 @@ export default function TeamWorkflowFeature() {
               <p className="suite-kicker">Release workflow</p>
               <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How releases move through the Roster Suite.</h2>
               <p className="mt-4 suite-prose">
-                Teams need more than permission labels. They need a visible operating model that explains who works where, when approvals happen, and how launches stay coordinated.
+                Teams need more than permission labels. They need to know who works where, when approvals happen, and how launches stay coordinated.
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
@@ -178,9 +178,9 @@ export default function TeamWorkflowFeature() {
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.2),rgba(10,10,10,0.96)_60%)] p-8 sm:p-10">
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Plan alignment</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Map the suite to the plans clearly.</h2>
-          <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            Artist and Growth open the campaign layer. Label adds branding and team workflow. Enterprise adds a higher-touch operating model.
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Map the product to the plans clearly.</h2>
+            <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
+            Artist and Growth cover the lighter launch side. Label adds branding and team tools. Enterprise adds the more hands-on setup.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/features/label-branding">
@@ -201,7 +201,7 @@ export default function TeamWorkflowFeature() {
             </Link>
             <Link to="/pricing" state={{ openInquiry: 'enterprise' }}>
               <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                Talk Enterprise
+                Book Enterprise Demo
               </Button>
             </Link>
           </div>

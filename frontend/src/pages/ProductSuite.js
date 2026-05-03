@@ -26,7 +26,7 @@ const navLinks = [
 const suiteGroups = [
   {
     title: 'Launch Layer',
-    body: 'Public campaign surfaces and internal release operations that keep assets, timing, and readiness connected.',
+    body: 'The release pages, links, and pre-save tools that help you get music out without making the launch feel scattered.',
     items: [
       { icon: Workflow, label: 'Release Operations Suite', to: '/features/release-command-center' },
       { icon: Sparkles, label: 'Marketing Suite', to: '/features/smart-links' },
@@ -35,7 +35,7 @@ const suiteGroups = [
   },
   {
     title: 'Operator Layer',
-    body: 'The system for rosters, approvals, branding, catalog scale, and shared visibility across release teams.',
+    body: 'The part built for labels and managers who need approvals, branding, catalog tools, and a better view across the roster.',
     items: [
       { icon: Users2, label: 'Roster Suite', to: '/features/team-workflow' },
       { icon: ShieldCheck, label: 'Branding Suite', to: '/features/label-branding' },
@@ -44,7 +44,7 @@ const suiteGroups = [
   },
   {
     title: 'Trust Layer',
-    body: 'The suite surfaces that turn launches into fan capture, support clarity, and stronger operational trust.',
+    body: 'The fan, support, and follow-up pieces that make the product feel dependable after the release is live.',
     items: [
       { icon: Headphones, label: 'Audience Suite', to: '/features/fan-crm' },
       { icon: LifeBuoy, label: 'Support Suite', to: '/features/support-status' },
@@ -56,15 +56,15 @@ const suiteGroups = [
 const suiteHighlights = [
   {
     title: 'Command center instead of scattered tabs',
-    body: 'Release readiness, fan capture, links, campaign copy, and activity all live under the same operating view.',
+    body: 'You can check the release, the links, the approvals, and the launch notes without bouncing between tools.',
   },
   {
     title: 'Public marketing surfaces tied to the release',
-    body: 'Smart links and pre-save pages are not side projects. They are connected outputs of the same release workflow.',
+    body: 'Smart links and pre-save pages come out of the same release instead of feeling like extra work you do somewhere else.',
   },
   {
     title: 'Team-ready from the start',
-    body: 'The label, manager, and enterprise paths make branding, staff access, and multi-artist coordination visible on the public site.',
+    body: 'Labels and managers can tell right away that the product was built for more than one artist account.',
   },
 ];
 
@@ -77,7 +77,7 @@ const roadmapPhases = [
   {
     phase: 'Phase 2',
     title: 'Flagship feature stories',
-    body: 'Dedicated pages for release operations, link marketing, and team workflow so the suite feels concrete.',
+    body: 'Dedicated pages for release operations, link marketing, and team tools so the product feels real.',
   },
   {
     phase: 'Phase 3',
@@ -89,7 +89,7 @@ const roadmapPhases = [
 export default function ProductSuite() {
   useDocumentMeta({
     title: 'Product Suite | The Record Base',
-    description: 'Explore The Record Base product suite for release operations, smart links, pre-save, team workflow, branding, bulk upload, and support visibility.',
+    description: 'Explore The Record Base product suite for release tools, smart links, pre-save, team features, branding, bulk upload, and support visibility.',
     canonicalPath: '/product-suite',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -101,7 +101,7 @@ export default function ProductSuite() {
     <PublicPageShell
       eyebrow="Product suite"
       title={<>A connected suite for release operations, fan growth, and label workflow.</>}
-      description="The Record Base is more than distribution. It is a system for launches, smart public surfaces, team collaboration, branding, and support visibility that work together instead of feeling bolted on."
+      description="The Record Base starts with distribution, but it does not stop there. It also gives you the release pages, team tools, branding, and support flow that usually end up split across other apps."
       primaryCta={{ to: '/pricing', label: 'See Plans' }}
       secondaryCta={{ to: '/features/release-command-center', label: 'Explore Flagship Features' }}
       tertiaryLink={{ to: '/compare', label: 'Compare the product story' }}
@@ -111,9 +111,9 @@ export default function ProductSuite() {
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="mb-10 max-w-3xl">
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Suite Directory</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A professional suite map for every part of the workflow.</h2>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A simple way to see what the product actually includes.</h2>
           <p className="mt-4 text-sm leading-7 text-gray-400">
-            Each surface now reads like part of a larger software system. The suite names make the product easier to understand, easier to trust, and easier to compare.
+            Most people are not looking for software architecture. They just want to know what they get, what it helps with, and whether it fits how they work.
           </p>
         </div>
 
@@ -144,9 +144,9 @@ export default function ProductSuite() {
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="mb-10 max-w-3xl">
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Suite map</p>
-          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">The public architecture now matches the real product.</h2>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">The site now matches the product better.</h2>
           <p className="mt-4 text-sm leading-7 text-gray-400">
-            Each part of the platform gets its own story, but the suite stays coherent. That makes the product look more complete because it is more complete.
+            Each part has its own page, but the bigger point is simple: this is not just an upload form with a pricing table around it.
           </p>
         </div>
 
@@ -183,11 +183,11 @@ export default function ProductSuite() {
       <section className="border-y border-white/10 bg-white/[0.02]">
         <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
           <div className="mb-10 max-w-3xl">
-            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Visual system</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Product visuals that make the suite feel real before anyone signs in.</h2>
-            <p className="mt-4 text-sm leading-7 text-gray-400">
-              These mockups are meant to behave like reusable website assets, not one-off decorations. They give every major capability a visible surface.
-            </p>
+          <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Visual system</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A look at the product before anyone signs in.</h2>
+          <p className="mt-4 text-sm leading-7 text-gray-400">
+            These visuals are here to show the product more clearly, not just decorate the page.
+          </p>
           </div>
 
           <ProductVisualGallery />
@@ -211,9 +211,9 @@ export default function ProductSuite() {
           <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Rollout phases</p>
-              <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Built in phases so the suite gets clearer with each pass.</h2>
+              <h2 className="mt-2 font-unbounded text-3xl font-black text-white">The product story gets better when it stays grounded.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-300">
-                This keeps the work focused on perception and conversion first, then deeper product storytelling and visuals next.
+                The goal is not to sound bigger than the product. The goal is to explain the product in a way people understand faster.
               </p>
             </div>
             <div className="grid gap-4">

@@ -31,8 +31,8 @@ const cards = [
   },
   {
     icon: Radio,
-    title: 'Connected to the release workflow',
-    body: 'These are not generic landing pages. They are outputs of the same system the team already uses.',
+    title: 'Built into the release itself',
+    body: 'These are not generic landing pages. They come out of the same release the team is already working on.',
   },
 ];
 
@@ -83,7 +83,7 @@ export default function SmartLinksFeature() {
 
   useDocumentMeta({
     title: 'Marketing Suite | The Record Base',
-    description: 'Launch smart links and pre-save pages that connect to your release workflow, capture fans, and keep the public experience clean.',
+    description: 'Launch smart links and pre-save pages that stay tied to the release, capture fans, and keep the public experience clean.',
     canonicalPath: '/features/smart-links',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -95,8 +95,8 @@ export default function SmartLinksFeature() {
   return (
     <PublicPageShell
       eyebrow={suite?.title || 'Marketing Suite'}
-      title={<>Marketing Suite turns smart links and pre-save into a professional campaign layer.</>}
-      description="Every release needs a clean public page. The Marketing Suite keeps platform routing simple, adds early fan capture, and turns campaign surfaces into a more professional public system."
+      title={<>Marketing Suite turns smart links and pre-save into a real release tool.</>}
+      description="Every release needs a clean public page. This page shows how smart links and pre-save keep routing simple, capture early interest, and give fans one clear place to go."
       primaryCta={{ to: '/pricing', label: 'See Plans With Fan Tools', state: { focusPlan: 'artist' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/team-workflow', label: 'See Team Workflow next' }}
@@ -124,16 +124,16 @@ export default function SmartLinksFeature() {
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div className="rounded-3xl border border-white/10 bg-surface p-6">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">What changes publicly</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">The launch looks bigger and more polished.</h2>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">The launch looks more put together.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              This is one of the easiest places to improve perception fast, because fans, partners, and artists all see it directly.
+              This is one of the fastest ways to improve how the release feels, because fans, partners, and artists all see it directly.
             </p>
           </div>
           <div className="grid gap-4">
             {[
               'One launch URL instead of manual platform-by-platform routing.',
-              'Pre-save capture becomes part of the same campaign stack.',
-              'The product story moves from distribution to release marketing system.',
+              'Pre-save capture becomes part of the same release setup.',
+              'The product story moves beyond basic distribution.',
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 <Sparkles className="mb-3 h-4 w-4 text-[#66a8ff]" />
@@ -149,7 +149,7 @@ export default function SmartLinksFeature() {
           <p className="suite-kicker">Campaign workflow</p>
           <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How the Marketing Suite handles a professional release rollout.</h2>
           <p className="mt-4 suite-prose">
-            The public campaign layer should feel deliberate from pre-save through release-day traffic. Showing that sequence makes the suite feel more complete and more credible.
+            The campaign page should feel solid from pre-save through release day. Showing that sequence makes the product easier to understand and trust.
           </p>
         </div>
 
@@ -168,9 +168,9 @@ export default function SmartLinksFeature() {
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
           <div>
             <p className="suite-kicker">Who it serves</p>
-            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Make every role feel accounted for.</h2>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Make sure every role makes sense here.</h2>
             <p className="mt-4 suite-prose">
-              A campaign page is not only a marketing asset. It is a shared surface used by artists, managers, labels, and fans, so the page needs to communicate that clearly.
+              A campaign page is not only a marketing asset. Artists, managers, labels, and fans all touch it, so the page needs to make sense for all of them.
             </p>
           </div>
           <div className="grid gap-4">
@@ -194,7 +194,7 @@ export default function SmartLinksFeature() {
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Next in the suite</p>
           <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Add the team layer when the workflow grows.</h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            Smart links and pre-save are the public side of the release. Team workflow adds the internal operating layer behind it.
+            Smart links and pre-save handle the public side of the release. Team workflow handles the internal side behind it.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/features/team-workflow">

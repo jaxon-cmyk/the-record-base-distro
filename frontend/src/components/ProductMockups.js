@@ -60,7 +60,7 @@ const suitePreviewItems = [
     label: 'Team Workflow',
     eyebrow: 'Roster Suite',
     title: 'Shared workflow for every role on the release',
-    body: 'Owners, managers, artists, and viewers work from the same operating model instead of fragmented accounts and handoffs.',
+    body: 'Owners, managers, artists, and viewers work from the same setup instead of fragmented accounts and handoffs.',
     metric: '4',
     metricDelta: 'roles mapped',
     ctaLabel: 'See team workflow',
