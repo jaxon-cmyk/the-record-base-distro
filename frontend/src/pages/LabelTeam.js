@@ -56,6 +56,7 @@ export default function LabelTeam() {
   }, [canAccessTeamManagement]);
 
   const loadTeam = async () => {
+    const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const { data } = await teamAPI.get();
       setTeamData(data);
@@ -64,6 +65,7 @@ export default function LabelTeam() {
     } catch (err) {
       console.error('Failed to load team:', err);
     } finally {
+      window.clearTimeout(loadingTimer);
       setLoading(false);
     }
   };
@@ -296,7 +298,7 @@ export default function LabelTeam() {
           )}
         </div>
 
-        {loading ? (
+        {loading && teamData.members.length === 0 && teamData.invites.length === 0 ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>

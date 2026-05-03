@@ -596,17 +596,58 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     }
     setError('');
     try {
-      const [statsResponse, bankResponse, releaseResponse, teamResponse] = await Promise.all([
-        dashboardAPI.getStats(true).catch(() => ({ data: null })),
-        bankAPI.getSummary().catch(() => ({ data: null })),
-        enterpriseAPI.getCatalog().catch(() => ({ data: { items: [], artist_groups: [] } })),
-        teamAPI.get().catch(() => ({ data: { members: [], invites: [] } })),
-      ]);
-      setStats(statsResponse.data || null);
-      setBankSummary(bankResponse.data || null);
-      setReleases(Array.isArray(releaseResponse.data?.items) ? releaseResponse.data.items : []);
-      setCatalogArtistGroups(Array.isArray(releaseResponse.data?.artist_groups) ? releaseResponse.data.artist_groups : []);
-      setTeamData(teamResponse.data || { members: [], invites: [] });
+      const statsPromise = dashboardAPI.getStats(true)
+        .then(({ data }) => {
+          setStats(data || null);
+          return true;
+        })
+        .catch((err) => {
+          console.error('Failed to load enterprise stats:', err);
+          return false;
+        });
+      const bankPromise = bankAPI.getSummary()
+        .then(({ data }) => {
+          setBankSummary(data || null);
+          return true;
+        })
+        .catch((err) => {
+          console.error('Failed to load enterprise bank summary:', err);
+          return false;
+        });
+      const releasePromise = enterpriseAPI.getCatalog()
+        .then(({ data }) => {
+          setReleases(Array.isArray(data?.items) ? data.items : []);
+          setCatalogArtistGroups(Array.isArray(data?.artist_groups) ? data.artist_groups : []);
+          return true;
+        })
+        .catch((err) => {
+          console.error('Failed to load enterprise catalog:', err);
+          setReleases([]);
+          setCatalogArtistGroups([]);
+          return false;
+        });
+      const teamPromise = teamAPI.get()
+        .then(({ data }) => {
+          setTeamData(data || { members: [], invites: [] });
+          return true;
+        })
+        .catch((err) => {
+          console.error('Failed to load enterprise team data:', err);
+          setTeamData({ members: [], invites: [] });
+          return false;
+        });
+
+      if (showLoading) {
+        await Promise.race([
+          statsPromise,
+          bankPromise,
+          releasePromise,
+          teamPromise,
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      }
+
+      await Promise.allSettled([statsPromise, bankPromise, releasePromise, teamPromise]);
     } catch (err) {
       console.error('Failed to load enterprise dashboard:', err);
       setError('The portal data could not be loaded right now.');
@@ -2171,7 +2212,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </div>
         )}
       >
-        {loading ? (
+        {loading && !stats && !bankSummary && releases.length === 0 && (teamData?.members?.length || 0) === 0 && (teamData?.invites?.length || 0) === 0 ? (
           <div className="flex min-h-[52vh] items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-[#c0c0c0]" />
           </div>

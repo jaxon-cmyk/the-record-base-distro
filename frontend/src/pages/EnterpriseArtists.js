@@ -189,6 +189,7 @@ export default function EnterpriseArtists() {
 
   const loadArtists = async () => {
     setLoading(true);
+    const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const { data } = await enterpriseArtistsAPI.getAll();
       setArtists(data);
@@ -196,6 +197,7 @@ export default function EnterpriseArtists() {
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load artist roster.');
     } finally {
+      window.clearTimeout(loadingTimer);
       setLoading(false);
     }
   };
@@ -550,7 +552,7 @@ export default function EnterpriseArtists() {
               </div>
             </div>
 
-            {loading ? (
+            {loading && artists.length === 0 ? (
               <div className="flex items-center justify-center py-20">
                 <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
               </div>

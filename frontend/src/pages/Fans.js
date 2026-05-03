@@ -54,12 +54,14 @@ export default function Fans() {
   useEffect(() => {
     const load = async () => {
       setLoading(true);
+      const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
       try {
         const { data: response } = await audienceAPI.getPreSaves(releaseId === 'all' ? undefined : releaseId);
         setData(response);
       } catch (err) {
         console.error('Failed to load fan data:', err);
       } finally {
+        window.clearTimeout(loadingTimer);
         setLoading(false);
       }
     };
@@ -142,7 +144,7 @@ export default function Fans() {
           </div>
         </div>
 
-        {loading ? (
+        {loading && !data ? (
           <div className="flex items-center justify-center py-24">
             <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
           </div>

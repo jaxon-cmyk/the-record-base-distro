@@ -73,12 +73,14 @@ export default function Billing() {
   };
 
   const loadSummary = async () => {
+    const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const { data } = await billingAPI.getSummary();
       setSummary(data);
     } catch (err) {
       console.error('Failed to load billing summary:', err);
     } finally {
+      window.clearTimeout(loadingTimer);
       setLoading(false);
     }
   };
@@ -203,7 +205,7 @@ export default function Billing() {
           <p className="text-gray-400 mt-1">Track your plan, payment activity, and subscription controls in one place.</p>
         </div>
 
-        {loading ? (
+        {loading && !summary ? (
           <div className="flex items-center justify-center py-24">
             <Loader2 className="w-8 h-8 animate-spin text-[#0070f3]" />
           </div>

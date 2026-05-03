@@ -77,12 +77,35 @@ export default function Dashboard() {
       setLoading(true);
     }
     try {
-      const [{ data: statsData }, { data: releaseData }] = await Promise.all([
-        dashboardAPI.getStats(true),
-        releasesAPI.getAll(undefined, true),
-      ]);
-      setStats(statsData);
-      setReleases(Array.isArray(releaseData) ? releaseData : []);
+      const statsPromise = dashboardAPI.getStats(true)
+        .then(({ data }) => {
+          setStats(data || null);
+          return true;
+        })
+        .catch((err) => {
+          console.error('Failed to load dashboard stats:', err);
+          return false;
+        });
+
+      const releasesPromise = releasesAPI.getAll(undefined, true)
+        .then(({ data }) => {
+          setReleases(Array.isArray(data) ? data : []);
+          return true;
+        })
+        .catch((err) => {
+          console.error('Failed to load dashboard releases:', err);
+          return false;
+        });
+
+      if (showLoading) {
+        await Promise.race([
+          statsPromise,
+          releasesPromise,
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      }
+
+      await Promise.allSettled([statsPromise, releasesPromise]);
     } catch (err) {
       console.error('Failed to load stats:', err);
     } finally {
@@ -263,7 +286,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {loading ? (
+        {loading && !stats && releases.length === 0 ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>

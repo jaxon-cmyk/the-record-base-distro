@@ -218,12 +218,14 @@ export default function Bank() {
   }, '');
 
   const loadSummary = useCallback(async () => {
+    const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const { data } = await bankAPI.getSummary();
       setSummary(data);
     } catch (err) {
       console.error('Failed to load bank summary:', err);
     } finally {
+      window.clearTimeout(loadingTimer);
       setLoading(false);
     }
   }, []);
@@ -879,7 +881,7 @@ export default function Bank() {
           </div>
         </div>
 
-        {loading ? (
+        {loading && !summary ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>

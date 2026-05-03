@@ -83,6 +83,7 @@ export default function Team() {
   }, [canAccessTeamManagement]);
 
   const loadTeam = async () => {
+    const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const { data } = await teamAPI.get();
       setTeamData(data || { members: [], invites: [] });
@@ -91,6 +92,7 @@ export default function Team() {
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load team data.');
     } finally {
+      window.clearTimeout(loadingTimer);
       setLoading(false);
     }
   };
@@ -286,7 +288,7 @@ export default function Team() {
                 </div>
               </div>
 
-              {loading ? (
+              {loading && (teamData.members || []).length === 0 && (teamData.invites || []).length === 0 ? (
                 <div className="flex items-center justify-center py-16">
                   <Loader2 className="h-8 w-8 animate-spin text-[#c0c0c0]" />
                 </div>

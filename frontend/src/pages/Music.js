@@ -127,6 +127,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
 
   const loadReleases = useCallback(async () => {
     setLoading(true);
+    const loadingTimer = window.setTimeout(() => setLoading(false), 2500);
     try {
       const status = statusFilter !== 'all' ? statusFilter : undefined;
       const { data } = await releasesAPI.getAll(status, true);
@@ -134,6 +135,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     } catch (err) {
       console.error('Failed to load releases:', err);
     } finally {
+      window.clearTimeout(loadingTimer);
       setLoading(false);
     }
   }, [statusFilter]);
@@ -558,7 +560,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
         </div>
 
         {/* Releases List */}
-        {loading ? (
+        {loading && releases.length === 0 ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
           </div>
