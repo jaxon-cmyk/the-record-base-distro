@@ -773,8 +773,20 @@ def normalize_career_employment_type(value: Optional[str]) -> str:
 
 async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate") -> dict:
     plan_type = normalize_plan_type(inquiry.plan_type)
+    intake_type = (inquiry.intake_type or ("demo" if plan_type == "enterprise" and not inquiry.terms_accepted else "application")).strip().lower()
     user_id = user.get("_id") if user else None
-    user_email = (user.get("email") or "").lower().strip() if user else None
+    fallback_email = (
+        str(inquiry.contact_email).strip() if inquiry.contact_email else (
+            str(inquiry.admin_1_email).strip() if inquiry.admin_1_email else None
+        )
+    )
+    user_email = (user.get("email") or "").lower().strip() if user else (fallback_email.lower() if fallback_email else None)
+    fallback_name = (
+        (inquiry.contact_name or "").strip()
+        or (inquiry.admin_1_name or "").strip()
+        or user_email
+        or "Anonymous"
+    )
 
     existing_query = None
     if user_id:
@@ -790,9 +802,10 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
     app_doc = {
         "id": str(uuid.uuid4()),
         "plan_type": plan_type,
+        "intake_type": intake_type,
         "user_id": user_id,
         "user_email": user_email,
-        "user_name": (user.get("name") or user_email or "Anonymous") if user else "Anonymous",
+        "user_name": (user.get("name") or fallback_name) if user else fallback_name,
         "company_name": inquiry.company_name,
         "website": inquiry.website,
         "primary_genre": inquiry.primary_genre,
@@ -805,6 +818,10 @@ async def create_plan_inquiry(user: Optional[dict], inquiry: "PlanInquiryCreate"
         "instagram": inquiry.instagram,
         "spotify": inquiry.spotify,
         "youtube": inquiry.youtube,
+        "contact_name": inquiry.contact_name,
+        "contact_email": str(inquiry.contact_email).strip() if inquiry.contact_email else None,
+        "contact_phone": inquiry.contact_phone,
+        "contact_role": inquiry.contact_role,
         "admin_1_name": inquiry.admin_1_name,
         "admin_1_email": inquiry.admin_1_email,
         "admin_2_name": inquiry.admin_2_name,
@@ -14462,6 +14479,7 @@ class PartnerApplication(BaseModel):
 
 class PlanInquiryCreate(BaseModel):
     plan_type: str
+    intake_type: Optional[str] = None
     company_name: Optional[str] = None
     website: Optional[str] = None
     primary_genre: Optional[str] = None
@@ -14475,6 +14493,10 @@ class PlanInquiryCreate(BaseModel):
     instagram: Optional[str] = None
     spotify: Optional[str] = None
     youtube: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
+    contact_phone: Optional[str] = None
+    contact_role: Optional[str] = None
     admin_1_name: Optional[str] = None
     admin_1_email: Optional[EmailStr] = None
     admin_2_name: Optional[str] = None
@@ -23012,6 +23034,44 @@ async def approve_partner(app_id: str, request: Request):
     processed_at = datetime.now(timezone.utc).isoformat()
 
     if approved_plan == "enterprise":
+        intake_type = (app.get("intake_type") or ("application" if app.get("terms_accepted") or app.get("seat_contacts") else "demo")).strip().lower()
+        if intake_type == "demo":
+            await db.partner_applications.update_one(
+                {"id": app_id},
+                {"$set": {"status": "approved", "approved_at": processed_at, "processed_at": processed_at}},
+            )
+            if user_email:
+                contact_name = app.get("contact_name") or app.get("admin_1_name") or app.get("user_name") or "there"
+                html = f"""
+                <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+                    <div style="text-align: center; margin-bottom: 24px;">
+                        <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+                    </div>
+                    <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                        Your Enterprise Demo Request Is Moving Forward
+                    </h2>
+                    <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                        Hi {contact_name}, thanks for reaching out. We reviewed your request and will follow up to get your enterprise demo on the schedule.
+                    </p>
+                    <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                        <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">What happens next</p>
+                        <p style="color: #ffffff; font-size: 14px; margin: 0;">We will reach out by email or phone to confirm timing, talk through your team, and line up the demo.</p>
+                    </div>
+                    <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                        If you need anything sooner, reply to this email or contact corporate@therecordbase.com or (385) 204-3402.
+                    </p>
+                    <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
+                        The Record Base
+                    </p>
+                </div>
+                """
+                await send_notification_email(
+                    to_email=user_email,
+                    subject="Enterprise demo request received - The Record Base",
+                    html=html,
+                )
+            return {"message": "Enterprise demo request moved forward and scheduling email sent", "email_sent": bool(user_email)}
+
         await db.partner_applications.update_one(
             {"id": app_id},
             {"$set": {"status": "approved_pending_payment", "approved_at": processed_at, "processed_at": processed_at}},

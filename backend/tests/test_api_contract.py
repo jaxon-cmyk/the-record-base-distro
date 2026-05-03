@@ -2441,6 +2441,62 @@ def test_enterprise_approval_sends_checkout_email(monkeypatch):
     assert server.db.partner_applications.docs[0]["status"] == "approved_pending_payment"
 
 
+def test_enterprise_demo_approval_sends_scheduling_email(monkeypatch):
+    class AppCollection:
+        def __init__(self):
+            self.updated = []
+            self.docs = [{
+                "id": "app-enterprise-demo-1",
+                "plan_type": "enterprise",
+                "intake_type": "demo",
+                "status": "pending",
+                "user_email": "demo@example.com",
+                "user_name": "Mennenga Records",
+                "contact_name": "Jake Mennenga",
+            }]
+
+        async def find_one(self, query):
+            for doc in self.docs:
+                if all(doc.get(k) == v for k, v in query.items() if k != "_id"):
+                    return doc
+            return None
+
+        async def update_one(self, query, update):
+            self.updated.append((query, update))
+            for doc in self.docs:
+                if doc["id"] == query["id"]:
+                    doc.update(update.get("$set", {}))
+                    return SimpleNamespace(matched_count=1, modified_count=1)
+            return SimpleNamespace(matched_count=0, modified_count=0)
+
+    class UserCollection:
+        async def update_one(self, query, update):
+            return SimpleNamespace(matched_count=1, modified_count=1)
+
+    sent = {}
+
+    async def fake_get_current_user(_request):
+        return {"_id": "admin-1", "role": "admin"}
+
+    async def fake_send_notification_email(*, to_email, subject, html):
+        sent["to_email"] = to_email
+        sent["subject"] = subject
+        sent["html"] = html
+        return {"ok": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_get_current_user)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+    monkeypatch.setattr(server, "db", SimpleNamespace(partner_applications=AppCollection(), users=UserCollection()))
+
+    result = asyncio.run(server.approve_partner("app-enterprise-demo-1", None))
+
+    assert result["email_sent"] is True
+    assert sent["subject"] == "Enterprise demo request received - The Record Base"
+    assert "Proceed to Stripe" not in sent["html"]
+    assert "schedule" in sent["html"].lower()
+    assert server.db.partner_applications.docs[0]["status"] == "approved"
+
+
 def test_active_trialing_subscription_grants_access(monkeypatch):
     user = {
         "_id": "user-1",
@@ -4564,6 +4620,40 @@ def test_create_enterprise_plan_inquiry_persists_application_fields(monkeypatch)
     assert fake_partner_applications.inserted_docs[0]["seat_count"] == 12
     assert fake_partner_applications.inserted_docs[0]["seat_contacts"][0]["email"] == "jane1@example.com"
     assert fake_partner_applications.inserted_docs[0]["terms_accepted"] is True
+
+
+def test_create_enterprise_demo_inquiry_uses_contact_identity(monkeypatch):
+    class FakePartnerApplications:
+        def __init__(self):
+            self.inserted_docs = []
+
+        async def find_one(self, query):
+            return None
+
+        async def insert_one(self, doc):
+            self.inserted_docs.append(doc)
+
+    fake_partner_applications = FakePartnerApplications()
+    monkeypatch.setattr(server.db, "partner_applications", fake_partner_applications)
+
+    inquiry = server.PlanInquiryCreate(
+        plan_type="enterprise",
+        intake_type="demo",
+        company_name="Mennenga Records",
+        contact_name="Jake Mennenga",
+        contact_email="jake@example.com",
+        contact_phone="385-204-3402",
+        contact_role="Founder",
+        description="Need to book a demo for migration.",
+    )
+
+    result = asyncio.run(server.create_plan_inquiry(None, inquiry))
+
+    assert result["plan_type"] == "enterprise"
+    assert result["user_email"] == "jake@example.com"
+    assert result["user_name"] == "Jake Mennenga"
+    assert fake_partner_applications.inserted_docs[0]["intake_type"] == "demo"
+    assert fake_partner_applications.inserted_docs[0]["contact_phone"] == "385-204-3402"
 
 
 def test_serialize_partner_application_converts_object_ids():

@@ -42,8 +42,13 @@ function EnterpriseRequestPanel({ app, actionLoading, onApprove, onReject }) {
   const termsAccepted = Boolean(app.terms_accepted);
   const extraSeats = Math.max((Number(app.seat_count) || seatContacts.length || 0) - 10, 0);
   const priceEstimate = 100 + (extraSeats * 2);
+  const isDemoRequest = (app.intake_type || '').toLowerCase() === 'demo' || (!termsAccepted && seatContacts.length === 0);
 
   const requestRows = [
+    ['Contact Name', app.contact_name || app.admin_1_name || app.user_name],
+    ['Contact Email', app.contact_email || app.admin_1_email || app.user_email],
+    ['Contact Role', app.contact_role],
+    ['Contact Phone', app.contact_phone],
     ['Company', app.company_name],
     ['Website', app.website],
     ['Primary Genre', app.primary_genre],
@@ -96,7 +101,7 @@ function EnterpriseRequestPanel({ app, actionLoading, onApprove, onReject }) {
                 Seats: {app.seat_count ?? seatContacts.length}
               </span>
               <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
-                Estimate: ${priceEstimate}/month
+                {isDemoRequest ? 'Demo request' : `Estimate: $${priceEstimate}/month`}
               </span>
               <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
                 Terms: {termsAccepted ? 'Accepted' : 'Not accepted'}
@@ -202,7 +207,9 @@ function EnterpriseRequestPanel({ app, actionLoading, onApprove, onReject }) {
           <div className="rounded-2xl border border-white/10 bg-black/25 p-5">
             <p className="text-xs uppercase tracking-[0.25em] text-amber-200">Action</p>
             <p className="mt-2 text-sm text-gray-400">
-              Review the full enterprise request, then send the checkout email only when this label is approved.
+              {isDemoRequest
+                ? 'Review the demo request, then move it forward to send a scheduling follow-up to the contact email on file.'
+                : 'Review the full enterprise request, then send the checkout email only when this label is approved.'}
             </p>
             <div className="mt-5 flex flex-col gap-3">
               <Button
@@ -216,7 +223,7 @@ function EnterpriseRequestPanel({ app, actionLoading, onApprove, onReject }) {
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4 mr-2" />
-                    Send Checkout Email
+                    {isDemoRequest ? 'Move Forward' : 'Send Checkout Email'}
                   </>
                 )}
               </Button>

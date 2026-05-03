@@ -27,6 +27,10 @@ const demoTopics = [
 
 export default function BookDemo() {
   const [form, setForm] = useState({
+    contactName: '',
+    contactEmail: '',
+    contactPhone: '',
+    contactRole: '',
     companyName: '',
     website: '',
     teamSize: '',
@@ -53,8 +57,8 @@ export default function BookDemo() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!form.companyName.trim() || !form.description.trim()) {
-      setError('Please add your company name and a short note about what you need.');
+    if (!form.contactName.trim() || !form.contactEmail.trim() || !form.companyName.trim() || !form.description.trim()) {
+      setError('Please add your name, email, company name, and a short note about what you need.');
       return;
     }
 
@@ -63,6 +67,13 @@ export default function BookDemo() {
     try {
       await planInquiryAPI.create({
         plan_type: 'enterprise',
+        intake_type: 'demo',
+        contact_name: form.contactName || null,
+        contact_email: form.contactEmail || null,
+        contact_phone: form.contactPhone || null,
+        contact_role: form.contactRole || null,
+        admin_1_name: form.contactName || null,
+        admin_1_email: form.contactEmail || null,
         company_name: form.companyName || null,
         website: form.website || null,
         team_size: form.teamSize ? parseInt(form.teamSize, 10) : null,
@@ -186,6 +197,22 @@ export default function BookDemo() {
           ) : (
             <form onSubmit={handleSubmit} className="mt-8 space-y-5">
               <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <Label className="text-gray-300">Your name</Label>
+                  <Input value={form.contactName} onChange={(e) => updateField('contactName', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="Jake Mennenga" />
+                </div>
+                <div>
+                  <Label className="text-gray-300">Work email</Label>
+                  <Input type="email" value={form.contactEmail} onChange={(e) => updateField('contactEmail', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="you@company.com" />
+                </div>
+                <div>
+                  <Label className="text-gray-300">Phone</Label>
+                  <Input value={form.contactPhone} onChange={(e) => updateField('contactPhone', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="(385) 204-3402" />
+                </div>
+                <div>
+                  <Label className="text-gray-300">Role</Label>
+                  <Input value={form.contactRole} onChange={(e) => updateField('contactRole', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="Founder, label manager, operations..." />
+                </div>
                 <div>
                   <Label className="text-gray-300">Company or label name</Label>
                   <Input value={form.companyName} onChange={(e) => updateField('companyName', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="Mennenga Records" />
