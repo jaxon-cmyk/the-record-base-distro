@@ -1,4 +1,7 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -15,7 +18,85 @@ import {
   Workflow,
 } from 'lucide-react';
 
+const suitePreviewItems = [
+  {
+    key: 'release-command-center',
+    label: 'Release Command Center',
+    eyebrow: 'Release Command Center',
+    title: 'One view for launch readiness',
+    body: 'Monitor campaign assets, team activity, approvals, and fan capture from the same release workspace.',
+    metric: '$148,290',
+    metricDelta: '+18.4%',
+    ctaLabel: 'Open suite page',
+    to: '/features/release-command-center',
+    chips: ['Smart link live', 'Pre-save collecting fans', 'Split review pending'],
+  },
+  {
+    key: 'smart-links',
+    label: 'Smart Links',
+    eyebrow: 'Marketing Suite',
+    title: 'One launch page for every listener',
+    body: 'Route fans to stores, pre-save before release day, and keep a cleaner public campaign surface for every drop.',
+    metric: '42.8k',
+    metricDelta: 'fans routed',
+    ctaLabel: 'Explore smart links',
+    to: '/features/smart-links',
+    chips: ['Pre-save enabled', 'Platform routing clean', 'Campaign page ready'],
+  },
+  {
+    key: 'pre-save',
+    label: 'Pre-Save',
+    eyebrow: 'Marketing Suite',
+    title: 'Capture intent before the song goes live',
+    body: 'Turn early audience interest into a usable release-day list instead of waiting until launch momentum has already passed.',
+    metric: '1,284',
+    metricDelta: 'fans captured',
+    ctaLabel: 'See pre-save flow',
+    to: '/features/smart-links',
+    chips: ['Spotify connect live', 'Email list building', 'Release-day reminders ready'],
+  },
+  {
+    key: 'team-workflow',
+    label: 'Team Workflow',
+    eyebrow: 'Roster Suite',
+    title: 'Shared workflow for every role on the release',
+    body: 'Owners, managers, artists, and viewers work from the same operating model instead of fragmented accounts and handoffs.',
+    metric: '4',
+    metricDelta: 'roles mapped',
+    ctaLabel: 'See team workflow',
+    to: '/features/team-workflow',
+    chips: ['Owner visibility', 'Manager approvals', 'Viewer access only'],
+  },
+  {
+    key: 'fan-crm',
+    label: 'Fan CRM',
+    eyebrow: 'Audience Suite',
+    title: 'Audience capture that stays usable',
+    body: 'Track who showed intent, keep notes and tags with the release, and give the next campaign a stronger starting point.',
+    metric: '412',
+    metricDelta: 'pre-saves',
+    ctaLabel: 'Explore fan CRM',
+    to: '/features/fan-crm',
+    chips: ['Email list ready', 'Campaign tags saved', 'Release-day follow-up'],
+  },
+  {
+    key: 'support-status',
+    label: 'Support & Status',
+    eyebrow: 'Support Suite',
+    title: 'Operational trust stays visible on release day',
+    body: 'Show support paths, status clarity, and escalation maturity so the product feels dependable when launches matter most.',
+    metric: '2h 14m',
+    metricDelta: 'first response',
+    ctaLabel: 'View support suite',
+    to: '/features/support-status',
+    chips: ['Support queue visible', 'Status page public', 'Enterprise routing ready'],
+  },
+];
+
 export function SuitePreviewMockup() {
+  const [activeKey, setActiveKey] = useState(suitePreviewItems[0].key);
+  const activeItem = suitePreviewItems.find((item) => item.key === activeKey) || suitePreviewItems[0];
+
   return (
     <div className="overflow-hidden rounded-[32px] border border-white/10 bg-[#08090f] shadow-[0_24px_100px_rgba(0,0,0,0.45)]">
       <div className="border-b border-white/10 bg-black/40 px-5 py-4">
@@ -33,18 +114,23 @@ export function SuitePreviewMockup() {
       <div className="grid gap-0 lg:grid-cols-[240px_1fr]">
         <div className="border-b border-white/10 bg-[#0d0f17] p-4 lg:border-b-0 lg:border-r">
           <div className="space-y-3">
-            {['Release Command Center', 'Smart Links', 'Pre-Save', 'Team Workflow', 'Fan CRM', 'Support & Status'].map((item, index) => (
-              <div
-                key={item}
-                className={`rounded-2xl border px-4 py-3 text-sm ${
-                  index === 0
-                    ? 'border-[#6f59ff]/40 bg-[#6f59ff]/15 text-white'
-                    : 'border-white/10 bg-white/[0.03] text-gray-300'
-                }`}
-              >
-                {item}
-              </div>
-            ))}
+            {suitePreviewItems.map((item) => {
+              const isActive = item.key === activeItem.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setActiveKey(item.key)}
+                  className={`w-full rounded-2xl border px-4 py-3 text-left text-sm transition-colors ${
+                    isActive
+                      ? 'border-[#6f59ff]/40 bg-[#6f59ff]/15 text-white'
+                      : 'border-white/10 bg-white/[0.03] text-gray-300 hover:border-white/20 hover:bg-white/[0.05] hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -52,29 +138,39 @@ export function SuitePreviewMockup() {
           <div className="rounded-[28px] border border-[#251d4d] bg-[#0d0d16] p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-[11px] uppercase tracking-[0.24em] text-[#8f79ff]">Release Command Center</p>
-                <h3 className="mt-2 font-unbounded text-2xl text-white">One view for launch readiness</h3>
+                <p className="text-[11px] uppercase tracking-[0.24em] text-[#8f79ff]">{activeItem.eyebrow}</p>
+                <h3 className="mt-2 font-unbounded text-2xl text-white">{activeItem.title}</h3>
                 <p className="mt-3 max-w-xl text-sm leading-6 text-gray-400">
-                  Monitor campaign assets, team activity, and fan capture from the same release workspace.
+                  {activeItem.body}
                 </p>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-gray-300">
-                Export kit
-              </div>
+              <Link
+                to={activeItem.to}
+                className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
+              >
+                {activeItem.ctaLabel}
+              </Link>
             </div>
 
             <div className="mt-6 rounded-[24px] border border-white/10 bg-[#16161f] p-5">
               <div className="flex items-center gap-3 text-white">
-                <div className="text-4xl font-unbounded font-black">$148,290</div>
-                <div className="rounded-xl bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300">+18.4%</div>
+                <div className="text-4xl font-unbounded font-black">{activeItem.metric}</div>
+                <div className="rounded-xl bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-300">{activeItem.metricDelta}</div>
               </div>
               <div className="mt-5 h-36 rounded-[20px] border border-white/5 bg-[linear-gradient(180deg,rgba(255,255,255,0.03),rgba(255,255,255,0)),radial-gradient(circle_at_bottom_right,rgba(111,89,255,0.38),transparent_38%)]" />
               <div className="mt-5 grid gap-3 md:grid-cols-3">
-                {['Smart link live', 'Pre-save collecting fans', 'Split review pending'].map((item) => (
+                {activeItem.chips.map((item) => (
                   <div key={item} className="rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-200">
                     {item}
                   </div>
                 ))}
+              </div>
+              <div className="mt-5 flex items-center justify-between gap-3 border-t border-white/10 pt-4 text-sm text-gray-400">
+                <span>Previewing {activeItem.label}</span>
+                <Link to={activeItem.to} className="inline-flex items-center gap-2 text-[#9fc8ff] transition-colors hover:text-white">
+                  Learn more
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
               </div>
             </div>
           </div>

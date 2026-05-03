@@ -1,20 +1,55 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown, Music } from 'lucide-react';
 import { Button } from './ui/button';
 import { productSuites } from '../lib/productSuites';
 
 export function ProductSuiteMenu() {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef(null);
+
+  useEffect(() => {
+    const handlePointerDown = (event) => {
+      if (!wrapperRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
   return (
-    <div className="group relative hidden md:block">
+    <div ref={wrapperRef} className="relative hidden md:block">
       <button
         type="button"
-        className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((current) => !current)}
+        className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+          open ? 'text-white' : 'text-gray-300 hover:text-white'
+        }`}
       >
         <span>Product Suite</span>
-        <ChevronDown className="h-4 w-4 transition-transform duration-200 group-hover:rotate-180" />
+        <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
 
-      <div className="pointer-events-none absolute left-1/2 top-full z-50 pt-4 w-[min(92vw,960px)] -translate-x-1/2 opacity-0 transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
+      <div
+        className={`absolute left-1/2 top-full z-50 w-[min(92vw,960px)] -translate-x-1/2 pt-4 transition-all duration-200 ${
+          open ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
         <div className="overflow-hidden rounded-[28px] border border-white/10 bg-[#0b0c13] shadow-[0_24px_90px_rgba(0,0,0,0.52)]">
           <div className="grid md:grid-cols-[280px_1fr]">
             <div className="border-b border-white/10 bg-[#0f1017] p-8 md:border-b-0 md:border-r">
@@ -24,7 +59,11 @@ export function ProductSuiteMenu() {
                 End-to-end tools for release operations, fan growth, team workflow, branding, and support visibility.
               </p>
               <div className="mt-8">
-                <Link to="/product-suite" className="inline-flex items-center gap-2 text-sm font-medium text-[#9fc8ff] transition-colors hover:text-white">
+                <Link
+                  to="/product-suite"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center gap-2 text-sm font-medium text-[#9fc8ff] transition-colors hover:text-white"
+                >
                   Explore the full suite
                   <ChevronDown className="h-4 w-4 -rotate-90" />
                 </Link>
@@ -38,6 +77,7 @@ export function ProductSuiteMenu() {
                   <Link
                     key={item.title}
                     to={item.to}
+                    onClick={() => setOpen(false)}
                     className="rounded-2xl border border-transparent px-4 py-4 transition-colors hover:border-white/10 hover:bg-white/[0.03]"
                   >
                     <div className="flex items-start gap-4">
