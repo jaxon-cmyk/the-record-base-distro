@@ -40,7 +40,12 @@ export default function Dashboard() {
   const estimatedUsageRate = Number(stats?.estimated_stream_rate || 0);
   const estimatedUsageStreams = Number(stats?.estimated_streams || 0);
   const planRoyaltyPercent = Number(stats?.plan_royalty_percent || 0);
-  const showTrbFeeBreakdown = !hasPaidSubscription(user);
+  const showTrbFeeBreakdown = !(
+    hasPaidSubscription(user)
+    || effectivePlan === 'enterprise'
+    || ['label_owner', 'label_manager'].includes(user?.role)
+    || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner)
+  );
   const nextUnlocks = {
     artist: ['Smooth release setup with Partner', 'Light workflow upgrades with Artist+', 'Custom branding with Label'],
     partner: ['Light workflow upgrades with Artist+', 'Artist roster tools', '100% royalties with Label'],
