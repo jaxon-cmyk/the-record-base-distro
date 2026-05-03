@@ -26,6 +26,29 @@ const workflowSteps = [
   'Export campaign materials and keep the team aligned without separate docs.',
 ];
 
+const releaseLifecycle = [
+  {
+    stage: '01',
+    title: 'Intake',
+    body: 'Metadata, artwork, contributors, and timing enter one release workspace instead of scattered forms and docs.',
+  },
+  {
+    stage: '02',
+    title: 'Readiness',
+    body: 'Checklist coverage, approvals, split visibility, and campaign assets get reviewed before launch day.',
+  },
+  {
+    stage: '03',
+    title: 'Launch',
+    body: 'Smart links, pre-save, and public release surfaces publish alongside the same operating workflow.',
+  },
+  {
+    stage: '04',
+    title: 'Follow-through',
+    body: 'Teams monitor fan response, support needs, and post-launch activity without leaving the product.',
+  },
+];
+
 export default function ReleaseCommandCenterFeature() {
   const suite = getProductSuite('release_operations');
 
@@ -59,6 +82,28 @@ export default function ReleaseCommandCenterFeature() {
               {point}
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="mb-10 max-w-3xl">
+            <p className="suite-kicker">Release lifecycle</p>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How a professional release moves through the suite.</h2>
+            <p className="mt-4 suite-prose">
+              This is the part prospects need to see. The workflow is not just “upload and wait.” It is intake, readiness, launch, and follow-through in one professional system.
+            </p>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {releaseLifecycle.map((item) => (
+              <div key={item.title} className="suite-card p-6">
+                <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">{item.stage}</div>
+                <h3 className="mt-3 font-unbounded text-xl text-white">{item.title}</h3>
+                <p className="mt-3 text-sm leading-7 text-gray-300">{item.body}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

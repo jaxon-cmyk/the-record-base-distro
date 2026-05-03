@@ -36,6 +36,48 @@ const cards = [
   },
 ];
 
+const catalogFlow = [
+  {
+    stage: '01',
+    title: 'Collect release batches',
+    body: 'Teams bring multiple projects into one workflow instead of treating every upload like an isolated manual task.',
+  },
+  {
+    stage: '02',
+    title: 'Standardize metadata and structure',
+    body: 'Catalog operations benefit from repeatable naming, packaging, and release patterns that reduce mistakes at scale.',
+  },
+  {
+    stage: '03',
+    title: 'Push into shared release operations',
+    body: 'Volume should still feed approvals, branding, support, and launch visibility rather than bypassing the rest of the suite.',
+  },
+  {
+    stage: '04',
+    title: 'Keep roster growth manageable',
+    body: 'As more artists and releases enter the system, the product remains understandable for managers and labels.',
+  },
+];
+
+const catalogRoles = [
+  {
+    role: 'Operations Lead',
+    access: 'Moves larger batches into the system with repeatable structure and fewer manual upload loops.',
+  },
+  {
+    role: 'Label Manager',
+    access: 'Keeps multiple artists organized while still connecting catalog scale to readiness and launch visibility.',
+  },
+  {
+    role: 'Artist Team',
+    access: 'Sees a cleaner release path without needing to manage every operational detail personally.',
+  },
+  {
+    role: 'Enterprise Partner',
+    access: 'Gets clearer evidence that the product can handle volume without looking improvised.',
+  },
+];
+
 export default function BulkUploadFeature() {
   const suite = getProductSuite('catalog');
 
@@ -96,6 +138,51 @@ export default function BulkUploadFeature() {
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 <FileStack className="mb-3 h-4 w-4 text-[#66a8ff]" />
                 {item}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="suite-kicker">Catalog workflow</p>
+          <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How large release volume still moves through one professional system.</h2>
+          <p className="mt-4 suite-prose">
+            Catalog scale should not look like a hidden backend utility. This page now shows how bigger release operations still connect to the same suite architecture.
+          </p>
+        </div>
+
+        <div className="suite-matrix">
+          {catalogFlow.map((item) => (
+            <div key={item.title} className="suite-card p-6">
+              <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">{item.stage}</div>
+              <h3 className="mt-3 font-unbounded text-xl text-white">{item.title}</h3>
+              <p className="mt-3 text-sm leading-7 text-gray-300">{item.body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
+          <div>
+            <p className="suite-kicker">Role coverage</p>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show who owns scale as the roster grows.</h2>
+            <p className="mt-4 suite-prose">
+              Catalog capability feels more believable when the page explains who uses it and how it supports the larger release operation.
+            </p>
+          </div>
+          <div className="grid gap-4">
+            {catalogRoles.map((item) => (
+              <div key={item.role} className="suite-card-soft p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <h3 className="font-unbounded text-xl text-white">{item.role}</h3>
+                  <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#9fc8ff]">
+                    Role
+                  </span>
+                </div>
+                <p className="mt-3 text-sm leading-7 text-gray-300">{item.access}</p>
               </div>
             ))}
           </div>

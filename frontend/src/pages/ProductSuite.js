@@ -25,17 +25,17 @@ const navLinks = [
 
 const suiteGroups = [
   {
-    title: 'Launch Suites',
-    body: 'The launch layer that keeps assets, timing, campaign outputs, and release operations connected.',
+    title: 'Launch Layer',
+    body: 'Public campaign surfaces and internal release operations that keep assets, timing, and readiness connected.',
     items: [
       { icon: Workflow, label: 'Release Operations Suite', to: '/features/release-command-center' },
       { icon: Sparkles, label: 'Marketing Suite', to: '/features/smart-links' },
-      { icon: CalendarClock, label: 'Pre-Save Layer', to: '/features/smart-links' },
+      { icon: CalendarClock, label: 'Pre-Save Campaigns', to: '/features/smart-links' },
     ],
   },
   {
-    title: 'Team Suites',
-    body: 'The operator layer for rosters, approvals, branding, catalog scale, and shared release visibility.',
+    title: 'Operator Layer',
+    body: 'The system for rosters, approvals, branding, catalog scale, and shared visibility across release teams.',
     items: [
       { icon: Users2, label: 'Roster Suite', to: '/features/team-workflow' },
       { icon: ShieldCheck, label: 'Branding Suite', to: '/features/label-branding' },
@@ -43,8 +43,8 @@ const suiteGroups = [
     ],
   },
   {
-    title: 'Trust Suites',
-    body: 'The system that turns launches into fan capture, support clarity, and stronger public trust.',
+    title: 'Trust Layer',
+    body: 'The suite surfaces that turn launches into fan capture, support clarity, and stronger operational trust.',
     items: [
       { icon: Headphones, label: 'Audience Suite', to: '/features/fan-crm' },
       { icon: LifeBuoy, label: 'Support Suite', to: '/features/support-status' },
@@ -152,7 +152,7 @@ export default function ProductSuite() {
 
         <div className="grid gap-6 lg:grid-cols-3">
           {suiteGroups.map((group) => (
-            <div key={group.title} className="rounded-3xl border border-white/10 bg-surface p-6">
+            <div key={group.title} className="suite-card p-6">
               <h3 className="font-unbounded text-2xl text-white">{group.title}</h3>
               <p className="mt-3 text-sm leading-7 text-gray-400">{group.body}</p>
               <div className="mt-6 space-y-3">
@@ -162,7 +162,7 @@ export default function ProductSuite() {
                     <Link
                       key={item.label}
                       to={item.to}
-                      className="flex items-center justify-between rounded-2xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-200 transition-colors hover:border-[#0070f3]/40 hover:text-white"
+                      className="flex items-center justify-between rounded-2xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-200 transition-colors hover:border-[#0070f3]/40 hover:bg-white/[0.04] hover:text-white"
                     >
                       <span className="flex items-center gap-3">
                         <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#0070f3]/15">

@@ -191,7 +191,7 @@ export function TeamWorkflowMockup() {
       <div className="rounded-[28px] border border-white/10 bg-[#121520] p-5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-[#9fc8ff]">Team workflow</p>
+            <p className="text-[11px] uppercase tracking-[0.22em] text-[#9fc8ff]">Roster Suite</p>
             <h3 className="mt-2 font-unbounded text-2xl text-white">Shared release operations</h3>
           </div>
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
@@ -225,7 +225,7 @@ export function TeamWorkflowMockup() {
 
         <div className="mt-4 rounded-[24px] border border-white/10 bg-black/20 p-4">
           <div className="grid gap-3 md:grid-cols-3">
-            {['Branding ready', 'Bulk upload available', 'Fan list connected'].map((item) => (
+            {['Branding ready', 'Bulk upload available', 'Role access mapped'].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-gray-200">
                 {item}
               </div>
@@ -243,7 +243,7 @@ export function FanCrmMockup() {
       <div className="rounded-[28px] border border-white/10 bg-[#121520] p-5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-[#9fc8ff]">Fan CRM</p>
+            <p className="text-[11px] uppercase tracking-[0.22em] text-[#9fc8ff]">Audience Suite</p>
             <h3 className="mt-2 font-unbounded text-2xl text-white">Audience capture that stays usable</h3>
           </div>
           <div className="rounded-2xl border border-[#0070f3]/30 bg-[#0070f3]/10 px-3 py-1 text-xs font-semibold text-[#9fc8ff]">
@@ -294,7 +294,7 @@ export function SupportStatusMockup() {
       <div className="rounded-[28px] border border-white/10 bg-[#121520] p-5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-[#9fc8ff]">Support & Status</p>
+            <p className="text-[11px] uppercase tracking-[0.22em] text-[#9fc8ff]">Support Suite</p>
             <h3 className="mt-2 font-unbounded text-2xl text-white">Clear operations build trust</h3>
           </div>
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">

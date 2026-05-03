@@ -36,6 +36,32 @@ const columns = [
   },
 ];
 
+const roleMatrix = [
+  {
+    role: 'Owner',
+    access: 'Full visibility across releases, branding, approvals, and team administration.',
+  },
+  {
+    role: 'Manager',
+    access: 'Release review, launch coordination, collaborator oversight, and day-to-day workflow control.',
+  },
+  {
+    role: 'Artist',
+    access: 'Release-level visibility, campaign context, and status without exposing admin controls.',
+  },
+  {
+    role: 'Viewer',
+    access: 'Read-only access for stakeholders who need clarity without changing release operations.',
+  },
+];
+
+const workflowStages = [
+  'Assign role access before the release enters production.',
+  'Review metadata, assets, and approval checkpoints in one shared workspace.',
+  'Launch public surfaces and internal coordination from the same roster system.',
+  'Use the same permissions model for post-release support, updates, and future drops.',
+];
+
 export default function TeamWorkflowFeature() {
   const suite = getProductSuite('roster');
 
@@ -79,6 +105,31 @@ export default function TeamWorkflowFeature() {
       </section>
 
       <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
+          <div>
+            <p className="suite-kicker">Role coverage</p>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Show every role clearly so the product feels enterprise-ready.</h2>
+            <p className="mt-4 suite-prose">
+              Buyers need to understand exactly how the roster operates. Clear role definitions make the suite feel safer, more organized, and more professional.
+            </p>
+          </div>
+          <div className="grid gap-4">
+            {roleMatrix.map((item) => (
+              <div key={item.role} className="suite-card p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <h3 className="font-unbounded text-xl text-white">{item.role}</h3>
+                  <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#9fc8ff]">
+                    Role
+                  </span>
+                </div>
+                <p className="mt-3 text-sm leading-7 text-gray-300">{item.access}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
           <div>
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why it matters</p>
@@ -98,6 +149,28 @@ export default function TeamWorkflowFeature() {
                 {item}
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="suite-panel suite-grid-line p-8 sm:p-10">
+          <div className="grid gap-8 lg:grid-cols-[0.92fr_1.08fr]">
+            <div>
+              <p className="suite-kicker">Release workflow</p>
+              <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How releases move through the Roster Suite.</h2>
+              <p className="mt-4 suite-prose">
+                Teams need more than permission labels. They need a visible operating model that explains who works where, when approvals happen, and how launches stay coordinated.
+              </p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              {workflowStages.map((item, index) => (
+                <div key={item} className="suite-card-soft p-5">
+                  <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">0{index + 1}</div>
+                  <p className="mt-3 text-sm leading-7 text-gray-200">{item}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </section>

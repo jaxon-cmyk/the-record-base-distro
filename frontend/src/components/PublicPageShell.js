@@ -27,7 +27,7 @@ export function PublicPageShell({
       <AnnouncementBanner />
 
       <section className="border-b border-white/10 bg-[radial-gradient(circle_at_top,rgba(0,112,243,0.2),transparent_34%),linear-gradient(180deg,rgba(255,255,255,0.04),transparent)]">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:px-8 lg:py-24">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 pt-24 pb-16 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:px-8 lg:pt-28 lg:pb-24">
           <div>
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#9cc7ff]">
               {eyebrow}

@@ -155,6 +155,69 @@ input:focus, textarea:focus, select:focus {
   background-size: 50px 50px;
 }
 
+.suite-panel {
+  background:
+    radial-gradient(circle at top left, rgba(0, 112, 243, 0.12), transparent 30%),
+    linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 1.5rem;
+  box-shadow: 0 24px 80px rgba(0,0,0,0.28);
+}
+
+.suite-card {
+  background: rgba(255,255,255,0.025);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 1.25rem;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+}
+
+.suite-card-soft {
+  background: rgba(255,255,255,0.02);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 1.25rem;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.025);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+}
+
+.suite-card:hover,
+.suite-card-soft:hover {
+  border-color: rgba(102, 168, 255, 0.2);
+  background: rgba(255,255,255,0.035);
+  transform: translateY(-1px);
+}
+
+.suite-kicker {
+  color: #66a8ff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.suite-grid-line {
+  background-image:
+    linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+.suite-prose {
+  color: #b6beca;
+  line-height: 1.9;
+}
+
+.suite-matrix {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 768px) {
+  .suite-matrix {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @layer base {
   [data-debug-wrapper="true"] {
     display: contents !important;

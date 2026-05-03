@@ -36,6 +36,48 @@ const cards = [
   },
 ];
 
+const audienceFlow = [
+  {
+    stage: '01',
+    title: 'Capture intent',
+    body: 'Fans signal interest through pre-save and smart-link actions before the release is already competing for attention.',
+  },
+  {
+    stage: '02',
+    title: 'Organize the audience',
+    body: 'Audience tags and release context stay attached to the campaign instead of getting lost after launch week.',
+  },
+  {
+    stage: '03',
+    title: 'Follow up with context',
+    body: 'The next message, link, or release can reflect what the fan already cared about instead of starting from zero.',
+  },
+  {
+    stage: '04',
+    title: 'Build retention loops',
+    body: 'Each release strengthens the next one because the product remembers audience behavior over time.',
+  },
+];
+
+const audienceRoles = [
+  {
+    role: 'Artist',
+    access: 'Understands who engaged with the release instead of only seeing anonymous stream totals later.',
+  },
+  {
+    role: 'Manager',
+    access: 'Uses fan intent to coordinate follow-up and keep releases active beyond launch day.',
+  },
+  {
+    role: 'Label',
+    access: 'Connects audience growth to roster-level planning instead of treating every campaign as disposable.',
+  },
+  {
+    role: 'Marketing Team',
+    access: 'Keeps audience signals inside the same product as links, launches, and release operations.',
+  },
+];
+
 export default function FanCrmFeature() {
   const suite = getProductSuite('audience');
 
@@ -95,6 +137,51 @@ export default function FanCrmFeature() {
             ].map((item) => (
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 {item}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="suite-kicker">Audience workflow</p>
+          <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How a release becomes an audience asset instead of a one-day spike.</h2>
+          <p className="mt-4 suite-prose">
+            The audience story needs to show a real operating loop. That makes the growth layer feel professional instead of sounding like vague marketing language.
+          </p>
+        </div>
+
+        <div className="suite-matrix">
+          {audienceFlow.map((item) => (
+            <div key={item.title} className="suite-card p-6">
+              <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">{item.stage}</div>
+              <h3 className="mt-3 font-unbounded text-xl text-white">{item.title}</h3>
+              <p className="mt-3 text-sm leading-7 text-gray-300">{item.body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
+          <div>
+            <p className="suite-kicker">Role coverage</p>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Audience growth should be understandable to every team around the release.</h2>
+            <p className="mt-4 suite-prose">
+              This page now explains who benefits from fan capture so the suite feels more like a working system and less like a marketing add-on.
+            </p>
+          </div>
+          <div className="grid gap-4">
+            {audienceRoles.map((item) => (
+              <div key={item.role} className="suite-card-soft p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <h3 className="font-unbounded text-xl text-white">{item.role}</h3>
+                  <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#9fc8ff]">
+                    Role
+                  </span>
+                </div>
+                <p className="mt-3 text-sm leading-7 text-gray-300">{item.access}</p>
               </div>
             ))}
           </div>

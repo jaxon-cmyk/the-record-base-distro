@@ -36,6 +36,48 @@ const cards = [
   },
 ];
 
+const campaignStages = [
+  {
+    stage: '01',
+    title: 'Plan the campaign page',
+    body: 'Prepare one launch destination before release day so artists, managers, and fans always have a clear public surface.',
+  },
+  {
+    stage: '02',
+    title: 'Collect intent early',
+    body: 'Pre-save and smart links capture fan action ahead of launch instead of waiting for release-day traffic only.',
+  },
+  {
+    stage: '03',
+    title: 'Route every audience cleanly',
+    body: 'Store links, release context, and fan follow-up stay organized inside one professional campaign layer.',
+  },
+  {
+    stage: '04',
+    title: 'Carry momentum forward',
+    body: 'The same campaign signals help the next release start stronger because audience context is not discarded.',
+  },
+];
+
+const audienceRoles = [
+  {
+    role: 'Artist',
+    access: 'Shares one polished launch page and sees a campaign surface that reflects the release professionally.',
+  },
+  {
+    role: 'Manager',
+    access: 'Coordinates rollout links, checks campaign readiness, and avoids manual routing across multiple pages.',
+  },
+  {
+    role: 'Label',
+    access: 'Keeps campaign presentation consistent across a roster instead of rebuilding launch pages every time.',
+  },
+  {
+    role: 'Fan',
+    access: 'Gets one clear destination for pre-save, streaming, and follow-up without a confusing path to release day.',
+  },
+];
+
 export default function SmartLinksFeature() {
   const suite = getProductSuite('marketing');
 
@@ -96,6 +138,51 @@ export default function SmartLinksFeature() {
               <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
                 <Sparkles className="mb-3 h-4 w-4 text-[#66a8ff]" />
                 {item}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="suite-kicker">Campaign workflow</p>
+          <h2 className="mt-3 font-unbounded text-3xl font-black text-white">How the Marketing Suite handles a professional release rollout.</h2>
+          <p className="mt-4 suite-prose">
+            The public campaign layer should feel deliberate from pre-save through release-day traffic. Showing that sequence makes the suite feel more complete and more credible.
+          </p>
+        </div>
+
+        <div className="suite-matrix">
+          {campaignStages.map((item) => (
+            <div key={item.title} className="suite-card p-6">
+              <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">{item.stage}</div>
+              <h3 className="mt-3 font-unbounded text-xl text-white">{item.title}</h3>
+              <p className="mt-3 text-sm leading-7 text-gray-300">{item.body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.92fr_1.08fr] lg:px-8">
+          <div>
+            <p className="suite-kicker">Who it serves</p>
+            <h2 className="mt-3 font-unbounded text-3xl font-black text-white">Make every role feel accounted for.</h2>
+            <p className="mt-4 suite-prose">
+              A campaign page is not only a marketing asset. It is a shared surface used by artists, managers, labels, and fans, so the page needs to communicate that clearly.
+            </p>
+          </div>
+          <div className="grid gap-4">
+            {audienceRoles.map((item) => (
+              <div key={item.role} className="suite-card-soft p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <h3 className="font-unbounded text-xl text-white">{item.role}</h3>
+                  <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#9fc8ff]">
+                    Role
+                  </span>
+                </div>
+                <p className="mt-3 text-sm leading-7 text-gray-300">{item.access}</p>
               </div>
             ))}
           </div>
