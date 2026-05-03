@@ -2451,6 +2451,7 @@ export default function Upload({ enterpriseMode = false }) {
               </div>
               <p className="text-xs text-gray-500">
                 Royalties imported later only pay collaborator shares that have been accepted by the matching account email. Pending or rejected splits stay with the owner share until accepted.
+                Invite emails are sent automatically, and accepted splits route future earnings straight to the matched collaborator account.
               </p>
             </div>
           </div>

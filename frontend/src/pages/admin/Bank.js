@@ -20,6 +20,7 @@ export default function AdminBank() {
   const [adjustReason, setAdjustReason] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
   useEffect(() => {
     loadSummary();
@@ -40,6 +41,7 @@ export default function AdminBank() {
   const handleCompleteWithdrawal = async (withdrawalId) => {
     setCompletingWithdrawalId(withdrawalId);
     setError('');
+    setSuccess('');
     try {
       await adminAPI.completeWithdrawal(withdrawalId);
       await loadSummary();
@@ -53,6 +55,7 @@ export default function AdminBank() {
   const handleAdjustment = async () => {
     const amount = parseFloat(adjustAmount);
     setError('');
+    setSuccess('');
 
     if (!adjustUserId) {
       setError('Please choose the account you want to adjust.');
@@ -69,13 +72,14 @@ export default function AdminBank() {
 
     setAdjusting(true);
     try {
-      await adminAPI.adjustEarnings({
+      const { data } = await adminAPI.adjustEarnings({
         target_user_id: adjustUserId,
         amount,
         reason: adjustReason.trim(),
       });
       setAdjustAmount('');
       setAdjustReason('');
+      setSuccess(data?.message || 'Earnings adjustment applied and artist notified.');
       await loadSummary();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to apply earnings adjustment.');
@@ -107,6 +111,11 @@ export default function AdminBank() {
           </div>
         ) : (
           <div className="space-y-8">
+            {success && (
+              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                {success}
+              </div>
+            )}
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}

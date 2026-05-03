@@ -3242,6 +3242,8 @@ def summarize_bank_transactions(transactions: List[dict]) -> dict:
 
     for entry in transactions:
         amount = float(entry.get("amount", 0) or 0)
+        gross_amount = float(entry.get("gross_amount", amount) or amount or 0)
+        platform_fee_amount = float(entry.get("platform_fee_amount", 0) or 0)
         entry_type = (entry.get("type") or "Credit").lower()
         if entry_type == "credit" and amount > 0:
             net_income = round(net_income + amount, 2)
@@ -3254,10 +3256,14 @@ def summarize_bank_transactions(transactions: List[dict]) -> dict:
                     "release_id": release_id,
                     "release_title": "Unassigned release",
                     "total_earnings": 0.0,
+                    "gross_earnings": 0.0,
+                    "platform_fees": 0.0,
                     "entries": 0,
                     "latest_paid_at": entry.get("created_at"),
                 })
                 bucket["total_earnings"] = round(bucket["total_earnings"] + amount, 2)
+                bucket["gross_earnings"] = round(bucket["gross_earnings"] + gross_amount, 2)
+                bucket["platform_fees"] = round(bucket["platform_fees"] + platform_fee_amount, 2)
                 bucket["entries"] += 1
                 if entry.get("created_at") and (not bucket.get("latest_paid_at") or entry["created_at"] > bucket["latest_paid_at"]):
                     bucket["latest_paid_at"] = entry["created_at"]
@@ -3265,9 +3271,13 @@ def summarize_bank_transactions(transactions: List[dict]) -> dict:
             period_bucket = period_earnings.setdefault(period_label, {
                 "period": period_label,
                 "total_earnings": 0.0,
+                "gross_earnings": 0.0,
+                "platform_fees": 0.0,
                 "entries": 0,
             })
             period_bucket["total_earnings"] = round(period_bucket["total_earnings"] + amount, 2)
+            period_bucket["gross_earnings"] = round(period_bucket["gross_earnings"] + gross_amount, 2)
+            period_bucket["platform_fees"] = round(period_bucket["platform_fees"] + platform_fee_amount, 2)
             period_bucket["entries"] += 1
 
     return {
@@ -3275,6 +3285,35 @@ def summarize_bank_transactions(transactions: List[dict]) -> dict:
         "release_earnings": release_earnings,
         "period_earnings": period_earnings,
         "release_ids": release_ids,
+    }
+
+
+def summarize_live_bank_balance(transactions: List[dict]) -> dict:
+    available_balance = 0.0
+    total_credits = 0.0
+    total_debits = 0.0
+
+    ignored_statuses = {"failed", "rejected", "canceled", "cancelled", "voided"}
+
+    for entry in transactions:
+        entry_type = str(entry.get("type") or "").strip().lower()
+        entry_status = str(entry.get("status") or "completed").strip().lower()
+        if entry_type == "estimate" or entry_status in ignored_statuses:
+            continue
+
+        amount = round(float(entry.get("amount", 0) or 0), 2)
+        if amount > 0:
+            total_credits = round(total_credits + amount, 2)
+        elif amount < 0:
+            total_debits = round(total_debits + abs(amount), 2)
+
+        available_balance = round(available_balance + amount, 2)
+
+    return {
+        "available_balance": round(max(0.0, available_balance), 2),
+        "total_credits": total_credits,
+        "total_debits": total_debits,
+        "has_entries": bool(transactions),
     }
 
 
@@ -3401,10 +3440,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
 
     member_ids = collect_scope_user_identifiers(scope_users)
-    transactions = await db.transaction_history.find(
-        {"user_id": {"$in": member_ids}},
-        {"_id": 0, "user_id": 1, "amount": 1, "estimated_amount": 1, "stream_count": 1, "source_platform": 1, "type": 1, "created_at": 1, "description": 1, "source": 1},
-    ).sort("created_at", -1).to_list(2000)
+    transactions = await _load_bank_statement_transactions(member_ids)
     withdrawals = await db.withdrawals.find(
         {"user_id": {"$in": member_ids}},
         {"_id": 0, "user_id": 1, "amount": 1, "status": 1},
@@ -3441,6 +3477,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
     for member in scope_users:
         member_id = str(member["_id"])
         member_transactions = transactions_by_user.get(member_id, [])
+        live_balance_summary = summarize_live_bank_balance(member_transactions)
         credited = round(sum(float(entry.get("amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "Credit").lower() == "credit" and float(entry.get("amount", 0) or 0) > 0), 2)
         debited = round(sum(abs(float(entry.get("amount", 0) or 0)) for entry in member_transactions if (entry.get("type") or "Credit").lower() != "credit" or float(entry.get("amount", 0) or 0) < 0), 2)
         estimated_income = round(sum(float(entry.get("estimated_amount", 0) or 0) for entry in member_transactions if (entry.get("type") or "").lower() == "estimate"), 2)
@@ -3448,15 +3485,16 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
         member_latest_activity = member_transactions[0].get("created_at") if member_transactions else None
         if member_latest_activity and (not latest_activity or member_latest_activity > latest_activity):
             latest_activity = member_latest_activity
-        available_balance = get_nonnegative_available_funds(member)
+        available_balance = live_balance_summary["available_balance"] if live_balance_summary["has_entries"] else get_nonnegative_available_funds(member)
         pending_amount = pending_withdrawals_by_user.get(member_id, 0.0)
         current_earnings = round(max(0.0, available_balance), 2)
+        live_net_income = round(max(0.0, credited - debited), 2)
         combined_member_names.append(member.get("artist_name") or member.get("name") or member.get("email") or "Unnamed artist")
         total_credited = round(total_credited + credited, 2)
         total_debited = round(total_debited + debited, 2)
         totals["artist_count"] += 1
         totals["total_available_balance"] = round(totals["total_available_balance"] + current_earnings, 2)
-        totals["total_net_income"] = round(totals["total_net_income"] + current_earnings, 2)
+        totals["total_net_income"] = round(totals["total_net_income"] + live_net_income, 2)
         totals["total_pending_withdrawals"] = round(totals["total_pending_withdrawals"] + pending_amount, 2)
         totals["total_estimated_income"] = round(totals["total_estimated_income"] + estimated_income, 2)
         totals["total_estimated_streams"] += estimated_streams
@@ -10201,6 +10239,72 @@ async def send_collaborator_split_invite_email(*, email: str, release: dict, spl
     result = await send_notification_email(email, subject, html)
     provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
     return {"sent": bool(result), "provider": provider}
+
+
+async def send_collaborator_split_earnings_reminder_email(*, email: str, release: dict, split: dict, invited_by: dict, pending_amount: float, pending_estimated_amount: float) -> dict:
+    release_title = release.get("title") or "your release"
+    artist_text = ", ".join(extract_artist_names(release)) or (release.get("label_name") or "The Record Base")
+    share_percent = round(float(split.get("share_percent", 0) or 0), 2)
+    account_url = f"{FRONTEND_URL}/account"
+    subject = f"Action needed to receive split earnings for {release_title}"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Split earnings are waiting on your review</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            {invited_by.get("name") or invited_by.get("email") or "A teammate"} assigned you a {share_percent:.2f}% royalty split for <strong>{release_title}</strong> by {artist_text}.
+            Review and accept the split in your account so future earnings route directly to you.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Pending credited amount</p>
+            <p style="color: #ffffff; font-size: 16px; margin: 0 0 12px 0;">${pending_amount:.2f}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Pending estimated amount</p>
+            <p style="color: #ffffff; font-size: 16px; margin: 0;">${pending_estimated_amount:.2f}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{account_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                Review Split Invite
+            </a>
+        </p>
+    </div>
+    """
+    result = await send_notification_email(email, subject, html)
+    provider = result.get("provider") if isinstance(result, dict) else ("resend" if result else "none")
+    return {"sent": bool(result), "provider": provider}
+
+
+async def send_earnings_adjustment_email(*, to_email: str, target_user: dict, amount: float, reason: str, adjusted_by: dict, created_at: str) -> Optional[dict]:
+    if not to_email:
+        return None
+
+    recipient_name = escape(target_user.get("artist_name") or target_user.get("name") or "there")
+    actor_name = escape(adjusted_by.get("name") or adjusted_by.get("email") or "The Record Base team")
+    formatted_amount = f"${abs(float(amount or 0)):.2f}"
+    adjustment_label = "credit" if float(amount or 0) > 0 else "debit"
+    account_url = f"{FRONTEND_URL}/bank"
+
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+        <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">Earnings adjustment posted</h2>
+        <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
+            Hi {recipient_name}, a manual earnings {adjustment_label} was applied to your account by {actor_name}.
+        </p>
+        <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Amount</p>
+            <p style="color: #ffffff; font-size: 16px; margin: 0 0 12px 0;">{'+' if float(amount or 0) > 0 else '-'}{formatted_amount}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Reason</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(reason)}</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Applied at</p>
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">{escape(created_at)}</p>
+        </div>
+        <p style="text-align: center; margin: 0;">
+            <a href="{account_url}" style="display: inline-block; background: #0070f3; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 8px; font-weight: 600;">
+                View Bank Activity
+            </a>
+        </p>
+    </div>
+    """
+    subject = f"Earnings adjustment on your account ({'credit' if float(amount or 0) > 0 else 'debit'})"
+    return await send_notification_email(to_email, subject, html)
 
 
 async def send_team_invite_cao_email(*, invite_doc: dict, invited_by: dict) -> dict:
@@ -19407,21 +19511,48 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
     scope_user_ids = collect_scope_user_identifiers(scope_users)
     transaction_history = await db.transaction_history.find(
         {"user_id": {"$in": scope_user_ids}},
-        {"_id": 0, "created_at": 1, "amount": 1, "estimated_amount": 1, "stream_count": 1, "source_platform": 1, "period": 1, "description": 1, "type": 1}
+        {
+            "_id": 0,
+            "created_at": 1,
+            "amount": 1,
+            "estimated_amount": 1,
+            "gross_amount": 1,
+            "platform_fee_amount": 1,
+            "estimated_gross_amount": 1,
+            "estimated_platform_fee_amount": 1,
+            "stream_count": 1,
+            "source_platform": 1,
+            "period": 1,
+            "description": 1,
+            "type": 1,
+        }
     ).sort("created_at", 1).to_list(250)
 
     earnings_by_month = {}
     streams_by_month = {}
     platform_streams = {"spotify": 0, "deezer": 0, "meta": 0, "tiktok": 0, "apple music": 0, "shazam": 0, "other": 0}
     total_earnings = 0.0
+    total_gross_earnings = 0.0
+    total_platform_fees = 0.0
     estimated_payment = 0.0
+    estimated_gross_payment = 0.0
+    estimated_platform_fees = 0.0
     for entry in transaction_history:
         amount = float(entry.get("amount", 0) or 0)
         entry_type = (entry.get("type") or "").strip().lower()
         estimated_amount = float(entry.get("estimated_amount", 0) or 0)
+        gross_amount = float(entry.get("gross_amount", amount) or amount or 0)
+        platform_fee_amount = float(entry.get("platform_fee_amount", 0) or 0)
+        estimated_gross_amount = float(entry.get("estimated_gross_amount", estimated_amount) or estimated_amount or 0)
+        estimated_platform_fee_amount = float(entry.get("estimated_platform_fee_amount", 0) or 0)
         total_earnings += amount
+        if entry_type == "credit" and amount > 0:
+            total_gross_earnings += gross_amount
+            total_platform_fees += platform_fee_amount
         if estimated_amount and entry_type == "estimate":
             estimated_payment += estimated_amount
+            estimated_gross_payment += estimated_gross_amount
+            estimated_platform_fees += estimated_platform_fee_amount
         elif entry_type == "estimate":
             estimated_payment += amount
         stream_count = int(float(entry.get("stream_count", 0) or 0) or 0)
@@ -19460,8 +19591,13 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "total_streams": total_streams,
         "total_revenue": display_earnings,
         "total_earnings": display_earnings,
+        "total_gross_earnings": round(max(0.0, total_gross_earnings), 2),
+        "total_platform_fees": round(max(0.0, total_platform_fees), 2),
         "wallet_balance": user.get("wallet_balance", 0),
         "estimated_payment": round(estimated_payment, 2),
+        "estimated_gross_payment": round(estimated_gross_payment, 2),
+        "estimated_platform_fees": round(estimated_platform_fees, 2),
+        "plan_royalty_percent": get_plan_compliance_rules(get_user_plan(user)).get("royalty_split", 90),
         "estimated_stream_rate": USAGE_ESTIMATED_STREAM_RATE,
         "estimated_streams": estimated_streams,
         "earnings_data": earnings_data,
@@ -19543,10 +19679,9 @@ async def get_bank_summary(request: Request):
 
     withdrawals = await db.withdrawals.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(20)
     splits = await db.royalty_splits.find({"owner_id": {"$in": scope_user_ids}}, {"_id": 0}).to_list(50)
-    transactions = await db.transactions.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(100)
-    if not transactions:
-        transactions = await db.transaction_history.find({"user_id": {"$in": scope_user_ids}}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    transactions = await _load_bank_statement_transactions(scope_user_ids)
     transaction_summary = summarize_bank_transactions(transactions)
+    live_balance_summary = summarize_live_bank_balance(transactions)
     release_titles = await build_release_titles_map(transaction_summary["release_ids"])
     for release_id, bucket in transaction_summary["release_earnings"].items():
         bucket["release_title"] = release_titles.get(release_id, bucket["release_title"])
@@ -19557,7 +19692,7 @@ async def get_bank_summary(request: Request):
     if can_manage_artist_earnings(user) and user.get("role") not in INTERNAL_ROLES:
         team_artist_breakdown, team_artist_totals = await build_team_artist_bank_breakdown(user)
 
-    display_balance = get_nonnegative_available_funds(user)
+    display_balance = live_balance_summary["available_balance"] if live_balance_summary["has_entries"] else get_nonnegative_available_funds(user)
     if scope_type == "label_team":
         display_balance = round(max(0.0, team_artist_totals.get("total_available_balance", display_balance)), 2)
     
@@ -19660,7 +19795,35 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
         },
     )
 
-    return {"message": "Earnings adjustment applied"}
+    await create_user_notification(
+        user_id=str(target_object_id),
+        user_email=target_user.get("email"),
+        title="Earnings adjustment applied",
+        body=f'{"Credit" if amount > 0 else "Debit"} of ${abs(amount):.2f} applied. Reason: {reason}',
+        notification_type="earnings_adjustment",
+        link="/bank",
+        metadata={
+            "amount": amount,
+            "reason": reason,
+            "adjusted_by_user_id": str(user.get("_id") or ""),
+            "adjusted_by_email": user.get("email"),
+            "created_at": created_at,
+        },
+    )
+    if is_email_delivery_configured() and target_user.get("email"):
+        try:
+            await send_earnings_adjustment_email(
+                to_email=target_user.get("email"),
+                target_user=target_user,
+                amount=amount,
+                reason=reason,
+                adjusted_by=user,
+                created_at=created_at,
+            )
+        except Exception as exc:
+            logger.warning("Failed to send earnings adjustment email to %s: %s", target_user.get("email"), exc)
+
+    return {"message": "Earnings adjustment applied and artist notified"}
 
 @api_router.post("/bank/withdraw")
 async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
@@ -23993,20 +24156,35 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     total_amount = 0.0
     total_streams = 0
     estimated_payment = 0.0
+    estimated_gross_payment = 0.0
+    estimated_platform_fees = 0.0
     updated_user_ids = set()
     estimated_artist_totals: dict[str, dict[str, Any]] = {}
     platform_breakdown: dict[str, dict[str, Any]] = {}
+    owner_user_cache: dict[str, Optional[dict]] = {}
+    collaborator_user_cache: dict[str, Optional[dict]] = {}
+    pending_split_email_reminders_sent: set[tuple[str, str]] = set()
 
-    def record_estimated_artist(user_id: Any, amount: float, stream_count: int, role: str, source_platform: str) -> None:
+    def record_estimated_artist(user_id: Any, amount: float, stream_count: int, role: str, source_platform: str, gross_amount: float = 0.0, platform_fee_amount: float = 0.0) -> None:
         if not user_id:
             return
         user_key = str(user_id)
         bucket = estimated_artist_totals.setdefault(
             user_key,
-            {"user_id": user_key, "estimated_income": 0.0, "estimated_streams": 0, "role": role, "source_platforms": set()},
+            {
+                "user_id": user_key,
+                "estimated_income": 0.0,
+                "estimated_streams": 0,
+                "estimated_gross_amount": 0.0,
+                "estimated_platform_fees": 0.0,
+                "role": role,
+                "source_platforms": set(),
+            },
         )
         bucket["estimated_income"] = round(float(bucket["estimated_income"] or 0.0) + float(amount or 0.0), 2)
         bucket["estimated_streams"] = int(bucket["estimated_streams"] or 0) + int(stream_count or 0)
+        bucket["estimated_gross_amount"] = round(float(bucket["estimated_gross_amount"] or 0.0) + float(gross_amount or 0.0), 2)
+        bucket["estimated_platform_fees"] = round(float(bucket["estimated_platform_fees"] or 0.0) + float(platform_fee_amount or 0.0), 2)
         bucket["role"] = role or bucket.get("role") or "artist"
         bucket["source_platforms"].add(source_platform)
 
@@ -24109,12 +24287,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         total_amount += amount
         total_streams += stream_count
         if is_spotify_stream_export or is_usage_summary_export or platform in {"spotify", "deezer", "meta", "tiktok", "apple music", "shazam"}:
-            estimated_payment = round(estimated_payment + (stream_count * USAGE_ESTIMATED_STREAM_RATE), 2)
-            platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + (stream_count * USAGE_ESTIMATED_STREAM_RATE), 2)
+            estimated_gross_payment = round(estimated_gross_payment + (stream_count * USAGE_ESTIMATED_STREAM_RATE), 2)
             platform_totals["estimated_rate"] = USAGE_ESTIMATED_STREAM_RATE
         elif amount:
-            estimated_payment = round(estimated_payment + amount, 2)
-            platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + amount, 2)
+            estimated_gross_payment = round(estimated_gross_payment + amount, 2)
             platform_totals["estimated_rate"] = None
         created_at = datetime.now(timezone.utc).isoformat()
         release_id = release.get("id") or str(release.get("_id") or "")
@@ -24124,6 +24300,26 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         if not release_user_id:
             logger.warning("Skipping royalty import for %s because the release is missing a user_id", release_id)
             continue
+        release_user_key = str(release_user_id)
+        if release_user_key not in owner_user_cache:
+            try:
+                owner_user_cache[release_user_key] = await db.users.find_one({"_id": ObjectId(release_user_id)})
+            except Exception:
+                owner_user_cache[release_user_key] = await db.users.find_one({"_id": release_user_id})
+        release_owner_user = owner_user_cache.get(release_user_key) or {}
+        plan_rules = get_plan_compliance_rules(get_user_plan(release_owner_user or {}))
+        royalty_percent = float(plan_rules.get("royalty_split", 90) or 90)
+        platform_fee_percent = max(0.0, 100.0 - royalty_percent)
+        net_amount_pool = round(amount * (royalty_percent / 100.0), 2)
+        platform_fee_amount = round(max(0.0, amount - net_amount_pool), 2)
+        usage_estimated_total = round(stream_count * USAGE_ESTIMATED_STREAM_RATE, 2) if (is_spotify_stream_export or is_usage_summary_export) else 0.0
+        estimated_net_pool = round(usage_estimated_total * (royalty_percent / 100.0), 2) if usage_estimated_total else 0.0
+        estimated_platform_fee_amount = round(max(0.0, usage_estimated_total - estimated_net_pool), 2) if usage_estimated_total else 0.0
+        estimated_payment = round(estimated_payment + estimated_net_pool, 2)
+        estimated_platform_fees = round(estimated_platform_fees + estimated_platform_fee_amount, 2)
+        platform_totals["estimated_payment"] = round(float(platform_totals.get("estimated_payment") or 0.0) + estimated_net_pool, 2)
+        platform_totals["estimated_gross_payment"] = round(float(platform_totals.get("estimated_gross_payment") or 0.0) + usage_estimated_total, 2)
+        platform_totals["estimated_platform_fees"] = round(float(platform_totals.get("estimated_platform_fees") or 0.0) + estimated_platform_fee_amount, 2)
         try:
             current_streams = int(float(release.get("streams") or 0) or 0)
         except (TypeError, ValueError):
@@ -24145,11 +24341,14 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             split for split in collaborator_splits
             if normalize_collaborator_split_status(split.get("status")) == COLLABORATOR_SPLIT_ACCEPTED
         ]
+        pending_collaborator_splits = [
+            split for split in collaborator_splits
+            if normalize_collaborator_split_status(split.get("status")) == COLLABORATOR_SPLIT_PENDING
+        ]
         accepted_collaborator_total_percent = round(sum(float(split.get("share_percent", 0) or 0) for split in accepted_collaborator_splits), 4)
-        owner_amount = round(amount * ((100.0 - accepted_collaborator_total_percent) / 100.0), 2)
+        owner_amount = round(net_amount_pool * ((100.0 - accepted_collaborator_total_percent) / 100.0), 2)
         distributed_total = owner_amount
-        usage_estimated_total = round(stream_count * USAGE_ESTIMATED_STREAM_RATE, 2) if (is_spotify_stream_export or is_usage_summary_export) else 0.0
-        estimated_owner_amount = round(usage_estimated_total * ((100.0 - accepted_collaborator_total_percent) / 100.0), 2) if usage_estimated_total else 0.0
+        estimated_owner_amount = round(estimated_net_pool * ((100.0 - accepted_collaborator_total_percent) / 100.0), 2) if estimated_net_pool else 0.0
 
         if owner_amount:
             await db.users.update_one(
@@ -24167,6 +24366,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 created_at=created_at,
                 extra={
                     "gross_amount": amount,
+                    "net_amount_after_plan": net_amount_pool,
+                    "platform_fee_amount": platform_fee_amount,
+                    "platform_fee_percent": platform_fee_percent,
+                    "plan_royalty_percent": royalty_percent,
                     "stream_count": stream_count,
                     "period": period,
                     "source_platform": platform,
@@ -24177,7 +24380,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             )
 
         if estimated_owner_amount:
-            record_estimated_artist(release_user_id, estimated_owner_amount, stream_count, "owner", platform)
+            record_estimated_artist(release_user_id, estimated_owner_amount, stream_count, "owner", platform, usage_estimated_total, estimated_platform_fee_amount)
             await create_transaction_entry(
                 user_id=release_user_id,
                 release_id=release_id,
@@ -24189,6 +24392,10 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 extra={
                     "estimated_amount": estimated_owner_amount,
                     "estimated_gross_amount": usage_estimated_total,
+                    "estimated_net_amount_after_plan": estimated_net_pool,
+                    "estimated_platform_fee_amount": estimated_platform_fee_amount,
+                    "platform_fee_percent": platform_fee_percent,
+                    "plan_royalty_percent": royalty_percent,
                     "stream_count": stream_count,
                     "period": period,
                     "source_platform": platform,
@@ -24199,14 +24406,17 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             )
 
         for index, split in enumerate(accepted_collaborator_splits):
-            collaborator_amount = round(amount * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
+            collaborator_amount = round(net_amount_pool * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
             if index == len(accepted_collaborator_splits) - 1:
-                collaborator_amount = round(amount - distributed_total, 2)
+                collaborator_amount = round(net_amount_pool - distributed_total, 2)
             distributed_total = round(distributed_total + collaborator_amount, 2)
             if collaborator_amount <= 0:
                 continue
 
-            collaborator_user = await db.users.find_one({"email": normalize_split_email(split.get("email"))})
+            split_email = normalize_split_email(split.get("email"))
+            if split_email not in collaborator_user_cache:
+                collaborator_user_cache[split_email] = await db.users.find_one({"email": split_email})
+            collaborator_user = collaborator_user_cache.get(split_email)
             if not collaborator_user:
                 continue
 
@@ -24225,20 +24435,24 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 created_at=created_at,
                 extra={
                     "gross_amount": amount,
+                    "net_amount_after_plan": net_amount_pool,
+                    "platform_fee_amount": platform_fee_amount,
+                    "platform_fee_percent": platform_fee_percent,
+                    "plan_royalty_percent": royalty_percent,
                     "stream_count": stream_count,
                     "period": period,
                     "source_platform": platform,
                     "upc": upc or None,
                     "isrc": isrc or None,
                     "split_role": "collaborator",
-                    "split_email": normalize_split_email(split.get("email")),
+                    "split_email": split_email,
                 },
             )
 
-            if usage_estimated_total:
-                collaborator_estimated_amount = round(usage_estimated_total * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
+            if estimated_net_pool:
+                collaborator_estimated_amount = round(estimated_net_pool * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
                 if collaborator_estimated_amount > 0:
-                    record_estimated_artist(collaborator_user["_id"], collaborator_estimated_amount, stream_count, "collaborator", platform)
+                    record_estimated_artist(collaborator_user["_id"], collaborator_estimated_amount, stream_count, "collaborator", platform, usage_estimated_total, estimated_platform_fee_amount)
                     await create_transaction_entry(
                         user_id=collaborator_user["_id"],
                         release_id=release_id,
@@ -24250,15 +24464,57 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                         extra={
                             "estimated_amount": collaborator_estimated_amount,
                             "estimated_gross_amount": usage_estimated_total,
+                            "estimated_net_amount_after_plan": estimated_net_pool,
+                            "estimated_platform_fee_amount": estimated_platform_fee_amount,
+                            "platform_fee_percent": platform_fee_percent,
+                            "plan_royalty_percent": royalty_percent,
                             "stream_count": stream_count,
                             "period": period,
                             "source_platform": platform,
                             "upc": upc or None,
                             "isrc": isrc or None,
                             "split_role": "collaborator",
-                            "split_email": normalize_split_email(split.get("email")),
+                            "split_email": split_email,
                         },
                     )
+
+        for split in pending_collaborator_splits:
+            split_email = normalize_split_email(split.get("email"))
+            if not split_email:
+                continue
+            pending_key = (release_id, split_email)
+            if pending_key in pending_split_email_reminders_sent:
+                continue
+            pending_split_email_reminders_sent.add(pending_key)
+            pending_amount = round(net_amount_pool * (float(split.get("share_percent", 0) or 0) / 100.0), 2)
+            pending_estimated_amount = round(estimated_net_pool * (float(split.get("share_percent", 0) or 0) / 100.0), 2) if estimated_net_pool else 0.0
+            if pending_amount <= 0 and pending_estimated_amount <= 0:
+                continue
+            await create_user_notification(
+                user_email=split_email,
+                title=f'Earnings waiting on split review for {release.get("title") or "a release"}',
+                body=f'Accept your {round(float(split.get("share_percent", 0) or 0), 2):.2f}% split to route credited earnings to your account.',
+                notification_type="collaborator_split_earnings_pending",
+                link="/account",
+                metadata={
+                    "release_id": release_id,
+                    "split_email": split_email,
+                    "pending_amount": pending_amount,
+                    "pending_estimated_amount": pending_estimated_amount,
+                },
+            )
+            if is_email_delivery_configured():
+                try:
+                    await send_collaborator_split_earnings_reminder_email(
+                        email=split_email,
+                        release=release,
+                        split=split,
+                        invited_by=release_owner_user or {"email": split_email},
+                        pending_amount=pending_amount,
+                        pending_estimated_amount=pending_estimated_amount,
+                    )
+                except Exception as exc:
+                    logger.warning("Failed collaborator split earnings reminder for %s on %s: %s", split_email, release_id, exc)
 
     estimated_artist_breakdown = []
     estimated_user_ids = []
@@ -24283,6 +24539,8 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             "email": user_doc.get("email"),
             "role": user_doc.get("role") or bucket.get("role") or "artist",
             "estimated_income": round(float(bucket.get("estimated_income") or 0.0), 2),
+            "estimated_gross_amount": round(float(bucket.get("estimated_gross_amount") or 0.0), 2),
+            "estimated_platform_fees": round(float(bucket.get("estimated_platform_fees") or 0.0), 2),
             "estimated_streams": int(bucket.get("estimated_streams") or 0),
             "source_platforms": sorted(bucket.get("source_platforms") or []),
         })
@@ -24295,6 +24553,8 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "total_amount": round(total_amount, 2),
         "total_streams": total_streams,
         "estimated_payment": round(estimated_payment, 2),
+        "estimated_gross_payment": round(estimated_gross_payment, 2),
+        "estimated_platform_fees": round(estimated_platform_fees, 2),
         "estimated_stream_rate": USAGE_ESTIMATED_STREAM_RATE if (is_spotify_stream_export or is_usage_summary_export) else None,
         "users_updated": len(updated_user_ids),
         "platform_breakdown": platform_breakdown,

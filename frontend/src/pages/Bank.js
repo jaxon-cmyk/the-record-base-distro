@@ -26,6 +26,14 @@ const payoutMethods = [
 ];
 
 const usagePlatforms = new Set(['spotify', 'deezer', 'meta', 'tiktok', 'apple music', 'shazam', 'other']);
+const emptyBankTransferDetails = {
+  account_holder_name: '',
+  bank_name: '',
+  account_type: 'checking',
+  routing_number: '',
+  account_number: '',
+  confirm_account_number: '',
+};
 
 function formatMoney(value) {
   return `$${Number(value || 0).toFixed(2)}`;
@@ -54,6 +62,72 @@ function formatPlatformName(value) {
     .join(' ');
 }
 
+function digitsOnly(value) {
+  return String(value || '').replace(/\D/g, '');
+}
+
+function maskAccountNumber(value) {
+  const digits = digitsOnly(value);
+  if (!digits) return '';
+  const last4 = digits.slice(-4);
+  return `••••${last4}`;
+}
+
+function parseBankTransferDetails(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return { ...emptyBankTransferDetails };
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const accountNumber = String(parsed.account_number || '').trim();
+      return {
+        account_holder_name: String(parsed.account_holder_name || '').trim(),
+        bank_name: String(parsed.bank_name || '').trim(),
+        account_type: String(parsed.account_type || 'checking').trim().toLowerCase() === 'savings' ? 'savings' : 'checking',
+        routing_number: digitsOnly(parsed.routing_number || ''),
+        account_number: digitsOnly(accountNumber),
+        confirm_account_number: digitsOnly(accountNumber),
+        legacy_raw: '',
+      };
+    }
+  } catch (err) {
+    return {
+      ...emptyBankTransferDetails,
+      legacy_raw: raw,
+    };
+  }
+
+  return {
+    ...emptyBankTransferDetails,
+    legacy_raw: raw,
+  };
+}
+
+function serializeBankTransferDetails(details) {
+  return JSON.stringify({
+    account_holder_name: String(details.account_holder_name || '').trim(),
+    bank_name: String(details.bank_name || '').trim(),
+    account_type: String(details.account_type || 'checking').trim().toLowerCase() === 'savings' ? 'savings' : 'checking',
+    routing_number: digitsOnly(details.routing_number || ''),
+    account_number: digitsOnly(details.account_number || ''),
+  });
+}
+
+function formatSavedPayoutDetails(method, value) {
+  if (method !== 'bank_transfer') return value;
+  const parsed = parseBankTransferDetails(value);
+  if (parsed.legacy_raw) return parsed.legacy_raw;
+
+  const parts = [
+    parsed.account_holder_name,
+    parsed.bank_name,
+    parsed.account_type ? `${parsed.account_type.charAt(0).toUpperCase()}${parsed.account_type.slice(1)}` : '',
+    maskAccountNumber(parsed.account_number),
+  ].filter(Boolean);
+  return parts.join(' • ');
+}
+
 export default function Bank() {
   const { user, refreshUser } = useAuth();
   const [summary, setSummary] = useState(null);
@@ -62,6 +136,7 @@ export default function Bank() {
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentDetails, setPaymentDetails] = useState('');
+  const [bankTransferDetails, setBankTransferDetails] = useState(emptyBankTransferDetails);
   const [submitting, setSubmitting] = useState(false);
   const [savingPayoutProfile, setSavingPayoutProfile] = useState(false);
   const [error, setError] = useState('');
@@ -80,7 +155,10 @@ export default function Bank() {
   const savedPayoutProfile = summary?.payout_profile || null;
   const selectedMethod = payoutMethods.find((method) => method.value === paymentMethod);
   const displayPaymentMethod = paymentMethod || savedPayoutProfile?.payment_method || '';
-  const displayPaymentDetails = paymentDetails || savedPayoutProfile?.payment_details || '';
+  const displayPaymentDetails = formatSavedPayoutDetails(
+    displayPaymentMethod,
+    paymentDetails || savedPayoutProfile?.payment_details || ''
+  );
   const usageImportEntries = (summary?.transaction_history || []).filter((entry) => {
     const sourcePlatform = String(entry.source_platform || '').trim().toLowerCase();
     const hasUsageStreams = Number(entry.stream_count || 0) > 0;
@@ -108,19 +186,31 @@ export default function Bank() {
       stream_count: Number(entry.stream_count || 0),
       credited_amount: 0,
       estimated_amount: 0,
+      gross_amount: 0,
+      platform_fee_amount: 0,
+      estimated_gross_amount: 0,
+      estimated_platform_fee_amount: 0,
     };
     const entryType = String(entry.type || '').trim().toLowerCase();
     if (entryType === 'estimate') {
       bucket.estimated_amount = Number(bucket.estimated_amount || 0) + Number(entry.estimated_amount || entry.amount || 0);
+      bucket.estimated_gross_amount = Number(bucket.estimated_gross_amount || 0) + Number(entry.estimated_gross_amount || entry.estimated_amount || entry.amount || 0);
+      bucket.estimated_platform_fee_amount = Number(bucket.estimated_platform_fee_amount || 0) + Number(entry.estimated_platform_fee_amount || 0);
     } else {
       bucket.credited_amount = Number(bucket.credited_amount || 0) + Math.max(0, Number(entry.amount || 0));
+      bucket.gross_amount = Number(bucket.gross_amount || 0) + Number(entry.gross_amount || entry.amount || 0);
+      bucket.platform_fee_amount = Number(bucket.platform_fee_amount || 0) + Number(entry.platform_fee_amount || 0);
     }
     acc[key] = bucket;
     return acc;
   }, {})).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   const totalImportedStreams = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.stream_count || 0), 0);
   const totalImportedCredits = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.credited_amount || 0), 0);
+  const totalImportedGross = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.gross_amount || 0), 0);
+  const totalImportedFees = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.platform_fee_amount || 0), 0);
   const totalImportedEstimated = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.estimated_amount || 0), 0);
+  const totalImportedEstimatedGross = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.estimated_gross_amount || 0), 0);
+  const totalImportedEstimatedFees = groupedUsageImportEntries.reduce((sum, entry) => sum + Number(entry.estimated_platform_fee_amount || 0), 0);
   const latestUsageImportAt = groupedUsageImportEntries.reduce((latest, entry) => {
     if (!entry?.created_at) return latest;
     if (!latest) return entry.created_at;
@@ -152,19 +242,84 @@ export default function Bank() {
     }
     if (savedPayoutProfile?.payment_details) {
       setPaymentDetails(savedPayoutProfile.payment_details);
+      if (savedPayoutProfile?.payment_method === 'bank_transfer') {
+        setBankTransferDetails(parseBankTransferDetails(savedPayoutProfile.payment_details));
+      }
     }
   }, [savedPayoutProfile?.payment_method, savedPayoutProfile?.payment_details]);
+
+  const syncBankTransferField = (field, value) => {
+    setBankTransferDetails((current) => ({
+      ...current,
+      [field]: field.includes('routing') || field.includes('account_number')
+        ? digitsOnly(value)
+        : value,
+    }));
+  };
+
+  const handlePaymentMethodChange = (nextMethod) => {
+    setPaymentMethod(nextMethod);
+    setError('');
+    setPayoutProfileFeedback('');
+
+    if (nextMethod === 'bank_transfer') {
+      if (savedPayoutProfile?.payment_method === 'bank_transfer' && savedPayoutProfile?.payment_details) {
+        setBankTransferDetails(parseBankTransferDetails(savedPayoutProfile.payment_details));
+      } else {
+        setBankTransferDetails(emptyBankTransferDetails);
+      }
+      setPaymentDetails('');
+      return;
+    }
+
+    if (savedPayoutProfile?.payment_method === nextMethod && savedPayoutProfile?.payment_details) {
+      setPaymentDetails(savedPayoutProfile.payment_details);
+    } else {
+      setPaymentDetails('');
+    }
+  };
+
+  const getSerializedPaymentDetails = useCallback(() => {
+    if (paymentMethod === 'bank_transfer') {
+      return serializeBankTransferDetails(bankTransferDetails);
+    }
+    return paymentDetails.trim();
+  }, [bankTransferDetails, paymentDetails, paymentMethod]);
+
+  const validatePaymentDetails = useCallback(() => {
+    if (!paymentMethod.trim()) {
+      return 'Please select a payment method';
+    }
+
+    if (paymentMethod === 'bank_transfer') {
+      const accountHolderName = String(bankTransferDetails.account_holder_name || '').trim();
+      const bankName = String(bankTransferDetails.bank_name || '').trim();
+      const routingNumber = digitsOnly(bankTransferDetails.routing_number || '');
+      const accountNumber = digitsOnly(bankTransferDetails.account_number || '');
+      const confirmAccountNumber = digitsOnly(bankTransferDetails.confirm_account_number || '');
+
+      if (!accountHolderName) return 'Please enter the account holder name';
+      if (!bankName) return 'Please enter the bank name';
+      if (routingNumber.length !== 9) return 'Routing number must be 9 digits';
+      if (accountNumber.length < 4) return 'Please enter a valid account number';
+      if (accountNumber !== confirmAccountNumber) return 'Account numbers do not match';
+      return '';
+    }
+
+    if (!paymentDetails.trim()) {
+      return 'Please enter payment details';
+    }
+
+    return '';
+  }, [bankTransferDetails, paymentDetails, paymentMethod]);
 
   const handleSavePayoutProfile = async () => {
     setError('');
     setPayoutProfileFeedback('');
 
-    if (!paymentMethod.trim()) {
-      setError('Please select a payment method');
-      return;
-    }
-    if (!paymentDetails.trim()) {
-      setError('Please enter payment details');
+    const validationError = validatePaymentDetails();
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
@@ -172,7 +327,7 @@ export default function Bank() {
     try {
       const { data } = await bankAPI.savePayoutProfile({
         payment_method: paymentMethod,
-        payment_details: paymentDetails,
+        payment_details: getSerializedPaymentDetails(),
       });
       setSummary((current) => ({
         ...(current || {}),
@@ -199,12 +354,9 @@ export default function Bank() {
       setError('Insufficient balance');
       return;
     }
-    if (!paymentMethod) {
-      setError('Please select a payment method');
-      return;
-    }
-    if (!paymentDetails.trim()) {
-      setError('Please enter payment details');
+    const validationError = validatePaymentDetails();
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
@@ -213,7 +365,7 @@ export default function Bank() {
       await bankAPI.withdraw({
         amount,
         payment_method: paymentMethod,
-        payment_details: paymentDetails
+        payment_details: getSerializedPaymentDetails()
       });
       setWithdrawOpen(false);
       setWithdrawAmount('');
@@ -344,7 +496,7 @@ export default function Bank() {
 
                   <div>
                     <Label className="text-gray-300">Payment Method</Label>
-                    <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                    <Select value={paymentMethod} onValueChange={handlePaymentMethodChange}>
                       <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="payment-method">
                         <SelectValue placeholder="Select method" />
                       </SelectTrigger>
@@ -363,28 +515,96 @@ export default function Bank() {
 
                   <div>
                     <Label className="text-gray-300">Payment Details</Label>
+                    {paymentMethod === 'bank_transfer' ? (
+                      <div className="mt-1 grid gap-3 sm:grid-cols-2">
+                        <div className="sm:col-span-2">
+                          <Input
+                            value={bankTransferDetails.account_holder_name}
+                            onChange={(e) => syncBankTransferField('account_holder_name', e.target.value)}
+                            placeholder="Account holder name"
+                            className="bg-surface-elevated border-white/10 text-white"
+                            data-testid="payment-details-account-holder"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            value={bankTransferDetails.bank_name}
+                            onChange={(e) => syncBankTransferField('bank_name', e.target.value)}
+                            placeholder="Bank name"
+                            className="bg-surface-elevated border-white/10 text-white"
+                            data-testid="payment-details-bank-name"
+                          />
+                        </div>
+                        <div>
+                          <Input
+                            value={bankTransferDetails.routing_number}
+                            onChange={(e) => syncBankTransferField('routing_number', e.target.value)}
+                            placeholder="Routing number"
+                            inputMode="numeric"
+                            maxLength={9}
+                            className="bg-surface-elevated border-white/10 text-white"
+                            data-testid="payment-details-routing"
+                          />
+                        </div>
+                        <div>
+                          <Select
+                            value={bankTransferDetails.account_type}
+                            onValueChange={(value) => syncBankTransferField('account_type', value)}
+                          >
+                            <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                              <SelectValue placeholder="Account type" />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              <SelectItem value="checking" className="text-white">Checking</SelectItem>
+                              <SelectItem value="savings" className="text-white">Savings</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Input
+                            value={bankTransferDetails.account_number}
+                            onChange={(e) => syncBankTransferField('account_number', e.target.value)}
+                            placeholder="Account number"
+                            inputMode="numeric"
+                            className="bg-surface-elevated border-white/10 text-white"
+                            data-testid="payment-details-account-number"
+                          />
+                        </div>
+                        <div>
+                          <Input
+                            value={bankTransferDetails.confirm_account_number}
+                            onChange={(e) => syncBankTransferField('confirm_account_number', e.target.value)}
+                            placeholder="Confirm account number"
+                            inputMode="numeric"
+                            className="bg-surface-elevated border-white/10 text-white"
+                            data-testid="payment-details-account-number-confirm"
+                          />
+                        </div>
+                      </div>
+                    ) : (
                       <Input
                         value={paymentDetails}
                         onChange={(e) => setPaymentDetails(e.target.value)}
                         placeholder={
-                        paymentMethod === 'bank_transfer'
-                          ? 'Routing and account details'
-                          : paymentMethod === 'venmo'
-                          ? 'Venmo handle'
-                          : paymentMethod === 'cash_app'
-                          ? '$cashtag'
-                          : 'Tell us exactly where to send the payout'
-                      }
-                      className="mt-1 bg-surface-elevated border-white/10 text-white"
-                      data-testid="payment-details"
-                    />
+                          paymentMethod === 'venmo'
+                            ? 'Venmo handle'
+                            : paymentMethod === 'cash_app'
+                            ? '$cashtag'
+                            : 'Tell us exactly where to send the payout'
+                        }
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                        data-testid="payment-details"
+                      />
+                    )}
                     {savedPayoutProfile && (
                       <p className="text-xs text-gray-500 mt-2">
                         Prefilled from your saved payout details. Update the saved profile above if they change.
                       </p>
                     )}
                     <p className="text-xs text-gray-500 mt-2">
-                      You can use any payout rail that works for you. Add clear instructions so the team can process it correctly.
+                      {paymentMethod === 'bank_transfer'
+                        ? 'Enter ACH-ready bank transfer details so payouts can be sent correctly.'
+                        : 'You can use any payout rail that works for you. Add clear instructions so the team can process it correctly.'}
                     </p>
                   </div>
 
@@ -488,7 +708,7 @@ export default function Bank() {
               <button
                 key={method.value}
                 type="button"
-                onClick={() => setPaymentMethod(method.value)}
+                onClick={() => handlePaymentMethodChange(method.value)}
                 className={`rounded-xl border p-4 text-left transition-colors ${
                   paymentMethod === method.value
                     ? 'border-[#0070f3]/40 bg-[#0070f3]/10'
@@ -520,7 +740,7 @@ export default function Bank() {
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
                   <Label className="text-gray-300">Payout Method</Label>
-                  <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                  <Select value={paymentMethod} onValueChange={handlePaymentMethodChange}>
                     <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="saved-payment-method">
                       <SelectValue placeholder="Select method" />
                     </SelectTrigger>
@@ -536,21 +756,79 @@ export default function Bank() {
 
                 <div>
                   <Label className="text-gray-300">Payout Details</Label>
-                  <Input
-                    value={paymentDetails}
-                    onChange={(e) => setPaymentDetails(e.target.value)}
-                    placeholder={
-                      paymentMethod === 'bank_transfer'
-                        ? 'Bank name, routing number, and account number'
-                        : paymentMethod === 'venmo'
-                        ? 'Venmo handle or email'
-                        : paymentMethod === 'cash_app'
-                        ? '$cashtag or phone number'
-                        : 'Enter the destination details'
-                    }
-                    className="mt-1 bg-surface-elevated border-white/10 text-white"
-                    data-testid="saved-payment-details"
-                  />
+                  {paymentMethod === 'bank_transfer' ? (
+                    <div className="mt-1 grid gap-3">
+                      <Input
+                        value={bankTransferDetails.account_holder_name}
+                        onChange={(e) => syncBankTransferField('account_holder_name', e.target.value)}
+                        placeholder="Account holder name"
+                        className="bg-surface-elevated border-white/10 text-white"
+                        data-testid="saved-payment-details-account-holder"
+                      />
+                      <Input
+                        value={bankTransferDetails.bank_name}
+                        onChange={(e) => syncBankTransferField('bank_name', e.target.value)}
+                        placeholder="Bank name"
+                        className="bg-surface-elevated border-white/10 text-white"
+                        data-testid="saved-payment-details-bank-name"
+                      />
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Input
+                          value={bankTransferDetails.routing_number}
+                          onChange={(e) => syncBankTransferField('routing_number', e.target.value)}
+                          placeholder="Routing number"
+                          inputMode="numeric"
+                          maxLength={9}
+                          className="bg-surface-elevated border-white/10 text-white"
+                          data-testid="saved-payment-details-routing"
+                        />
+                        <Select
+                          value={bankTransferDetails.account_type}
+                          onValueChange={(value) => syncBankTransferField('account_type', value)}
+                        >
+                          <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                            <SelectValue placeholder="Account type" />
+                          </SelectTrigger>
+                          <SelectContent className="bg-surface border-white/10">
+                            <SelectItem value="checking" className="text-white">Checking</SelectItem>
+                            <SelectItem value="savings" className="text-white">Savings</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Input
+                          value={bankTransferDetails.account_number}
+                          onChange={(e) => syncBankTransferField('account_number', e.target.value)}
+                          placeholder="Account number"
+                          inputMode="numeric"
+                          className="bg-surface-elevated border-white/10 text-white"
+                          data-testid="saved-payment-details-account-number"
+                        />
+                        <Input
+                          value={bankTransferDetails.confirm_account_number}
+                          onChange={(e) => syncBankTransferField('confirm_account_number', e.target.value)}
+                          placeholder="Confirm account number"
+                          inputMode="numeric"
+                          className="bg-surface-elevated border-white/10 text-white"
+                          data-testid="saved-payment-details-account-number-confirm"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <Input
+                      value={paymentDetails}
+                      onChange={(e) => setPaymentDetails(e.target.value)}
+                      placeholder={
+                        paymentMethod === 'venmo'
+                          ? 'Venmo handle or email'
+                          : paymentMethod === 'cash_app'
+                          ? '$cashtag or phone number'
+                          : 'Enter the destination details'
+                      }
+                      className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      data-testid="saved-payment-details"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -576,6 +854,11 @@ export default function Bank() {
               <p>
                 Save your payout route here first. When you request a payout, the Request Payout form will use the same details automatically.
               </p>
+              {paymentMethod === 'bank_transfer' && (
+                <p className="mt-3 text-xs text-gray-400">
+                  For bank transfers, save the account holder name, bank name, routing number, account type, and account number so ACH payouts can be processed without follow-up.
+                </p>
+              )}
               <Button
                 type="button"
                 onClick={handleSavePayoutProfile}
@@ -930,6 +1213,14 @@ export default function Bank() {
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Estimated usage value</p>
                   <p className="mt-2 font-unbounded text-2xl text-cyan-300">{formatMoney(totalImportedEstimated)}</p>
                 </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Gross imported value</p>
+                  <p className="mt-2 font-unbounded text-2xl text-white">{formatMoney(totalImportedGross || totalImportedEstimatedGross)}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">TRB plan fees</p>
+                  <p className="mt-2 font-unbounded text-2xl text-amber-300">{formatMoney(totalImportedFees + totalImportedEstimatedFees)}</p>
+                </div>
               </div>
 
               {groupedUsageImportEntries.length === 0 ? (
@@ -947,6 +1238,8 @@ export default function Bank() {
                         <th className="pb-3 font-medium">Period</th>
                         <th className="pb-3 font-medium">Streams</th>
                         <th className="pb-3 font-medium">Release / Note</th>
+                        <th className="pb-3 font-medium">Gross</th>
+                        <th className="pb-3 font-medium">TRB Fee</th>
                         <th className="pb-3 font-medium">Credited</th>
                         <th className="pb-3 font-medium">Estimated</th>
                       </tr>
@@ -963,6 +1256,8 @@ export default function Bank() {
                             <td className="py-4 pr-4 text-gray-300">{entry.period || entry.source || 'Royalty Import'}</td>
                             <td className="py-4 pr-4 text-white">{Number(entry.stream_count || 0).toLocaleString()}</td>
                             <td className="py-4 pr-4 text-gray-300">{entry.description || entry.source}</td>
+                            <td className="py-4 pr-4 text-white font-semibold">{formatMoney(entry.gross_amount || entry.estimated_gross_amount || 0)}</td>
+                            <td className="py-4 pr-4 text-amber-300 font-semibold">{formatMoney(entry.platform_fee_amount || entry.estimated_platform_fee_amount || 0)}</td>
                             <td className="py-4 pr-4 text-emerald-400 font-semibold">{formatMoney(entry.credited_amount || 0)}</td>
                             <td className="py-4 text-cyan-300 font-semibold">{formatMoney(entry.estimated_amount || 0)}</td>
                           </tr>
@@ -990,6 +1285,8 @@ export default function Bank() {
                         <th className="pb-3 font-medium">Date</th>
                         <th className="pb-3 font-medium">Description</th>
                         <th className="pb-3 font-medium">Streams</th>
+                        <th className="pb-3 font-medium">Gross</th>
+                        <th className="pb-3 font-medium">TRB Fee</th>
                         <th className="pb-3 font-medium">Amount</th>
                         <th className="pb-3 font-medium">Status</th>
                       </tr>
@@ -1012,6 +1309,8 @@ export default function Bank() {
                             <td className="py-4 pr-4 text-gray-300">
                               {Number(entry.stream_count || 0) > 0 ? Number(entry.stream_count || 0).toLocaleString() : '—'}
                             </td>
+                            <td className="py-4 pr-4 text-white">{Number(entry.gross_amount || entry.estimated_gross_amount || 0) > 0 ? formatMoney(entry.gross_amount || entry.estimated_gross_amount || 0) : '—'}</td>
+                            <td className="py-4 pr-4 text-amber-300">{Number(entry.platform_fee_amount || entry.estimated_platform_fee_amount || 0) > 0 ? formatMoney(entry.platform_fee_amount || entry.estimated_platform_fee_amount || 0) : '—'}</td>
                             <td className={`py-4 pr-4 font-semibold ${isCredit ? 'text-emerald-400' : 'text-amber-300'}`}>
                               {isCredit ? '+' : '-'}${Math.abs(amount).toFixed(2)}
                             </td>

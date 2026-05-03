@@ -35,8 +35,11 @@ export default function Dashboard() {
   const effectivePlan = getEffectivePlan(user);
   const streamActivityData = Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data : [];
   const estimatedUsagePayment = Number(stats?.estimated_payment || 0);
+  const estimatedUsageGrossPayment = Number(stats?.estimated_gross_payment || estimatedUsagePayment || 0);
+  const estimatedUsagePlatformFees = Number(stats?.estimated_platform_fees || 0);
   const estimatedUsageRate = Number(stats?.estimated_stream_rate || 0);
   const estimatedUsageStreams = Number(stats?.estimated_streams || 0);
+  const planRoyaltyPercent = Number(stats?.plan_royalty_percent || 0);
   const nextUnlocks = {
     artist: ['Smooth release setup with Partner', 'Light workflow upgrades with Artist+', 'Custom branding with Label'],
     partner: ['Light workflow upgrades with Artist+', 'Artist roster tools', '100% royalties with Label'],
@@ -759,6 +762,22 @@ export default function Dashboard() {
                     <p className="mt-1 text-xs text-emerald-100/70">
                       Based on {estimatedUsageStreams.toLocaleString()} usage rows at ${estimatedUsageRate.toFixed(4)} per usage.
                     </p>
+                    <div className="mt-3 grid gap-2 text-left text-xs text-emerald-100/80 sm:grid-cols-3">
+                      <div>
+                        <p className="uppercase tracking-[0.16em] text-emerald-200/70">Gross</p>
+                        <p className="mt-1 text-sm text-white">${estimatedUsageGrossPayment.toFixed(2)}</p>
+                      </div>
+                      <div>
+                        <p className="uppercase tracking-[0.16em] text-emerald-200/70">TRB Fee</p>
+                        <p className="mt-1 text-sm text-white">${estimatedUsagePlatformFees.toFixed(2)}</p>
+                      </div>
+                      <div>
+                        <p className="uppercase tracking-[0.16em] text-emerald-200/70">You Keep</p>
+                        <p className="mt-1 text-sm text-white">
+                          {planRoyaltyPercent > 0 ? `${planRoyaltyPercent.toFixed(0)}%` : '—'} • ${estimatedUsagePayment.toFixed(2)}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
