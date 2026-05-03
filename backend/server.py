@@ -3234,6 +3234,14 @@ async def get_label_bank_scope_users(user: dict) -> list[dict]:
     return scope_users
 
 
+def filter_bank_scope_earning_users(scope_users: List[dict]) -> list[dict]:
+    if not scope_users:
+        return []
+
+    artist_users = [member for member in scope_users if str(member.get("role") or "").strip().lower() == "artist"]
+    return artist_users or scope_users
+
+
 def summarize_bank_transactions(transactions: List[dict]) -> dict:
     net_income = 0.0
     release_earnings = {}
@@ -3377,7 +3385,7 @@ async def build_monthly_bank_statement_rows(user: dict, period: Optional[str] = 
     if should_scope_bank_to_label_team(user):
         scoped_users = await get_label_bank_scope_users(user)
         if scoped_users:
-            scope_users = scoped_users
+            scope_users = filter_bank_scope_earning_users(scoped_users)
 
     scope_user_ids = collect_scope_user_identifiers(scope_users)
     transactions = await _load_bank_statement_transactions(scope_user_ids)
@@ -3438,6 +3446,7 @@ async def build_team_artist_bank_breakdown(user: dict) -> tuple[list[dict], dict
     scope_users = await get_label_bank_scope_users(user)
     if not scope_users:
         return [], {"artist_count": 0, "total_available_balance": 0.0, "total_net_income": 0.0, "total_pending_withdrawals": 0.0}
+    scope_users = filter_bank_scope_earning_users(scope_users)
 
     member_ids = collect_scope_user_identifiers(scope_users)
     transactions = await _load_bank_statement_transactions(member_ids)
@@ -19672,7 +19681,7 @@ async def get_bank_summary(request: Request):
     if should_scope_bank_to_label_team(user):
         scoped_users = await get_label_bank_scope_users(user)
         if scoped_users:
-            scope_users = scoped_users
+            scope_users = filter_bank_scope_earning_users(scoped_users)
             scope_type = "label_team"
 
     scope_user_ids = collect_scope_user_identifiers(scope_users)

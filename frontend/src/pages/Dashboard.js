@@ -16,7 +16,7 @@ import { Label } from '../components/ui/label';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, ResponsiveContainer
 } from 'recharts';
-import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription } from '../lib/entitlements';
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
@@ -40,6 +40,7 @@ export default function Dashboard() {
   const estimatedUsageRate = Number(stats?.estimated_stream_rate || 0);
   const estimatedUsageStreams = Number(stats?.estimated_streams || 0);
   const planRoyaltyPercent = Number(stats?.plan_royalty_percent || 0);
+  const showTrbFeeBreakdown = !hasPaidSubscription(user);
   const nextUnlocks = {
     artist: ['Smooth release setup with Partner', 'Light workflow upgrades with Artist+', 'Custom branding with Label'],
     partner: ['Light workflow upgrades with Artist+', 'Artist roster tools', '100% royalties with Label'],
@@ -762,15 +763,17 @@ export default function Dashboard() {
                     <p className="mt-1 text-xs text-emerald-100/70">
                       Based on {estimatedUsageStreams.toLocaleString()} usage rows at ${estimatedUsageRate.toFixed(4)} per usage.
                     </p>
-                    <div className="mt-3 grid gap-2 text-left text-xs text-emerald-100/80 sm:grid-cols-3">
+                    <div className={`mt-3 grid gap-2 text-left text-xs text-emerald-100/80 ${showTrbFeeBreakdown ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                       <div>
                         <p className="uppercase tracking-[0.16em] text-emerald-200/70">Gross</p>
                         <p className="mt-1 text-sm text-white">${estimatedUsageGrossPayment.toFixed(2)}</p>
                       </div>
-                      <div>
-                        <p className="uppercase tracking-[0.16em] text-emerald-200/70">TRB Fee</p>
-                        <p className="mt-1 text-sm text-white">${estimatedUsagePlatformFees.toFixed(2)}</p>
-                      </div>
+                      {showTrbFeeBreakdown && (
+                        <div>
+                          <p className="uppercase tracking-[0.16em] text-emerald-200/70">TRB Fee</p>
+                          <p className="mt-1 text-sm text-white">${estimatedUsagePlatformFees.toFixed(2)}</p>
+                        </div>
+                      )}
                       <div>
                         <p className="uppercase tracking-[0.16em] text-emerald-200/70">You Keep</p>
                         <p className="mt-1 text-sm text-white">
