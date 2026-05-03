@@ -43,6 +43,36 @@ function formatCheckSummary(result, fallback) {
   return result.reason || fallback;
 }
 
+function getAudioSourceScanResult(track) {
+  return track?.audio_source_scan || track?.metadata_match || null;
+}
+
+function formatAudioSourceScanSummary(track) {
+  const result = getAudioSourceScanResult(track);
+  const baseSummary = formatCheckSummary(result, 'Catalog source scan passed.');
+  if (!result) return baseSummary;
+
+  const providersChecked = Array.isArray(result.providers_checked) ? result.providers_checked : [];
+  const acrcloudRan = providersChecked.includes('acrcloud');
+  if (acrcloudRan) {
+    return `${baseSummary} ACRCloud ran as the final scan step.`;
+  }
+
+  const skippedByEarlierFlag = (
+    track?.free_ai?.passed === false
+    || track?.audio_qc?.passed === false
+    || track?.acoustid?.passed === false
+    || track?.chromaprint?.passed === false
+    || result?.passed === false
+  );
+
+  if (skippedByEarlierFlag) {
+    return `${baseSummary} ACRCloud was skipped because an earlier check already flagged the track.`;
+  }
+
+  return `${baseSummary} ACRCloud did not run on this pass.`;
+}
+
 function truncateText(value, maxLength = 160) {
   const text = (value || '').toString().replace(/\s+/g, ' ').trim();
   if (!text) return '';
@@ -104,6 +134,7 @@ export function getModerationChecks(release) {
       audio_qc: details.audio_qc,
       acoustid: details.chromaprint || details.acoustid,
       metadata_match: details.metadata_match,
+      audio_source_scan: details.audio_source_scan || details.metadata_match,
     }];
 
   if (isVideoDistribution) {
@@ -161,8 +192,8 @@ export function getModerationChecks(release) {
     {
       key: `metadata-match-${track.track_number}`,
       label: `Track ${track.track_number} Audio Source Scan`,
-      status: formatCheckStatus(track.metadata_match),
-      summary: formatCheckSummary(track.metadata_match, 'Catalog source scan passed.'),
+      status: formatCheckStatus(getAudioSourceScanResult(track)),
+      summary: formatAudioSourceScanSummary(track),
     },
     {
       key: `acoustid-${track.track_number}`,

@@ -218,6 +218,7 @@ CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO
 CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
 CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPCALC_TIMEOUT_SECONDS", "45")))
 CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
+CHROMAPRINT_MAX_CONCURRENT_JOBS = max(1, int(os.environ.get("CHROMAPRINT_MAX_CONCURRENT_JOBS", "1") or 1))
 MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
 WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
@@ -252,6 +253,8 @@ ACRCLOUD_PROJECT_ID = (os.environ.get("ACRCLOUD_PROJECT_ID") or "").strip()
 ACRCLOUD_HOST = (os.environ.get("ACRCLOUD_HOST") or "").strip()
 ACRCLOUD_ACCESS_KEY = (os.environ.get("ACRCLOUD_ACCESS_KEY") or "").strip()
 ACRCLOUD_ACCESS_SECRET = (os.environ.get("ACRCLOUD_ACCESS_SECRET") or "").strip()
+
+_chromaprint_fpcalc_semaphore = asyncio.Semaphore(CHROMAPRINT_MAX_CONCURRENT_JOBS)
 
 DEFAULT_CORS_ORIGINS = (
     "https://therecordbase.com",
@@ -5440,8 +5443,8 @@ async def acrcloud_identify_audio(audio_path: str) -> dict:
     return await asyncio.to_thread(_run_acrcloud_identify, audio_path)
 
 
-async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
-    scan = await run_audio_source_scan(release, track_target)
+async def run_metadata_match_check(release: dict, track_target: dict, *, include_acrcloud: bool = True) -> dict:
+    scan = await run_audio_source_scan(release, track_target, include_acrcloud=include_acrcloud)
     if scan.get("passed") is False:
         return scan
     scan.setdefault("reason", "No platform metadata match detected.")
@@ -5667,7 +5670,7 @@ def _finalize_audio_source_scan_result(
     }
 
 
-async def run_audio_source_scan(release: dict, track_target: dict) -> dict:
+async def run_audio_source_scan(release: dict, track_target: dict, *, include_acrcloud: bool = True) -> dict:
     context = _build_audio_source_scan_context(release, track_target)
     provider_errors: List[str] = []
     source_results: List[dict] = []
@@ -5746,18 +5749,6 @@ async def run_audio_source_scan(release: dict, track_target: dict) -> dict:
         "reason": "No internal approved catalog match detected.",
         "confidence": 0.6,
     })
-
-    provider_names.append("acrcloud")
-    acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
-    if acrcloud_result:
-        source_results.append(acrcloud_result)
-        if acrcloud_result.get("status") == "matched":
-            return _finalize_audio_source_scan_result(
-                source_results=source_results,
-                provider_names=provider_names,
-                provider_errors=provider_errors,
-                query=query,
-            )
 
     if WEB_EVIDENCE_ENABLED:
         if context["track_title"]:
@@ -6229,6 +6220,19 @@ async def run_audio_source_scan(release: dict, track_target: dict) -> dict:
                 "reason": "No Apple Music search match detected.",
                 "confidence": 0.7,
             })
+
+    if include_acrcloud:
+        provider_names.append("acrcloud")
+        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
+        if acrcloud_result:
+            source_results.append(acrcloud_result)
+            if acrcloud_result.get("status") == "matched":
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
 
     return _finalize_audio_source_scan_result(
         source_results=source_results,
@@ -7698,10 +7702,13 @@ def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
 
 
 async def _run_fpcalc_json_async(audio_path: str, fpcalc_path: str) -> dict:
-    return await asyncio.wait_for(
-        asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path),
-        timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS + 5,
-    )
+    # Keep Chromaprint work serialized by default so multiple submissions do not
+    # spike CPU and I/O at the same time and stall the rest of the app.
+    async with _chromaprint_fpcalc_semaphore:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path),
+            timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS + 5,
+        )
 
 
 def _get_chromaprint_catalog_collection():
@@ -9221,7 +9228,9 @@ async def run_release_moderation_pipeline(release_id: str):
                 return
 
             audio_qc_task = asyncio.create_task(run_audio_qc_check(release, target))
-            metadata_match_task = asyncio.create_task(run_metadata_match_check(release, target))
+            metadata_match_task = asyncio.create_task(
+                run_metadata_match_check(release, target, include_acrcloud=False)
+            )
             audio_qc_result, metadata_match_result = await asyncio.gather(
                 audio_qc_task,
                 metadata_match_task,
@@ -9315,6 +9324,39 @@ async def run_release_moderation_pipeline(release_id: str):
                 )
                 return
 
+            final_audio_source_scan_result = await run_audio_source_scan(release, target, include_acrcloud=True)
+            if final_audio_source_scan_result.get("passed") is False:
+                first_metadata_match_result = (
+                    final_audio_source_scan_result
+                    if not first_metadata_match_result or first_metadata_match_result.get("passed") is not False
+                    else first_metadata_match_result
+                )
+                track_results.append({
+                    "track_number": target["track_number"],
+                    "title": target["title"],
+                    "audio_hash": audio_hash,
+                    "free_ai": free_ai_result,
+                    "audio_qc": audio_qc_result,
+                    "metadata_match": final_audio_source_scan_result,
+                    "audio_source_scan": final_audio_source_scan_result,
+                    "acoustid": chromaprint_result,
+                    "chromaprint": chromaprint_result,
+                })
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, final_audio_source_scan_result["reason"], final_audio_source_scan_result)}',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
+                        "metadata_match": first_metadata_match_result,
+                        "acoustid": first_acoustid_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
+
             track_results.append({
                 "track_number": target["track_number"],
                 "title": target["title"],
@@ -9322,7 +9364,7 @@ async def run_release_moderation_pipeline(release_id: str):
                 "free_ai": free_ai_result,
                 "audio_qc": audio_qc_result,
                 "metadata_match": metadata_match_result,
-                "audio_source_scan": metadata_match_result,
+                "audio_source_scan": final_audio_source_scan_result,
                 "acoustid": chromaprint_result,
                 "chromaprint": chromaprint_result,
             })

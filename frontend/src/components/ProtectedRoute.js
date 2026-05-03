@@ -38,6 +38,9 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
 
   if (loading) {
+    if (user && user !== false) {
+      return children;
+    }
     return (
       <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />

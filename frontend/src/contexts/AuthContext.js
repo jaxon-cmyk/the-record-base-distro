@@ -7,6 +7,16 @@ const AuthContext = createContext(null);
 const backendBaseUrl = getBackendBaseUrl();
 const API = `${backendBaseUrl}/api`;
 const USER_CACHE_KEY = 'auth_user';
+const AUTH_REQUEST_TIMEOUT_MS = 8000;
+
+function readCachedUser() {
+  try {
+    const raw = localStorage.getItem(USER_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 function formatApiErrorDetail(detail) {
   if (detail == null) return "Something went wrong. Please try again.";
@@ -18,7 +28,7 @@ function formatApiErrorDetail(detail) {
 }
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => readCachedUser());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -28,16 +38,14 @@ export function AuthProvider({ children }) {
   }, []);
 
   const getCachedUser = useCallback(() => {
-    try {
-      const raw = localStorage.getItem(USER_CACHE_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
+    return readCachedUser();
   }, []);
 
   const fetchCurrentUser = useCallback(async () => {
-    const { data } = await axios.get(`${API}/auth/me`, { withCredentials: true });
+    const { data } = await axios.get(`${API}/auth/me`, {
+      withCredentials: true,
+      timeout: AUTH_REQUEST_TIMEOUT_MS,
+    });
     setUser(data);
     cacheUser(data);
     return data;
@@ -51,7 +59,10 @@ export function AuthProvider({ children }) {
 
       if (e?.response?.status === 401) {
         try {
-          await axios.post(`${API}/auth/refresh`, {}, { withCredentials: true });
+          await axios.post(`${API}/auth/refresh`, {}, {
+            withCredentials: true,
+            timeout: AUTH_REQUEST_TIMEOUT_MS,
+          });
           await fetchCurrentUser();
           return;
         } catch (refreshErr) {

@@ -44,6 +44,12 @@ api.interceptors.request.use((config) => {
     error.isAgreementGate = true;
     return Promise.reject(error);
   }
+
+  const method = String(config?.method || 'get').toLowerCase();
+  if (method === 'get' && typeof config.timeout !== 'number' && config.responseType !== 'blob') {
+    config.timeout = 15000;
+  }
+
   return config;
 });
 
