@@ -1,0 +1,136 @@
+import { Link } from 'react-router-dom';
+import { ArrowRight, Building2, Headphones, Shield, Upload, Users2 } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { TeamWorkflowMockup } from '../../components/ProductMockups';
+import { PublicPageShell } from '../../components/PublicPageShell';
+import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { createBreadcrumbSchema } from '../../lib/seo';
+
+const navLinks = [
+  { to: '/product-suite', label: 'Product Suite' },
+  { to: '/pricing', label: 'Pricing' },
+  { to: '/contact', label: 'Contact' },
+];
+
+const columns = [
+  {
+    icon: Users2,
+    title: 'Team management',
+    body: 'Invite owners, managers, artists, and viewers into a clearer shared workflow.',
+  },
+  {
+    icon: Building2,
+    title: 'Label branding',
+    body: 'Keep your label identity visible across releases instead of disappearing behind a distributor logo.',
+  },
+  {
+    icon: Upload,
+    title: 'Bulk upload',
+    body: 'Scale the catalog with less repetitive work once the roster and operations start to grow.',
+  },
+  {
+    icon: Headphones,
+    title: 'Fan CRM direction',
+    body: 'Turn launch activity into a better audience list and cleaner release-day communication loop.',
+  },
+];
+
+export default function TeamWorkflowFeature() {
+  useDocumentMeta({
+    title: 'Team Workflow & Label Operations | The Record Base',
+    description: 'Run team management, branding, bulk upload, and release workflow from one label-ready system.',
+    canonicalPath: '/features/team-workflow',
+    structuredData: createBreadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'Product Suite', path: '/product-suite' },
+      { name: 'Team Workflow', path: '/features/team-workflow' },
+    ]),
+  });
+
+  return (
+    <PublicPageShell
+      eyebrow="Team and label workflow"
+      title={<>Team workflow makes The Record Base feel like a real operating system for labels.</>}
+      description="When the work grows beyond one artist, the product needs shared visibility, branding control, scalable upload flow, and cleaner permissions. That is where the suite becomes a stronger label story."
+      primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
+      secondaryCta={{ to: '/pricing', label: 'Talk Enterprise', state: { openInquiry: 'enterprise' } }}
+      tertiaryLink={{ to: '/product-suite', label: 'Return to suite overview' }}
+      navLinks={navLinks}
+      heroAside={<TeamWorkflowMockup />}
+    >
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+          {columns.map((column) => {
+            const Icon = column.icon;
+            return (
+              <div key={column.title} className="rounded-3xl border border-white/10 bg-surface p-6">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]/15">
+                  <Icon className="h-5 w-5 text-[#66a8ff]" />
+                </div>
+                <h3 className="mt-5 font-unbounded text-xl text-white">{column.title}</h3>
+                <p className="mt-3 text-sm leading-7 text-gray-400">{column.body}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_1fr] lg:px-8">
+          <div>
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Why it matters</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">This is the edge that most distributor sites never explain well.</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              Labels and managers do not just need delivery. They need shared operations. Making that visible changes how large the product feels.
+            </p>
+          </div>
+          <div className="grid gap-4">
+            {[
+              'Rosters get structure without turning into a patchwork stack.',
+              'Branding and permissions become part of the same release system.',
+              'Support, uploads, and fan operations feel connected instead of hidden.',
+            ].map((item) => (
+              <div key={item} className="rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-200">
+                <Shield className="mb-3 h-4 w-4 text-[#66a8ff]" />
+                {item}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.2),rgba(10,10,10,0.96)_60%)] p-8 sm:p-10">
+          <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Plan alignment</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Map the suite to the plans clearly.</h2>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
+            Artist and Growth open the campaign layer. Label adds branding and team workflow. Enterprise adds a higher-touch operating model.
+          </p>
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <Link to="/features/label-branding">
+              <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                Explore Label Branding
+              </Button>
+            </Link>
+            <Link to="/features/bulk-upload">
+              <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                Explore Bulk Upload
+              </Button>
+            </Link>
+            <Link to="/pricing" state={{ focusPlan: 'label' }}>
+              <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                View Label Plan
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+            <Link to="/pricing" state={{ openInquiry: 'enterprise' }}>
+              <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                Talk Enterprise
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </section>
+    </PublicPageShell>
+  );
+}

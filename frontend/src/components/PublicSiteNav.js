@@ -1,0 +1,136 @@
+import { Link } from 'react-router-dom';
+import { ChevronDown, Headphones, LifeBuoy, Music, ShieldCheck, Sparkles, Upload, Users2, Workflow } from 'lucide-react';
+import { Button } from './ui/button';
+
+const productSuiteItems = [
+  {
+    title: 'Release Command Center',
+    body: 'Launch readiness, approvals, campaign assets, and one shared operating view.',
+    to: '/features/release-command-center',
+    icon: Workflow,
+  },
+  {
+    title: 'Smart Links & Pre-Save',
+    body: 'Public campaign surfaces that route fans cleanly and capture intent before release day.',
+    to: '/features/smart-links',
+    icon: Sparkles,
+  },
+  {
+    title: 'Team Workflow',
+    body: 'Shared release visibility, staff access, and roster operations for labels and managers.',
+    to: '/features/team-workflow',
+    icon: Users2,
+  },
+  {
+    title: 'Label Branding',
+    body: 'Keep the label identity visible across launches instead of looking like a generic distributor.',
+    to: '/features/label-branding',
+    icon: ShieldCheck,
+  },
+  {
+    title: 'Bulk Upload',
+    body: 'Scale catalog operations with more structure once the roster and release volume grows.',
+    to: '/features/bulk-upload',
+    icon: Upload,
+  },
+  {
+    title: 'Fan CRM & Support',
+    body: 'Audience capture, support visibility, and trust-building operational surfaces.',
+    to: '/features/fan-crm',
+    icon: Headphones,
+  },
+];
+
+export function ProductSuiteMenu() {
+  return (
+    <div className="group relative hidden md:block">
+      <button
+        type="button"
+        className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+      >
+        <span>Product Suite</span>
+        <ChevronDown className="h-4 w-4 transition-transform duration-200 group-hover:rotate-180" />
+      </button>
+
+      <div className="pointer-events-none absolute left-1/2 top-full z-50 mt-3 w-[min(92vw,1020px)] -translate-x-1/2 opacity-0 transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
+        <div className="overflow-hidden rounded-[28px] border border-white/10 bg-[#0b0c13]/98 shadow-[0_24px_90px_rgba(0,0,0,0.52)] backdrop-blur-xl">
+          <div className="grid md:grid-cols-[280px_1fr]">
+            <div className="border-b border-white/10 bg-[#0f1017] p-8 md:border-b-0 md:border-r">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-gray-500">Product Suite</p>
+              <h3 className="mt-6 font-unbounded text-3xl text-white">A connected release system.</h3>
+              <p className="mt-5 text-base leading-8 text-gray-400">
+                End-to-end tools for release operations, fan growth, team workflow, branding, and support visibility.
+              </p>
+              <div className="mt-8">
+                <Link to="/product-suite" className="inline-flex items-center gap-2 text-sm font-medium text-[#9fc8ff] transition-colors hover:text-white">
+                  Explore the full suite
+                  <ChevronDown className="h-4 w-4 -rotate-90" />
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid gap-x-8 gap-y-2 p-5 md:grid-cols-2 md:p-8">
+              {productSuiteItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.title}
+                    to={item.to}
+                    className="rounded-2xl border border-transparent px-4 py-4 transition-colors hover:border-white/10 hover:bg-white/[0.03]"
+                  >
+                    <div className="flex items-start gap-4">
+                      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#6f59ff]/20 bg-[#6f59ff]/10">
+                        <Icon className="h-5 w-5 text-[#8f79ff]" />
+                      </div>
+                      <div>
+                        <h4 className="text-xl font-semibold text-white">{item.title}</h4>
+                        <p className="mt-2 text-sm leading-7 text-gray-400">{item.body}</p>
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PublicSiteNav({
+  logoTestId,
+  extraLinks = [],
+  trailing,
+}) {
+  return (
+    <nav className="fixed top-0 left-0 right-0 z-50 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16">
+          <Link to="/" className="flex items-center gap-2" data-testid={logoTestId}>
+            <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
+              <Music className="w-5 h-5 text-white" />
+            </div>
+            <span className="font-unbounded font-bold text-white text-lg">
+              The Record Base
+            </span>
+          </Link>
+
+          <div className="flex items-center gap-2">
+            <ProductSuiteMenu />
+            <div className="hidden items-center gap-2 md:flex">
+              {extraLinks.map((item) => (
+                <Link key={item.label} to={item.to} state={item.state}>
+                  <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid={item.testId}>
+                    {item.label}
+                  </Button>
+                </Link>
+              ))}
+            </div>
+            {trailing}
+          </div>
+        </div>
+      </div>
+    </nav>
+  );
+}

@@ -9,15 +9,17 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Music, Check, Loader2, Sparkles, Building2, Minus, ArrowRight, Workflow } from 'lucide-react';
+import { Check, Loader2, Sparkles, Building2, Minus, ArrowRight, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { partnerAPI, paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { PublicSiteNav } from '../components/PublicSiteNav';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
 
 const planComparisonOrder = ['artist', 'partner', 'manager', 'growth', 'label', 'enterprise'];
+const suiteLayerOrder = ['launch', 'operations', 'team'];
 
 const planDisplayNames = {
   manager: 'Artist+',
@@ -158,6 +160,9 @@ const pricingShowcasePlans = [
     description: 'Perfect for independent artists releasing their first tracks.',
     cta: 'Get Started',
     ctaAction: 'signup',
+    layer: 'launch',
+    bestFor: 'First releases and simple distribution',
+    solves: 'Get music out fast with smart links and pre-save included.',
     features: planPerks.artist,
   },
   {
@@ -172,6 +177,9 @@ const pricingShowcasePlans = [
     description: 'For established artists with a proven catalog and growing audiences.',
     cta: 'Apply Now',
     ctaAction: 'partner',
+    layer: 'launch',
+    bestFor: 'Artists who need better royalties and faster release help',
+    solves: 'Add priority handling without moving into a full team stack.',
     features: planPerks.partner,
   },
   {
@@ -186,6 +194,9 @@ const pricingShowcasePlans = [
     description: 'A light annual upgrade for artists who want a few extra conveniences.',
     cta: 'Start Artist+',
     ctaAction: 'manager_checkout',
+    layer: 'operations',
+    bestFor: 'Artists who want more release control',
+    solves: 'Add templates, reminders, and reusable workflow without overcomplicating the stack.',
     features: planPerks.manager,
   },
   {
@@ -200,6 +211,9 @@ const pricingShowcasePlans = [
     description: 'A step up for creators who want analytics, release control, and stronger support.',
     cta: 'Start Growth',
     ctaAction: 'growth_checkout',
+    layer: 'operations',
+    bestFor: 'Creators who want release visibility and stronger analytics',
+    solves: 'Move from simple distribution into a more operational launch workflow.',
     features: planPerks.growth,
   },
   {
@@ -214,6 +228,9 @@ const pricingShowcasePlans = [
     description: 'Run your own label with full team collaboration and custom branding.',
     cta: 'Go Pro',
     ctaAction: 'label',
+    layer: 'team',
+    bestFor: 'Labels, managers, and roster operators',
+    solves: 'Unlock branding, splits, staff access, and a roster-ready release system.',
     features: planPerks.label,
   },
   {
@@ -228,9 +245,30 @@ const pricingShowcasePlans = [
     description: 'For labels and agencies that want a white-label portal, migration support, and a private branded experience.',
     cta: 'Start Now',
     ctaAction: 'enterprise_checkout',
+    layer: 'team',
+    bestFor: 'Larger rosters, migrations, and white-label operations',
+    solves: 'Add private operating support, custom onboarding, and higher-touch service.',
     features: planPerks.enterprise,
   },
 ];
+
+const suiteLayerMeta = {
+  launch: {
+    label: 'Launch Layer',
+    description: 'Smart links, pre-save, public release pages, and the fastest way to get music moving.',
+    route: '/features/smart-links',
+  },
+  operations: {
+    label: 'Operations Layer',
+    description: 'Release command center, approvals, campaign kits, and the visibility needed for more serious launches.',
+    route: '/features/release-command-center',
+  },
+  team: {
+    label: 'Team Layer',
+    description: 'Branding, team management, bulk upload, fan CRM direction, and higher-touch support for roster workflows.',
+    route: '/features/team-workflow',
+  },
+};
 
 const inquiryContent = {
   partner: {
@@ -416,7 +454,7 @@ export default function Pricing() {
 
   useDocumentMeta({
     title: 'Pricing | The Record Base',
-    description: 'Start free, compare plan tiers, or move into label and enterprise workflows with clear pricing and public inquiry paths.',
+    description: 'Choose pricing by product layer: launch, operations, or team workflow. Compare plans for release operations, fan growth, branding, and roster management.',
     canonicalPath: '/pricing',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -585,57 +623,44 @@ export default function Pricing() {
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
-      <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16">
-            <Link to="/" className="flex items-center gap-2" data-testid="pricing-logo">
-              <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
-                <Music className="w-5 h-5 text-white" />
-              </div>
-              <span className="font-unbounded font-bold text-white text-lg">
-                The Record Base
-              </span>
+      <PublicSiteNav
+        logoTestId="pricing-logo"
+        extraLinks={[
+          { to: '/news', label: 'News', testId: 'pricing-nav-news' },
+          { to: '/compare', label: 'Compare', testId: 'pricing-nav-compare' },
+          { to: '/pricing', label: 'Pricing', testId: 'pricing-nav-pricing' },
+        ]}
+        trailing={user ? (
+          <div className="hidden items-center gap-2 md:flex">
+            <Link to="/dashboard">
+              <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-dashboard">
+                Dashboard
+              </Button>
             </Link>
-            <div className="flex items-center gap-4">
-              <Link to="/news">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-news">
-                  News
-                </Button>
-              </Link>
-              {user ? (
-                <>
-                  <Link to="/dashboard">
-                    <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-dashboard">
-                      Dashboard
-                    </Button>
-                  </Link>
-                  <Button
-                    variant="ghost"
-                    className="text-gray-300 hover:text-white"
-                    onClick={handleLogout}
-                    data-testid="pricing-nav-logout"
-                  >
-                    Logout
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Link to="/login">
-                    <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-login">
-                      Login
-                    </Button>
-                  </Link>
-                  <Link to={`/signup${referralQuery}`} state={{ plan: 'artist' }}>
-                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="pricing-nav-signup">
-                      Get Started
-                    </Button>
-                  </Link>
-                </>
-              )}
-            </div>
+            <Button
+              variant="ghost"
+              className="text-gray-300 hover:text-white"
+              onClick={handleLogout}
+              data-testid="pricing-nav-logout"
+            >
+              Logout
+            </Button>
           </div>
-        </div>
-      </nav>
+        ) : (
+          <div className="hidden items-center gap-2 md:flex">
+            <Link to="/login">
+              <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="pricing-nav-login">
+                Login
+              </Button>
+            </Link>
+            <Link to={`/signup${referralQuery}`} state={{ plan: 'artist' }}>
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="pricing-nav-signup">
+                Get Started
+              </Button>
+            </Link>
+          </div>
+        )}
+      />
 
       <AnnouncementBanner />
 
@@ -653,12 +678,72 @@ export default function Pricing() {
             transition={{ duration: 0.6 }}
           >
             <h1 className="font-unbounded text-4xl sm:text-5xl font-black text-white tracking-tight mb-4" data-testid="pricing-title">
-              Pricing For Every Stage Of Growth
+              Pricing that follows the product suite
             </h1>
               <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-              Start free, upgrade into structured team workflows, and scale into a white-label Enterprise portal when your roster demands it.
+              Start with the launch layer, move into release operations as your process matures, and unlock team workflow when the roster needs branding, permissions, and scale.
             </p>
           </motion.div>
+        </div>
+      </section>
+
+      <section className="pb-12">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
+            <div className="rounded-3xl border border-white/10 bg-surface p-6">
+              <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
+              <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Upgrades should feel like unlocking the next layer of the product.</h2>
+              <p className="mt-4 text-sm leading-7 text-gray-400">
+                Artist and Partner open the launch layer, Artist+ and Growth add release operations, Label unlocks branding and staff workflow, and Enterprise adds a private operating model with higher-touch support.
+              </p>
+              <div className="mt-6">
+                <Link to="/product-suite">
+                  <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                    Explore Product Suite
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              {[
+                {
+                  title: 'Launch Layer',
+                  body: 'Smart links, pre-save, and public release marketing surfaces.',
+                  to: '/features/smart-links',
+                },
+                {
+                  title: 'Operations Layer',
+                  body: 'Release command center, campaign kits, approvals, and launch visibility.',
+                  to: '/features/release-command-center',
+                },
+                {
+                  title: 'Team Layer',
+                  body: 'Branding, staff access, bulk upload, and roster workflow.',
+                  to: '/features/team-workflow',
+                },
+              ].map((card) => (
+                <Link key={card.title} to={card.to} className="rounded-3xl border border-white/10 bg-surface-elevated p-5 transition-colors hover:border-[#0070f3]/35">
+                  <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">{card.title}</p>
+                  <p className="mt-3 text-sm leading-7 text-gray-300">{card.body}</p>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="pb-12">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid gap-5 lg:grid-cols-3">
+            {suiteLayerOrder.map((key) => (
+              <Link key={key} to={suiteLayerMeta[key].route} className="rounded-3xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/35">
+                <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">{suiteLayerMeta[key].label}</p>
+                <p className="mt-3 text-sm leading-7 text-gray-300">{suiteLayerMeta[key].description}</p>
+              </Link>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -698,12 +783,21 @@ export default function Pricing() {
                     </div>
                     <div className="mt-4 text-center">
                       <h3 className="font-unbounded text-2xl font-black text-white">{plan.name}</h3>
+                      <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#66a8ff]">
+                        {suiteLayerMeta[plan.layer].label}
+                      </p>
                       <p className="mt-4 text-sm text-gray-400">Starting at</p>
                       <div className="mt-1 flex items-baseline justify-center gap-1">
                         <span className="font-unbounded text-4xl font-black text-white">{plan.price}</span>
                         <span className="text-sm text-gray-400">{plan.period}</span>
                       </div>
                       <p className="mt-2 text-sm text-gray-400">{plan.description}</p>
+                    </div>
+                    <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">Best for</p>
+                      <p className="mt-2 text-sm text-gray-200">{plan.bestFor}</p>
+                      <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#9fc8ff]">Why upgrade</p>
+                      <p className="mt-2 text-sm text-gray-300">{plan.solves}</p>
                     </div>
                     <div className="mt-5 rounded-2xl border border-white/10 bg-black/20 p-4">
                       <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-gray-400">
@@ -847,12 +941,10 @@ export default function Pricing() {
               </p>
               <div className="mt-6 space-y-3">
                 {[
-                  'Artist keeps distribution simple and free.',
-                  'Partner adds approval-based priority and a better royalty split.',
-                  'Artist+ adds light convenience tools without turning into a team product.',
-                  'Growth adds more analytics and release control without jumping to a label stack.',
-                  'Label adds the branding and split tools teams expect.',
-                  'Enterprise adds the support and setup help larger operations need.',
+                  'Launch layer keeps the first step simple and low-risk.',
+                  'Operations layer adds control once releases need more coordination.',
+                  'Team layer adds branding, permissions, and roster scale when the workflow grows.',
+                  'Each upgrade unlocks a clearer operating model, not just more checkmarks.',
                 ].map((item) => (
                   <div key={item} className="flex items-start gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-gray-200">
                     <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#66a8ff]" />

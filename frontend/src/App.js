@@ -33,6 +33,14 @@ import CopyrightPolicy from "./pages/CopyrightPolicy";
 import DMCA from "./pages/DMCA";
 import TrustSafety from "./pages/TrustSafety";
 import Maintenance from "./pages/Maintenance";
+import ProductSuite from "./pages/ProductSuite";
+import ReleaseCommandCenterFeature from "./pages/features/ReleaseCommandCenterFeature";
+import SmartLinksFeature from "./pages/features/SmartLinksFeature";
+import TeamWorkflowFeature from "./pages/features/TeamWorkflowFeature";
+import FanCrmFeature from "./pages/features/FanCrmFeature";
+import LabelBrandingFeature from "./pages/features/LabelBrandingFeature";
+import BulkUploadFeature from "./pages/features/BulkUploadFeature";
+import SupportStatusFeature from "./pages/features/SupportStatusFeature";
 
 // Onboarding
 import OnboardingPlan from "./pages/onboarding/Plan";
@@ -222,6 +230,16 @@ function App() {
           <Route path="/news" element={<News />} />
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/product-suite" element={<ProductSuite />} />
+          <Route path="/product" element={<Navigate to="/product-suite" replace />} />
+          <Route path="/features" element={<Navigate to="/product-suite" replace />} />
+          <Route path="/features/release-command-center" element={<ReleaseCommandCenterFeature />} />
+          <Route path="/features/smart-links" element={<SmartLinksFeature />} />
+          <Route path="/features/team-workflow" element={<TeamWorkflowFeature />} />
+          <Route path="/features/fan-crm" element={<FanCrmFeature />} />
+          <Route path="/features/label-branding" element={<LabelBrandingFeature />} />
+          <Route path="/features/bulk-upload" element={<BulkUploadFeature />} />
+          <Route path="/features/support-status" element={<SupportStatusFeature />} />
           <Route path="/solutions/artist" element={<Navigate to="/artists" replace />} />
           <Route path="/artists" element={<ArtistSolutions />} />
           <Route path="/solutions/label" element={<Navigate to="/labels" replace />} />

@@ -46,6 +46,7 @@ export function SiteFooter() {
           <div className="space-y-3 text-sm">
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Solutions</p>
             <div className="flex flex-col gap-2">
+              <Link to="/product-suite" className="text-gray-400 transition-colors hover:text-white">Product Suite</Link>
               <Link to="/artists" className="text-gray-400 transition-colors hover:text-white">Artists</Link>
               <Link to="/labels" className="text-gray-400 transition-colors hover:text-white">Labels</Link>
               <Link to="/managers" className="text-gray-400 transition-colors hover:text-white">Managers</Link>

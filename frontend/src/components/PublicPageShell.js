@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, Music } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { Button } from './ui/button';
 import { AnnouncementBanner } from './AnnouncementBanner';
+import { PublicSiteNav } from './PublicSiteNav';
 import { SiteFooter } from './SiteFooter';
 
 export function PublicPageShell({
@@ -15,28 +16,13 @@ export function PublicPageShell({
   heroAside,
   children,
 }) {
+  const allNavLinks = navLinks.filter((item) => item.to !== '/product-suite');
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
-      <nav className="sticky top-0 z-50 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <Link to="/" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded bg-[#0070f3]">
-              <Music className="h-5 w-5 text-white" />
-            </div>
-            <span className="font-unbounded text-lg font-bold text-white">The Record Base</span>
-          </Link>
-
-          <div className="hidden items-center gap-2 md:flex">
-            {navLinks.map((item) => (
-              <Link key={item.label} to={item.to} state={item.state}>
-                <Button variant="ghost" className="text-gray-300 hover:text-white">
-                  {item.label}
-                </Button>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </nav>
+      <PublicSiteNav
+        extraLinks={allNavLinks}
+      />
 
       <AnnouncementBanner />
 

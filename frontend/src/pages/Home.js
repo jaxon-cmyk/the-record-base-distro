@@ -5,6 +5,8 @@ import { Music, Zap, Shield, Users, ArrowRight, Check, Radio, Sparkles, Workflow
 import { motion } from 'framer-motion';
 import { publicAPI } from '../lib/api';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { PublicSiteNav } from '../components/PublicSiteNav';
+import { ReleaseCommandCenterMockup, SmartLinksMockup, TeamWorkflowMockup } from '../components/ProductMockups';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema } from '../lib/seo';
@@ -34,8 +36,8 @@ const features = [
 
 const stats = [
   { value: "150+", label: "Platforms" },
-  { value: "100%", label: "Royalties" },
-  { value: "Fast", label: "Distribution" },
+  { value: "6", label: "Product Surfaces" },
+  { value: "1", label: "Connected Workflow" },
   { value: "24/7", label: "Support" }
 ];
 
@@ -105,6 +107,45 @@ const solutionCards = [
   },
 ];
 
+const suiteCards = [
+  {
+    title: 'Release Command Center',
+    body: 'A single operating view for launch readiness, fan capture, approvals, campaign assets, and release coordination.',
+    to: '/features/release-command-center',
+    eyebrow: 'Flagship workflow',
+  },
+  {
+    title: 'Smart Links + Pre-Save',
+    body: 'Clean public launch surfaces that connect listeners, collect fans, and keep one canonical page for every release.',
+    to: '/features/smart-links',
+    eyebrow: 'Fan growth',
+  },
+  {
+    title: 'Team Workflow',
+    body: 'Shared release visibility, label branding, bulk upload, and team access for manager, label, and enterprise paths.',
+    to: '/features/team-workflow',
+    eyebrow: 'Roster operations',
+  },
+];
+
+const suiteLayers = [
+  {
+    title: 'Launch Layer',
+    body: 'Distribution, smart links, pre-save, and public release surfaces that make every launch look more deliberate.',
+    to: '/features/smart-links',
+  },
+  {
+    title: 'Operations Layer',
+    body: 'Release command center, approvals, readiness, and campaign kits that keep launches moving in one place.',
+    to: '/features/release-command-center',
+  },
+  {
+    title: 'Team Layer',
+    body: 'Branding, roster workflow, bulk upload, and shared visibility for managers, labels, and enterprise teams.',
+    to: '/features/team-workflow',
+  },
+];
+
 const workflowSteps = [
   ['Sign up', 'Choose the artist path or move into pricing when your workflow grows.'],
   ['Prepare the release', 'Lock metadata, artwork, and timing into one release workflow.'],
@@ -115,8 +156,8 @@ const workflowSteps = [
 export default function Home() {
   const [newsPosts, setNewsPosts] = useState([]);
   useDocumentMeta({
-    title: 'The Record Base | Music Distribution',
-    description: 'Distribute music, launch smarter releases, and manage label workflows with a public-facing platform built for artists, labels, and managers.',
+    title: 'The Record Base | Release Operations Product Suite',
+    description: 'Run releases, smart links, pre-save, fan capture, label branding, and team workflow from one connected product suite for artists, labels, and managers.',
     canonicalPath: '/',
     structuredData: [
       createOrganizationSchema(),
@@ -140,115 +181,96 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#0a0a0a]">
-      {/* Navigation */}
-      <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16">
-            <Link to="/" className="flex items-center gap-2" data-testid="home-logo">
-              <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
-                <Music className="w-5 h-5 text-white" />
-              </div>
-              <span className="font-unbounded font-bold text-white text-lg">
-                The Record Base
-              </span>
+      <PublicSiteNav
+        logoTestId="home-logo"
+        extraLinks={[
+          { to: '/artists', label: 'Artists', testId: 'nav-artists' },
+          { to: '/news', label: 'News', testId: 'nav-news' },
+          { to: '/compare', label: 'Compare', testId: 'nav-compare' },
+          { to: '/pricing', label: 'Pricing', testId: 'nav-pricing' },
+        ]}
+        trailing={(
+          <div className="hidden items-center gap-2 md:flex">
+            <Link to="/login">
+              <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-login">
+                Login
+              </Button>
             </Link>
-            <div className="flex items-center gap-4">
-              <Link to="/artists">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-artists">
-                  Artists
-                </Button>
-              </Link>
-              <Link to="/news">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-news">
-                  News
-                </Button>
-              </Link>
-              <Link to="/compare">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-compare">
-                  Compare
-                </Button>
-              </Link>
-              <Link to="/pricing">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-pricing">
-                  Pricing
-                </Button>
-              </Link>
-              <Link to="/login">
-                <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-login">
-                  Login
-                </Button>
-              </Link>
-              <Link to="/signup" state={{ plan: 'artist' }}>
-                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="nav-signup">
-                  Get Started
-                </Button>
-              </Link>
-            </div>
+            <Link to="/signup" state={{ plan: 'artist' }}>
+              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="nav-signup">
+                Get Started
+              </Button>
+            </Link>
           </div>
-        </div>
-      </nav>
+        )}
+      />
 
       <AnnouncementBanner />
 
       {/* Hero Section */}
-      <section className="relative pt-32 pb-20 overflow-hidden">
-        <div 
-          className="absolute inset-0 bg-cover bg-center opacity-30"
-          style={{ 
-            backgroundImage: 'url(https://static.prod-images.emergentagent.com/jobs/4a129c39-5f53-4086-8e25-9cc60a78911c/images/c1e382282360e5d182b4e65bc7ce70fadfd9f07ae25907922f936e118fe920ce.png)'
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#0a0a0a]/80 to-[#0a0a0a]" />
-        
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+      <section className="relative overflow-hidden border-b border-white/10 pt-32 pb-20">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.22),transparent_28%),radial-gradient(circle_at_bottom_right,rgba(111,89,255,0.18),transparent_28%),linear-gradient(180deg,rgba(255,255,255,0.03),transparent)]" />
+
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6 }}
+            className="grid items-center gap-10 lg:grid-cols-[0.9fr_1.1fr]"
           >
-            <span className="inline-block px-4 py-1 rounded-full bg-[#0070f3]/20 text-[#0070f3] text-sm font-medium mb-6" data-testid="hero-badge">
-              Music Distribution Reimagined
-            </span>
-            <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight mb-6" data-testid="hero-title">
-              Your Music.<br />
-              <span className="text-[#0070f3]">Your Label.</span><br />
-              Everywhere.
-            </h1>
-            <p className="text-lg sm:text-xl text-gray-400 max-w-2xl mx-auto mb-8">
-              Distribute your music to 150+ streaming platforms, keep 100% of your royalties, 
-              and build your brand with custom label branding.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Link to="/signup" state={{ plan: 'artist' }}>
-                <Button 
-                  size="lg" 
-                  className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8 py-6 text-lg glow-blue-hover"
-                  data-testid="hero-cta"
-                >
-                  Start Distributing Free
-                  <ArrowRight className="ml-2 w-5 h-5" />
-                </Button>
-              </Link>
-              <Link to="/pricing">
-                <Button 
-                  size="lg" 
-                  variant="outline" 
-                  className="border-white/20 text-white hover:bg-white/10 px-8 py-6 text-lg"
-                  data-testid="hero-pricing-cta"
-                >
-                  View Pricing
-                </Button>
-              </Link>
+            <div className="text-left">
+              <span className="inline-block rounded-full bg-[#0070f3]/20 px-4 py-1 text-sm font-medium text-[#66a8ff] mb-6" data-testid="hero-badge">
+                Product Suite For Release Operations
+              </span>
+              <h1 className="font-unbounded text-4xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight mb-6" data-testid="hero-title">
+                Run the launch,
+                <br />
+                <span className="text-[#0070f3]">the team,</span>
+                <br />
+                and the fan flow.
+              </h1>
+              <p className="text-lg sm:text-xl text-gray-400 max-w-2xl mb-8">
+                The Record Base is more than music distribution. It is a connected system for release operations, smart links, pre-save, fan capture, branding, roster workflow, and support visibility.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-4">
+                <Link to="/product-suite">
+                  <Button
+                    size="lg"
+                    className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8 py-6 text-lg glow-blue-hover"
+                    data-testid="hero-cta"
+                  >
+                    Explore Product Suite
+                    <ArrowRight className="ml-2 w-5 h-5" />
+                  </Button>
+                </Link>
+                <Link to="/pricing">
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    className="border-white/20 text-white hover:bg-white/10 px-8 py-6 text-lg"
+                    data-testid="hero-pricing-cta"
+                  >
+                    Match Features To Plans
+                  </Button>
+                </Link>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-4 text-sm text-gray-400">
+                <Link to="/features/release-command-center" className="inline-flex items-center gap-2 text-[#9fc8ff] hover:text-white transition-colors">
+                  Release Command Center
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+                <Link to="/features/fan-crm" className="inline-flex items-center gap-2 text-[#9fc8ff] hover:text-white transition-colors">
+                  Fan CRM
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
             </div>
-            <div className="mt-5">
-              <Link to="/music-note-badge" className="inline-flex items-center gap-2 text-sm text-[#9fc8ff] hover:text-white transition-colors">
-                Check Music Note badge eligibility
-                <ArrowRight className="w-4 h-4" />
-              </Link>
+
+            <div className="grid gap-4">
+              <ReleaseCommandCenterMockup />
             </div>
           </motion.div>
 
-          {/* Stats */}
           <motion.div 
             className="grid grid-cols-2 md:grid-cols-4 gap-8 mt-20"
             initial={{ opacity: 0, y: 20 }}
@@ -281,8 +303,58 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="py-20 border-y border-white/10">
+      <section className="py-20 border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
+            <div>
+              <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Product Suite</p>
+              <h2 className="font-unbounded text-3xl sm:text-4xl text-white">The suite is easiest to understand in three layers.</h2>
+              <p className="text-gray-400 max-w-3xl mt-4">
+                Instead of selling a generic distributor with hidden extras, we can show the system as launch, operations, and team workflow working together.
+              </p>
+            </div>
+            <Link to="/product-suite">
+              <Button variant="outline" className="border-white/10 text-white hover:bg-white/10">
+                View Product Suite
+                <ArrowRight className="ml-2 w-4 h-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-3 mb-16">
+            {suiteLayers.map((layer) => (
+              <Link key={layer.title} to={layer.to} className="group rounded-3xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+                <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">{layer.title}</p>
+                <p className="text-gray-300 leading-7">{layer.body}</p>
+                <div className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-[#66a8ff] transition-colors group-hover:text-white">
+                  Explore the layer
+                  <ArrowRight className="w-4 h-4" />
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[1.02fr_0.98fr] mb-12">
+            <div className="grid gap-4">
+              {suiteCards.map((card) => (
+                <Link key={card.title} to={card.to} className="group rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+                  <div className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">{card.eyebrow}</div>
+                  <h3 className="font-unbounded text-2xl text-white">{card.title}</h3>
+                  <p className="text-gray-400 leading-7 mt-3">{card.body}</p>
+                  <div className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-[#66a8ff] transition-colors group-hover:text-white">
+                    Explore the feature
+                    <ArrowRight className="w-4 h-4" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            <div className="grid gap-4">
+              <SmartLinksMockup />
+              <TeamWorkflowMockup />
+            </div>
+          </div>
+
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-10">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Who it&apos;s for</p>
@@ -447,12 +519,12 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="py-20 relative overflow-hidden">
+      <section className="py-20 relative overflow-hidden border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-14">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">How it works</p>
-            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From signup to distribution in a few clear steps.</h2>
-            <p className="text-gray-400 max-w-2xl mx-auto">The flow is short on purpose so artists and teams can move faster without losing structure.</p>
+            <h2 className="font-unbounded text-3xl sm:text-4xl text-white mb-4">From setup to launch in one connected system.</h2>
+            <p className="text-gray-400 max-w-2xl mx-auto">The flow is short on purpose, but the story is bigger now: launches, fan capture, and team workflow all connect.</p>
           </div>
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {workflowSteps.map(([title, body], index) => (
@@ -466,19 +538,17 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Vinyl Section */}
       <section className="py-20 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
             <div>
               <h2 className="font-unbounded text-3xl sm:text-4xl font-bold text-white mb-6" data-testid="custom-label-title">
-                Your Custom Label,<br />
-                <span className="text-[#0070f3]">Your Brand</span>
+                Your Label Name,
+                <br />
+                <span className="text-[#0070f3]">Not a generic distributor</span>
               </h2>
               <p className="text-gray-400 mb-8">
-                Stand out on YouTube and streaming platforms with your own label name. 
-                Your releases will show "Provided to YouTube by [Your Label Name]" – 
-                not some generic distributor.
+                Higher-conviction labels care about how the roster appears in public. Branding gives the suite a visible label identity instead of making every release look like it belongs to someone else.
               </p>
               <ul className="space-y-3">
                 {[
@@ -536,16 +606,15 @@ export default function Home() {
         </div>
       </section>
 
-      {/* CTA Section */}
       <section className="py-20 relative">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-14">
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Next step</p>
             <h2 className="font-unbounded text-3xl sm:text-4xl font-bold text-white mb-4" data-testid="cta-title">
-              Choose the path that fits your workflow.
+              Choose the layer that matches your workflow.
             </h2>
             <p className="text-gray-400 max-w-2xl mx-auto">
-              Start free if you are just getting going, or jump into pricing and support if you already know you need a label or enterprise setup.
+              Start with the launch layer if you are early, move into operations when releases get more serious, and unlock team workflow when the roster expands.
             </p>
           </div>
 
