@@ -138,14 +138,22 @@ export default function BookDemo() {
             <p className="text-[11px] uppercase tracking-[0.18em] text-[#66a8ff]">Direct contact</p>
             <h3 className="mt-4 font-unbounded text-2xl text-white">Prefer to reach out directly?</h3>
             <p className="mt-3 text-sm leading-7 text-gray-400">
-              Enterprise teams can also call or text if they want to move faster on migration, onboarding, or white-label questions.
+              Enterprise teams can also call, text, or email if they want to move faster on migration, onboarding, or white-label questions.
             </p>
-            <a
-              href="tel:+13852043402"
-              className="mt-5 inline-flex items-center rounded-2xl border border-[#0070f3]/25 bg-[#0070f3]/10 px-4 py-3 text-lg font-semibold text-white transition-colors hover:bg-[#0070f3]/20"
-            >
-              (385) 204-3402
-            </a>
+            <div className="mt-5 flex flex-col gap-3">
+              <a
+                href="tel:+13852043402"
+                className="inline-flex items-center rounded-2xl border border-[#0070f3]/25 bg-[#0070f3]/10 px-4 py-3 text-lg font-semibold text-white transition-colors hover:bg-[#0070f3]/20"
+              >
+                (385) 204-3402
+              </a>
+              <a
+                href="mailto:corporate@therecordbase.com"
+                className="inline-flex items-center rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-white/10"
+              >
+                corporate@therecordbase.com
+              </a>
+            </div>
           </div>
         </div>
 
