@@ -32,6 +32,7 @@ import subprocess
 import base64
 import copy
 import hashlib
+import hmac
 import shutil
 import traceback
 import tempfile
@@ -247,6 +248,10 @@ APP_VERSION = (
     or os.environ.get("HEROKU_SLUG_COMMIT")
     or "dev"
 ).strip()
+ACRCLOUD_PROJECT_ID = (os.environ.get("ACRCLOUD_PROJECT_ID") or "").strip()
+ACRCLOUD_HOST = (os.environ.get("ACRCLOUD_HOST") or "").strip()
+ACRCLOUD_ACCESS_KEY = (os.environ.get("ACRCLOUD_ACCESS_KEY") or "").strip()
+ACRCLOUD_ACCESS_SECRET = (os.environ.get("ACRCLOUD_ACCESS_SECRET") or "").strip()
 
 DEFAULT_CORS_ORIGINS = (
     "https://therecordbase.com",
@@ -5276,6 +5281,165 @@ def catalog_artist_overlap(candidate_text: Optional[str], reference_artists: Lis
     return bool(candidate_names & reference_names)
 
 
+def acrcloud_is_configured() -> bool:
+    return bool(ACRCLOUD_HOST and ACRCLOUD_ACCESS_KEY and ACRCLOUD_ACCESS_SECRET)
+
+
+def _build_acrcloud_signature(timestamp: str) -> str:
+    string_to_sign = "\n".join([
+        "POST",
+        "/v1/identify",
+        ACRCLOUD_ACCESS_KEY,
+        "audio",
+        "1",
+        timestamp,
+    ])
+    digest = hmac.new(
+        ACRCLOUD_ACCESS_SECRET.encode("utf-8"),
+        string_to_sign.encode("utf-8"),
+        hashlib.sha1,
+    ).digest()
+    return base64.b64encode(digest).decode("utf-8")
+
+
+def _run_acrcloud_identify(audio_path: str) -> dict:
+    if not ACRCLOUD_HOST or not ACRCLOUD_ACCESS_KEY:
+        return {
+            "provider": "acrcloud",
+            "status": "unavailable",
+            "available": False,
+            "reason": "ACRCloud host or access key is not configured.",
+            "warnings": ["Set ACRCLOUD_HOST and ACRCLOUD_ACCESS_KEY to enable ACRCloud scanning."],
+            "confidence": 0.0,
+        }
+    if not ACRCLOUD_ACCESS_SECRET:
+        return {
+            "provider": "acrcloud",
+            "status": "unavailable",
+            "available": False,
+            "reason": "ACRCloud access secret is not configured.",
+            "warnings": ["Set ACRCLOUD_ACCESS_SECRET to enable ACRCloud scanning."],
+            "confidence": 0.0,
+        }
+
+    path = Path(audio_path)
+    if not path.exists() or not path.is_file():
+        return {
+            "provider": "acrcloud",
+            "status": "unavailable",
+            "available": False,
+            "reason": "Audio file is missing for ACRCloud scanning.",
+            "warnings": ["Upload audio successfully before running the moderation scan again."],
+            "confidence": 0.0,
+        }
+
+    timestamp = str(int(datetime.now(timezone.utc).timestamp()))
+    signature = _build_acrcloud_signature(timestamp)
+    endpoint = f"https://{ACRCLOUD_HOST.rstrip('/')}/v1/identify"
+
+    with path.open("rb") as audio_handle:
+        response = requests.post(
+            endpoint,
+            data={
+                "access_key": ACRCLOUD_ACCESS_KEY,
+                "sample_bytes": str(path.stat().st_size),
+                "timestamp": timestamp,
+                "signature": signature,
+                "data_type": "audio",
+                "signature_version": "1",
+            },
+            files={
+                "sample": (path.name, audio_handle, "application/octet-stream"),
+            },
+            timeout=45,
+        )
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return {
+            "provider": "acrcloud",
+            "status": "unavailable",
+            "available": False,
+            "reason": "ACRCloud returned a non-JSON response.",
+            "warnings": [f"HTTP {response.status_code} from ACRCloud."],
+            "confidence": 0.0,
+            "raw_error": response.text[:240],
+        }
+
+    status = payload.get("status") or {}
+    code = int(status.get("code") or response.status_code or 0)
+    message = (status.get("msg") or "").strip()
+
+    if response.status_code >= 400 or code not in {0, 1001}:
+        return {
+            "provider": "acrcloud",
+            "status": "unavailable",
+            "available": False,
+            "reason": message or "ACRCloud is unavailable right now.",
+            "warnings": [f"ACRCloud returned status code {code}."],
+            "confidence": 0.0,
+            "raw_error": json.dumps(payload)[:400],
+        }
+
+    music_matches = (((payload.get("metadata") or {}).get("music")) or [])
+    if not music_matches:
+        return {
+            "provider": "acrcloud",
+            "status": "passed",
+            "available": True,
+            "reason": "No ACRCloud match detected.",
+            "confidence": 0.76,
+            "warnings": [],
+            "raw": {
+                "provider": "acrcloud",
+                "rawStatus": status,
+                "metadata": payload.get("metadata") or {},
+            },
+        }
+
+    top_match = music_matches[0] or {}
+    artists = top_match.get("artists") or []
+    artist_text = ", ".join(
+        (artist.get("name") or "").strip()
+        for artist in artists
+        if isinstance(artist, dict) and (artist.get("name") or "").strip()
+    )
+    release_title = ((top_match.get("album") or {}).get("name") or "").strip() or None
+    raw_score = top_match.get("score")
+    confidence = float(raw_score) if isinstance(raw_score, (int, float, str)) and str(raw_score).strip() else 0.95
+    confidence = round(max(0.0, min(0.99, confidence / 100.0 if confidence > 1 else confidence)), 2)
+
+    return {
+        "provider": "acrcloud",
+        "status": "matched",
+        "available": True,
+        "reason": f'ACRCloud audio match found: "{(top_match.get("title") or "Unknown track").strip() or "Unknown track"}"{f" by {artist_text}" if artist_text else ""}.',
+        "confidence": confidence or 0.95,
+        "match_type": "audio_recognition",
+        "evidence_type": "direct_reupload",
+        "warnings": [],
+        "raw": {
+            "provider": "acrcloud",
+            "rawStatus": status,
+            "query": {},
+            "match": {
+                "title": (top_match.get("title") or "").strip(),
+                "artist_text": artist_text,
+                "release_title": release_title,
+                "score": confidence or 0.95,
+                "match_type": "audio_recognition",
+                "id": top_match.get("acrid"),
+                "external_metadata": top_match.get("external_metadata") or {},
+            },
+        },
+    }
+
+
+async def acrcloud_identify_audio(audio_path: str) -> dict:
+    return await asyncio.to_thread(_run_acrcloud_identify, audio_path)
+
+
 async def run_metadata_match_check(release: dict, track_target: dict) -> dict:
     scan = await run_audio_source_scan(release, track_target)
     if scan.get("passed") is False:
@@ -5582,6 +5746,18 @@ async def run_audio_source_scan(release: dict, track_target: dict) -> dict:
         "reason": "No internal approved catalog match detected.",
         "confidence": 0.6,
     })
+
+    provider_names.append("acrcloud")
+    acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
+    if acrcloud_result:
+        source_results.append(acrcloud_result)
+        if acrcloud_result.get("status") == "matched":
+            return _finalize_audio_source_scan_result(
+                source_results=source_results,
+                provider_names=provider_names,
+                provider_errors=provider_errors,
+                query=query,
+            )
 
     if WEB_EVIDENCE_ENABLED:
         if context["track_title"]:

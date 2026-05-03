@@ -88,7 +88,7 @@ const getQueueRejectReasonPresets = (release, track) => {
   }
 
   if (track?.metadata_match?.passed === false) {
-    presets.push(`Track ${trackNumber} ("${trackTitle}") needs metadata correction before approval. ${truncateReason(track.metadata_match.reason || 'Metadata does not match approved catalog references.', 100)}`.trim());
+    presets.push(`Track ${trackNumber} ("${trackTitle}") needs source review before approval. ${truncateReason(track.metadata_match.reason || 'Audio source verification found a catalog or recognition match that needs review.', 100)}`.trim());
   }
 
   if (track?.acoustid?.passed === false) {

@@ -160,13 +160,13 @@ export function getModerationChecks(release) {
     },
     {
       key: `metadata-match-${track.track_number}`,
-      label: `Track ${track.track_number} Metadata Match`,
+      label: `Track ${track.track_number} Audio Source Scan`,
       status: formatCheckStatus(track.metadata_match),
-      summary: formatCheckSummary(track.metadata_match, 'Platform metadata scan passed.'),
+      summary: formatCheckSummary(track.metadata_match, 'Catalog source scan passed.'),
     },
     {
       key: `acoustid-${track.track_number}`,
-      label: `Track ${track.track_number} Chromaprint`,
+      label: `Track ${track.track_number} Chromaprint Catalog`,
       status: formatCheckStatus(track.acoustid),
       summary: formatCheckSummary(track.acoustid, 'Fingerprint scan passed.'),
     },
