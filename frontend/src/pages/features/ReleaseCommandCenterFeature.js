@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { ReleaseCommandCenterMockup } from '../../components/ProductMockups';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -26,8 +27,10 @@ const workflowSteps = [
 ];
 
 export default function ReleaseCommandCenterFeature() {
+  const suite = getProductSuite('release_operations');
+
   useDocumentMeta({
-    title: 'Release Command Center | The Record Base',
+    title: 'Release Operations Suite | The Record Base',
     description: 'Run launches from one command center with readiness, approvals, campaign assets, fan capture, and release visibility in one place.',
     canonicalPath: '/features/release-command-center',
     structuredData: createBreadcrumbSchema([
@@ -39,9 +42,9 @@ export default function ReleaseCommandCenterFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Flagship feature"
-      title={<>Release Command Center turns every launch into one clear operating workflow.</>}
-      description="Instead of juggling docs, chat threads, and one-off status updates, teams get a single place to check launch readiness, package campaign outputs, manage approvals, and keep release work moving."
+      eyebrow={suite?.title || 'Release Operations Suite'}
+      title={<>Release Operations Suite gives every launch one clear operating workflow.</>}
+      description="Instead of juggling docs, chat threads, and one-off status updates, the Release Operations Suite gives teams one place to check readiness, package campaign outputs, manage approvals, and keep release work moving."
       primaryCta={{ to: '/pricing', label: 'Find The Right Plan', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/smart-links', label: 'See Smart Links next' }}

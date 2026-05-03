@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { SupportStatusMockup } from '../../components/ProductMockups';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -36,8 +37,10 @@ const cards = [
 ];
 
 export default function SupportStatusFeature() {
+  const suite = getProductSuite('support');
+
   useDocumentMeta({
-    title: 'Support & Status | The Record Base',
+    title: 'Support Suite | The Record Base',
     description: 'Build trust with visible support paths, public status visibility, and clearer service communication for artists, labels, and enterprise teams.',
     canonicalPath: '/features/support-status',
     structuredData: createBreadcrumbSchema([
@@ -49,9 +52,9 @@ export default function SupportStatusFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Trust layer"
-      title={<>Support and Status make the suite feel dependable, not just feature-rich.</>}
-      description="A serious product does not only show what it can do on a good day. It shows how teams get help, how service health stays visible, and how release operations stay accountable when something matters."
+      eyebrow={suite?.title || 'Support Suite'}
+      title={<>Support Suite makes the platform feel dependable, not just feature-rich.</>}
+      description="A serious product does not only show what it can do on a good day. The Support Suite shows how teams get help, how service health stays visible, and how release operations stay accountable when something matters."
       primaryCta={{ to: '/support', label: 'Visit Support' }}
       secondaryCta={{ to: '/status', label: 'View Status' }}
       tertiaryLink={{ to: '/product-suite', label: 'Return to product suite' }}

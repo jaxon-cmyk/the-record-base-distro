@@ -1,45 +1,7 @@
 import { Link } from 'react-router-dom';
-import { ChevronDown, Headphones, Music, ShieldCheck, Sparkles, Upload, Users2, Workflow } from 'lucide-react';
+import { ChevronDown, Music } from 'lucide-react';
 import { Button } from './ui/button';
-
-const productSuiteItems = [
-  {
-    title: 'Release Command Center',
-    body: 'Launch readiness, approvals, campaign assets, and one shared operating view.',
-    to: '/features/release-command-center',
-    icon: Workflow,
-  },
-  {
-    title: 'Smart Links & Pre-Save',
-    body: 'Public campaign surfaces that route fans cleanly and capture intent before release day.',
-    to: '/features/smart-links',
-    icon: Sparkles,
-  },
-  {
-    title: 'Team Workflow',
-    body: 'Shared release visibility, staff access, and roster operations for labels and managers.',
-    to: '/features/team-workflow',
-    icon: Users2,
-  },
-  {
-    title: 'Label Branding',
-    body: 'Keep the label identity visible across launches instead of looking like a generic distributor.',
-    to: '/features/label-branding',
-    icon: ShieldCheck,
-  },
-  {
-    title: 'Bulk Upload',
-    body: 'Scale catalog operations with more structure once the roster and release volume grows.',
-    to: '/features/bulk-upload',
-    icon: Upload,
-  },
-  {
-    title: 'Fan CRM & Support',
-    body: 'Audience capture, support visibility, and trust-building operational surfaces.',
-    to: '/features/fan-crm',
-    icon: Headphones,
-  },
-];
+import { productSuites } from '../lib/productSuites';
 
 export function ProductSuiteMenu() {
   return (
@@ -70,7 +32,7 @@ export function ProductSuiteMenu() {
             </div>
 
             <div className="grid gap-x-8 gap-y-2 p-5 md:grid-cols-2 md:p-8">
-              {productSuiteItems.map((item) => {
+              {productSuites.map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link

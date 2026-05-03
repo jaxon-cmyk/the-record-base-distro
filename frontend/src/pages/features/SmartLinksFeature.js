@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { SmartLinksMockup } from '../../components/ProductMockups';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -36,8 +37,10 @@ const cards = [
 ];
 
 export default function SmartLinksFeature() {
+  const suite = getProductSuite('marketing');
+
   useDocumentMeta({
-    title: 'Smart Links & Pre-Save | The Record Base',
+    title: 'Marketing Suite | The Record Base',
     description: 'Launch smart links and pre-save pages that connect to your release workflow, capture fans, and keep the public experience clean.',
     canonicalPath: '/features/smart-links',
     structuredData: createBreadcrumbSchema([
@@ -49,9 +52,9 @@ export default function SmartLinksFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Fan growth surfaces"
-      title={<>Smart Links and Pre-Save turn release pages into public campaign assets.</>}
-      description="Every release needs a clean public page. Smart links keep platform routing simple, while pre-save adds early fan capture and release-day follow-up without breaking the workflow apart."
+      eyebrow={suite?.title || 'Marketing Suite'}
+      title={<>Marketing Suite turns smart links and pre-save into a professional campaign layer.</>}
+      description="Every release needs a clean public page. The Marketing Suite keeps platform routing simple, adds early fan capture, and turns campaign surfaces into a more professional public system."
       primaryCta={{ to: '/pricing', label: 'See Plans With Fan Tools', state: { focusPlan: 'artist' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/team-workflow', label: 'See Team Workflow next' }}

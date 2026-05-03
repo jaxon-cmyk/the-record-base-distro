@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { TeamWorkflowMockup } from '../../components/ProductMockups';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -36,8 +37,10 @@ const columns = [
 ];
 
 export default function TeamWorkflowFeature() {
+  const suite = getProductSuite('roster');
+
   useDocumentMeta({
-    title: 'Team Workflow & Label Operations | The Record Base',
+    title: 'Roster Suite | The Record Base',
     description: 'Run team management, branding, bulk upload, and release workflow from one label-ready system.',
     canonicalPath: '/features/team-workflow',
     structuredData: createBreadcrumbSchema([
@@ -49,9 +52,9 @@ export default function TeamWorkflowFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Team and label workflow"
-      title={<>Team workflow makes The Record Base feel like a real operating system for labels.</>}
-      description="When the work grows beyond one artist, the product needs shared visibility, branding control, scalable upload flow, and cleaner permissions. That is where the suite becomes a stronger label story."
+      eyebrow={suite?.title || 'Roster Suite'}
+      title={<>Roster Suite makes The Record Base feel like a real operating system for labels.</>}
+      description="When the work grows beyond one artist, the product needs shared visibility, branding control, scalable upload flow, and cleaner permissions. The Roster Suite gives the label story a more serious operating layer."
       primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/pricing', label: 'Talk Enterprise', state: { openInquiry: 'enterprise' } }}
       tertiaryLink={{ to: '/product-suite', label: 'Return to suite overview' }}

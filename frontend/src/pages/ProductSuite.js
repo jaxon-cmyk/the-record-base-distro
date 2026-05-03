@@ -14,6 +14,7 @@ import { Button } from '../components/ui/button';
 import { ProductVisualGallery, SuitePreviewMockup } from '../components/ProductMockups';
 import { PublicPageShell } from '../components/PublicPageShell';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { productSuites } from '../lib/productSuites';
 import { createBreadcrumbSchema } from '../lib/seo';
 
 const navLinks = [
@@ -24,30 +25,30 @@ const navLinks = [
 
 const suiteGroups = [
   {
-    title: 'Release Tools',
-    body: 'The launch layer that keeps assets, timing, and campaign outputs connected.',
+    title: 'Launch Suites',
+    body: 'The launch layer that keeps assets, timing, campaign outputs, and release operations connected.',
     items: [
-      { icon: Workflow, label: 'Release Command Center', to: '/features/release-command-center' },
-      { icon: Sparkles, label: 'Smart Links', to: '/features/smart-links' },
-      { icon: CalendarClock, label: 'Pre-Save Campaigns', to: '/features/smart-links' },
+      { icon: Workflow, label: 'Release Operations Suite', to: '/features/release-command-center' },
+      { icon: Sparkles, label: 'Marketing Suite', to: '/features/smart-links' },
+      { icon: CalendarClock, label: 'Pre-Save Layer', to: '/features/smart-links' },
     ],
   },
   {
-    title: 'Team & Label Workflow',
-    body: 'The operator layer for rosters, approvals, branding, and shared release visibility.',
+    title: 'Team Suites',
+    body: 'The operator layer for rosters, approvals, branding, catalog scale, and shared release visibility.',
     items: [
-      { icon: Users2, label: 'Team Management', to: '/features/team-workflow' },
-      { icon: ShieldCheck, label: 'Label Branding', to: '/features/label-branding' },
-      { icon: Upload, label: 'Bulk Upload', to: '/features/bulk-upload' },
+      { icon: Users2, label: 'Roster Suite', to: '/features/team-workflow' },
+      { icon: ShieldCheck, label: 'Branding Suite', to: '/features/label-branding' },
+      { icon: Upload, label: 'Catalog Suite', to: '/features/bulk-upload' },
     ],
   },
   {
-    title: 'Fan Growth & Operations',
+    title: 'Trust Suites',
     body: 'The system that turns launches into fan capture, support clarity, and stronger public trust.',
     items: [
-      { icon: Headphones, label: 'Fan CRM', to: '/features/fan-crm' },
-      { icon: LifeBuoy, label: 'Support & Status', to: '/features/support-status' },
-      { icon: Sparkles, label: 'Suite Visibility', to: '/pricing' },
+      { icon: Headphones, label: 'Audience Suite', to: '/features/fan-crm' },
+      { icon: LifeBuoy, label: 'Support Suite', to: '/features/support-status' },
+      { icon: Sparkles, label: 'Suite Pricing Map', to: '/pricing' },
     ],
   },
 ];
@@ -107,6 +108,39 @@ export default function ProductSuite() {
       navLinks={navLinks}
       heroAside={<SuitePreviewMockup />}
     >
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Suite Directory</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">A professional suite map for every part of the workflow.</h2>
+          <p className="mt-4 text-sm leading-7 text-gray-400">
+            Each surface now reads like part of a larger software system. The suite names make the product easier to understand, easier to trust, and easier to compare.
+          </p>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-2">
+          {productSuites.map((suite) => {
+            const Icon = suite.icon;
+            return (
+              <Link
+                key={suite.key}
+                to={suite.to}
+                className="rounded-3xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#6f59ff]/35 hover:bg-surface-elevated"
+              >
+                <div className="flex items-start gap-5">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-3xl border border-[#6f59ff]/20 bg-[#6f59ff]/10">
+                    <Icon className="h-6 w-6 text-[#8f79ff]" />
+                  </div>
+                  <div>
+                    <h3 className="font-unbounded text-2xl text-white">{suite.title}</h3>
+                    <p className="mt-3 max-w-xl text-base leading-8 text-gray-400">{suite.body}</p>
+                  </div>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="mb-10 max-w-3xl">
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Suite map</p>

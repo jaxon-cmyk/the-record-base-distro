@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { FanCrmMockup } from '../../components/ProductMockups';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -36,8 +37,10 @@ const cards = [
 ];
 
 export default function FanCrmFeature() {
+  const suite = getProductSuite('audience');
+
   useDocumentMeta({
-    title: 'Fan CRM | The Record Base',
+    title: 'Audience Suite | The Record Base',
     description: 'Capture fans from pre-save and smart-link campaigns, organize audience activity, and keep release-day follow-up inside the same system.',
     canonicalPath: '/features/fan-crm',
     structuredData: createBreadcrumbSchema([
@@ -49,9 +52,9 @@ export default function FanCrmFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Audience layer"
-      title={<>Fan CRM turns launch traffic into a usable audience instead of a forgotten list.</>}
-      description="Pre-save and smart links should do more than route fans to stores. They should help labels and artists remember who showed intent, organize follow-up, and strengthen the next campaign."
+      eyebrow={suite?.title || 'Audience Suite'}
+      title={<>Audience Suite turns launch traffic into a usable audience instead of a forgotten list.</>}
+      description="Pre-save and smart links should do more than route fans to stores. The Audience Suite helps labels and artists remember who showed intent, organize follow-up, and strengthen the next campaign."
       primaryCta={{ to: '/pricing', label: 'See Growth And Label Plans', state: { focusPlan: 'growth' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/support-status', label: 'See Support & Status next' }}

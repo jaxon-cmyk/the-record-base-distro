@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { TeamWorkflowMockup } from '../../components/ProductMockups';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -36,8 +37,10 @@ const cards = [
 ];
 
 export default function LabelBrandingFeature() {
+  const suite = getProductSuite('branding');
+
   useDocumentMeta({
-    title: 'Label Branding | The Record Base',
+    title: 'Branding Suite | The Record Base',
     description: 'Keep your label visible with branded release presentation, custom metadata identity, and a workflow built for roster operators.',
     canonicalPath: '/features/label-branding',
     structuredData: createBreadcrumbSchema([
@@ -49,9 +52,9 @@ export default function LabelBrandingFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Brand identity"
-      title={<>Label Branding makes the product feel like it belongs to the roster, not just the distributor.</>}
-      description="Branding should not stop at a logo. It should carry through release presentation, label naming, and the way the roster appears publicly across launch surfaces."
+      eyebrow={suite?.title || 'Branding Suite'}
+      title={<>Branding Suite makes the product feel like it belongs to the roster, not just the distributor.</>}
+      description="Branding should not stop at a logo. The Branding Suite carries identity through release presentation, label naming, and the way the roster appears publicly across launch surfaces."
       primaryCta={{ to: '/pricing', label: 'View Label Pricing', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/bulk-upload', label: 'See Bulk Upload next' }}

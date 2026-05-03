@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/button';
 import { TeamWorkflowMockup } from '../../components/ProductMockups';
 import { PublicPageShell } from '../../components/PublicPageShell';
 import { useDocumentMeta } from '../../components/useDocumentMeta';
+import { getProductSuite } from '../../lib/productSuites';
 import { createBreadcrumbSchema } from '../../lib/seo';
 
 const navLinks = [
@@ -36,8 +37,10 @@ const cards = [
 ];
 
 export default function BulkUploadFeature() {
+  const suite = getProductSuite('catalog');
+
   useDocumentMeta({
-    title: 'Bulk Upload | The Record Base',
+    title: 'Catalog Suite | The Record Base',
     description: 'Scale catalog operations with bulk upload, reusable release structure, and a workflow built for larger rosters.',
     canonicalPath: '/features/bulk-upload',
     structuredData: createBreadcrumbSchema([
@@ -49,9 +52,9 @@ export default function BulkUploadFeature() {
 
   return (
     <PublicPageShell
-      eyebrow="Catalog scale"
-      title={<>Bulk Upload helps larger rosters move faster without making the product feel messy.</>}
-      description="As more releases enter the system, speed and structure need to grow together. Bulk Upload turns catalog scale into a stronger product story instead of a backend-only capability."
+      eyebrow={suite?.title || 'Catalog Suite'}
+      title={<>Catalog Suite helps larger rosters move faster without making the product feel messy.</>}
+      description="As more releases enter the system, speed and structure need to grow together. The Catalog Suite turns scale into a stronger product story instead of a backend-only capability."
       primaryCta={{ to: '/pricing', label: 'See Label And Enterprise', state: { focusPlan: 'label' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/fan-crm', label: 'See Fan CRM next' }}
