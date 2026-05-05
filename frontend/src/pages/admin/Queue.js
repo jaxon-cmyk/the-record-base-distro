@@ -128,6 +128,69 @@ const getQueueRejectReasonPresets = (release, track) => {
   return unique.slice(0, 4);
 };
 
+const parseTrackSummaryText = (value) => {
+  const text = String(value || '').trim();
+  if (!text || text === 'No tracks') return [];
+
+  return text
+    .split(/\s*;\s*/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry, index) => {
+      const parts = entry.split('|').map((part) => part.trim());
+      const lead = parts[0] || `Track ${index + 1}`;
+      const match = lead.match(/^(\d+)\.\s*(.+)$/);
+      const trackNumber = match?.[1] || String(index + 1);
+      const title = match?.[2] || lead;
+      const isrcPart = parts.find((part) => part.toLowerCase().startsWith('isrc:'));
+      const audioPart = parts.find((part) => part.toLowerCase().startsWith('audio:'));
+      return {
+        key: `${trackNumber}-${title}-${index}`,
+        trackNumber,
+        title,
+        isrc: isrcPart ? isrcPart.replace(/^isrc:\s*/i, '').trim() : 'Not set',
+        audio: audioPart ? audioPart.replace(/^audio:\s*/i, '').trim() : 'No audio',
+      };
+    });
+};
+
+function EditChangeValue({ value, tone = 'after' }) {
+  const trackRows = parseTrackSummaryText(value);
+  if (trackRows.length > 0) {
+    return (
+      <div className="mt-2 space-y-2">
+        {trackRows.map((track) => (
+          <div
+            key={track.key}
+            className={`rounded-lg border px-3 py-2 ${
+              tone === 'before'
+                ? 'border-white/8 bg-white/[0.03]'
+                : 'border-[#0070f3]/20 bg-[#0070f3]/[0.06]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex min-w-7 items-center justify-center rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-300">
+                {track.trackNumber}
+              </span>
+              <span className="text-sm font-medium text-white">{track.title}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <span className="rounded-full border border-white/10 bg-black/25 px-2.5 py-1 text-[11px] text-gray-300">
+                ISRC: <span className="text-white">{track.isrc}</span>
+              </span>
+              <span className="rounded-full border border-white/10 bg-black/25 px-2.5 py-1 text-[11px] text-gray-300">
+                Audio: <span className="text-white">{track.audio}</span>
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return <span className={`${tone === 'before' ? 'text-gray-300' : 'text-white'} whitespace-pre-wrap`}>{value}</span>;
+}
+
 const moderationConfig = {
   CLEARED: { label: 'Cleared', className: 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' },
   FLAGGED: { label: 'Flagged', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
@@ -904,8 +967,16 @@ export default function AdminQueue() {
                       {release.edit_change_summary.map((change) => (
                         <div key={`${release.id}-${change.field}`} className="rounded border border-white/5 bg-black/20 p-2">
                           <p className="text-sm font-medium text-white">{change.label}</p>
-                          <p className="text-xs text-gray-400 mt-1">Before: <span className="text-gray-300 whitespace-pre-wrap">{change.before}</span></p>
-                          <p className="text-xs text-gray-400 mt-1">After: <span className="text-white whitespace-pre-wrap">{change.after}</span></p>
+                          <div className="mt-2 grid gap-3 lg:grid-cols-2">
+                            <div className="rounded-lg border border-white/6 bg-black/20 p-3">
+                              <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">Before</p>
+                              <EditChangeValue value={change.before} tone="before" />
+                            </div>
+                            <div className="rounded-lg border border-[#0070f3]/15 bg-[#0070f3]/[0.04] p-3">
+                              <p className="text-[11px] uppercase tracking-[0.18em] text-[#66a8ff]">After</p>
+                              <EditChangeValue value={change.after} tone="after" />
+                            </div>
+                          </div>
                         </div>
                       ))}
                     </div>
