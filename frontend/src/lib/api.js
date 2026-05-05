@@ -496,6 +496,7 @@ export const adminAPI = {
   downloadAssetsZipUrl: (id) => `${API_URL}/admin/releases/${id}/assets.zip`,
   exportPendingCount: () => api.get('/admin/export/pending-count'),
   getPendingSubmissions: () => api.get('/admin/export/pending'),
+  getTooLostTestExport: () => api.get('/admin/export/toolost-test.csv', { responseType: 'blob' }),
   markDistributed: (id, data) => api.post(`/admin/releases/${id}/mark-distributed`, data),
   rejectReleaseFromExport: (id, data) => api.post(`/admin/releases/${id}/reject-release`, data),
   // Special Access

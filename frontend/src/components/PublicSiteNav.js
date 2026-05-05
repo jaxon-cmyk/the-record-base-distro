@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, Music } from 'lucide-react';
+import { ChevronDown, Menu, Music, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { productSuites } from '../lib/productSuites';
 
@@ -104,7 +104,25 @@ export function PublicSiteNav({
   logoTestId,
   extraLinks = [],
   trailing,
+  mobileFooter,
 }) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileOpen]);
+
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -130,9 +148,51 @@ export function PublicSiteNav({
               ))}
             </div>
             {trailing}
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setMobileOpen((current) => !current)}
+              className="md:hidden text-gray-300 hover:text-white"
+              aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            >
+              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </Button>
           </div>
         </div>
       </div>
+
+      {mobileOpen && (
+        <div className="border-t border-white/10 bg-[#090a10] md:hidden">
+          <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+            <div className="grid gap-2">
+              <Link
+                to="/product-suite"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
+              >
+                Product Suite
+              </Link>
+              {extraLinks.map((item) => (
+                <Link
+                  key={item.label}
+                  to={item.to}
+                  state={item.state}
+                  onClick={() => setMobileOpen(false)}
+                  className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </div>
+
+            {mobileFooter && (
+              <div className="mt-5 rounded-[28px] border border-white/10 bg-white/[0.03] p-4">
+                {mobileFooter}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </nav>
   );
 }

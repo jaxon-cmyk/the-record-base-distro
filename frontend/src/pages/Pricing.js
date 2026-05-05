@@ -31,11 +31,35 @@ function formatPlanName(planId) {
   return planDisplayNames[planId] || planId.charAt(0).toUpperCase() + planId.slice(1);
 }
 
+const audienceGuides = [
+  {
+    eyebrow: 'Artists',
+    title: 'Start free',
+    body: 'Use Artist when you want broad distribution and the core release tools without committing to a paid stack first.',
+    planId: 'artist',
+    cta: 'Jump to Artist',
+  },
+  {
+    eyebrow: 'Growing creators',
+    title: 'Add more control',
+    body: 'Use Artist+ or Growth when your launches need templates, reminders, analytics, and stronger release visibility.',
+    planId: 'growth',
+    cta: 'Jump to Growth',
+  },
+  {
+    eyebrow: 'Labels and teams',
+    title: 'Run a roster',
+    body: 'Use Label or Enterprise when branding, splits, permissions, migration, and shared workflow matter.',
+    planId: 'label',
+    cta: 'Jump to Label',
+  },
+];
+
 const planPerks = {
   artist: [
     'Unlimited releases',
     'Unlimited lyrics',
-    '150+ streaming platforms',
+    '450+ streaming platforms',
     '90% royalties',
     'Bank withdrawals',
     'Release scheduling',
@@ -308,7 +332,7 @@ const pricingShowcaseFeatures = [
     values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
-    label: '150+ streaming platforms',
+    label: '450+ streaming platforms',
     values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
   },
   {
@@ -518,6 +542,12 @@ export default function Pricing() {
     }
   };
 
+  const focusPlan = (planId) => {
+    const el = planRefs.current[planId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const handleCTA = async (action) => {
     switch (action) {
       case 'signup':
@@ -630,9 +660,10 @@ export default function Pricing() {
       <PublicSiteNav
         logoTestId="pricing-logo"
         extraLinks={[
-          { to: '/news', label: 'News', testId: 'pricing-nav-news' },
+          { to: '/artists', label: 'For Artists', testId: 'pricing-nav-artists' },
+          { to: '/labels', label: 'For Labels', testId: 'pricing-nav-labels' },
           { to: '/compare', label: 'Compare', testId: 'pricing-nav-compare' },
-          { to: '/book-demo', label: 'Enterprise Demo', testId: 'pricing-nav-demo' },
+          { to: '/why-switch', label: 'Why Switch', testId: 'pricing-nav-why-switch' },
           { to: '/pricing', label: 'Pricing', testId: 'pricing-nav-pricing' },
         ]}
         trailing={user ? (
@@ -665,6 +696,35 @@ export default function Pricing() {
             </Link>
           </div>
         )}
+        mobileFooter={user ? (
+          <div className="grid gap-3">
+            <Link to="/dashboard">
+              <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">
+                Dashboard
+              </Button>
+            </Link>
+            <Button
+              variant="outline"
+              className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10"
+              onClick={handleLogout}
+            >
+              Logout
+            </Button>
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            <Link to="/login">
+              <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">
+                Login
+              </Button>
+            </Link>
+            <Link to={`/signup${referralQuery}`} state={{ plan: 'artist' }}>
+              <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                Start Free
+              </Button>
+            </Link>
+          </div>
+        )}
       />
 
       <AnnouncementBanner />
@@ -682,13 +742,37 @@ export default function Pricing() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6 }}
           >
+            <p className="mb-4 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Pricing by release stage</p>
             <h1 className="font-unbounded text-4xl sm:text-5xl font-black text-white tracking-tight mb-4" data-testid="pricing-title">
-              Pricing that follows the product suite
+              Pick the plan that matches your workload.
             </h1>
-              <p className="text-lg text-gray-400 max-w-3xl mx-auto">
-              Start simple, add more control when the work gets busier, and move into team tools when the roster needs branding, permissions, and scale.
+            <p className="text-lg text-gray-400 max-w-3xl mx-auto">
+              Start free when you just need distribution. Move up when releases need more control. Choose Label or Enterprise when the work starts looking like a real roster operation.
             </p>
           </motion.div>
+        </div>
+      </section>
+
+      <section className="pb-12">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid gap-5 md:grid-cols-3">
+            {audienceGuides.map((guide) => (
+              <button
+                key={guide.title}
+                type="button"
+                onClick={() => focusPlan(guide.planId)}
+                className="rounded-3xl border border-white/10 bg-surface p-6 text-left transition-colors hover:border-[#0070f3]/40"
+              >
+                <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">{guide.eyebrow}</p>
+                <h2 className="mt-4 font-unbounded text-2xl text-white">{guide.title}</h2>
+                <p className="mt-3 text-sm leading-7 text-gray-400">{guide.body}</p>
+                <div className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-[#9fc8ff]">
+                  {guide.cta}
+                  <ArrowRight className="h-4 w-4" />
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -697,9 +781,9 @@ export default function Pricing() {
           <div className="grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
             <div className="rounded-3xl border border-white/10 bg-surface p-6">
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
-              <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Upgrades should feel like unlocking the next layer of the product.</h2>
+              <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner cover the basics. Artist+ and Growth add more control. Label adds branding and staff tools. Enterprise adds a private setup with more support.
+                Artist and Partner cover the basics. Artist+ and Growth add control and visibility. Label adds branding and staff tools. Enterprise adds migration, onboarding, and a private setup.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -762,7 +846,7 @@ export default function Pricing() {
                 Choose your lineup.
               </h2>
               <p className="mx-auto mt-3 max-w-2xl text-sm sm:text-base text-gray-400">
-                A clean view of the plans artists, growth-focused creators, teams, and white-label clients start with, styled to feel like The Record Base.
+                Start with the audience card above if you want the faster answer. The full lineup is here when you want to compare the details.
               </p>
             </div>
 

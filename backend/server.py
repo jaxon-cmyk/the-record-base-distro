@@ -5224,7 +5224,7 @@ def get_affiliate_plan_recommendation(plan: Optional[str]) -> dict:
             "price": "$0",
             "best_for": "Independent creators starting out",
             "summary": "Free starter access with distribution, basic royalty tracking, and release tools.",
-            "highlights": ["Unlimited releases", "150+ platform delivery", "90% royalties"],
+            "highlights": ["Unlimited releases", "450+ platform delivery", "90% royalties"],
         },
         "partner": {
             "label": "Partner",
@@ -25079,6 +25079,267 @@ async def export_csv(request: Request):
         content=output.getvalue(),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=too_lost_export.csv"}
+    )
+
+
+def _toolost_language_code(value: Optional[str]) -> str:
+    normalized = str(value or "").strip()
+    if not normalized:
+        return ""
+    compact = normalized.upper()
+    if len(compact) == 2 and compact.isalpha():
+        return compact
+    if compact.startswith("EN"):
+        return "EN"
+    if compact.startswith("ES"):
+        return "ES"
+    return compact[:2]
+
+
+def _toolost_year_from_release(release: dict) -> str:
+    for candidate in [release.get("release_date"), release.get("original_release_date")]:
+        if isinstance(candidate, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", candidate):
+            return candidate[:4]
+    return str(datetime.now(timezone.utc).year)
+
+
+def _toolost_release_participants(release: dict) -> str:
+    parts: list[str] = []
+
+    for artist in release.get("primary_artists_full") or []:
+        name = str(artist.get("name") or "").strip()
+        if name:
+            parts.append(f"primary:{name}")
+
+    for artist in release.get("featured_artists_full") or []:
+        name = str(artist.get("name") or "").strip()
+        if name:
+            parts.append(f"featuring:{name}")
+
+    for producer_name in release.get("producers") or []:
+        name = str(producer_name or "").strip()
+        if name:
+            parts.append(f"producer:{name}")
+
+    for credit in release.get("credits") or []:
+        role = str(credit.get("role") or "").strip().lower()
+        name = str(credit.get("name") or "").strip()
+        if not role or not name:
+            continue
+        if role in {"composer", "producer", "featuring", "featured", "primary"}:
+            normalized_role = "featuring" if role == "featured" else role
+            parts.append(f"{normalized_role}:{name}")
+
+    for songwriter_name in release.get("songwriter_names") or []:
+        name = str(songwriter_name or "").strip()
+        if name:
+            parts.append(f"composer:{name}")
+
+    return ";".join(dict.fromkeys(parts))
+
+
+def _toolost_track_participants(release: dict, track: dict) -> str:
+    parts: list[str] = []
+
+    track_primary = track.get("artists_full") or []
+    if not track_primary:
+        track_primary = [{"name": name} for name in track.get("artists") or []]
+    if not track_primary:
+        track_primary = release.get("primary_artists_full") or []
+    for artist in track_primary:
+        name = str(artist.get("name") or "").strip()
+        if name:
+            parts.append(f"primary:{name}")
+
+    track_featured = track.get("featured_artists_full") or []
+    if not track_featured:
+        track_featured = [{"name": name} for name in track.get("featured_artists") or []]
+    if not track_featured:
+        track_featured = release.get("featured_artists_full") or []
+    for artist in track_featured:
+        name = str(artist.get("name") or "").strip()
+        if name:
+            parts.append(f"featuring:{name}")
+
+    for producer_name in track.get("producers") or release.get("producers") or []:
+        name = str(producer_name or "").strip()
+        if name:
+            parts.append(f"producer:{name}")
+
+    for credit in track.get("credits") or []:
+        role = str(credit.get("role") or "").strip().lower()
+        name = str(credit.get("name") or "").strip()
+        if not role or not name:
+            continue
+        if role in {"composer", "producer", "featuring", "featured", "primary"}:
+            normalized_role = "featuring" if role == "featured" else role
+            parts.append(f"{normalized_role}:{name}")
+
+    for songwriter_name in track.get("songwriter_names") or []:
+        name = str(songwriter_name or "").strip()
+        if name:
+            parts.append(f"composer:{name}")
+
+    if not parts:
+        release_level = _toolost_release_participants(release)
+        if release_level:
+            return release_level
+
+    return ";".join(dict.fromkeys(parts))
+
+
+def _toolost_track_audio_url(track: dict, release: dict) -> str:
+    track_audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
+    if track_audio_url:
+        return track_audio_url
+
+    resolved_track_path = resolve_track_audio_path(str(release.get("id") or ""), track)
+    if resolved_track_path:
+        return build_public_upload_url(resolved_track_path)
+
+    tracks = release.get("tracks") or []
+    if tracks and track == tracks[0]:
+        return build_export_audio_url(release)
+    return ""
+
+
+def _toolost_export_rows_for_release(release: dict) -> list[list[str]]:
+    label_name = str(release.get("label_name") or "The Record Base").strip() or "The Record Base"
+    release_title = str(release.get("title") or "").strip()
+    release_date = str(release.get("release_date") or "").strip()
+    original_release_date = str(release.get("original_release_date") or release_date).strip()
+    upc_value = sanitize_export_code(release.get("upc"))
+    year_value = _toolost_year_from_release(release)
+    p_line = str(release.get("p_line") or label_name).replace("℗", "").strip() or label_name
+    c_line = str(release.get("c_line") or label_name).replace("©", "").strip() or label_name
+    release_language = _toolost_language_code(release.get("language"))
+    release_explicit = "yes" if bool(release.get("is_explicit") or release.get("explicit")) else ""
+    release_participants = _toolost_release_participants(release)
+    cover_url = build_export_artwork_url(release) or str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
+    user_email = str(
+        release.get("catalog_source_user_email")
+        or release.get("user_email")
+        or release.get("owner_email")
+        or ""
+    ).strip()
+    track_count = len(release.get("tracks") or []) or 1
+    primary_genre = str(release.get("genre") or "").strip()
+    secondary_genre = str(release.get("secondary_genre") or "").strip()
+    license_type = str(release.get("license_type") or "Copyright").strip()
+    license_info = str(release.get("license_info") or "").strip()
+    territories = str(release.get("territories") or "").strip()
+    release_version = str(release.get("version") or release.get("release_version") or "").strip()
+
+    tracks = release.get("tracks") or [{
+        "title": release_title,
+        "version": release_version,
+        "genre": primary_genre,
+        "language": release_language,
+        "isrc": sanitize_export_code(release.get("isrc")),
+        "iswc": str(release.get("iswc") or "").strip(),
+        "credits": release.get("credits") or [],
+        "songwriter_names": release.get("songwriter_names") or [],
+    }]
+
+    rows = []
+    for track in tracks:
+        track_title = str(track.get("title") or release_title).strip()
+        track_version = str(track.get("version") or track.get("track_version") or "").strip()
+        track_genre = str(track.get("genre") or primary_genre).strip()
+        track_secondary_genre = str(track.get("secondary_genre") or secondary_genre).strip()
+        track_language = _toolost_language_code(track.get("language") or release_language)
+        track_isrc = sanitize_export_code(track.get("isrc")) or sanitize_export_code(release.get("isrc"))
+        track_iswc = str(track.get("iswc") or "").strip()
+        track_explicit = "yes" if bool(track.get("is_explicit") or track.get("explicit") or release.get("is_explicit") or release.get("explicit")) else ""
+        track_audio_url = _toolost_track_audio_url(track, release)
+        track_participants = _toolost_track_participants(release, track)
+
+        rows.append([
+            "",
+            upc_value,
+            str(release.get("catalog_number") or "").strip(),
+            "",
+            release_title,
+            release_version,
+            user_email,
+            label_name,
+            release_participants,
+            primary_genre,
+            secondary_genre,
+            release_language,
+            release_explicit,
+            "",
+            release_date,
+            original_release_date,
+            license_type,
+            license_info,
+            year_value,
+            c_line,
+            year_value,
+            p_line,
+            territories,
+            cover_url,
+            str(track_count),
+            track_isrc,
+            track_iswc,
+            track_title,
+            track_version,
+            track_participants,
+            track_genre,
+            track_secondary_genre,
+            track_language,
+            track_explicit,
+            year_value,
+            p_line,
+            track_audio_url,
+        ])
+
+    return rows
+
+
+@api_router.get("/admin/export/toolost-test.csv")
+async def export_toolost_test_csv(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    releases = await db.releases.find({}).to_list(5000)
+
+    hydrated_releases = []
+    for release in releases:
+        hydrated_releases.append(await reclaim_release_audio_links(release))
+
+    total_tracks = 0
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["#metadata"] + [""] * 36)
+    writer.writerow(["description", f"TRB Too Lost Test Export {datetime.now(timezone.utc).date().isoformat()}"] + [""] * 35)
+    writer.writerow(["format_version", "4"] + [""] * 35)
+    writer.writerow(["total_releases", str(len(hydrated_releases))] + [""] * 35)
+
+    release_rows: list[list[str]] = []
+    for release in hydrated_releases:
+        rows = _toolost_export_rows_for_release(release or {})
+        release_rows.extend(rows)
+        total_tracks += len(rows)
+
+    writer.writerow(["total_tracks", str(total_tracks)] + [""] * 35)
+    writer.writerow(["#release_info"] + [""] * 24 + ["#track_info"] + [""] * 11)
+    writer.writerow([
+        "#action", "#upc", "#catalog_number", "#grid", "#title", "#remix_or_version", "#user_email", "#label",
+        "#participants", "#primary_genre", "#secondary_genre", "#language", "#explicit_lyrics", "#price_category",
+        "#digital_release", "#original_release", "#license_type", "#license_info", "#c_year", "#c_line", "#p_year",
+        "#p_line", "#territories", "#cover_url", "#track_count", "#isrc", "#iswc", "#track_title",
+        "#remix_or_version", "#participants", "#primary_genre", "#secondary_genre", "#language", "#explicit_lyrics",
+        "#p_year", "#p_line", "#audio_url",
+    ])
+    for row in release_rows:
+        writer.writerow(row)
+
+    output.seek(0)
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=toolost_test_export.csv"},
     )
 
 

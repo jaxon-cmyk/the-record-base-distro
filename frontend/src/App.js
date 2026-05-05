@@ -38,6 +38,9 @@ import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
 import HowDistributionWorks from "./pages/HowDistributionWorks";
 import WhySwitch from "./pages/WhySwitch";
+import DistroKidAlternative from "./pages/DistroKidAlternative";
+import TuneCoreAlternative from "./pages/TuneCoreAlternative";
+import MusicDistributionForLabels from "./pages/MusicDistributionForLabels";
 import ReleaseCommandCenterFeature from "./pages/features/ReleaseCommandCenterFeature";
 import SmartLinksFeature from "./pages/features/SmartLinksFeature";
 import TeamWorkflowFeature from "./pages/features/TeamWorkflowFeature";
@@ -239,6 +242,10 @@ function App() {
           <Route path="/book-demo" element={<BookDemo />} />
           <Route path="/how-distribution-works" element={<HowDistributionWorks />} />
           <Route path="/why-switch" element={<WhySwitch />} />
+          <Route path="/distrokid-alternative" element={<DistroKidAlternative />} />
+          <Route path="/switch-from-distrokid" element={<Navigate to="/distrokid-alternative" replace />} />
+          <Route path="/tunecore-alternative" element={<TuneCoreAlternative />} />
+          <Route path="/music-distribution-for-labels" element={<MusicDistributionForLabels />} />
           <Route path="/product" element={<Navigate to="/product-suite" replace />} />
           <Route path="/features" element={<Navigate to="/product-suite" replace />} />
           <Route path="/features/release-command-center" element={<ReleaseCommandCenterFeature />} />

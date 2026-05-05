@@ -91,7 +91,7 @@ export default function ArtistSolutions() {
           <div className="mt-6 grid grid-cols-3 gap-3">
             {[
               ['Free', 'to start'],
-              ['150+', 'platforms'],
+              ['450+', 'platforms'],
               ['100%', 'rights'],
             ].map(([value, label]) => (
               <div key={value} className="rounded-2xl border border-white/10 bg-black/20 px-3 py-4 text-center">

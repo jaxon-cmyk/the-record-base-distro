@@ -428,7 +428,7 @@ export default function Upload({ enterpriseMode = false }) {
       ? 'Update release metadata, assets, and promo details'
       : isVideoDistribution
         ? 'Prepare a Vevo and Apple Music video delivery request'
-        : 'Distribute your music to 150+ platforms');
+        : 'Distribute your music to 450+ platforms');
   const modeMusicLabel = isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
   const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload VEVO';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';

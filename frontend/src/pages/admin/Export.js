@@ -137,6 +137,7 @@ const moderationConfig = {
 export default function AdminExport() {
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [toolostExportLoading, setToolostExportLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState(null);
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [formState, setFormState] = useState({});
@@ -579,6 +580,30 @@ export default function AdminExport() {
     }
   };
 
+  const handleDownloadTooLostTestExport = async () => {
+    setToolostExportLoading(true);
+    setErrorMessage('');
+    try {
+      const { data } = await adminAPI.getTooLostTestExport();
+      const blob = data instanceof Blob ? data : new Blob([data], { type: 'text/csv;charset=utf-8' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `toolost-test-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setSuccessMessage('Too Lost test export downloaded. This preview does not replace the current export flow.');
+      window.setTimeout(() => setSuccessMessage(''), 3000);
+    } catch (err) {
+      console.error('Failed to download Too Lost test export:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to download Too Lost test export.');
+    } finally {
+      setToolostExportLoading(false);
+    }
+  };
+
   const toggleSelected = (releaseId, checked) => {
     setSelectedIds((current) => (
       checked ? [...new Set([...current, releaseId])] : current.filter((id) => id !== releaseId)
@@ -678,22 +703,43 @@ export default function AdminExport() {
 
         {releases.length > 0 && (
           <div className="mb-4 flex items-center justify-between gap-4">
-            <p className="text-sm text-gray-400">
-              {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
-            </p>
-            <Button
-              type="button"
-              onClick={handleBulkMarkDistributed}
-              disabled={selectedIds.length === 0 || actionLoading === 'bulk'}
-              className="bg-emerald-500 hover:bg-emerald-600 text-white"
-            >
-              {actionLoading === 'bulk' ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <Save className="w-4 h-4 mr-2" />
-              )}
-              Bulk Send to Distribution
-            </Button>
+            <div>
+              <p className="text-sm text-gray-400">
+                {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                Test export builds a Too Lost-style CSV from all releases without replacing the current export flow.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleDownloadTooLostTestExport}
+                disabled={toolostExportLoading}
+                className="border-white/10 text-white hover:bg-white/5"
+              >
+                {toolostExportLoading ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-4 h-4 mr-2" />
+                )}
+                Download Too Lost Test CSV
+              </Button>
+              <Button
+                type="button"
+                onClick={handleBulkMarkDistributed}
+                disabled={selectedIds.length === 0 || actionLoading === 'bulk'}
+                className="bg-emerald-500 hover:bg-emerald-600 text-white"
+              >
+                {actionLoading === 'bulk' ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4 mr-2" />
+                )}
+                Bulk Send to Distribution
+              </Button>
+            </div>
           </div>
         )}
 

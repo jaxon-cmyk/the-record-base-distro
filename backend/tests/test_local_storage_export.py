@@ -348,6 +348,67 @@ def test_update_release_normalizes_pasted_store_profile_links(monkeypatch):
     assert stored["primary_artists_full"][0]["appleId"] == "159260351"
 
 
+def test_toolost_test_export_returns_multitrack_csv_without_stamping(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "id": "release-toolost-1",
+            "status": "approved",
+            "is_exported": False,
+            "title": "Cartoons",
+            "release_date": "2026-05-01",
+            "original_release_date": "2026-05-01",
+            "label_name": "The Record Base",
+            "catalog_number": "TRB-2001",
+            "upc": "123456789012",
+            "genre": "Hip-Hop/Rap",
+            "language": "English",
+            "primary_artists_full": [{"name": "Ben Beal"}],
+            "featured_artists_full": [{"name": "Elijah Who"}],
+            "producers": ["Elijah Who"],
+            "songwriter_names": ["Ben Beal", "Elijah Who"],
+            "is_explicit": True,
+            "artwork_url": "https://cdn.example.test/artwork.jpg",
+            "tracks": [
+                {
+                    "title": "Cartoons",
+                    "isrc": "QZPEW2130775",
+                    "audio_url": "https://cdn.example.test/audio-1.flac",
+                    "genre": "Hip-Hop/Rap",
+                    "language": "English",
+                    "is_explicit": True,
+                    "songwriter_names": ["Ben Beal", "Elijah Who"],
+                },
+                {
+                    "title": "Wow!",
+                    "isrc": "QZPEW2130776",
+                    "audio_url": "https://cdn.example.test/audio-2.flac",
+                    "genre": "Hip-Hop/Rap",
+                    "language": "English",
+                    "is_explicit": True,
+                },
+            ],
+        }
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner", "plan": "enterprise", "has_paid_subscription": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    response = run(server.export_toolost_test_csv(make_request()))
+    body = response.body.decode("utf-8")
+    lines = body.strip().splitlines()
+
+    assert response.headers["Content-Disposition"] == "attachment; filename=toolost_test_export.csv"
+    assert lines[0].startswith("#metadata")
+    assert any("total_releases,1" in line for line in lines)
+    assert any("total_tracks,2" in line for line in lines)
+    assert any("Cartoons" in line and "QZPEW2130775" in line for line in lines)
+    assert any("Wow!" in line and "QZPEW2130776" in line for line in lines)
+    assert fake_db.releases.docs["release-toolost-1"]["is_exported"] is False
+
+
 def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     audio_dir = tmp_path / "audio"
     artwork_dir = tmp_path / "artwork"

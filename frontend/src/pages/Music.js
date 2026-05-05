@@ -60,7 +60,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const catalogEmptyTitle = isVideoCatalog ? 'No VEVO releases yet' : 'No releases yet';
   const catalogEmptyDescription = isVideoCatalog
     ? 'Start your first video release and it will appear here as soon as the draft is created.'
-    : 'Start distributing your music to 150+ platforms';
+    : 'Start distributing your music to 450+ platforms';
   const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First VEVO Release' : 'Create Your First Release';
   const catalogEmptyActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const primaryActionLabel = isVideoCatalog ? 'New VEVO Release' : 'New Release';

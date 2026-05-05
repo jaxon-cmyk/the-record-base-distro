@@ -140,7 +140,7 @@ export default function AffiliateLanding() {
 
   const recommendation = page.recommended_plan_details || planCards[page.recommended_plan] || planCards.artist;
   const siteHighlights = [
-    { icon: Music2, title: 'Distribution that stays clear', body: 'Release to 150+ platforms, keep your catalog organized, and track the result in one place.' },
+    { icon: Music2, title: 'Distribution that stays clear', body: 'Release to 450+ platforms, keep your catalog organized, and track the result in one place.' },
     { icon: Users, title: 'Built for real teams', body: 'Artist+, label, and enterprise access all stay readable as your roster grows.' },
     { icon: Wallet, title: 'Royalties and bank tools', body: 'Payouts, earnings, and split tools are designed for creators who want fewer spreadsheets.' },
   ];
@@ -315,7 +315,7 @@ export default function AffiliateLanding() {
             </p>
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               {[
-                'Distribution across 150+ platforms',
+                'Distribution across 450+ platforms',
                 'Royalty and bank tools in one place',
                 'Team, label, and roster workflows',
                 'Priority handling on higher plans',

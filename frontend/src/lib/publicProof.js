@@ -23,7 +23,7 @@ export const publicTestimonials = [
 ];
 
 export const trustStats = [
-  { value: '150+', label: 'Platforms supported' },
+  { value: '450+', label: 'Platforms supported' },
   { value: '100%', label: 'Rights stay with you' },
   { value: '3', label: 'Buyer paths covered' },
   { value: '1', label: 'Connected release workflow' },

@@ -53,6 +53,9 @@ export function SiteFooter() {
               <Link to="/artists" className="text-gray-400 transition-colors hover:text-white">Artists</Link>
               <Link to="/labels" className="text-gray-400 transition-colors hover:text-white">Labels</Link>
               <Link to="/managers" className="text-gray-400 transition-colors hover:text-white">Managers</Link>
+              <Link to="/music-distribution-for-labels" className="text-gray-400 transition-colors hover:text-white">Music Distribution for Labels</Link>
+              <Link to="/distrokid-alternative" className="text-gray-400 transition-colors hover:text-white">DistroKid Alternative</Link>
+              <Link to="/tunecore-alternative" className="text-gray-400 transition-colors hover:text-white">TuneCore Alternative</Link>
               <Link to="/compare" className="text-gray-400 transition-colors hover:text-white">Compare</Link>
               <Link to="/why-switch" className="text-gray-400 transition-colors hover:text-white">Why Switch</Link>
               <Link to="/pricing" className="text-gray-400 transition-colors hover:text-white">Pricing</Link>
