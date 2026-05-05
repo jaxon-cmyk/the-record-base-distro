@@ -645,7 +645,7 @@ export default function AdminExport() {
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
+        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
               <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
@@ -658,6 +658,26 @@ export default function AdminExport() {
                 Review metadata, copy fields, and bridge approved releases into the distributor dashboard.
               </p>
             </div>
+          </div>
+
+          <div className="flex flex-col items-start gap-2 lg:items-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDownloadTooLostTestExport}
+              disabled={toolostExportLoading}
+              className="border-white/10 text-white hover:bg-white/5"
+            >
+              {toolostExportLoading ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4 mr-2" />
+              )}
+              Download Too Lost Test CSV
+            </Button>
+            <p className="max-w-sm text-xs text-gray-500 lg:text-right">
+              Pull every release in the system into a Too Lost-style CSV without changing the current export flow.
+            </p>
           </div>
         </div>
 
@@ -707,39 +727,20 @@ export default function AdminExport() {
               <p className="text-sm text-gray-400">
                 {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
               </p>
-              <p className="mt-1 text-xs text-gray-500">
-                Test export builds a Too Lost-style CSV from all releases without replacing the current export flow.
-              </p>
             </div>
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleDownloadTooLostTestExport}
-                disabled={toolostExportLoading}
-                className="border-white/10 text-white hover:bg-white/5"
-              >
-                {toolostExportLoading ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <FileSpreadsheet className="w-4 h-4 mr-2" />
-                )}
-                Download Too Lost Test CSV
-              </Button>
-              <Button
-                type="button"
-                onClick={handleBulkMarkDistributed}
-                disabled={selectedIds.length === 0 || actionLoading === 'bulk'}
-                className="bg-emerald-500 hover:bg-emerald-600 text-white"
-              >
-                {actionLoading === 'bulk' ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4 mr-2" />
-                )}
-                Bulk Send to Distribution
-              </Button>
-            </div>
+            <Button
+              type="button"
+              onClick={handleBulkMarkDistributed}
+              disabled={selectedIds.length === 0 || actionLoading === 'bulk'}
+              className="bg-emerald-500 hover:bg-emerald-600 text-white"
+            >
+              {actionLoading === 'bulk' ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4 mr-2" />
+              )}
+              Bulk Send to Distribution
+            </Button>
           </div>
         )}
 
