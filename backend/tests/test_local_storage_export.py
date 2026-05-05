@@ -409,6 +409,154 @@ def test_toolost_test_export_returns_multitrack_csv_without_stamping(monkeypatch
     assert fake_db.releases.docs["release-toolost-1"]["is_exported"] is False
 
 
+def test_live_catalog_scan_includes_link_candidates_for_same_artist(monkeypatch):
+    class FakeCursor:
+        def __init__(self, items):
+            self.items = list(items)
+
+        async def to_list(self, _limit):
+            return list(self.items)
+
+    class FakeCollection:
+        def __init__(self, docs):
+            self.docs = [dict(doc) for doc in docs]
+
+        def find(self, query=None, projection=None):
+            query = query or {}
+            if query.get("email", {}).get("$in"):
+                emails = {str(item).lower() for item in query["email"]["$in"]}
+                return FakeCursor([doc for doc in self.docs if str(doc.get("email") or "").lower() in emails])
+            return FakeCursor(self.docs)
+
+    csv_content = "\n".join([
+        "User Email,Release ID,Catalog Number,UPC,Primary Artist,Release Title,Release Date,Release Format,Track Listing,Track ID,Track Title,ISRC",
+        "artist@example.com,live-100,CAT-100,111111111111,Artist One,Here I Am,2026-05-29,Single,1,track-100,Here I Am,QZAAA1111111",
+    ])
+
+    fake_db = SimpleNamespace(
+        releases=FakeCollection([
+            {
+                "id": "release-existing",
+                "title": "Here I Am (Draft)",
+                "release_date": "2026-05-20",
+                "status": "draft",
+                "label_name": "Label One",
+                "upc": None,
+                "primary_artists": ["Artist One"],
+                "primary_artists_full": [{"name": "Artist One"}],
+                "tracks": [{"track_number": 1, "title": "Here I Am", "isrc": None}],
+                "imported_from_catalog": False,
+            }
+        ]),
+        users=FakeCollection([
+            {
+                "_id": "user-1",
+                "email": "artist@example.com",
+                "name": "Artist One User",
+                "artist_name": "Artist One",
+                "label_name": None,
+                "role": "artist",
+                "team_id": None,
+            }
+        ]),
+    )
+    monkeypatch.setattr(server, "db", fake_db)
+
+    result = run(server.build_live_catalog_scan_result(csv_content))
+
+    assert result["missing_count"] == 1
+    assert result["missing"][0]["link_candidates"][0]["id"] == "release-existing"
+
+
+def test_link_live_catalog_release_to_existing_updates_catalog_codes(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "id": "release-link-me",
+            "title": "Here I Am",
+            "release_date": "2026-05-20",
+            "status": "approved",
+            "label_name": "Label One",
+            "upc": None,
+            "isrc": None,
+            "catalog_number": None,
+            "catalog_source_release_id": None,
+            "tracks": [{"track_number": 1, "title": "Here I Am", "isrc": None}],
+        }
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner", "plan": "enterprise", "has_paid_subscription": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.AdminLiveCatalogLinkRequest(
+        existing_release_id="release-link-me",
+        source_release_id="live-100",
+        catalog_number="CAT-100",
+        upc="111111111111",
+        primary_artist="Artist One",
+        release_title="Here I Am",
+        release_date="2026-05-29",
+        release_format="Single",
+        release_link="https://too.fm/here-i-am",
+        tracks=[server.AdminCatalogImportTrack(track_number=1, title="Here I Am", isrc="QZAAA1111111")],
+    )
+
+    result = run(server.link_live_catalog_release_to_existing(payload, make_request()))
+    stored = fake_db.releases.docs["release-link-me"]
+
+    assert result["message"] == "Live catalog metadata linked to the existing release"
+    assert stored["catalog_source_release_id"] == "live-100"
+    assert stored["catalog_number"] == "CAT-100"
+    assert stored["upc"] == "111111111111"
+    assert stored["tracks"][0]["isrc"] == "QZAAA1111111"
+    assert stored["isrc"] == "QZAAA1111111"
+
+
+def test_update_admin_release_codes_updates_release_and_tracks(monkeypatch):
+    fake_db = FakeDB([
+        {
+            "id": "release-code-update",
+            "title": "Code Update",
+            "status": "distributed",
+            "upc": None,
+            "isrc": None,
+            "tracks": [
+                {"track_number": 1, "title": "Song One", "isrc": None},
+                {"track_number": 2, "title": "Song Two", "isrc": None},
+            ],
+        }
+    ])
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "log_activity_event", lambda *_args, **_kwargs: asyncio.sleep(0))
+
+    async def fake_user(_request):
+        return {"_id": "admin-1", "role": "owner", "plan": "enterprise", "has_paid_subscription": True}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+
+    payload = server.AdminReleaseCodesUpdateRequest(
+        upc="123456789012",
+        isrc="QZAAA1111111",
+        tracks=[
+            server.AdminReleaseCodesTrackUpdate(track_number=1, isrc="QZAAA1111111"),
+            server.AdminReleaseCodesTrackUpdate(track_number=2, isrc="QZAAA1111112"),
+        ],
+    )
+
+    result = run(server.update_admin_release_codes("release-code-update", payload, make_request()))
+    stored = fake_db.releases.docs["release-code-update"]
+
+    assert result["message"] == "Release codes updated"
+    assert stored["status"] == "distributed"
+    assert stored["upc"] == "123456789012"
+    assert stored["isrc"] == "QZAAA1111111"
+    assert stored["tracks"][0]["isrc"] == "QZAAA1111111"
+    assert stored["tracks"][1]["isrc"] == "QZAAA1111112"
+
+
 def test_upload_routes_replace_existing_files(monkeypatch, tmp_path):
     audio_dir = tmp_path / "audio"
     artwork_dir = tmp_path / "artwork"

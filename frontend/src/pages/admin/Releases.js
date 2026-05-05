@@ -58,6 +58,21 @@ const getSuggestedUserLabel = (user) => {
   return user.artist_name || user.label_name || user.name || user.email || '';
 };
 
+const sanitizeEditableCode = (value) => {
+  if (!value || value === 'Not Assigned') return '';
+  return value;
+};
+
+const buildReleaseCodeDraft = (release) => ({
+  upc: sanitizeEditableCode(release?.upc),
+  isrc: sanitizeEditableCode(release?.isrc),
+  tracks: (release?.tracks || []).map((track, index) => ({
+    track_number: track?.track_number || index + 1,
+    title: track?.title || `Track ${track?.track_number || index + 1}`,
+    isrc: sanitizeEditableCode(track?.isrc),
+  })),
+});
+
 const sortSectionsByPlan = (items = []) => [...items].sort((left, right) => {
   const leftRank = left?.plan_rank ?? Math.min(...(left?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
   const rightRank = right?.plan_rank ?? Math.min(...(right?.groups || []).map((group) => getPlanSortRank(getGroupPlan(group))));
@@ -87,12 +102,25 @@ export default function AdminReleases() {
   const [catalogSyncingStatuses, setCatalogSyncingStatuses] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [catalogSuccess, setCatalogSuccess] = useState('');
+  const [catalogLinkSelections, setCatalogLinkSelections] = useState({});
+  const [catalogLinkingKey, setCatalogLinkingKey] = useState('');
+  const [releaseCodeDrafts, setReleaseCodeDrafts] = useState({});
+  const [codeSavingId, setCodeSavingId] = useState('');
 
   const loadLibrary = useCallback(async () => {
     setError('');
     try {
       const { data } = await adminAPI.getReleaseLibrary();
       setSections(Array.isArray(data) ? data : []);
+      const nextDrafts = {};
+      (Array.isArray(data) ? data : []).forEach((section) => {
+        (section.groups || []).forEach((group) => {
+          (group.releases || []).forEach((release) => {
+            nextDrafts[release.id] = buildReleaseCodeDraft(release);
+          });
+        });
+      });
+      setReleaseCodeDrafts(nextDrafts);
     } catch (err) {
       console.error('Failed to load admin release library:', err);
       setError(err.response?.data?.detail || 'Failed to load release library.');
@@ -118,6 +146,12 @@ export default function AdminReleases() {
         (data?.missing || []).map((item) => [
           getCatalogPreviewKey(item),
           item?.target_user_email || item?.user_email || '',
+        ]),
+      ));
+      setCatalogLinkSelections(Object.fromEntries(
+        (data?.missing || []).map((item) => [
+          getCatalogPreviewKey(item),
+          item?.link_candidates?.[0]?.id || '',
         ]),
       ));
     } catch (err) {
@@ -311,6 +345,89 @@ export default function AdminReleases() {
     }
   }, [catalogFile, loadLibrary, scanCatalogFile]);
 
+  const handleLinkCatalogItem = useCallback(async (item) => {
+    const itemKey = getCatalogPreviewKey(item);
+    const existingReleaseId = (catalogLinkSelections[itemKey] || '').trim();
+    if (!existingReleaseId) {
+      setCatalogError('Choose an existing release to link first.');
+      return;
+    }
+
+    setCatalogLinkingKey(itemKey);
+    setCatalogError('');
+    setCatalogSuccess('');
+    try {
+      await adminAPI.linkLiveCatalogReleaseToExisting({
+        existing_release_id: existingReleaseId,
+        source_release_id: item.source_release_id || undefined,
+        user_email: item.user_email || undefined,
+        catalog_number: item.catalog_number || undefined,
+        upc: item.upc || undefined,
+        primary_artist: item.primary_artist || undefined,
+        release_title: item.release_title,
+        release_date: item.release_date || undefined,
+        original_release_date: item.original_release_date || undefined,
+        release_format: item.release_format || undefined,
+        label_name: item.label_name || undefined,
+        language: item.language || undefined,
+        explicit: Boolean(item.explicit),
+        c_line: item.c_line || undefined,
+        p_line: item.p_line || undefined,
+        artwork_url: item.artwork_url || undefined,
+        release_link: item.release_link || undefined,
+        tracks: (item.tracks || []).map((track) => ({
+          source_track_id: track.source_track_id || undefined,
+          track_number: track.track_number || undefined,
+          title: track.title,
+          version: track.version || undefined,
+          isrc: track.isrc || undefined,
+          preview_url: track.preview_url || undefined,
+        })),
+      });
+      setCatalogSuccess(`Linked "${item.release_title}" to the selected existing release.`);
+      await Promise.all([
+        loadLibrary(),
+        catalogFile ? scanCatalogFile(catalogFile) : Promise.resolve(),
+      ]);
+    } catch (err) {
+      console.error('Failed to link live catalog release:', err);
+      setCatalogError(err.response?.data?.detail || 'Failed to link the live catalog release.');
+    } finally {
+      setCatalogLinkingKey('');
+    }
+  }, [catalogFile, catalogLinkSelections, loadLibrary, scanCatalogFile]);
+
+  const updateReleaseCodeDraft = useCallback((releaseId, updater) => {
+    setReleaseCodeDrafts((current) => {
+      const base = current[releaseId] || { upc: '', isrc: '', tracks: [] };
+      const nextValue = typeof updater === 'function' ? updater(base) : updater;
+      return { ...current, [releaseId]: nextValue };
+    });
+  }, []);
+
+  const handleSaveReleaseCodes = useCallback(async (release) => {
+    const draft = releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release);
+    setCodeSavingId(release.id);
+    setError('');
+    setCatalogSuccess('');
+    try {
+      await adminAPI.updateReleaseCodes(release.id, {
+        upc: draft.upc || undefined,
+        isrc: draft.isrc || undefined,
+        tracks: (draft.tracks || []).map((track) => ({
+          track_number: track.track_number,
+          isrc: track.isrc || undefined,
+        })),
+      });
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to save release codes:', err);
+      setError(err.response?.data?.detail || 'Failed to save release codes.');
+    } finally {
+      setCodeSavingId('');
+    }
+  }, [loadLibrary, releaseCodeDrafts]);
+
   return (
     <Layout>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -494,6 +611,39 @@ export default function AdminReleases() {
                                 {catalogImportingKey === itemKey ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                                 Import To User
                               </Button>
+                              {!!item.link_candidates?.length && (
+                                <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 p-3">
+                                  <p className="text-xs font-medium text-[#8fc2ff]">Link To Existing Release By Artist / ISRC</p>
+                                  <p className="mt-1 text-[11px] text-[#b9d8ff]/80">
+                                    Use this when the song already exists in our system and you just want to attach the live catalog metadata and ISRCs.
+                                  </p>
+                                  <select
+                                    value={catalogLinkSelections[itemKey] || ''}
+                                    onChange={(event) => setCatalogLinkSelections((current) => ({
+                                      ...current,
+                                      [itemKey]: event.target.value,
+                                    }))}
+                                    className="mt-3 w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none"
+                                  >
+                                    <option value="">Choose existing release</option>
+                                    {(item.link_candidates || []).map((candidate) => (
+                                      <option key={candidate.id} value={candidate.id}>
+                                        {candidate.title} • {(candidate.primary_artists || []).join(', ') || 'Unknown artist'} • {candidate.matching_track_isrc_count} ISRC match{candidate.matching_track_isrc_count === 1 ? '' : 'es'}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => handleLinkCatalogItem(item)}
+                                    disabled={!catalogLinkSelections[itemKey] || catalogLinkingKey === itemKey}
+                                    className="mt-3 w-full border-[#0070f3]/20 bg-black/20 text-[#cfe6ff] hover:bg-[#0070f3]/15"
+                                  >
+                                    {catalogLinkingKey === itemKey ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                                    Link Existing Release
+                                  </Button>
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -623,6 +773,83 @@ export default function AdminReleases() {
                                     <TrackList tracks={release.tracks} title="Songs in this album" />
                                   </div>
                                 )}
+                                <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
+                                  <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                                    <div>
+                                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Admin Codes</p>
+                                      <p className="mt-1 text-xs text-gray-400">Assign release UPC / ISRC and track ISRCs here without sending the release back into review.</p>
+                                    </div>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      onClick={() => handleSaveReleaseCodes(release)}
+                                      disabled={codeSavingId === release.id}
+                                      className="border-[#0070f3]/20 text-[#cfe6ff] hover:bg-[#0070f3]/10"
+                                    >
+                                      {codeSavingId === release.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                                      Save Codes
+                                    </Button>
+                                  </div>
+
+                                  <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                    <div>
+                                      <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">UPC</p>
+                                      <Input
+                                        value={(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).upc}
+                                        onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
+                                          ...current,
+                                          upc: event.target.value,
+                                        }))}
+                                        placeholder="Assign UPC"
+                                        className="bg-surface border-white/10 text-white"
+                                      />
+                                    </div>
+                                    <div>
+                                      <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">Release ISRC</p>
+                                      <Input
+                                        value={(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).isrc}
+                                        onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
+                                          ...current,
+                                          isrc: event.target.value,
+                                        }))}
+                                        placeholder="Assign release ISRC"
+                                        className="bg-surface border-white/10 text-white"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {!!release.tracks?.length && (
+                                    <div className="mt-4 grid gap-3">
+                                      {(releaseCodeDrafts[release.id] || buildReleaseCodeDraft(release)).tracks.map((track, index) => (
+                                        <div key={`${release.id}-code-track-${track.track_number || index + 1}`} className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-3">
+                                          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                                            <div className="min-w-0">
+                                              <p className="text-sm font-medium text-white">
+                                                {track.track_number || index + 1}. {track.title}
+                                              </p>
+                                            </div>
+                                            <div className="w-full lg:w-80">
+                                              <p className="mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">Track ISRC</p>
+                                              <Input
+                                                value={track.isrc}
+                                                onChange={(event) => updateReleaseCodeDraft(release.id, (current) => ({
+                                                  ...current,
+                                                  tracks: (current.tracks || []).map((entry, entryIndex) => (
+                                                    entryIndex === index
+                                                      ? { ...entry, isrc: event.target.value }
+                                                      : entry
+                                                  )),
+                                                }))}
+                                                placeholder="Assign track ISRC"
+                                                className="bg-surface border-white/10 text-white"
+                                              />
+                                            </div>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
 
                               <div className="flex flex-wrap gap-2">

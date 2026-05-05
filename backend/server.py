@@ -13270,6 +13270,38 @@ class AdminCatalogImportRequest(BaseModel):
     releases: List[AdminCatalogImportReleaseSelection]
 
 
+class AdminLiveCatalogLinkRequest(BaseModel):
+    existing_release_id: str
+    source_release_id: Optional[str] = None
+    user_email: Optional[str] = None
+    catalog_number: Optional[str] = None
+    upc: Optional[str] = None
+    primary_artist: Optional[str] = None
+    release_title: str
+    release_date: Optional[str] = None
+    original_release_date: Optional[str] = None
+    release_format: Optional[str] = None
+    label_name: Optional[str] = None
+    language: Optional[str] = None
+    explicit: Optional[bool] = None
+    c_line: Optional[str] = None
+    p_line: Optional[str] = None
+    artwork_url: Optional[str] = None
+    release_link: Optional[str] = None
+    tracks: List[AdminCatalogImportTrack] = []
+
+
+class AdminReleaseCodesTrackUpdate(BaseModel):
+    track_number: Optional[int] = None
+    isrc: Optional[str] = None
+
+
+class AdminReleaseCodesUpdateRequest(BaseModel):
+    upc: Optional[str] = None
+    isrc: Optional[str] = None
+    tracks: List[AdminReleaseCodesTrackUpdate] = []
+
+
 class CollaboratorSplitResponseUpdate(BaseModel):
     status: str
 
@@ -25955,6 +25987,179 @@ def _collect_catalog_track_isrcs(tracks: List[dict]) -> List[str]:
     })
 
 
+def _release_candidate_artist_names(release: dict) -> List[str]:
+    names = []
+    for name in extract_artist_names(release):
+        normalized = normalize_import_artist_text(name)
+        if normalized:
+            names.append(normalized)
+    assigned = normalize_import_artist_text(release.get("assigned_artist_name"))
+    if assigned:
+        names.append(assigned)
+    return list(dict.fromkeys(names))
+
+
+def summarize_catalog_link_candidate(release: dict, catalog_group: Optional[dict] = None) -> dict:
+    candidate_track_isrcs = {
+        sanitize_export_code(track.get("isrc"))
+        for track in (release.get("tracks") or [])
+        if sanitize_export_code(track.get("isrc"))
+    }
+    catalog_track_isrcs = set(_collect_catalog_track_isrcs((catalog_group or {}).get("tracks") or []))
+    overlap = sorted(candidate_track_isrcs.intersection(catalog_track_isrcs))
+    return {
+        "id": release.get("id"),
+        "title": release.get("title"),
+        "primary_artists": extract_artist_names(release),
+        "status": release.get("status"),
+        "release_date": release.get("release_date"),
+        "label_name": release.get("label_name"),
+        "upc": sanitize_display_code(release.get("upc")),
+        "track_count": len(release.get("tracks") or []),
+        "track_titles": [
+            {
+                "track_number": track.get("track_number"),
+                "title": track.get("title"),
+                "isrc": sanitize_display_code(track.get("isrc")),
+            }
+            for track in (release.get("tracks") or [])[:8]
+        ],
+        "matching_track_isrc_count": len(overlap),
+        "matching_track_isrcs": overlap[:8],
+    }
+
+
+def build_live_catalog_link_candidates(group: dict, releases: List[dict], *, limit: int = 8) -> List[dict]:
+    catalog_artists = {
+        normalize_import_artist_text(name)
+        for name in (group.get("primary_artists") or split_catalog_artists(group.get("primary_artist")))
+        if normalize_import_artist_text(name)
+    }
+    if not catalog_artists:
+        return []
+
+    ranked = []
+    catalog_track_isrcs = set(_collect_catalog_track_isrcs(group.get("tracks") or []))
+    catalog_track_count = len(group.get("tracks") or [])
+    catalog_release_format = normalize_release_format_label(group.get("release_format"))
+    catalog_title = normalize_import_text(group.get("release_title"))
+
+    for release in releases:
+        candidate_artists = set(_release_candidate_artist_names(release))
+        if not candidate_artists.intersection(catalog_artists):
+            continue
+
+        candidate_tracks = release.get("tracks") or []
+        candidate_track_isrcs = {
+            sanitize_export_code(track.get("isrc"))
+            for track in candidate_tracks
+            if sanitize_export_code(track.get("isrc"))
+        }
+        overlap_count = len(candidate_track_isrcs.intersection(catalog_track_isrcs))
+        title_match = normalize_import_text(release.get("title")) == catalog_title and catalog_title != ""
+        same_track_count = len(candidate_tracks) == catalog_track_count and catalog_track_count > 0
+        same_format = normalize_release_format_label(infer_release_format(release)) == catalog_release_format and bool(catalog_release_format)
+        rank = (
+            0 if overlap_count > 0 else 1,
+            0 if title_match else 1,
+            0 if same_track_count else 1,
+            0 if same_format else 1,
+            0 if release.get("status") == "distributed" else 1,
+            (release.get("release_date") or "9999-12-31"),
+        )
+        ranked.append((rank, summarize_catalog_link_candidate(release, group)))
+
+    ranked.sort(key=lambda item: item[0])
+    return [candidate for _, candidate in ranked[:limit]]
+
+
+def build_live_catalog_link_update_fields(existing_release: dict, payload: dict) -> dict:
+    update_fields = {}
+    now = datetime.now(timezone.utc).isoformat()
+
+    source_release_id = str(payload.get("source_release_id") or "").strip()
+    if source_release_id and source_release_id != str(existing_release.get("catalog_source_release_id") or "").strip():
+        update_fields["catalog_source_release_id"] = source_release_id
+
+    catalog_number = str(payload.get("catalog_number") or "").strip()
+    if catalog_number and catalog_number != str(existing_release.get("catalog_number") or "").strip():
+        update_fields["catalog_number"] = catalog_number
+
+    catalog_upc = sanitize_export_code(payload.get("upc"))
+    if catalog_upc and catalog_upc != sanitize_export_code(existing_release.get("upc")):
+        update_fields["upc"] = catalog_upc
+
+    release_link = str(payload.get("release_link") or "").strip()
+    if release_link and release_link != str(existing_release.get("release_link") or "").strip():
+        update_fields["release_link"] = release_link
+
+    if payload.get("artwork_url") and not existing_release.get("artwork_external_url"):
+        update_fields["artwork_external_url"] = str(payload.get("artwork_url")).strip()
+
+    if payload.get("original_release_date") and not existing_release.get("original_release_date"):
+        update_fields["original_release_date"] = normalize_import_date(payload.get("original_release_date")) or existing_release.get("original_release_date")
+
+    tracks = copy.deepcopy(existing_release.get("tracks") or [])
+    catalog_tracks = payload.get("tracks") or []
+    tracks_changed = False
+
+    by_source_id = {
+        str(track.get("source_track_id") or "").strip(): track
+        for track in catalog_tracks
+        if str(track.get("source_track_id") or "").strip()
+    }
+    by_isrc = {
+        sanitize_export_code(track.get("isrc")): track
+        for track in catalog_tracks
+        if sanitize_export_code(track.get("isrc"))
+    }
+    by_title = {}
+    for track in catalog_tracks:
+        normalized_title = normalize_import_text(track.get("title"))
+        if normalized_title and normalized_title not in by_title:
+            by_title[normalized_title] = track
+
+    for index, track in enumerate(tracks):
+        if not isinstance(track, dict):
+            continue
+        matched_catalog_track = None
+        source_track_id = str(track.get("source_id") or track.get("track_id") or "").strip()
+        if source_track_id and source_track_id in by_source_id:
+            matched_catalog_track = by_source_id[source_track_id]
+        if matched_catalog_track is None:
+            existing_track_isrc = sanitize_export_code(track.get("isrc"))
+            if existing_track_isrc and existing_track_isrc in by_isrc:
+                matched_catalog_track = by_isrc[existing_track_isrc]
+        if matched_catalog_track is None:
+            normalized_title = normalize_import_text(track.get("title"))
+            if normalized_title and normalized_title in by_title:
+                matched_catalog_track = by_title[normalized_title]
+        if matched_catalog_track is None and len(tracks) == 1 and len(catalog_tracks) == 1:
+            matched_catalog_track = catalog_tracks[0]
+        if matched_catalog_track is None:
+            continue
+
+        catalog_isrc = sanitize_export_code(matched_catalog_track.get("isrc"))
+        if catalog_isrc and catalog_isrc != sanitize_export_code(track.get("isrc")):
+            track["isrc"] = catalog_isrc
+            tracks[index] = track
+            tracks_changed = True
+
+    if tracks_changed:
+        update_fields["tracks"] = tracks
+
+    if len(tracks) == 1:
+        single_track_isrc = sanitize_export_code((tracks[0] if tracks else {}).get("isrc"))
+        if single_track_isrc and single_track_isrc != sanitize_export_code(existing_release.get("isrc")):
+            update_fields["isrc"] = single_track_isrc
+
+    if update_fields:
+        update_fields["catalog_last_seen_at"] = now
+        update_fields["updated_at"] = now
+
+    return update_fields
+
+
 def find_live_catalog_existing_match(group: dict, index: dict) -> Optional[dict]:
     def resolve_unique(candidates: List[str], reason: str) -> Optional[dict]:
         unique_ids = sorted({candidate for candidate in candidates if candidate})
@@ -26267,6 +26472,7 @@ async def build_live_catalog_scan_result(decoded_csv: str) -> dict:
             **release,
             "suggested_user": serialize_catalog_import_user(suggested_user),
             "target_user_email": (suggested_user or {}).get("email") or release.get("user_email"),
+            "link_candidates": build_live_catalog_link_candidates(release, existing_releases),
         }
         match = find_live_catalog_existing_match(release, existing_index)
         if not match:
@@ -27269,6 +27475,104 @@ async def import_live_catalog_releases(payload: AdminCatalogImportRequest, reque
         "imported_releases": imported_releases,
         "skipped": skipped,
     }
+
+
+@api_router.post("/admin/catalog/live-releases/link-existing")
+async def link_live_catalog_release_to_existing(payload: AdminLiveCatalogLinkRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release_id = str(payload.existing_release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Choose an existing release to link")
+
+    existing_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not existing_release:
+        raise HTTPException(status_code=404, detail="Existing release not found")
+
+    update_fields = build_live_catalog_link_update_fields(existing_release, payload.model_dump())
+    if not update_fields:
+        return {
+            "message": "The selected release already has the same catalog metadata",
+            "release": summarize_catalog_release_match(existing_release),
+            "updated_fields": [],
+        }
+
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = {**existing_release, **update_fields}
+    await log_activity_event(
+        action="catalog_release_linked",
+        message=f'Linked live catalog metadata to "{updated_release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release,
+        metadata={
+            "source_release_id": payload.source_release_id,
+            "catalog_number": payload.catalog_number,
+            "link_source": "live_catalog_scan",
+            "updated_fields": sorted(update_fields.keys()),
+        },
+    )
+    return {
+        "message": "Live catalog metadata linked to the existing release",
+        "release": summarize_catalog_release_match(updated_release),
+        "updated_fields": sorted(update_fields.keys()),
+    }
+
+
+@api_router.patch("/admin/releases/{release_id}/codes")
+async def update_admin_release_codes(release_id: str, payload: AdminReleaseCodesUpdateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    update_fields = {}
+    normalized_upc = sanitize_export_code(payload.upc)
+    normalized_isrc = sanitize_export_code(payload.isrc)
+    if normalized_upc != sanitize_export_code(release.get("upc")):
+        update_fields["upc"] = normalized_upc or None
+    if normalized_isrc != sanitize_export_code(release.get("isrc")):
+        update_fields["isrc"] = normalized_isrc or None
+
+    tracks = copy.deepcopy(release.get("tracks") or [])
+    tracks_changed = False
+    provided_by_number = {
+        int(track.track_number): sanitize_export_code(track.isrc)
+        for track in (payload.tracks or [])
+        if track.track_number is not None and int(track.track_number or 0) > 0
+    }
+    if provided_by_number:
+        for index, track in enumerate(tracks):
+            track_number = int(track.get("track_number") or index + 1)
+            if track_number not in provided_by_number:
+                continue
+            next_isrc = provided_by_number[track_number] or None
+            if sanitize_export_code(track.get("isrc")) != (next_isrc or ""):
+                track["isrc"] = next_isrc
+                tracks[index] = track
+                tracks_changed = True
+
+    if tracks_changed:
+        update_fields["tracks"] = tracks
+        if len(tracks) == 1 and sanitize_export_code((tracks[0] if tracks else {}).get("isrc")) != sanitize_export_code(update_fields.get("isrc", release.get("isrc"))):
+            update_fields["isrc"] = sanitize_export_code((tracks[0] if tracks else {}).get("isrc")) or None
+
+    if not update_fields:
+        return {"message": "No code changes were needed", "release": serialize_release(release)}
+
+    update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    await log_activity_event(
+        action="release_codes_updated",
+        message=f'Updated UPC / ISRC codes for "{updated_release.get("title", "Untitled Release")}".',
+        actor=user,
+        release=updated_release,
+        metadata={"updated_fields": sorted(update_fields.keys())},
+    )
+    return {"message": "Release codes updated", "release": serialize_release(updated_release)}
 
 
 # Admin Special Access Requests

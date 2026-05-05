@@ -442,7 +442,9 @@ export const adminAPI = {
     });
   },
   importLiveCatalogReleases: (data) => api.post('/admin/catalog/live-releases/import', data),
+  linkLiveCatalogReleaseToExisting: (data) => api.post('/admin/catalog/live-releases/link-existing', data),
   getReleaseLibrary: () => api.get('/admin/releases/library'),
+  updateReleaseCodes: (id, data) => api.patch(`/admin/releases/${id}/codes`, data),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   getVevoChannels: (status) => api.get('/admin/vevo-channels', { params: status ? { status } : undefined }),
   getVevoSignups: (status) => api.get('/admin/vevo-signups', { params: status ? { status } : undefined }),
