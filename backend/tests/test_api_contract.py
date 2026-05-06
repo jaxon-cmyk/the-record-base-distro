@@ -1551,6 +1551,10 @@ def test_run_audio_qc_check_allows_short_outro_silence(monkeypatch):
 
 
 def test_run_chromaprint_check_marks_missing_fpcalc_unavailable(monkeypatch):
+    async def fake_preflight(_audio_path):
+        return {"passed": True, "available": True, "reason": "Audio preflight passed."}
+
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: None)
     result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
 
@@ -3488,6 +3492,9 @@ def test_store_chromaprint_catalog_entries_adds_album_summary_for_multitrack_rel
 
 
 def test_run_chromaprint_check_passes_when_no_match(monkeypatch):
+    async def fake_preflight(_audio_path):
+        return {"passed": True, "available": True, "reason": "Audio preflight passed."}
+
     class FakeCatalog:
         async def find_one(self, *args, **kwargs):
             return None
@@ -3499,6 +3506,7 @@ def test_run_chromaprint_check_passes_when_no_match(monkeypatch):
         def exists(self):
             return True
 
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
     monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
         "fingerprint": "abc123",
@@ -3515,6 +3523,9 @@ def test_run_chromaprint_check_passes_when_no_match(monkeypatch):
 
 
 def test_run_chromaprint_check_flags_catalog_match(monkeypatch):
+    async def fake_preflight(_audio_path):
+        return {"passed": True, "available": True, "reason": "Audio preflight passed."}
+
     class FakeCatalog:
         async def find_one(self, *args, **kwargs):
             return {
@@ -3533,6 +3544,7 @@ def test_run_chromaprint_check_flags_catalog_match(monkeypatch):
         def exists(self):
             return True
 
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
     monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
         "fingerprint": "abc123",
@@ -3549,6 +3561,9 @@ def test_run_chromaprint_check_flags_catalog_match(monkeypatch):
 
 
 def test_run_chromaprint_check_flags_partial_catalog_match_with_timeline(monkeypatch):
+    async def fake_preflight(_audio_path):
+        return {"passed": True, "available": True, "reason": "Audio preflight passed."}
+
     class FakeCursor:
         def __init__(self, items):
             self.items = items
@@ -3587,6 +3602,7 @@ def test_run_chromaprint_check_flags_partial_catalog_match_with_timeline(monkeyp
                 }
             ])
 
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
     monkeypatch.setattr(server, "_run_fpcalc_json", lambda *args, **kwargs: {
         "fingerprint": "abc123",
@@ -3608,6 +3624,9 @@ def test_run_chromaprint_check_flags_partial_catalog_match_with_timeline(monkeyp
 
 
 def test_run_chromaprint_check_rebuilds_missing_raw_fingerprint_for_short_instrumental_snippet(monkeypatch):
+    async def fake_preflight(_audio_path):
+        return {"passed": True, "available": True, "reason": "Audio preflight passed."}
+
     class FakeCursor:
         def __init__(self, items):
             self.items = items
@@ -3660,6 +3679,7 @@ def test_run_chromaprint_check_rebuilds_missing_raw_fingerprint_for_short_instru
             "raw": {"fingerprint": "catalog-fp", "duration": 60.0},
         }
 
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
     monkeypatch.setattr(server, "resolve_media_binary", lambda *args, **kwargs: "/usr/bin/fpcalc")
     monkeypatch.setattr(server, "_run_fpcalc_json", fake_fpcalc)
     monkeypatch.setattr(server, "build_public_upload_url", lambda value: f"https://cdn.example.test{value}")
@@ -3671,6 +3691,19 @@ def test_run_chromaprint_check_rebuilds_missing_raw_fingerprint_for_short_instru
     assert result["raw"]["match"]["match_type"] == "partial"
     assert result["raw"]["match"]["match_timeline"] == "0:12 - 0:48"
     assert result["raw"]["match"]["audio_url"] == "https://cdn.example.test/catalog/track.wav"
+
+
+def test_run_chromaprint_check_fails_audio_preflight(monkeypatch):
+    async def fake_preflight(_audio_path):
+        return {"passed": False, "available": True, "reason": "Uploaded file is not a valid audio stream."}
+
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
+
+    result = asyncio.run(server.run_chromaprint_check("/tmp/audio.wav"))
+
+    assert result["passed"] is False
+    assert result["available"] is True
+    assert "valid audio stream" in result["reason"].lower()
 
 
 def test_run_metadata_match_check_flags_spotify_isrc_match(monkeypatch):

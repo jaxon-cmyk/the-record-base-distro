@@ -1666,6 +1666,136 @@ def test_upload_track_audio_rejects_invalid_track_list(monkeypatch, tmp_path):
     assert "track list is invalid" in exc.value.detail.lower()
 
 
+def test_upload_track_audio_streams_to_disk_and_queues_scan(monkeypatch, tmp_path):
+    release = {
+        "id": "release-streamed-audio",
+        "user_id": "user-1",
+        "team_id": None,
+        "owner_approval_required": False,
+        "tracks": [{"title": "Track 1"}],
+    }
+    fake_db = SimpleNamespace(releases=FakeReleaseUploadsCollection([release]))
+    monkeypatch.setattr(server, "db", fake_db)
+
+    async def fake_user(_request):
+        return {"_id": "user-1", "role": "artist"}
+
+    monkeypatch.setattr(server, "get_current_user", fake_user)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "build_public_upload_url", lambda value: f"https://cdn.example.test/{Path(value).name}")
+
+    target_path = tmp_path / "release-streamed-audio_track_1.mp3"
+    monkeypatch.setattr(server, "get_track_audio_file_path", lambda *_args, **_kwargs: target_path)
+    monkeypatch.setattr(server, "get_track_audio_file_candidates", lambda *_args, **_kwargs: [target_path])
+
+    stream_call = {}
+
+    async def fake_stream_upload(file, path, *, max_bytes, chunk_size, size_error_detail):
+        stream_call["filename"] = file.filename
+        stream_call["path"] = path
+        stream_call["max_bytes"] = max_bytes
+        stream_call["chunk_size"] = chunk_size
+        stream_call["size_error_detail"] = size_error_detail
+        path.write_bytes(b"chunked-audio")
+        return len(b"chunked-audio")
+
+    monkeypatch.setattr(server, "stream_upload_file_to_path", fake_stream_upload)
+
+    queued_tasks = []
+
+    def add_task(func, *args, **kwargs):
+        queued_tasks.append((func, args, kwargs))
+
+    upload = make_upload("track1.mp3", b"audio-data", content_type="audio/mpeg")
+    response = run(
+        server.upload_track_audio(
+            "release-streamed-audio",
+            1,
+            make_request(),
+            SimpleNamespace(add_task=add_task),
+            upload,
+        )
+    )
+
+    saved_release = fake_db.releases.docs["release-streamed-audio"]
+
+    assert response["scan_status"] == "queued"
+    assert response["message"] == "Track audio uploaded and queued for scanning"
+    assert stream_call["chunk_size"] == server.UPLOAD_STREAM_CHUNK_SIZE_BYTES
+    assert stream_call["max_bytes"] == 200 * 1024 * 1024
+    assert stream_call["size_error_detail"] == "Audio file exceeds the 200MB upload limit"
+    assert saved_release["tracks"][0]["audio_size_bytes"] == len(b"chunked-audio")
+    assert saved_release["tracks"][0]["audio_path"] == str(target_path)
+    assert queued_tasks == [
+        (
+            server.process_release_audio_scan_background,
+            ("release-streamed-audio", str(target_path)),
+            {"track_number": 1},
+        )
+    ]
+
+
+def test_process_release_audio_scan_background_flags_invalid_audio(monkeypatch):
+    recorded = {"logs": [], "states": []}
+
+    async def fake_preflight(_audio_path):
+        return {"passed": False, "available": True, "reason": "Uploaded file is not a valid audio stream."}
+
+    async def fake_log(release_id, message, *, audio_path=None, track_number=None):
+        recorded["logs"].append((release_id, message, audio_path, track_number))
+
+    async def fake_set_state(release_id, status, reason, details=None):
+        recorded["states"].append((release_id, status, reason, details))
+
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
+    monkeypatch.setattr(server, "log_scan_health_issue", fake_log)
+    monkeypatch.setattr(server, "set_release_moderation_state", fake_set_state)
+
+    run(server.process_release_audio_scan_background("release-bad-audio", "/tmp/bad.wav", track_number=3))
+
+    assert recorded["logs"] == [
+        ("release-bad-audio", "Uploaded file is not a valid audio stream.", "/tmp/bad.wav", 3)
+    ]
+    assert recorded["states"][0][0] == "release-bad-audio"
+    assert recorded["states"][0][1] == "FLAGGED"
+    assert "valid audio stream" in recorded["states"][0][2].lower()
+
+
+def test_process_release_audio_scan_background_marks_scan_failure(monkeypatch):
+    recorded = {"logs": [], "states": []}
+
+    async def fake_preflight(_audio_path):
+        return {"passed": True, "available": True, "reason": "Audio preflight passed."}
+
+    async def fake_pipeline(_release_id):
+        raise RuntimeError("fpcalc crashed")
+
+    async def fake_log(release_id, message, *, audio_path=None, track_number=None):
+        recorded["logs"].append((release_id, message, audio_path, track_number))
+
+    async def fake_set_state(release_id, status, reason, details=None):
+        recorded["states"].append((release_id, status, reason, details))
+
+    monkeypatch.setattr(server, "run_audio_preflight_check", fake_preflight)
+    monkeypatch.setattr(server, "run_release_moderation_pipeline", fake_pipeline)
+    monkeypatch.setattr(server, "log_scan_health_issue", fake_log)
+    monkeypatch.setattr(server, "set_release_moderation_state", fake_set_state)
+
+    run(server.process_release_audio_scan_background("release-scan-failure", "/tmp/audio.wav", track_number=1))
+
+    assert recorded["logs"] == [
+        ("release-scan-failure", "Audio scan failed: fpcalc crashed", "/tmp/audio.wav", 1)
+    ]
+    assert recorded["states"] == [
+        (
+            "release-scan-failure",
+            "FAILED",
+            "Audio scan failed.",
+            {"audio_path": "/tmp/audio.wav", "track_number": 1, "error": "fpcalc crashed"},
+        )
+    ]
+
+
 class FakeArtistProfilesCollection:
     def __init__(self, docs):
         self.docs = [dict(doc) for doc in docs]

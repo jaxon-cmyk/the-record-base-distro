@@ -27,6 +27,7 @@ import csv
 import io
 import zipfile
 import asyncio
+import aiofiles
 import smtplib
 import subprocess
 import base64
@@ -66,6 +67,13 @@ stripe.api_key = STRIPE_API_KEY
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+SYSTEM_HEALTH_LOG_PATH = Path(
+    os.environ.get(
+        "SYSTEM_HEALTH_LOG_PATH",
+        str(Path(__file__).resolve().parent.parent / "system_health.log"),
+    )
+)
+UPLOAD_STREAM_CHUNK_SIZE_BYTES = 1024 * 1024
 
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
@@ -218,7 +226,7 @@ CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO
 CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
 CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPCALC_TIMEOUT_SECONDS", "45")))
 CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
-CHROMAPRINT_MAX_CONCURRENT_JOBS = max(1, int(os.environ.get("CHROMAPRINT_MAX_CONCURRENT_JOBS", "1") or 1))
+CHROMAPRINT_MAX_CONCURRENT_JOBS = min(2, max(1, int(os.environ.get("CHROMAPRINT_MAX_CONCURRENT_JOBS", "2") or 2)))
 MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
 WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
@@ -4759,18 +4767,38 @@ async def upload_image_file(file: UploadFile, *, upload_dir: Path, url_prefix: s
     }
 
 
-async def stream_upload_file_to_path(file: UploadFile, path: Path, *, max_bytes: int, chunk_size: int = 8 * 1024 * 1024) -> int:
+async def append_system_health_log(message: str) -> None:
+    SYSTEM_HEALTH_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    async with aiofiles.open(SYSTEM_HEALTH_LOG_PATH, "a", encoding="utf-8") as handle:
+        await handle.write(f"{datetime.now(timezone.utc).isoformat()} {message}\n")
+
+
+async def log_scan_health_issue(release_id: str, message: str, *, audio_path: Optional[str] = None, track_number: Optional[int] = None) -> None:
+    context_parts = [f"release_id={release_id}"]
+    if track_number is not None:
+        context_parts.append(f"track_number={track_number}")
+    if audio_path:
+        context_parts.append(f"audio_path={audio_path}")
+    context = " ".join(context_parts)
+    logger.error("%s %s", context, message)
+    await append_system_health_log(f"{context} {message}")
+
+
+async def stream_upload_file_to_path(file: UploadFile, path: Path, *, max_bytes: int, chunk_size: int = UPLOAD_STREAM_CHUNK_SIZE_BYTES, size_error_detail: str = "Uploaded file exceeds the maximum supported size") -> int:
     bytes_written = 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as handle:
-        while True:
-            chunk = await file.read(chunk_size)
-            if not chunk:
-                break
-            bytes_written += len(chunk)
-            if bytes_written > max_bytes:
-                raise HTTPException(status_code=400, detail="Video file exceeds the 5GB upload limit")
-            handle.write(chunk)
+    try:
+        async with aiofiles.open(path, "wb") as handle:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                bytes_written += len(chunk)
+                if bytes_written > max_bytes:
+                    raise HTTPException(status_code=400, detail=size_error_detail)
+                await handle.write(chunk)
+    finally:
+        await file.close()
     return bytes_written
 
 
@@ -8460,6 +8488,8 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
         "reason": "No Chromaprint catalog match detected.",
         "raw": {"query": fpcalc_result["raw"]},
     }
+
+
 async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
     findings = []
     warnings = []
@@ -8590,6 +8620,41 @@ async def run_audio_qc_check(release: dict, track_target: dict) -> dict:
             "peak_count": peak_count,
             "tail_peak_db": tail_peak,
         },
+    }
+
+
+async def run_audio_preflight_check(audio_path: str) -> dict:
+    probe_result = await run_ffprobe_json(audio_path)
+    if not probe_result.get("passed"):
+        return {
+            "passed": False,
+            "available": probe_result.get("reason") != "ffprobe is not installed.",
+            "reason": probe_result.get("reason") or "ffprobe could not inspect the audio file.",
+            "raw_error": probe_result.get("raw_error"),
+        }
+
+    payload = probe_result.get("payload") or {}
+    audio_stream = next(
+        (
+            stream
+            for stream in payload.get("streams", [])
+            if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        ),
+        None,
+    )
+    if not audio_stream:
+        return {
+            "passed": False,
+            "available": True,
+            "reason": "Uploaded file is not a valid audio stream.",
+            "payload": payload,
+        }
+
+    return {
+        "passed": True,
+        "available": True,
+        "reason": "Audio preflight passed.",
+        "payload": payload,
     }
 
 
@@ -8724,11 +8789,61 @@ async def run_levenshtein_check(release: dict) -> dict:
 
 
 async def run_chromaprint_check(audio_path: str) -> dict:
+    preflight_result = await run_audio_preflight_check(audio_path)
+    if not preflight_result.get("passed"):
+        return {
+            "passed": None if preflight_result.get("available") is False else False,
+            "available": preflight_result.get("available", True),
+            "reason": preflight_result.get("reason") or "Audio preflight failed.",
+            "raw_error": preflight_result.get("raw_error"),
+        }
     return await _find_chromaprint_catalog_match(audio_path)
 
 
 async def run_acoustid_check(audio_path: str) -> dict:
     return await run_chromaprint_check(audio_path)
+
+
+async def process_release_audio_scan_background(release_id: str, audio_path: str, *, track_number: Optional[int] = None) -> None:
+    try:
+        preflight_result = await run_audio_preflight_check(audio_path)
+        if not preflight_result.get("passed"):
+            await log_scan_health_issue(
+                release_id,
+                preflight_result.get("reason") or "Audio preflight failed.",
+                audio_path=audio_path,
+                track_number=track_number,
+            )
+            await set_release_moderation_state(
+                release_id,
+                "FLAGGED",
+                preflight_result.get("reason") or "Audio preflight failed.",
+                {
+                    "audio_path": audio_path,
+                    "track_number": track_number,
+                    "preflight": preflight_result,
+                },
+            )
+            return
+
+        await run_release_moderation_pipeline(release_id)
+    except Exception as exc:
+        await log_scan_health_issue(
+            release_id,
+            f"Audio scan failed: {exc}",
+            audio_path=audio_path,
+            track_number=track_number,
+        )
+        await set_release_moderation_state(
+            release_id,
+            "FAILED",
+            "Audio scan failed.",
+            {
+                "audio_path": audio_path,
+                "track_number": track_number,
+                "error": str(exc),
+            },
+        )
 
 
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
@@ -9434,7 +9549,8 @@ async def run_release_moderation_pipeline(release_id: str):
         )
     except Exception as e:
         logger.error(f"Moderation pipeline failed for {release_id}: {e}")
-        await set_release_moderation_state(release_id, "FLAGGED", "Moderation pipeline error.", {"error": str(e)})
+        await log_scan_health_issue(release_id, f"Moderation pipeline failed: {e}")
+        await set_release_moderation_state(release_id, "FAILED", "Moderation pipeline error.", {"error": str(e)})
 
 
 async def run_video_distribution_moderation_pipeline(release_id: str):
@@ -19528,6 +19644,7 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
                 file,
                 temp_path,
                 max_bytes=5 * 1024 * 1024 * 1024,
+                size_error_detail="Video file exceeds the 5GB upload limit",
             )
             os.replace(temp_path, path)
         except Exception:
@@ -19686,14 +19803,16 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
             label="Audio file",
         )
 
-        content = await file.read()
-        if len(content) > 200 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Audio file exceeds the 200MB upload limit")
-
         path = get_track_audio_file_path(release_id, track_number, extension)
         temp_path = path.with_name(f"{path.name}.part")
         try:
-            temp_path.write_bytes(content)
+            bytes_written = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=200 * 1024 * 1024,
+                chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+                size_error_detail="Audio file exceeds the 200MB upload limit",
+            )
             os.replace(temp_path, path)
         except Exception:
             remove_file_if_exists(temp_path)
@@ -19707,8 +19826,9 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         track_entry["audio_uploaded"] = True
         track_entry["audio_url"] = build_public_upload_url(stored_path)
         track_entry["audio_original_filename"] = file.filename
-        track_entry["audio_size_bytes"] = len(content)
-        track_entry["audio_uploaded_at"] = datetime.now(timezone.utc).isoformat()
+        uploaded_at = datetime.now(timezone.utc).isoformat()
+        track_entry["audio_size_bytes"] = bytes_written
+        track_entry["audio_uploaded_at"] = uploaded_at
         first_track_path = tracks[0].get("audio_path") if tracks and isinstance(tracks[0], dict) else None
         moderation_status = "PENDING" if release.get("owner_approval_required") else "PROCESSING"
         await db.releases.update_one(
@@ -19720,15 +19840,25 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 "moderation_reason": None,
                 "moderation_checked_at": None,
                 "moderation_details": None,
-                "updated_at": datetime.now(timezone.utc).isoformat()
+                "updated_at": uploaded_at
             }}
         )
         if release.get("edit_baseline_snapshot"):
             await sync_release_edit_change_summary(release_id)
         if not release.get("owner_approval_required"):
-            background_tasks.add_task(run_release_moderation_pipeline, release_id)
+            background_tasks.add_task(
+                process_release_audio_scan_background,
+                release_id,
+                stored_path,
+                track_number=track_number,
+            )
 
-        return {"message": "Track audio uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+        return {
+            "message": "Track audio uploaded and queued for scanning",
+            "path": stored_path,
+            "url": build_public_upload_url(stored_path),
+            "scan_status": "queued" if not release.get("owner_approval_required") else "pending_owner_approval",
+        }
     except HTTPException:
         raise
     except Exception as exc:
