@@ -4424,6 +4424,74 @@ def test_payment_receipt_sends_once_per_transaction(monkeypatch):
     assert "Receipt Test User" in captured[0][2]
 
 
+def test_payment_receipt_uses_artist_plus_plan_name(monkeypatch):
+    captured = []
+
+    class FakePaymentTransactionsCollection:
+        def __init__(self, doc):
+            self.doc = dict(doc)
+
+        async def find_one_and_update(self, query, update, return_document=None):
+            receipt_status = self.doc.get("receipt_email_status")
+            if receipt_status not in {None, "failed"}:
+                return None
+            self.doc.update(update.get("$set", {}))
+            return dict(self.doc)
+
+        async def update_one(self, query, update):
+            self.doc.update(update.get("$set", {}))
+
+    class FakeUsersCollection:
+        async def find_one(self, query, projection=None):
+            return {"name": "Artist Plus User", "email": "artistplus@example.com"}
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured.append((to_email, subject, html))
+        return {"sent": True}
+
+    fake_transaction = {
+        "id": "txn_artist_plus",
+        "user_id": "user_artist_plus",
+        "user_email": "artistplus@example.com",
+        "amount_total": 500,
+        "currency": "usd",
+        "purpose": "plan_subscription",
+        "plan": "manager",
+        "payment_status": "paid",
+        "created_at": "2026-04-22T00:00:00+00:00",
+    }
+
+    monkeypatch.setattr(server.db, "payment_transactions", FakePaymentTransactionsCollection(fake_transaction), raising=False)
+    monkeypatch.setattr(server.db, "users", FakeUsersCollection(), raising=False)
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+
+    asyncio.run(server.send_payment_receipt_email_for_transaction(fake_transaction))
+
+    assert len(captured) == 1
+    assert captured[0][0] == "artistplus@example.com"
+    assert "Your receipt for Artist+ Plan Subscription" in captured[0][1]
+    assert "Artist+ Plan Subscription" in captured[0][2]
+
+
+def test_build_fallback_receipt_line_items_uses_config_display_names():
+    priority_display_name = server.PRIORITY_RELEASE_CONFIG["display_name"]
+    cover_display_name = server.COVER_SONG_LICENSE_CONFIG["display_name"]
+
+    items = server.build_fallback_receipt_line_items(
+        {
+            "purpose": "release_addons",
+            "currency": "usd",
+            "release_title": "Neon Nights",
+            "selected_addons": ["priority_release", "cover_song_license"],
+        }
+    )
+
+    descriptions = [item["description"] for item in items]
+
+    assert f'{priority_display_name} for "Neon Nights"' in descriptions
+    assert f'{cover_display_name} for "Neon Nights"' in descriptions
+
+
 def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("mail down")

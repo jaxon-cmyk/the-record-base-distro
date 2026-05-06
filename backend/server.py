@@ -9716,27 +9716,28 @@ def get_payment_receipt_item_label(transaction: dict) -> str:
     purpose = (transaction.get("purpose") or "plan_subscription").strip().lower()
     plan = (transaction.get("plan") or "").strip().lower()
     if purpose == "video_distribution":
-        return "Video Distribution"
+        return VIDEO_DISTRIBUTION_CONFIG["display_name"]
     if purpose == "vevo_channel_creation":
-        return "Vevo Channel Creation"
+        return VEVO_CHANNEL_CREATION_CONFIG["display_name"]
     if purpose == "vevo_channel_signup":
-        return "Vevo Setup Fee"
+        return VEVO_CHANNEL_CREATION_CONFIG["display_name"]
     if purpose == "priority_release":
-        return "Priority Release"
+        return PRIORITY_RELEASE_CONFIG["display_name"]
     if purpose == "artist_site_purchase":
-        return "Artist Website"
+        return "Artist Website Forever"
     if purpose == "release_addons":
         addons = transaction.get("selected_addons") or []
         labels = []
         if "priority_release" in addons or transaction.get("priority_release_selected"):
-            labels.append("Priority Release")
+            labels.append(PRIORITY_RELEASE_CONFIG["display_name"])
         if "cover_song_license" in addons or transaction.get("cover_song_license_selected"):
-            labels.append("Cover Song Licensing")
+            labels.append(COVER_SONG_LICENSE_CONFIG["display_name"])
         if labels:
             return " + ".join(labels)
         return "Release Add-Ons"
-    if plan in {"label", "manager", "growth", "enterprise"}:
-        return f"{plan.title()} Plan Subscription"
+    plan_config = PAID_PLAN_CONFIG.get(plan)
+    if plan_config:
+        return f'{plan_config["display_name"]} Plan Subscription'
     return "Subscription Payment"
 
 
@@ -9794,7 +9795,7 @@ def build_fallback_receipt_line_items(transaction: dict) -> List[dict]:
     if purpose == "release_addons":
         if transaction.get("priority_release_selected") or "priority_release" in (transaction.get("selected_addons") or []):
             line_items.append({
-                "description": "Priority Release",
+                "description": PRIORITY_RELEASE_CONFIG["display_name"],
                 "quantity": 1,
                 "unit_amount": PRIORITY_RELEASE_CONFIG["amount_cents"],
                 "amount_subtotal": PRIORITY_RELEASE_CONFIG["amount_cents"],
@@ -9803,7 +9804,7 @@ def build_fallback_receipt_line_items(transaction: dict) -> List[dict]:
             })
         if transaction.get("cover_song_license_selected") or "cover_song_license" in (transaction.get("selected_addons") or []):
             line_items.append({
-                "description": "Cover Song Licensing",
+                "description": COVER_SONG_LICENSE_CONFIG["display_name"],
                 "quantity": 1,
                 "unit_amount": COVER_SONG_LICENSE_CONFIG["amount_cents"],
                 "amount_subtotal": COVER_SONG_LICENSE_CONFIG["amount_cents"],
