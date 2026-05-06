@@ -11309,6 +11309,13 @@ def get_admin_plan_label(plan: Optional[str]) -> str:
     return ADMIN_PLAN_LABELS.get(normalized, (normalized or "Unknown").title())
 
 
+def get_plan_display_name(plan: Optional[str]) -> str:
+    normalized = (plan or "").strip().lower()
+    if normalized in PAID_PLAN_CONFIG:
+        return PAID_PLAN_CONFIG[normalized]["display_name"]
+    return get_admin_plan_label(normalized)
+
+
 def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
     if not value:
         return None
@@ -12041,7 +12048,7 @@ async def cancel_paid_subscription_for_user(user: dict, admin: dict, reason: Opt
 
 
 async def send_trial_offer_email(*, to_email: str, user_name: Optional[str], plan: str, billing_url: str, expires_at: Optional[str]) -> Optional[dict]:
-    plan_label = plan.title()
+    plan_label = get_plan_display_name(plan)
     safe_name = escape(user_name or "there")
     safe_url = escape(billing_url)
     safe_expires = escape(expires_at or "soon")
@@ -12072,7 +12079,7 @@ async def send_trial_offer_email(*, to_email: str, user_name: Optional[str], pla
 
 
 def render_trial_status_email_html(*, heading: str, body: str, plan: str, billing_url: str, trial_ends_at: Optional[str], cta_label: str, helper_text: str) -> str:
-    plan_label = plan.title()
+    plan_label = get_plan_display_name(plan)
     safe_url = escape(billing_url)
     safe_plan = escape(plan_label)
     safe_trial_ends = escape(trial_ends_at or "soon")
@@ -12098,7 +12105,7 @@ def render_trial_status_email_html(*, heading: str, body: str, plan: str, billin
 
 
 async def send_trial_activated_email(*, to_email: str, user_name: Optional[str], plan: str, billing_url: str, trial_ends_at: Optional[str]) -> Optional[dict]:
-    plan_label = plan.title()
+    plan_label = get_plan_display_name(plan)
     safe_name = escape(user_name or "there")
     html = render_trial_status_email_html(
         heading="Your free trial is active",
@@ -12117,7 +12124,7 @@ async def send_trial_activated_email(*, to_email: str, user_name: Optional[str],
 
 
 async def send_trial_reminder_email(*, to_email: str, user_name: Optional[str], plan: str, billing_url: str, trial_ends_at: Optional[str], days_left: int) -> Optional[dict]:
-    plan_label = plan.title()
+    plan_label = get_plan_display_name(plan)
     safe_name = escape(user_name or "there")
     day_label = "day" if days_left == 1 else "days"
     html = render_trial_status_email_html(

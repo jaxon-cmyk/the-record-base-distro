@@ -4492,6 +4492,32 @@ def test_build_fallback_receipt_line_items_uses_config_display_names():
     assert f'{cover_display_name} for "Neon Nights"' in descriptions
 
 
+async def test_send_trial_offer_email_uses_artist_plus_plan_name(monkeypatch):
+    captured = {}
+
+    async def fake_send_notification_email(to_email, subject, html):
+        captured["to_email"] = to_email
+        captured["subject"] = subject
+        captured["html"] = html
+        return {"sent": True}
+
+    monkeypatch.setattr(server, "send_notification_email", fake_send_notification_email)
+
+    result = await server.send_trial_offer_email(
+        to_email="artistplus@example.com",
+        user_name="Artist Plus User",
+        plan="manager",
+        billing_url="https://therecordbase.com/billing",
+        expires_at="2026-05-12T00:00:00+00:00",
+    )
+
+    assert result == {"sent": True}
+    assert captured["to_email"] == "artistplus@example.com"
+    assert "Artist+" in captured["subject"]
+    assert "Manager" not in captured["subject"]
+    assert "Artist+" in captured["html"]
+
+
 def test_safe_career_application_email_swallows_mail_errors(monkeypatch):
     async def boom(*args, **kwargs):
         raise RuntimeError("mail down")
