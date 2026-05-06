@@ -13499,6 +13499,12 @@ class AdminBanUserRequest(BaseModel):
     reason: Optional[str] = None
 
 
+class AdminRiskScoreUpdate(BaseModel):
+    score: Optional[int] = None
+    reason: Optional[str] = None
+    clear_override: bool = False
+
+
 class AdminCancelSubscriptionRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -13634,6 +13640,144 @@ def normalize_release_workflow_status(release: dict) -> str:
     if release.get("status") == "pending":
         return "team_review" if release.get("owner_approval_required") else "pending"
     return release.get("status", "draft")
+
+
+def get_release_owner_key(release: dict) -> str:
+    return str(release.get("user_id") or release.get("owner_user_id") or "")
+
+
+def get_release_risk_event_status(release: dict) -> str:
+    status = (release.get("status") or "").strip().lower()
+    if status == "pending_distribution":
+        return "approved"
+    return status
+
+
+def get_risk_score_label(score: int) -> dict:
+    if score >= 75:
+        return {"tier": "high", "label": "High Risk"}
+    if score >= 45:
+        return {"tier": "medium", "label": "Review"}
+    return {"tier": "low", "label": "Low Risk"}
+
+
+def normalize_manual_risk_score(value: Any) -> Optional[int]:
+    if value in (None, ""):
+        return None
+    try:
+        score = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Risk score must be a number from 0 to 100")
+    if score < 0 or score > 100:
+        raise HTTPException(status_code=400, detail="Risk score must be between 0 and 100")
+    return score
+
+
+def build_owner_risk_profile(releases: List[dict], owner: Optional[dict] = None) -> dict:
+    counts = {
+        "total": 0,
+        "pending": 0,
+        "approved": 0,
+        "distributed": 0,
+        "rejected": 0,
+        "store_rejected": 0,
+        "verification_requested": 0,
+        "moderation_flagged": 0,
+        "approval_overrides": 0,
+    }
+    recent_releases = []
+
+    for release in releases:
+        counts["total"] += 1
+        status = get_release_risk_event_status(release)
+        if status in counts:
+            counts[status] += 1
+        if (release.get("verification_status") or "").strip().lower() in {"requested", "responded"}:
+            counts["verification_requested"] += 1
+        if (release.get("moderation_status") or "").strip().upper() == "FLAGGED":
+            counts["moderation_flagged"] += 1
+        if release.get("approval_override") or release.get("distribution_override"):
+            counts["approval_overrides"] += 1
+
+        recent_releases.append({
+            "id": release.get("id"),
+            "title": release.get("title") or "Untitled Release",
+            "status": release.get("status") or "unknown",
+            "release_date": release.get("release_date"),
+            "created_at": release.get("created_at"),
+            "moderation_status": release.get("moderation_status"),
+            "rejection_reason": release.get("store_rejection_reason") or release.get("rejection_reason"),
+        })
+
+    accepted_count = counts["approved"] + counts["distributed"]
+    negative_count = counts["rejected"] + counts["store_rejected"]
+    decision_count = accepted_count + negative_count
+    rejection_rate = (negative_count / decision_count) if decision_count else 0
+
+    score = 100
+    score += counts["rejected"] * 12
+    score += counts["store_rejected"] * 16
+    score += counts["verification_requested"] * 5
+    score += counts["moderation_flagged"] * 9
+    score += counts["approval_overrides"] * 4
+    score += round(rejection_rate * 20)
+    score -= accepted_count * 12
+    if accepted_count >= 5 and negative_count == 0:
+        score -= 15
+    if accepted_count >= 10 and negative_count == 0:
+        score -= 10
+    score = max(0, min(100, int(score)))
+
+    automated_score = score
+    manual_score = normalize_manual_risk_score(owner.get("risk_score_override")) if owner else None
+    if manual_score is not None:
+        score = manual_score
+
+    score_label = get_risk_score_label(score)
+
+    reasons = []
+    positive_signals = []
+    if manual_score is not None:
+        reasons.append(f"Manual admin score set to {manual_score}")
+    if counts["total"] == 0:
+        reasons.append("New account with no release history")
+    if counts["store_rejected"]:
+        reasons.append(f"{counts['store_rejected']} store rejection{'s' if counts['store_rejected'] != 1 else ''}")
+    if counts["rejected"]:
+        reasons.append(f"{counts['rejected']} admin rejection{'s' if counts['rejected'] != 1 else ''}")
+    if counts["moderation_flagged"]:
+        reasons.append(f"{counts['moderation_flagged']} moderation flag{'s' if counts['moderation_flagged'] != 1 else ''}")
+    if counts["verification_requested"]:
+        reasons.append(f"{counts['verification_requested']} verification request{'s' if counts['verification_requested'] != 1 else ''}")
+    if counts["approval_overrides"]:
+        reasons.append(f"{counts['approval_overrides']} override approval/distribution event{'s' if counts['approval_overrides'] != 1 else ''}")
+    if counts["pending"]:
+        reasons.append(f"{counts['pending']} pending release{'s' if counts['pending'] != 1 else ''} needs review")
+    if accepted_count:
+        positive_signals.append(f"{accepted_count} accepted or distributed release{'s' if accepted_count != 1 else ''}")
+    if accepted_count >= 5 and negative_count == 0:
+        positive_signals.append("clean acceptance history")
+    if not reasons:
+        reasons.append("No elevated risk signals found")
+
+    recent_releases.sort(key=lambda item: item.get("created_at") or "", reverse=True)
+    return {
+        "score": score,
+        "automated_score": automated_score,
+        "manual_score": manual_score,
+        "manual_score_reason": owner.get("risk_score_override_reason") if owner else None,
+        "manual_score_updated_at": owner.get("risk_score_override_at") if owner else None,
+        "manual_score_updated_by": str(owner.get("risk_score_override_by")) if owner and owner.get("risk_score_override_by") else None,
+        "is_manual_score": manual_score is not None,
+        "tier": score_label["tier"],
+        "label": score_label["label"],
+        "counts": counts,
+        "rejection_rate": round(rejection_rate, 3),
+        "reasons": reasons[:6],
+        "positive_signals": positive_signals[:4],
+        "owner": build_admin_owner_payload(owner),
+        "recent_releases": recent_releases[:6],
+    }
 
 
 def build_admin_queue_ai_summary_source(release: dict) -> dict:
@@ -22575,6 +22719,152 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
         serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
         serialized_releases.append(serialized)
     return serialized_releases
+
+
+@api_router.get("/admin/risk-queue")
+async def get_admin_risk_queue(request: Request, minimum_score: int = Query(0, ge=0, le=100)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    risk_statuses = [
+        "pending",
+        "approved",
+        "pending_distribution",
+        "distributed",
+        "rejected",
+        "store_rejected",
+    ]
+    releases = await db.releases.find(
+        {"status": {"$in": risk_statuses}},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(5000)
+
+    admin_risk_excluded_roles = [
+        "owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco",
+        "admin", "qc_officer", "support_agent",
+    ]
+    users = await db.users.find(
+        {"role": {"$nin": admin_risk_excluded_roles}},
+        {"password_hash": 0},
+    ).to_list(5000)
+
+    releases_by_owner = {str(owner.get("_id")): [] for owner in users if owner.get("_id") is not None}
+    for release in releases:
+        owner_key = get_release_owner_key(release)
+        if not owner_key:
+            continue
+        releases_by_owner.setdefault(owner_key, []).append(release)
+
+    owner_map = {str(owner.get("_id")): owner for owner in users if owner.get("_id") is not None}
+    missing_owner_keys = [owner_key for owner_key in releases_by_owner if owner_key not in owner_map]
+    for owner_key in missing_owner_keys:
+        try:
+            owner = await find_admin_owner_record(owner_key, {"password_hash": 0})
+        except Exception:
+            owner = None
+        if owner:
+            owner_map[owner_key] = owner
+
+    profiles = []
+    for owner_key, owner_releases in releases_by_owner.items():
+        profile = build_owner_risk_profile(owner_releases, owner_map.get(owner_key))
+        if profile["score"] < minimum_score:
+            continue
+        profile["owner"]["id"] = profile["owner"].get("id") or owner_key
+        profiles.append(profile)
+
+    profiles.sort(
+        key=lambda profile: (
+            -profile["score"],
+            -profile["counts"].get("pending", 0),
+            profile["owner"].get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
+            (profile["owner"].get("name") or profile["owner"].get("email") or "").lower(),
+        )
+    )
+    return {
+        "items": profiles[:250],
+        "summary": {
+            "total_accounts": len(profiles),
+            "high_risk": sum(1 for profile in profiles if profile["tier"] == "high"),
+            "medium_risk": sum(1 for profile in profiles if profile["tier"] == "medium"),
+            "low_risk": sum(1 for profile in profiles if profile["tier"] == "low"),
+        },
+        "scoring": {
+            "baseline": 100,
+            "new_account_score": 100,
+            "raises": [
+                "New accounts with no release history",
+                "Admin rejections",
+                "Store rejections",
+                "Moderation flags",
+                "Verification requests",
+                "Override approvals or distribution",
+                "Pending releases waiting on review",
+            ],
+            "lowers": [
+                "Approved releases",
+                "Distributed releases",
+                "Clean acceptance history",
+                "Manual admin override when set below the automated score",
+            ],
+            "manual_override": "Admins can set a manual score from 0 to 100. The automated score remains visible for context.",
+        },
+    }
+
+
+@api_router.patch("/admin/risk-queue/{user_id}")
+async def update_admin_risk_score(user_id: str, payload: AdminRiskScoreUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    resolved_user_id = resolve_user_record_id(user_id)
+    target = await db.users.find_one({"_id": resolved_user_id}, {"password_hash": 0})
+    if not target and resolved_user_id != user_id:
+        target = await db.users.find_one({"_id": str(user_id)}, {"password_hash": 0})
+        resolved_user_id = str(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    if payload.clear_override:
+        update_doc = {
+            "$unset": {
+                "risk_score_override": "",
+                "risk_score_override_reason": "",
+                "risk_score_override_at": "",
+                "risk_score_override_by": "",
+            },
+            "$set": {"updated_at": now},
+        }
+        await db.users.update_one({"_id": resolved_user_id}, update_doc)
+        return {"message": "Manual risk score cleared"}
+
+    score = normalize_manual_risk_score(payload.score)
+    if score is None:
+        raise HTTPException(status_code=400, detail="Risk score is required")
+
+    reason = (payload.reason or "").strip()
+    await db.users.update_one(
+        {"_id": resolved_user_id},
+        {
+            "$set": {
+                "risk_score_override": score,
+                "risk_score_override_reason": reason or None,
+                "risk_score_override_at": now,
+                "risk_score_override_by": user.get("_id"),
+                "updated_at": now,
+            }
+        },
+    )
+    await log_audit_event(
+        actor_user=user,
+        action="authorized",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note=f"Set manual risk score to {score}",
+        department="Compliance",
+        occurred_at=datetime.now(timezone.utc),
+    )
+    return {"message": "Manual risk score updated", "score": score}
 
 
 @api_router.get("/admin/vevo-channels")

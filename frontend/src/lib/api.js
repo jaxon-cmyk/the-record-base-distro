@@ -450,6 +450,8 @@ export const adminAPI = {
   getVevoSignups: (status) => api.get('/admin/vevo-signups', { params: status ? { status } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
+  getRiskQueue: (minimumScore = 0) => api.get('/admin/risk-queue', { params: { minimum_score: minimumScore } }),
+  updateRiskScore: (userId, data) => api.patch(`/admin/risk-queue/${userId}`, data),
   generateCareerListing: (data) => api.post('/admin/careers/listings/generate', data),
   getTakedowns: () => api.get('/admin/takedowns'),
   getTakedownSummary: () => api.get('/admin/takedowns/summary'),

@@ -85,6 +85,7 @@ import ManagerSolutions from "./pages/solutions/Manager";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
+import AdminRiskQueue from "./pages/admin/RiskQueue";
 import AdminReleases from "./pages/admin/Releases";
 import AdminBank from "./pages/admin/Bank";
 import AdminBilling from "./pages/admin/Billing";
@@ -460,6 +461,11 @@ function App() {
           <Route path="/admin/queue" element={
             <AdminRoute requiredRoles={adminPanelRoles.queue}>
               <AdminQueue />
+            </AdminRoute>
+          } />
+          <Route path="/admin/risk-queue" element={
+            <AdminRoute requiredRoles={adminPanelRoles.queue}>
+              <AdminRiskQueue />
             </AdminRoute>
           } />
           <Route path="/admin/releases" element={
