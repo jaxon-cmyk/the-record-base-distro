@@ -18,6 +18,7 @@ This repo expects:
 
 - `ops/nginx/therecordbase.conf`
 - `ops/systemd/therecordbase-backend.service`
+- `ops/pm2/record-base-api.config.cjs`
 
 ## Oracle VM commands
 
@@ -87,6 +88,28 @@ journalctl -u therecordbase-backend -n 100 --no-pager
 ```
 
 You should get a `200` response from `/api/`.
+
+### Optional: Run the backend with PM2 instead of systemd
+
+If you prefer PM2, use the repo config so it starts the backend from the project virtualenv instead of `/usr/bin/python3`.
+
+```bash
+cd /home/ubuntu/the-record-base-distro
+pm2 delete record-base-api || true
+pm2 start ops/pm2/record-base-api.config.cjs
+pm2 save
+pm2 status
+pm2 logs record-base-api --lines 100
+```
+
+If PM2 still reports `No module named uvicorn`, install the backend dependencies into the repo virtualenv and retry:
+
+```bash
+cd /home/ubuntu/the-record-base-distro
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+pm2 restart record-base-api
+```
 
 ### 6. Install the nginx server block and make it the default
 
