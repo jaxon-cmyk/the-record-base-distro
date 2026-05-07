@@ -192,6 +192,11 @@ export default function Home() {
                   See Pricing
                 </Button>
               </Link>
+              <Link to="/demo">
+                <Button size="lg" variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                  View Demo
+                </Button>
+              </Link>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-4 text-sm text-gray-300">

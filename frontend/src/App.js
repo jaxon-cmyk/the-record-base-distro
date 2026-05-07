@@ -34,6 +34,7 @@ import DMCA from "./pages/DMCA";
 import TrustSafety from "./pages/TrustSafety";
 import Maintenance from "./pages/Maintenance";
 import ProductSuite from "./pages/ProductSuite";
+import PublicDemo from "./pages/PublicDemo";
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
 import HowDistributionWorks from "./pages/HowDistributionWorks";
@@ -239,6 +240,7 @@ function App() {
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/product-suite" element={<ProductSuite />} />
+          <Route path="/demo" element={<PublicDemo />} />
           <Route path="/case-studies" element={<CaseStudies />} />
           <Route path="/book-demo" element={<BookDemo />} />
           <Route path="/how-distribution-works" element={<HowDistributionWorks />} />
