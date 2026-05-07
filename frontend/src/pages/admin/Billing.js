@@ -51,11 +51,11 @@ function statusBadge(user) {
   if (issueStatuses.has(status)) {
     return <span className="inline-flex items-center rounded-full bg-red-500/20 px-2.5 py-1 text-xs font-medium text-red-300">{issueStatuses.get(status)}</span>;
   }
-  if (trialOfferStatus === 'preselected') {
-    return <span className="inline-flex items-center rounded-full bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300">Preselected</span>;
-  }
   if (user?.has_paid_subscription) {
     return <span className="inline-flex items-center rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">Active</span>;
+  }
+  if (trialOfferStatus === 'preselected') {
+    return <span className="inline-flex items-center rounded-full bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300">Preselected</span>;
   }
   if ((user?.plan || '').toLowerCase() === 'enterprise') {
     return <span className="inline-flex items-center rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-300">Enterprise</span>;
@@ -435,13 +435,13 @@ export default function AdminBilling() {
                           ? 'Stripe has flagged this billing account for attention.'
                           : selectedUser.subscription_status === 'trialing'
                           ? 'This account is in a Stripe trial period.'
-                          : selectedUser.trial_offer_status === 'preselected'
-                          ? 'This account has been preselected for a 7-day free trial.'
                           : selectedUser.has_paid_subscription
                           ? 'This account currently has a live paid subscription.'
+                          : selectedUser.trial_offer_status === 'preselected'
+                          ? 'This account has been preselected for a 7-day free trial.'
                           : 'This account is not on a live paid subscription right now.'}
                       </p>
-                      {selectedUser.trial_offer_status === 'preselected' && selectedUser.trial_offer_expires_at && (
+                      {!selectedUser.has_paid_subscription && selectedUser.trial_offer_status === 'preselected' && selectedUser.trial_offer_expires_at && (
                         <p className="text-xs text-cyan-100">
                           Trial offer expires {formatDate(selectedUser.trial_offer_expires_at)}.
                         </p>

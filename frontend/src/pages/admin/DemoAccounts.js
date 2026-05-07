@@ -45,6 +45,21 @@ function buildCredentialText(account) {
   ].filter(Boolean).join('\n');
 }
 
+function getApiErrorMessage(err, fallback) {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => item?.msg || item?.message || JSON.stringify(item))
+      .filter(Boolean)
+      .join(' ');
+  }
+  if (detail && typeof detail === 'object') {
+    return detail.msg || detail.message || JSON.stringify(detail);
+  }
+  return err?.message || fallback;
+}
+
 export default function AdminDemoAccounts() {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -66,7 +81,7 @@ export default function AdminDemoAccounts() {
       const { data } = await adminAPI.getDemoAccounts();
       setAccounts(Array.isArray(data) ? data : []);
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to load demo accounts.');
+      toast.error(getApiErrorMessage(err, 'Failed to load demo accounts.'));
     } finally {
       setLoading(false);
     }
@@ -152,7 +167,7 @@ export default function AdminDemoAccounts() {
       }
       await loadAccounts();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not save demo account.');
+      toast.error(getApiErrorMessage(err, 'Could not save demo account.'));
     } finally {
       setSaving(false);
     }
@@ -168,7 +183,7 @@ export default function AdminDemoAccounts() {
       toast.success('Password reset. Copy it now before closing.');
       await loadAccounts();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not reset password.');
+      toast.error(getApiErrorMessage(err, 'Could not reset password.'));
     } finally {
       setSaving(false);
     }
@@ -182,7 +197,7 @@ export default function AdminDemoAccounts() {
       toast.success('Demo account deleted.');
       await loadAccounts();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not delete demo account.');
+      toast.error(getApiErrorMessage(err, 'Could not delete demo account.'));
     } finally {
       setSaving(false);
     }

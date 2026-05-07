@@ -11111,6 +11111,7 @@ async def get_current_user(request: Request) -> dict:
         user["_id"] = str(user["_id"])
         user.pop("password_hash", None)
         subscription = await get_active_paid_subscription_best_effort(user)
+        await reconcile_trial_offer_after_paid_subscription(user, subscription)
         user["active_paid_plan"] = subscription.get("plan") if subscription else None
         user["has_paid_subscription"] = bool(subscription)
         user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
@@ -11520,6 +11521,41 @@ def get_trial_offer_state(user: dict) -> Optional[dict]:
     }
 
 
+def get_paid_subscription_activation_update(plan: str, now: str, subscription_status: str = "active") -> dict:
+    return {
+        "plan": plan,
+        "active_paid_plan": plan,
+        "has_paid_subscription": True,
+        "plan_upgraded_at": now,
+        "subscription_status": subscription_status,
+        "subscription_canceled_at": None,
+        "subscription_canceled_reason": None,
+        "subscription_canceled_by": None,
+        "trial_offer_status": "claimed",
+        "trial_offer_claimed_at": now,
+        "trial_offer_dismissed_for_date": None,
+        "trial_offer_dismissed_at": None,
+        "updated_at": now,
+    }
+
+
+async def reconcile_trial_offer_after_paid_subscription(user: dict, subscription: Optional[dict]) -> None:
+    if not subscription:
+        return
+    if (user.get("trial_offer_status") or "").strip().lower() != "preselected":
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "trial_offer_status": "claimed",
+        "trial_offer_claimed_at": user.get("trial_offer_claimed_at") or now,
+        "trial_offer_dismissed_for_date": None,
+        "trial_offer_dismissed_at": None,
+        "updated_at": now,
+    }
+    await db.users.update_one({"_id": resolve_user_record_id(user.get("_id"))}, {"$set": update_fields})
+    user.update(update_fields)
+
+
 def parse_stripe_timestamp(value) -> Optional[datetime]:
     if value is None or value == "":
         return None
@@ -11634,6 +11670,17 @@ async def update_billing_state_from_stripe_status(
             "subscription_cancel_at_period_end": bool(cancel_at_period_end),
             "subscription_current_period_end": current_period_end_value,
         })
+        txn_plan = (txn.get("plan") or "").strip().lower() if txn else ""
+        if txn_plan in SELF_SERVE_PAID_PLANS:
+            user_update.update({
+                "plan": txn_plan,
+                "active_paid_plan": txn_plan,
+                "has_paid_subscription": True,
+                "trial_offer_status": "claimed",
+                "trial_offer_claimed_at": now,
+                "trial_offer_dismissed_for_date": None,
+                "trial_offer_dismissed_at": None,
+            })
         if normalized_stripe_status == "trialing":
             user_update.update({
                 "trial_reminder_email_status": None,
@@ -11798,13 +11845,14 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
             payment_status=payment_status,
         )
         if normalized_status in {"active", "trialing"} and plan in SELF_SERVE_PAID_PLANS:
+            activated_at = datetime.now(timezone.utc).isoformat()
             await db.users.update_one(
                 {"_id": resolve_user_record_id(user_id)},
-                {"$set": {
-                    "plan": plan,
-                    "active_paid_plan": plan,
-                    "updated_at": now,
-                }},
+                {"$set": get_paid_subscription_activation_update(
+                    plan,
+                    activated_at,
+                    "active" if normalized_status == "active" else "trialing",
+                )},
             )
         if normalized_status == "trialing" and plan in SELF_SERVE_PAID_PLANS and txn and txn.get("trial_offer_applied"):
             await send_trial_activation_email_for_transaction({**txn, "trial_offer_plan": txn.get("trial_offer_plan") or plan})
@@ -11832,13 +11880,11 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
             payment_status=payment_status,
         )
         if payment_status == "paid" and event_type in {"invoice.paid", "checkout.session.completed", "payment_intent.succeeded"}:
+            activated_plan = plan or (txn.get("plan") or "").strip().lower() or "artist"
+            activated_at = datetime.now(timezone.utc).isoformat()
             await db.users.update_one(
                 {"_id": resolve_user_record_id(user_id)},
-                {"$set": {
-                    "plan": plan or (txn.get("plan") or "").strip().lower() or "artist",
-                    "active_paid_plan": plan or (txn.get("plan") or "").strip().lower() or "artist",
-                    "updated_at": now,
-                }},
+                {"$set": get_paid_subscription_activation_update(activated_plan, activated_at, "active")},
             )
             if (plan or (txn.get("plan") or "").strip().lower()) == "enterprise" and txn.get("enterprise_application_id"):
                 await db.partner_applications.update_one(
@@ -14879,6 +14925,8 @@ DEFAULT_SITE_STAFF_CARDS = [
 
 
 class PartnerApplication(BaseModel):
+    contact_name: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
     instagram: Optional[str] = None
     spotify: Optional[str] = None
     youtube: Optional[str] = None
@@ -16680,16 +16728,10 @@ async def check_payment_status(session_id: str, request: Request):
                 plan = (txn.get("plan") or "label").strip().lower()
                 if plan not in SELF_SERVE_PAID_PLANS:
                     plan = "label"
+                activated_at = datetime.now(timezone.utc).isoformat()
                 await db.users.update_one(
                     {"_id": ObjectId(txn["user_id"])},
-                    {"$set": {
-                        "plan": plan,
-                        "plan_upgraded_at": datetime.now(timezone.utc).isoformat(),
-                        "subscription_status": "active",
-                        "subscription_canceled_at": None,
-                        "subscription_canceled_reason": None,
-                        "subscription_canceled_by": None,
-                    }}
+                    {"$set": get_paid_subscription_activation_update(plan, activated_at, "active")}
                 )
                 if (txn.get("upgrade_from_transaction_id") or "").strip():
                     await maybe_refund_previous_plan_for_upgrade(
@@ -17089,6 +17131,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         {"$set": {
             "plan": target_plan,
             "active_paid_plan": target_plan,
+            "has_paid_subscription": True,
             "plan_upgraded_at": now,
             "subscription_status": subscription_status,
             "subscription_cancel_at_period_end": cancel_at_period_end,
@@ -17096,6 +17139,10 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
             "subscription_canceled_at": None,
             "subscription_canceled_reason": None,
             "subscription_canceled_by": None,
+            "trial_offer_status": "claimed",
+            "trial_offer_claimed_at": now,
+            "trial_offer_dismissed_for_date": None,
+            "trial_offer_dismissed_at": None,
             "updated_at": now,
         }},
     )
@@ -17268,16 +17315,10 @@ async def stripe_webhook(request: Request):
                 
                 # Upgrade user plan
                 if user_id:
+                    activated_at = datetime.now(timezone.utc).isoformat()
                     await db.users.update_one(
                         {"_id": ObjectId(user_id)},
-                        {"$set": {
-                            "plan": plan,
-                            "plan_upgraded_at": datetime.now(timezone.utc).isoformat(),
-                            "subscription_status": "active",
-                            "subscription_canceled_at": None,
-                            "subscription_canceled_reason": None,
-                            "subscription_canceled_by": None,
-                        }}
+                        {"$set": get_paid_subscription_activation_update(plan, activated_at, "active")}
                     )
                 txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
                 if txn and (txn.get("upgrade_from_transaction_id") or "").strip():
@@ -17402,6 +17443,8 @@ async def apply_partner(application: PartnerApplication, request: Request):
 
     await create_plan_inquiry(user, PlanInquiryCreate(
         plan_type="partner",
+        contact_name=application.contact_name,
+        contact_email=application.contact_email,
         instagram=application.instagram,
         spotify=application.spotify,
         youtube=application.youtube,
@@ -23741,7 +23784,11 @@ async def approve_partner(app_id: str, request: Request):
         return {"message": "Enterprise application approved and checkout email sent", "email_sent": bool(user_email)}
 
     await db.partner_applications.update_one({"id": app_id}, {"$set": {"status": "approved", "processed_at": processed_at}})
-    await db.users.update_one({"_id": ObjectId(app["user_id"])}, {"$set": {"plan": approved_plan}})
+    linked_user_id = app.get("user_id")
+    user_upgraded = False
+    if linked_user_id and ObjectId.is_valid(str(linked_user_id)):
+        update_result = await db.users.update_one({"_id": ObjectId(str(linked_user_id))}, {"$set": {"plan": approved_plan}})
+        user_upgraded = bool(getattr(update_result, "modified_count", 0) or getattr(update_result, "matched_count", 0))
 
     # Send approval email
     if user_email:
@@ -23797,7 +23844,7 @@ async def approve_partner(app_id: str, request: Request):
         """
         await send_notification_email(to_email=user_email, subject=f"You're in! {plan_label} Plan Approved - The Record Base", html=html)
     
-    return {"message": f"{approved_plan.title()} inquiry approved", "email_sent": bool(user_email)}
+    return {"message": f"{approved_plan.title()} inquiry approved", "email_sent": bool(user_email), "user_upgraded": user_upgraded}
 
 @api_router.post("/admin/partners/{app_id}/reject")
 async def reject_partner(app_id: str, request: Request):
@@ -23895,6 +23942,7 @@ async def get_all_users(request: Request):
     users_list = []
     for u in users_cursor:
         subscription = await get_active_paid_subscription(u)
+        await reconcile_trial_offer_after_paid_subscription(u, subscription)
         u["active_paid_plan"] = subscription.get("plan") if subscription else None
         u["has_paid_subscription"] = bool(subscription)
         u["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
@@ -23907,6 +23955,7 @@ async def get_all_users(request: Request):
     return users_list
 
 
+@api_router.get("/admin/demo/accounts")
 @api_router.get("/admin/demo-accounts")
 async def get_demo_accounts(request: Request):
     admin = await get_current_user(request)
@@ -23919,6 +23968,7 @@ async def get_demo_accounts(request: Request):
     return [serialize_demo_account(record) for record in records]
 
 
+@api_router.post("/admin/demo/accounts")
 @api_router.post("/admin/demo-accounts")
 async def create_demo_account(payload: AdminDemoAccountCreateRequest, request: Request):
     admin = await get_current_user(request)
@@ -23973,6 +24023,7 @@ async def create_demo_account(payload: AdminDemoAccountCreateRequest, request: R
     return serialize_demo_account(created or {**user_doc, "_id": result.inserted_id}, include_password=password)
 
 
+@api_router.patch("/admin/demo/accounts/{account_id}")
 @api_router.patch("/admin/demo-accounts/{account_id}")
 async def update_demo_account(account_id: str, payload: AdminDemoAccountUpdateRequest, request: Request):
     admin = await get_current_user(request)
@@ -24011,6 +24062,7 @@ async def update_demo_account(account_id: str, payload: AdminDemoAccountUpdateRe
     return serialize_demo_account(updated, include_password=include_password)
 
 
+@api_router.delete("/admin/demo/accounts/{account_id}")
 @api_router.delete("/admin/demo-accounts/{account_id}")
 async def delete_demo_account(account_id: str, request: Request):
     admin = await get_current_user(request)

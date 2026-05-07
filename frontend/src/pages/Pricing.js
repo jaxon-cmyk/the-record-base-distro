@@ -435,6 +435,8 @@ const competitorComparisonRows = [
 ];
 
 const initialInquiryState = {
+  contactName: '',
+  contactEmail: '',
   instagram: '',
   spotify: '',
   youtube: '',
@@ -455,6 +457,21 @@ function getPlanCtaAction(planId) {
     label: 'label',
     enterprise: 'book_demo',
   }[planId] || 'signup';
+}
+
+function getApiErrorMessage(err, fallback) {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => item?.msg || item?.message || JSON.stringify(item))
+      .filter(Boolean)
+      .join(' ');
+  }
+  if (detail && typeof detail === 'object') {
+    return detail.msg || detail.message || JSON.stringify(detail);
+  }
+  return err?.message || fallback;
 }
 
 export default function Pricing() {
@@ -621,12 +638,18 @@ export default function Pricing() {
       setInquiryError('Please tell us about your goals and workflow.');
       return;
     }
+    if (activeInquiry === 'partner' && !user && (!form.contactName.trim() || !form.contactEmail.trim())) {
+      setInquiryError('Please add your name and email so we can follow up.');
+      return;
+    }
 
     setInquiryLoading(true);
     setInquiryError('');
     try {
       if (activeInquiry === 'partner') {
         await partnerAPI.apply({
+          contact_name: form.contactName || null,
+          contact_email: form.contactEmail || null,
           instagram: form.instagram || null,
           spotify: form.spotify || null,
           youtube: form.youtube || null,
@@ -649,7 +672,7 @@ export default function Pricing() {
       }
       setInquirySuccess(true);
     } catch (err) {
-      setInquiryError(err.response?.data?.detail || 'Failed to submit inquiry. Please try again.');
+      setInquiryError(getApiErrorMessage(err, 'Failed to submit inquiry. Please try again.'));
     } finally {
       setInquiryLoading(false);
     }
@@ -1192,6 +1215,19 @@ export default function Pricing() {
                   <p className="text-gray-400 text-sm">
                     {inquiryMeta.intro}
                   </p>
+
+                  {activeInquiry === 'partner' && !user && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-gray-400 text-xs">Name *</Label>
+                        <Input value={form.contactName} onChange={(e) => updateForm('contactName', e.target.value)} placeholder="Your name" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                      <div>
+                        <Label className="text-gray-400 text-xs">Email *</Label>
+                        <Input type="email" value={form.contactEmail} onChange={(e) => updateForm('contactEmail', e.target.value)} placeholder="you@example.com" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
+                      </div>
+                    </div>
+                  )}
 
                   {(activeInquiry === 'partner' || activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
                     <div className="grid grid-cols-2 gap-3">
