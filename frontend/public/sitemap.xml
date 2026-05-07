@@ -36,6 +36,66 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://therecordbase.com/how-distribution-works</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/why-switch</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/distrokid-alternative</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/tunecore-alternative</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/music-distribution-for-labels</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/release-command-center</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/smart-links</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/team-workflow</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/fan-crm</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/label-branding</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/bulk-upload</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/features/support-status</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://therecordbase.com/artists</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
@@ -61,6 +121,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://therecordbase.com/status</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://therecordbase.com/news</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
@@ -74,6 +139,11 @@
     <loc>https://therecordbase.com/contact</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://therecordbase.com/takedown</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.4</priority>
   </url>
   <url>
     <loc>https://therecordbase.com/privacy-policy</loc>

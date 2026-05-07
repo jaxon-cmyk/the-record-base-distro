@@ -794,19 +794,24 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     .map((release) => {
       const releaseDate = release.release_date ? new Date(release.release_date) : null;
       const isUpcoming = releaseDate && !Number.isNaN(releaseDate.getTime()) && releaseDate > new Date();
+      const isTakenDown = release.status === 'takedown_completed';
       const isBlocked = ['rejected', 'store_rejected', 'takedown_requested'].includes(release.status);
       const needsAction = release.status === 'draft' || release.status === 'owner_review' || isBlocked;
       return {
         ...release,
-        badge: isBlocked ? 'Needs Fix' : isUpcoming ? 'Scheduled' : needsAction ? 'Action Needed' : 'In Motion',
-        badgeClass: isBlocked
+        badge: isTakenDown ? 'Taken Down' : isBlocked ? 'Needs Fix' : isUpcoming ? 'Scheduled' : needsAction ? 'Action Needed' : 'In Motion',
+        badgeClass: isTakenDown
+          ? 'text-red-300 border-red-500/30 bg-red-500/10'
+          : isBlocked
           ? 'text-red-300 border-red-500/30 bg-red-500/10'
           : isUpcoming
           ? 'text-cyan-200 border-cyan-500/30 bg-cyan-500/10'
           : needsAction
           ? 'text-amber-200 border-amber-500/30 bg-amber-500/10'
           : 'text-emerald-200 border-emerald-500/30 bg-emerald-500/10',
-        helper: isBlocked
+        helper: isTakenDown
+          ? 'This release has been taken down from stores and remains saved in your catalog history.'
+          : isBlocked
           ? (release.store_rejection_reason || release.rejection_reason || 'Review this release before delivery can continue.')
           : release.status === 'draft'
           ? 'Finish assets and submit when you are ready.'

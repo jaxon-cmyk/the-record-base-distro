@@ -1615,14 +1615,32 @@ async def build_public_sitemap_entries() -> list[dict]:
         build_sitemap_url_entry("/", changefreq="daily", priority="1.0"),
         build_sitemap_url_entry("/pricing", changefreq="weekly", priority="0.9"),
         build_sitemap_url_entry("/compare", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/demo", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/product-suite", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/book-demo", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/case-studies", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/how-distribution-works", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/why-switch", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/distrokid-alternative", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/tunecore-alternative", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/music-distribution-for-labels", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/release-command-center", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/smart-links", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/team-workflow", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/fan-crm", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/label-branding", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/bulk-upload", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/features/support-status", changefreq="weekly", priority="0.7"),
         build_sitemap_url_entry("/artists", changefreq="weekly", priority="0.8"),
         build_sitemap_url_entry("/labels", changefreq="weekly", priority="0.8"),
         build_sitemap_url_entry("/managers", changefreq="weekly", priority="0.8"),
         build_sitemap_url_entry("/music-note-badge", changefreq="weekly", priority="0.7"),
         build_sitemap_url_entry("/support", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/status", changefreq="weekly", priority="0.6"),
         build_sitemap_url_entry("/news", changefreq="daily", priority="0.8"),
         build_sitemap_url_entry("/careers", changefreq="weekly", priority="0.7"),
         build_sitemap_url_entry("/contact", changefreq="monthly", priority="0.6"),
+        build_sitemap_url_entry("/takedown", changefreq="monthly", priority="0.4"),
         build_sitemap_url_entry("/privacy-policy", changefreq="yearly", priority="0.3"),
         build_sitemap_url_entry("/terms-of-service", changefreq="yearly", priority="0.3"),
         build_sitemap_url_entry("/copyright-policy", changefreq="yearly", priority="0.3"),
@@ -19854,10 +19872,8 @@ async def delete_release(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    local_only_statuses = {"draft", "owner_review", "pending", "approved", "rejected", "store_rejected"}
-    if release.get("status") in local_only_statuses:
-        if release.get("status") != "approved":
-            cleanup_release_files(release)
+    if release.get("status") == "draft":
+        cleanup_release_files(release)
         await db.releases.delete_one({"id": release_id})
         for collection_name in ("royalty_splits", "release_comments", "release_approval_requests", "activity_events", "pre_save_signups"):
             collection = getattr(db, collection_name, None)
@@ -19865,8 +19881,8 @@ async def delete_release(release_id: str, request: Request):
                 await collection.delete_many({"release_id": release_id})
         return {"message": "Draft release deleted"}
 
-    if release.get("status") == "takedown_requested":
-        return {"message": "Takedown already requested", "status": "takedown_requested", "takedown_date": release.get("takedown_date")}
+    if release.get("status") in {"takedown_requested", "takedown_completed"}:
+        return {"message": "Takedown already recorded", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
 
     request_date = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
@@ -19896,8 +19912,8 @@ async def request_takedown(release_id: str, request: Request):
     if release.get("status") in {"draft", "owner_review", "pending", "rejected", "store_rejected"}:
         raise HTTPException(status_code=400, detail="Only distributed releases can be sent to the takedown queue")
 
-    if release.get("status") == "takedown_requested":
-        return {"message": "Takedown already requested"}
+    if release.get("status") in {"takedown_requested", "takedown_completed"}:
+        return {"message": "Takedown already recorded", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
 
     request_date = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
@@ -23420,11 +23436,20 @@ async def purge_release(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
+    completed_at = datetime.now(timezone.utc).isoformat()
     await _delete_internal_approved_catalog_entries(release_id)
     await _delete_chromaprint_catalog_entries(release_id)
-    cleanup_release_files(release)
-    await db.releases.delete_one({"id": release_id})
-    return {"message": "Release purged"}
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "status": "takedown_completed",
+            "takedown_completed_at": completed_at,
+            "takedown_completed_by": user["_id"],
+            "store_removal_confirmed_at": completed_at,
+            "updated_at": completed_at,
+        }}
+    )
+    return {"message": "Release marked as taken down", "status": "takedown_completed", "takedown_completed_at": completed_at}
 
 @api_router.post("/admin/releases/{release_id}/approve")
 async def approve_release(release_id: str, request: Request, force: bool = Query(False)):

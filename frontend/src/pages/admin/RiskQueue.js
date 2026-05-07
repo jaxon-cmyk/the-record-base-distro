@@ -31,6 +31,8 @@ const statusLabels = {
   distributed: 'Distributed',
   rejected: 'Rejected',
   store_rejected: 'Store Rejected',
+  takedown_requested: 'Takedown Pending',
+  takedown_completed: 'Taken Down',
 };
 
 const formatOwnerName = (owner) => (

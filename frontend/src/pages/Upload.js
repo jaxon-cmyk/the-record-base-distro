@@ -550,7 +550,7 @@ export default function Upload({ enterpriseMode = false }) {
     setError('Video distribution is available to all non-viewer accounts.');
   }, [canAccessVideoDistribution, isVideoDistribution, searchParams, setSearchParams]);
 
-  const forbiddenTitlePhrases = ['exclusive', 'new', 'produced by'];
+  const forbiddenTitlePhrases = ['exclusive', 'produced by'];
   const collaboratorTotal = collaboratorSplits.reduce((sum, split) => sum + (Number(split.sharePercent) || 0), 0);
   const ownerShare = Math.max(0, 100 - collaboratorTotal);
   const isSingleRelease = tracks.length === 1;
@@ -601,7 +601,7 @@ export default function Upload({ enterpriseMode = false }) {
     if (containsEmoji(trimmed)) return `${label} cannot contain emojis`;
     if (!options.allowAllCaps && hasInvalidAllCaps(trimmed)) return `${label} cannot be written in all caps`;
     if (forbiddenTitlePhrases.some((phrase) => trimmed.toLowerCase().includes(phrase))) {
-      return `${label} cannot contain words like "Exclusive," "New," or "Produced by"`;
+      return `${label} cannot contain words like "Exclusive" or "Produced by"`;
     }
     return '';
   };

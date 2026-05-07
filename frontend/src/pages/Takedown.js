@@ -9,6 +9,7 @@ import { Textarea } from '../components/ui/textarea';
 import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 export default function TakedownPage() {
   const [name, setName] = useState('');
@@ -18,6 +19,12 @@ export default function TakedownPage() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+
+  useDocumentMeta({
+    title: 'Takedown Policy & Request | The Record Base',
+    description: 'Submit a copyright or infringement takedown request for content distributed through The Record Base.',
+    canonicalPath: '/takedown',
+  });
 
   const handleSubmit = async (e) => {
     e.preventDefault();

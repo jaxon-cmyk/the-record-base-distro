@@ -365,13 +365,13 @@ export default function AdminQueue() {
   };
 
   const handleDelete = async (releaseId, title) => {
-    if (!window.confirm(`Permanently delete "${title}"? This cannot be undone.`)) return;
+    if (!window.confirm(`Mark "${title}" as taken down? The release record will stay in the user's catalog history.`)) return;
     setActionLoading(true);
     try {
       await adminAPI.purgeRelease(releaseId);
       loadQueue();
     } catch (err) {
-      console.error('Failed to delete:', err);
+      console.error('Failed to mark release as taken down:', err);
     } finally {
       setActionLoading(false);
     }
@@ -1371,7 +1371,7 @@ export default function AdminQueue() {
                       data-testid={`delete-${release.id}`}
                     >
                       <Trash2 className="w-4 h-4 mr-2" />
-                      Delete
+                      Mark Taken Down
                     </Button>
                   </div>
                 </div>

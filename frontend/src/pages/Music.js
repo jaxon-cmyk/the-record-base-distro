@@ -27,6 +27,7 @@ const statusConfig = {
   store_rejected: { label: 'Rejected by Stores', color: 'badge-rejected', icon: XCircle },
   rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle },
   takedown_requested: { label: 'Takedown Pending', color: 'badge-pending', icon: Clock },
+  takedown_completed: { label: 'Taken Down', color: 'badge-rejected', icon: XCircle },
   deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
 };
 
@@ -222,7 +223,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   };
 
   const handleDeleteRelease = async (releaseId, title) => {
-    if (!window.confirm(`Delete "${title}"? This will permanently remove the draft and cannot be undone.`)) return;
+    if (!window.confirm(`Delete "${title}"? Drafts are permanently removed. Submitted or delivered releases stay in your catalog and are marked as takedown pending.`)) return;
     try {
       await releasesAPI.delete(releaseId);
       loadReleases();
@@ -547,6 +548,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               <SelectItem value="store_rejected" className="text-white">Rejected by Stores</SelectItem>
               <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
               <SelectItem value="takedown_requested" className="text-white">Takedown Pending</SelectItem>
+              <SelectItem value="takedown_completed" className="text-white">Taken Down</SelectItem>
             </SelectContent>
           </Select>
           <div className="flex rounded-lg border border-white/10 bg-surface p-1">
@@ -744,7 +746,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Button>
                       </Link>
 
-                      {release.status !== 'takedown_requested' && !isViewer && !release.imported_from_catalog && (
+                      {!['takedown_requested', 'takedown_completed'].includes(release.status) && !isViewer && !release.imported_from_catalog && (
                         <Link to={`/upload?releaseId=${release.id}`}>
                           <Button
                             size="sm"
@@ -791,7 +793,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           >
                             <Trash2 className="w-4 h-4" />
                           </Button>
-                        ) : release.status !== 'takedown_requested' ? (
+                        ) : !['takedown_requested', 'takedown_completed'].includes(release.status) ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -816,6 +818,14 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                     <div className="mt-3 p-3 rounded bg-amber-500/10 border border-amber-500/30">
                       <p className="text-sm text-amber-300">
                         Takedown requested. Store removals usually complete within 2-5 business days.
+                      </p>
+                    </div>
+                  )}
+
+                  {release.status === 'takedown_completed' && (
+                    <div className="mt-3 p-3 rounded bg-red-500/10 border border-red-500/30">
+                      <p className="text-sm text-red-300">
+                        This release has been taken down from stores and remains saved in your catalog history.
                       </p>
                     </div>
                   )}

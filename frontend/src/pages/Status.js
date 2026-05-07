@@ -5,6 +5,7 @@ import { ShieldCheck, Activity, CircleCheckBig, Clock3, LifeBuoy, Lock, Sparkles
 import { Button } from '../components/ui/button';
 import { statusAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 const toneStyles = {
   success: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
@@ -23,6 +24,12 @@ function formatStatusLabel(status) {
 export default function Status() {
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  useDocumentMeta({
+    title: 'Platform Status | The Record Base',
+    description: 'Check current platform status, maintenance state, support availability, and operational updates for The Record Base.',
+    canonicalPath: '/status',
+  });
 
   useEffect(() => {
     let active = true;

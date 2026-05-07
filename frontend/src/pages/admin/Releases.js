@@ -40,6 +40,7 @@ const statusLabels = {
   store_rejected: 'Rejected by Stores',
   rejected: 'Rejected',
   takedown_requested: 'Takedown Pending',
+  takedown_completed: 'Taken Down',
   deleted: 'Deleted',
 };
 
@@ -224,7 +225,7 @@ export default function AdminReleases() {
   };
 
   const handleDeleteRelease = async (release) => {
-    if (!window.confirm(`Delete "${release.title}" from the system? This permanently removes the release and its assets.`)) {
+    if (!window.confirm(`Mark "${release.title}" as taken down? The release record will stay in the user's catalog history.`)) {
       return;
     }
 
@@ -234,8 +235,8 @@ export default function AdminReleases() {
       await adminAPI.purgeRelease(release.id);
       await loadLibrary();
     } catch (err) {
-      console.error('Failed to delete release:', err);
-      setError(err.response?.data?.detail || 'Failed to delete the release.');
+      console.error('Failed to mark release as taken down:', err);
+      setError(err.response?.data?.detail || 'Failed to mark the release as taken down.');
     } finally {
       setActionLoadingId('');
     }
@@ -935,7 +936,7 @@ export default function AdminReleases() {
                                   {actionLoadingId === release.id ? (
                                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                                   ) : null}
-                                  Delete Release
+                                  Mark Taken Down
                                 </Button>
                                 {(release.release_link || release.smart_link_url) && (
                                   <a href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : release.smart_link_url} target="_blank" rel="noreferrer">

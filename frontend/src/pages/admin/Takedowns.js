@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertTriangle, Clock3, Loader2, Music, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, Loader2, Music } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -36,8 +36,8 @@ export default function AdminTakedowns() {
     }
   };
 
-  const handlePurge = async (release) => {
-    if (!window.confirm(`Confirm permanent delete for "${release.title}"? Use this only after stores have removed the release.`)) {
+  const handleMarkTakenDown = async (release) => {
+    if (!window.confirm(`Mark "${release.title}" as taken down? This keeps the release in the user catalog and removes it from the active takedown queue.`)) {
       return;
     }
 
@@ -46,7 +46,7 @@ export default function AdminTakedowns() {
       await adminAPI.purgeRelease(release.id);
       await loadTakedowns();
     } catch (err) {
-      console.error('Failed to purge release:', err);
+      console.error('Failed to mark release as taken down:', err);
     } finally {
       setActionLoading('');
     }
@@ -64,19 +64,19 @@ export default function AdminTakedowns() {
     }
   };
 
-  const handleBulkPurge = async () => {
+  const handleBulkMarkTakenDown = async () => {
     if (selectedReleaseIds.length === 0) return;
-    if (!window.confirm(`Final purge ${selectedReleaseIds.length} selected release${selectedReleaseIds.length !== 1 ? 's' : ''}?`)) {
+    if (!window.confirm(`Mark ${selectedReleaseIds.length} selected release${selectedReleaseIds.length !== 1 ? 's' : ''} as taken down? The records will stay in user catalogs.`)) {
       return;
     }
 
-    setActionLoading('bulk-purge');
+    setActionLoading('bulk-taken-down');
     try {
       await Promise.all(selectedReleaseIds.map((releaseId) => adminAPI.purgeRelease(releaseId)));
       setSelectedReleaseIds([]);
       await loadTakedowns();
     } catch (err) {
-      console.error('Failed to bulk purge releases:', err);
+      console.error('Failed to mark releases as taken down:', err);
     } finally {
       setActionLoading('');
     }
@@ -124,7 +124,7 @@ export default function AdminTakedowns() {
               Takedown Queue
             </h1>
             <p className="text-gray-400 text-sm">
-              Review store removals before permanently purging local assets.
+              Review store removals and keep taken-down releases in user catalog history.
             </p>
           </div>
         </div>
@@ -144,19 +144,19 @@ export default function AdminTakedowns() {
             {releases.length > 0 && (
               <div className="flex items-center justify-between gap-4">
                 <p className="text-sm text-gray-400">
-                  {selectedReleaseIds.length > 0 ? `${selectedReleaseIds.length} release${selectedReleaseIds.length !== 1 ? 's' : ''} selected` : 'Select takedowns for bulk purge'}
+                  {selectedReleaseIds.length > 0 ? `${selectedReleaseIds.length} release${selectedReleaseIds.length !== 1 ? 's' : ''} selected` : 'Select takedowns to mark taken down'}
                 </p>
                 <Button
-                  onClick={handleBulkPurge}
-                  disabled={selectedReleaseIds.length === 0 || actionLoading === 'bulk-purge'}
-                  className="bg-red-500 hover:bg-red-600 text-white"
+                  onClick={handleBulkMarkTakenDown}
+                  disabled={selectedReleaseIds.length === 0 || actionLoading === 'bulk-taken-down'}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white"
                 >
-                  {actionLoading === 'bulk-purge' ? (
+                  {actionLoading === 'bulk-taken-down' ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   ) : (
-                    <Trash2 className="w-4 h-4 mr-2" />
+                    <CheckCircle2 className="w-4 h-4 mr-2" />
                   )}
-                  Bulk Final Purge
+                  Bulk Mark Taken Down
                 </Button>
               </div>
             )}
@@ -209,17 +209,17 @@ export default function AdminTakedowns() {
                   </div>
                   <div>
                     <Button
-                      onClick={() => handlePurge(release)}
+                      onClick={() => handleMarkTakenDown(release)}
                       disabled={actionLoading === release.id}
-                      className="bg-red-500 hover:bg-red-600 text-white"
+                      className="bg-emerald-600 hover:bg-emerald-500 text-white"
                       data-testid={`purge-release-${release.id}`}
                     >
                       {actionLoading === release.id ? (
                         <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                       ) : (
-                        <Trash2 className="w-4 h-4 mr-2" />
+                        <CheckCircle2 className="w-4 h-4 mr-2" />
                       )}
-                      Final Purge
+                      Mark Taken Down
                     </Button>
                   </div>
                 </motion.div>
