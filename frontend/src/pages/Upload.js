@@ -11,6 +11,7 @@ import {
 import { Switch } from '../components/ui/switch';
 import { Checkbox } from '../components/ui/checkbox';
 import { Progress } from '../components/ui/progress';
+import { Badge } from '../components/ui/badge';
 import { Calendar } from '../components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import {
@@ -473,8 +474,11 @@ export default function Upload({ enterpriseMode = false }) {
   const [tracks, setTracks] = useState([createEmptyTrack(1)]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadPhase, setUploadPhase] = useState('');
+  const [audioProcessingTaskIds, setAudioProcessingTaskIds] = useState([]);
+  const [audioProcessingMessage, setAudioProcessingMessage] = useState('');
   const artworkRef = useRef(null);
   const bulkAudioRef = useRef(null);
+  const audioPollingRef = useRef(null);
   const [trackUploadStatus, setTrackUploadStatus] = useState({});
   const [artworkUploadStatus, setArtworkUploadStatus] = useState({ state: 'idle', message: '' });
   const [agreementUploadStatus, setAgreementUploadStatus] = useState({ state: 'idle', message: '' });
@@ -999,6 +1003,69 @@ export default function Upload({ enterpriseMode = false }) {
     throw lastError;
   };
 
+  const clearAudioPolling = useCallback(() => {
+    if (audioPollingRef.current) {
+      window.clearInterval(audioPollingRef.current);
+      audioPollingRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearAudioPolling, [clearAudioPolling]);
+
+  const waitForAudioProcessing = useCallback((taskIds) => {
+    const uniqueTaskIds = [...new Set(taskIds.filter(Boolean))];
+    if (uniqueTaskIds.length === 0) return Promise.resolve();
+
+    clearAudioPolling();
+    setAudioProcessingTaskIds(uniqueTaskIds);
+    setAudioProcessingMessage('Processing Audio...');
+    setUploadPhase('Processing Audio...');
+
+    return new Promise((resolve, reject) => {
+      let isSettled = false;
+      let pollFailures = 0;
+      const startedAt = Date.now();
+
+      const finish = (callback, value) => {
+        if (isSettled) return;
+        isSettled = true;
+        clearAudioPolling();
+        setAudioProcessingTaskIds([]);
+        setAudioProcessingMessage('');
+        callback(value);
+      };
+
+      const poll = async () => {
+        if (Date.now() - startedAt > 10 * 60 * 1000) {
+          finish(reject, new Error('Audio processing is taking longer than expected. Your draft was saved, so please check Music and refresh the release status.'));
+          return;
+        }
+
+        try {
+          const responses = await Promise.all(uniqueTaskIds.map((taskId) => releasesAPI.getTrackStatus(taskId)));
+          pollFailures = 0;
+          const statuses = responses.map(({ data }) => data?.status);
+          const failedTask = responses.find(({ data }) => data?.status === 'failed');
+          if (failedTask) {
+            finish(reject, new Error(failedTask.data?.error || 'Audio processing failed.'));
+            return;
+          }
+          if (statuses.every((status) => status === 'success')) {
+            finish(resolve);
+          }
+        } catch (err) {
+          pollFailures += 1;
+          if (pollFailures >= 3) {
+            finish(reject, err);
+          }
+        }
+      };
+
+      poll();
+      audioPollingRef.current = window.setInterval(poll, 4000);
+    });
+  }, [clearAudioPolling]);
+
   const addTrack = () => {
     const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
     setTracks((current) => [
@@ -1340,7 +1407,10 @@ export default function Upload({ enterpriseMode = false }) {
     setIsSubmitting(true);
     setError('');
     setSuccessMessage('');
+    setAudioProcessingTaskIds([]);
+    setAudioProcessingMessage('');
     let createdReleaseId = null;
+    const audioTasks = [];
     
     try {
       // Prepare per-artist data
@@ -1522,7 +1592,7 @@ export default function Upload({ enterpriseMode = false }) {
           ...current,
           [trackIndex]: { state: 'uploading', message: 'Uploading...' },
         }));
-        await uploadWithRetry(
+        const { data: uploadResult } = await uploadWithRetry(
           (attempt) => releasesAPI.uploadTrackAudio(releaseId, trackIndex + 1, track.audioFile, (progress) => {
             setTrackUploadStatus((current) => ({
               ...current,
@@ -1534,10 +1604,30 @@ export default function Upload({ enterpriseMode = false }) {
             [trackIndex]: { state: 'retrying', message: `Retrying upload (${attempt + 1}/3)...` },
           })),
         );
+        if (uploadResult?.task_id) {
+          audioTasks.push({ taskId: uploadResult.task_id, trackIndex });
+        }
         setTrackUploadStatus((current) => ({
           ...current,
-          [trackIndex]: { state: 'done', message: 'Uploaded successfully.' },
+          [trackIndex]: {
+            state: uploadResult?.status === 'processing' ? 'processing' : 'done',
+            message: uploadResult?.status === 'processing' ? 'Processing Audio...' : 'Uploaded successfully.',
+          },
         }));
+      }
+
+      const audioTaskIds = audioTasks.map((task) => task.taskId);
+      await waitForAudioProcessing(audioTaskIds);
+      if (audioTaskIds.length > 0) {
+        setTrackUploadStatus((current) => {
+          const next = { ...current };
+          audioTasks.forEach(({ trackIndex }) => {
+            if (next[trackIndex]?.state === 'processing') {
+              next[trackIndex] = { state: 'done', message: 'Audio processed successfully.' };
+            }
+          });
+          return next;
+        });
       }
 
       if (isEditMode) {
@@ -2803,15 +2893,21 @@ export default function Upload({ enterpriseMode = false }) {
                     {trackUploadStatus[trackIndex]?.message && (
                       <div className="mt-2 flex items-center gap-2 text-xs">
                         {trackUploadStatus[trackIndex].state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
-                        <p className={
-                          trackUploadStatus[trackIndex].state === 'error'
-                            ? 'text-red-300'
-                            : trackUploadStatus[trackIndex].state === 'done'
-                              ? 'text-emerald-300'
-                              : 'text-gray-400'
-                        }>
-                          {trackUploadStatus[trackIndex].message}
-                        </p>
+                        {trackUploadStatus[trackIndex].state === 'processing' ? (
+                          <Badge className="border-[#66a8ff]/30 bg-[#0070f3]/10 text-[#9fc8ff]">
+                            {trackUploadStatus[trackIndex].message}
+                          </Badge>
+                        ) : (
+                          <p className={
+                            trackUploadStatus[trackIndex].state === 'error'
+                              ? 'text-red-300'
+                              : trackUploadStatus[trackIndex].state === 'done'
+                                ? 'text-emerald-300'
+                                : 'text-gray-400'
+                          }>
+                            {trackUploadStatus[trackIndex].message}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3048,6 +3144,12 @@ export default function Upload({ enterpriseMode = false }) {
                 </div>
               ))}
             </div>
+
+            {audioProcessingMessage && (
+              <Badge className="border-[#66a8ff]/30 bg-[#0070f3]/10 text-[#9fc8ff]" data-testid="audio-processing-badge">
+                {audioProcessingMessage}
+              </Badge>
+            )}
 
             {uploadProgress > 0 && uploadProgress < 100 && (
               <div>
@@ -3692,9 +3794,9 @@ export default function Upload({ enterpriseMode = false }) {
                 className="text-gray-400 hover:text-white"
                 data-testid="upload-back"
               >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              Back
-            </Button>
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                Back
+              </Button>
               <Button
                 type="button"
                 onClick={handleNext}
@@ -3702,25 +3804,33 @@ export default function Upload({ enterpriseMode = false }) {
                 className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 data-testid="upload-next"
               >
-                  {isSubmitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}
-                </>
-              ) : currentStep === 6 ? (
-                <>
-                  {isVideoDistribution
-                    ? videoSubmitButtonLabel
-                    : (isEditMode ? 'Save Changes' : 'Publish Release')}
-                  <Check className="w-4 h-4 ml-2" />
-                </>
-              ) : (
-                <>
-                  Next
-                  <ArrowRight className="w-4 h-4 ml-2" />
-                </>
-              )}
-            </Button>
+                {isSubmitting && audioProcessingMessage ? (
+                  <span
+                    className="inline-flex items-center rounded-md border border-[#66a8ff]/30 bg-[#0070f3]/10 px-2.5 py-0.5 text-xs font-semibold text-[#d8ebff]"
+                    data-testid="audio-processing-submit-badge"
+                    aria-label={`Processing ${audioProcessingTaskIds.length || 1} audio task${audioProcessingTaskIds.length === 1 ? '' : 's'}`}
+                  >
+                    {audioProcessingMessage}
+                  </span>
+                ) : isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    {currentStep === 6 ? (uploadPhase || 'Creating...') : 'Processing...'}
+                  </>
+                ) : currentStep === 6 ? (
+                  <>
+                    {isVideoDistribution
+                      ? videoSubmitButtonLabel
+                      : (isEditMode ? 'Save Changes' : 'Publish Release')}
+                    <Check className="w-4 h-4 ml-2" />
+                  </>
+                ) : (
+                  <>
+                    Next
+                    <ArrowRight className="w-4 h-4 ml-2" />
+                  </>
+                )}
+              </Button>
           </div>
         </motion.div>
           </>

@@ -303,6 +303,7 @@ export const releasesAPI = {
       onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
     });
   },
+  getTrackStatus: (taskId) => api.get(`/track-status/${taskId}`),
 };
 
 // Dashboard

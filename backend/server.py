@@ -67,6 +67,7 @@ stripe.api_key = STRIPE_API_KEY
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+audio_processing_tasks = {}
 SYSTEM_HEALTH_LOG_PATH = Path(
     os.environ.get(
         "SYSTEM_HEALTH_LOG_PATH",
@@ -8844,6 +8845,57 @@ async def process_release_audio_scan_background(release_id: str, audio_path: str
                 "error": str(exc),
             },
         )
+
+
+async def create_audio_processing_task(release_id: str, track_number: int, *, user_id: Optional[str] = None) -> str:
+    task_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    task = {
+        "task_id": task_id,
+        "release_id": release_id,
+        "track_number": track_number,
+        "user_id": user_id,
+        "status": "processing",
+        "created_at": now,
+        "updated_at": now,
+        "error": None,
+    }
+    audio_processing_tasks[task_id] = task
+    await db.track_processing_tasks.insert_one(task)
+    return task_id
+
+
+async def update_audio_processing_task(task_id: str, status: str, *, error: Optional[str] = None) -> None:
+    task = audio_processing_tasks.get(task_id)
+    now = datetime.now(timezone.utc).isoformat()
+    if not task:
+        task = {"task_id": task_id}
+        audio_processing_tasks[task_id] = task
+    task["status"] = status
+    task["updated_at"] = now
+    task["error"] = error
+    await db.track_processing_tasks.update_one(
+        {"task_id": task_id},
+        {"$set": {"status": status, "updated_at": now, "error": error}},
+    )
+
+
+async def process_track_audio_task(task_id: str, release_id: str, audio_path: str, *, track_number: Optional[int] = None) -> None:
+    try:
+        await process_release_audio_scan_background(release_id, audio_path, track_number=track_number)
+        release = await db.releases.find_one({"id": release_id}, {"_id": 0, "moderation_status": 1, "moderation_reason": 1})
+        moderation_status = str((release or {}).get("moderation_status") or "").upper()
+        if moderation_status == "FAILED":
+            await update_audio_processing_task(
+                task_id,
+                "failed",
+                error=(release or {}).get("moderation_reason") or "Audio processing failed.",
+            )
+            return
+        await update_audio_processing_task(task_id, "success")
+    except Exception as exc:
+        logger.exception("Audio processing task %s failed for release %s", task_id, release_id)
+        await update_audio_processing_task(task_id, "failed", error=str(exc))
 
 
 async def set_release_moderation_state(release_id: str, status: str, reason: Optional[str], details: Optional[dict] = None):
@@ -19997,16 +20049,26 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         )
         if release.get("edit_baseline_snapshot"):
             await sync_release_edit_change_summary(release_id)
+        task_id = await create_audio_processing_task(
+            release_id,
+            track_number,
+            user_id=str(user.get("_id") or user.get("id") or ""),
+        )
         if not release.get("owner_approval_required"):
             background_tasks.add_task(
-                process_release_audio_scan_background,
+                process_track_audio_task,
+                task_id,
                 release_id,
                 stored_path,
                 track_number=track_number,
             )
+        else:
+            background_tasks.add_task(update_audio_processing_task, task_id, "success")
 
         return {
             "message": "Track audio uploaded and queued for scanning",
+            "task_id": task_id,
+            "status": "processing",
             "path": stored_path,
             "url": build_public_upload_url(stored_path),
             "scan_status": "queued" if not release.get("owner_approval_required") else "pending_owner_approval",
@@ -20037,6 +20099,38 @@ async def upload_audio_route(
     file: UploadFile = File(...),
 ):
     return await upload_audio(release_id, request, file, background_tasks)
+
+
+@api_router.get("/track-status/{task_id}")
+async def get_track_processing_status(task_id: str, request: Request):
+    user = await get_current_user(request)
+    task = audio_processing_tasks.get(task_id) or await db.track_processing_tasks.find_one(
+        {"task_id": task_id},
+        {"_id": 0},
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Track processing task not found")
+    audio_processing_tasks[task_id] = task
+    release_id = task.get("release_id")
+    if not release_id:
+        raise HTTPException(status_code=404, detail="Track processing task is missing release context")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0, "id": 1, "user_id": 1, "team_id": 1})
+    if release and not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if (
+        not release
+        and user.get("role") not in INTERNAL_ROLES
+        and task.get("user_id") != str(user.get("_id") or user.get("id") or "")
+    ):
+        raise HTTPException(status_code=403, detail="Access denied")
+    return {
+        "task_id": task_id,
+        "release_id": release_id,
+        "track_number": task.get("track_number"),
+        "status": task.get("status", "processing"),
+        "error": task.get("error"),
+        "updated_at": task.get("updated_at"),
+    }
 
 # Dashboard stats
 @api_router.get("/dashboard/stats")
