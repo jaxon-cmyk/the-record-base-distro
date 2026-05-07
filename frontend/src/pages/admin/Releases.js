@@ -45,6 +45,15 @@ const statusLabels = {
 
 const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
 const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
+const AccountPriorityBadge = ({ level }) => {
+  if (level === 'vip') {
+    return <span className="rounded-full border border-amber-400/20 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">VIP</span>;
+  }
+  if (level === 'priority') {
+    return <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/15 px-2 py-0.5 text-[11px] font-medium text-[#8fc2ff]">Priority Account</span>;
+  }
+  return null;
+};
 const getReleaseStatusLabel = (release) => (
   release?.status === 'pending' && hasPartnerReviewLane(release?.owner)
     ? 'Priority Pending'
@@ -745,6 +754,7 @@ export default function AdminReleases() {
                                     Partner
                                   </span>
                                 )}
+                                <AccountPriorityBadge level={(group.owner?.account_priority_level || 'default').toLowerCase()} />
                               </div>
                               <p className="text-xs text-gray-300">
                                 {(group.owner?.artist_name || group.owner?.label_name || group.owner?.name || group.owner?.email || 'Unknown owner')}
@@ -771,6 +781,7 @@ export default function AdminReleases() {
                                       Partner Review Lane
                                     </span>
                                   )}
+                                  <AccountPriorityBadge level={(release.owner?.account_priority_level || 'default').toLowerCase()} />
                                   {release.imported_from_catalog && (
                                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300">
                                       Imported

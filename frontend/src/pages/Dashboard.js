@@ -18,6 +18,25 @@ import {
 } from 'recharts';
 import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription } from '../lib/entitlements';
 
+function AccountPriorityBadge({ level }) {
+  const normalized = (level || 'default').toLowerCase();
+  if (normalized === 'vip') {
+    return (
+      <span className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-500/15 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-amber-200">
+        VIP
+      </span>
+    );
+  }
+  if (normalized === 'priority') {
+    return (
+      <span className="inline-flex items-center rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#8fc2ff]">
+        Priority Account
+      </span>
+    );
+  }
+  return null;
+}
+
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
   const [stats, setStats] = useState(null);
@@ -259,9 +278,12 @@ export default function Dashboard() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
-            <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="dashboard-title">
-              Hello, {user?.artist_name || user?.name}
-            </h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white" data-testid="dashboard-title">
+                Hello, {user?.artist_name || user?.name}
+              </h1>
+              <AccountPriorityBadge level={user?.account_priority_level} />
+            </div>
             <p className="text-gray-400 mt-2 max-w-2xl">
               Everything you need to keep releases moving is right here. Start a new upload, check what’s ready, or come back whenever it fits your day.
             </p>

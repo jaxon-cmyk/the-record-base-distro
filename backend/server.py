@@ -4646,6 +4646,7 @@ def build_admin_owner_payload(owner: Optional[dict], *, fallback: Optional[dict]
             "role": owner.get("role"),
             "team_id": owner.get("team_id"),
             "plan_rank": get_admin_plan_rank(owner),
+            "account_priority_level": normalize_account_priority_level(owner.get("account_priority_level")),
             "partner_review_lane_enabled": owner.get("partner_review_lane_enabled", True),
             "partner_label_tools_enabled": owner.get("partner_label_tools_enabled", False),
             "partner_priority_support_enabled": owner.get("partner_priority_support_enabled", True),
@@ -11315,6 +11316,20 @@ def normalize_partner_artist_type(value: Optional[str]) -> Optional[str]:
     return normalized
 
 
+def normalize_account_priority_level(value: Optional[str]) -> str:
+    normalized = (value or "default").strip().lower().replace(" ", "_").replace("-", "_")
+    if normalized in {"", "none", "normal"}:
+        return "default"
+    if normalized not in {"default", "priority", "vip"}:
+        raise HTTPException(status_code=400, detail="Invalid account priority level")
+    return normalized
+
+
+def get_account_priority_rank(owner: Optional[dict]) -> int:
+    level = normalize_account_priority_level((owner or {}).get("account_priority_level"))
+    return {"vip": 0, "priority": 1, "default": 2}.get(level, 2)
+
+
 def normalize_seat_limit(value: Any) -> Optional[int]:
     if value is None or value == "":
         return None
@@ -15443,6 +15458,7 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
         "plan": user.get("plan"),
+        "account_priority_level": user.get("account_priority_level", "default"),
         "active_paid_plan": subscription.get("plan") if subscription else None,
         "has_paid_subscription": bool(subscription),
         "subscription_expires_at": subscription.get("expires_at") if subscription else None,
@@ -15535,6 +15551,7 @@ async def get_me(request: Request):
         "artist_name": user.get("artist_name"),
         "legal_name": user.get("legal_name"),
         "plan": user.get("plan"),
+        "account_priority_level": user.get("account_priority_level", "default"),
         "active_paid_plan": user.get("active_paid_plan"),
         "has_paid_subscription": user.get("has_paid_subscription", False),
         "subscription_expires_at": user.get("subscription_expires_at"),
@@ -22936,6 +22953,7 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
     releases.sort(
         key=lambda release: (
+            get_account_priority_rank(owner_map.get(str(release.get("user_id") or ""))),
             priority_rank.get((release.get("admin_priority") or "normal").lower(), 2),
             owner_map.get(str(release.get("user_id") or ""), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
             release.get("release_date") or "9999-12-31",
@@ -24713,6 +24731,8 @@ async def update_user(user_id: str, request: Request):
         update_fields["seat_department"] = (body["seat_department"] or "").strip() or None
     if "seat_status" in body:
         update_fields["seat_status"] = normalize_seat_status(body["seat_status"])
+    if "account_priority_level" in body:
+        update_fields["account_priority_level"] = normalize_account_priority_level(body.get("account_priority_level"))
     partner_fields = {
         "partner_review_lane_enabled",
         "partner_label_tools_enabled",

@@ -75,6 +75,12 @@ const partnerTypeOptions = [
   { value: 'other', label: 'Other' },
 ];
 
+const accountPriorityOptions = [
+  { value: 'default', label: 'Default', description: 'Shows no account badge and uses normal queue ordering.' },
+  { value: 'priority', label: 'Priority Account', description: 'Moves this account above default accounts in queue.' },
+  { value: 'vip', label: 'VIP', description: 'Front of the line, above Priority accounts.' },
+];
+
 const roleDefaults = {
   owner: { power_level: 10, seat_title: 'Chairman', seat_department: 'Boardroom' },
   coo: { power_level: 9, seat_title: 'Vice Chairman', seat_department: 'Operations' },
@@ -132,6 +138,7 @@ export default function AdminUsers() {
   const [partnerReviewLaneEnabled, setPartnerReviewLaneEnabled] = useState(true);
   const [partnerLabelToolsEnabled, setPartnerLabelToolsEnabled] = useState(false);
   const [partnerPrioritySupportEnabled, setPartnerPrioritySupportEnabled] = useState(true);
+  const [accountPriorityLevel, setAccountPriorityLevel] = useState('default');
   const [saving, setSaving] = useState(false);
   const [banUserRecord, setBanUserRecord] = useState(null);
   const [banDuration, setBanDuration] = useState('30');
@@ -174,6 +181,11 @@ export default function AdminUsers() {
     setPartnerReviewLaneEnabled(user.partner_review_lane_enabled !== false);
     setPartnerLabelToolsEnabled(!!user.partner_label_tools_enabled);
     setPartnerPrioritySupportEnabled(user.partner_priority_support_enabled !== false);
+    setAccountPriorityLevel(
+      accountPriorityOptions.some((option) => option.value === user.account_priority_level)
+        ? user.account_priority_level
+        : 'default'
+    );
   };
 
   const handleSave = async () => {
@@ -189,6 +201,7 @@ export default function AdminUsers() {
         seat_status: editSeatStatus,
         team_access_enabled: teamAccessEnabled,
         w9_verified: w9Verified,
+        account_priority_level: accountPriorityLevel,
       };
       if (editPlan === 'partner') {
         Object.assign(payload, {
@@ -295,6 +308,16 @@ export default function AdminUsers() {
         Partner Account
       </span>
     );
+  };
+
+  const accountPriorityBadge = (level) => {
+    if (level === 'vip') {
+      return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-400/20">VIP</span>;
+    }
+    if (level === 'priority') {
+      return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#0070f3]/15 text-[#8fc2ff] border border-[#0070f3]/20">Priority Account</span>;
+    }
+    return null;
   };
 
   const roleBadge = (role) => {
@@ -419,6 +442,7 @@ export default function AdminUsers() {
                         <div className="flex flex-wrap gap-2">
                           {planBadge(u.plan)}
                           {partnerBadge(u)}
+                          {accountPriorityBadge(u.account_priority_level)}
                         </div>
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
@@ -532,6 +556,25 @@ export default function AdminUsers() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Account Priority</label>
+                  <Select value={accountPriorityLevel} onValueChange={setAccountPriorityLevel}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      {accountPriorityOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value} className="text-white hover:bg-white/10">
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {accountPriorityOptions.find((option) => option.value === accountPriorityLevel)?.description}
+                  </p>
                 </div>
 
                 {editPlan === 'partner' && (

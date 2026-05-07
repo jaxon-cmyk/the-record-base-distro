@@ -24,6 +24,24 @@ const sanitizeDisplayCode = (value) => {
 const formatPlanLabel = (plan) => (plan || 'unknown').replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
 const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
 const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
+const getAccountPriorityRank = (owner) => ({ vip: 0, priority: 1, default: 2 }[(owner?.account_priority_level || 'default').toLowerCase()] ?? 2);
+const AccountPriorityBadge = ({ level }) => {
+  if (level === 'vip') {
+    return (
+      <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-amber-500/15 text-amber-200 border border-amber-400/20">
+        VIP
+      </span>
+    );
+  }
+  if (level === 'priority') {
+    return (
+      <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/15 text-[#8fc2ff] border border-[#0070f3]/20">
+        Priority Account
+      </span>
+    );
+  }
+  return null;
+};
 
 const truncateReason = (value, maxLength = 140) => {
   const text = (value || '').toString().replace(/\s+/g, ' ').trim();
@@ -440,6 +458,10 @@ export default function AdminQueue() {
           release.label_name?.toLowerCase().includes(query);
       })
       .sort((left, right) => {
+        const leftAccountPriority = getAccountPriorityRank(left.owner);
+        const rightAccountPriority = getAccountPriorityRank(right.owner);
+        if (leftAccountPriority !== rightAccountPriority) return leftAccountPriority - rightAccountPriority;
+
         const leftPriority = priorityRank[(left.admin_priority || 'normal').toLowerCase()] ?? 2;
         const rightPriority = priorityRank[(right.admin_priority || 'normal').toLowerCase()] ?? 2;
         if (leftPriority !== rightPriority) return leftPriority - rightPriority;
@@ -1005,6 +1027,7 @@ export default function AdminQueue() {
                           Priority Pending
                         </span>
                       )}
+                      <AccountPriorityBadge level={(release.owner?.account_priority_level || 'default').toLowerCase()} />
                       <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20">
                         {formatPlanLabel(release.owner?.plan)}
                       </span>
