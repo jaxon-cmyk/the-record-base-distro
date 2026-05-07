@@ -43,6 +43,14 @@ const statusLabels = {
   deleted: 'Deleted',
 };
 
+const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
+const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
+const getReleaseStatusLabel = (release) => (
+  release?.status === 'pending' && hasPartnerReviewLane(release?.owner)
+    ? 'Priority Pending'
+    : (statusLabels[release?.status] || release?.status)
+);
+
 const getGroupPlan = (group) => group?.owner?.plan || group?.owner?.subscription_plan || group?.owner?.current_plan || 'artist';
 const getCatalogPreviewKey = (item) => [
   item?.source_release_id || '',
@@ -730,7 +738,14 @@ export default function AdminReleases() {
                         <div className={`px-5 py-4 border-b border-white/10 ${sectionStyle.bg}`}>
                           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
                             <div>
-                              <h3 className="text-white font-semibold">{group.title}</h3>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-white font-semibold">{group.title}</h3>
+                                {isPartnerOwner(group.owner) && (
+                                  <span className="rounded-full border border-purple-400/20 bg-purple-500/15 px-2 py-0.5 text-[11px] font-medium text-purple-200">
+                                    Partner
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-xs text-gray-300">
                                 {(group.owner?.artist_name || group.owner?.label_name || group.owner?.name || group.owner?.email || 'Unknown owner')}
                                 {group.owner?.email ? ` • ${group.owner.email}` : ''}
@@ -749,8 +764,13 @@ export default function AdminReleases() {
                                 <div className="flex flex-wrap items-center gap-3 mb-1">
                                   <p className="text-white font-medium truncate">{release.title}</p>
                                   <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-white/10 text-gray-300">
-                                    {statusLabels[release.status] || release.status}
+                                    {getReleaseStatusLabel(release)}
                                   </span>
+                                  {hasPartnerReviewLane(release.owner) && release.status === 'pending' && (
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-200 border border-purple-400/20">
+                                      Partner Review Lane
+                                    </span>
+                                  )}
                                   {release.imported_from_catalog && (
                                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300">
                                       Imported

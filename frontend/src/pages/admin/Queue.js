@@ -22,6 +22,8 @@ const sanitizeDisplayCode = (value) => {
 };
 
 const formatPlanLabel = (plan) => (plan || 'unknown').replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
+const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
 
 const truncateReason = (value, maxLength = 140) => {
   const text = (value || '').toString().replace(/\s+/g, ' ').trim();
@@ -998,9 +1000,19 @@ export default function AdminQueue() {
                       {release.title}
                     </h3>
                     <div className="flex flex-wrap items-center gap-2 mb-3">
+                      {hasPartnerReviewLane(release.owner) && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-purple-500/15 text-purple-200 border border-purple-400/20">
+                          Priority Pending
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-[#0070f3]/10 text-[#66a8ff] border border-[#0070f3]/20">
                         {formatPlanLabel(release.owner?.plan)}
                       </span>
+                      {isPartnerOwner(release.owner) && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-purple-500/15 text-purple-200 border border-purple-400/20">
+                          Partner
+                        </span>
+                      )}
                       {release.owner?.role && (
                         <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-white/5 text-gray-400 border border-white/10">
                           {release.owner.role.replace(/_/g, ' ')}

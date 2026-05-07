@@ -4646,6 +4646,10 @@ def build_admin_owner_payload(owner: Optional[dict], *, fallback: Optional[dict]
             "role": owner.get("role"),
             "team_id": owner.get("team_id"),
             "plan_rank": get_admin_plan_rank(owner),
+            "partner_review_lane_enabled": owner.get("partner_review_lane_enabled", True),
+            "partner_label_tools_enabled": owner.get("partner_label_tools_enabled", False),
+            "partner_priority_support_enabled": owner.get("partner_priority_support_enabled", True),
+            "partner_artist_type": owner.get("partner_artist_type"),
         })
     source.setdefault("plan", "artist")
     source.setdefault("plan_rank", ADMIN_PLAN_ORDER["artist"])
@@ -11290,6 +11294,24 @@ def normalize_seat_status(value: Optional[str]) -> str:
     normalized = (value or SEAT_STATUS_ACTIVE).strip().lower()
     if normalized not in {SEAT_STATUS_ACTIVE, SEAT_STATUS_VACANT}:
         raise HTTPException(status_code=400, detail="Invalid seat status")
+    return normalized
+
+
+def normalize_partner_artist_type(value: Optional[str]) -> Optional[str]:
+    normalized = (value or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if not normalized:
+        return None
+    allowed = {
+        "artist",
+        "producer",
+        "manager",
+        "label",
+        "collective",
+        "creator",
+        "other",
+    }
+    if normalized not in allowed:
+        raise HTTPException(status_code=400, detail="Invalid partner type")
     return normalized
 
 
@@ -23787,7 +23809,14 @@ async def approve_partner(app_id: str, request: Request):
     linked_user_id = app.get("user_id")
     user_upgraded = False
     if linked_user_id and ObjectId.is_valid(str(linked_user_id)):
-        update_result = await db.users.update_one({"_id": ObjectId(str(linked_user_id))}, {"$set": {"plan": approved_plan}})
+        user_update = {"plan": approved_plan}
+        if approved_plan == "partner":
+            user_update.update({
+                "partner_review_lane_enabled": True,
+                "partner_priority_support_enabled": True,
+                "partner_label_tools_enabled": False,
+            })
+        update_result = await db.users.update_one({"_id": ObjectId(str(linked_user_id))}, {"$set": user_update})
         user_upgraded = bool(getattr(update_result, "modified_count", 0) or getattr(update_result, "matched_count", 0))
 
     # Send approval email
@@ -24622,6 +24651,9 @@ async def update_user(user_id: str, request: Request):
     
     body = await request.json()
     update_fields = {}
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
     
     allowed_plans = ["artist", "partner", "manager", "growth", "label", "enterprise"]
     allowed_roles = [
@@ -24636,6 +24668,9 @@ async def update_user(user_id: str, request: Request):
     
     if "plan" in body and body["plan"] in allowed_plans:
         update_fields["plan"] = body["plan"]
+        if body["plan"] == "partner":
+            update_fields.setdefault("partner_review_lane_enabled", True)
+            update_fields.setdefault("partner_priority_support_enabled", True)
     if "role" in body and body["role"] in allowed_roles:
         update_fields["role"] = body["role"]
         if "power_level" not in body:
@@ -24678,6 +24713,27 @@ async def update_user(user_id: str, request: Request):
         update_fields["seat_department"] = (body["seat_department"] or "").strip() or None
     if "seat_status" in body:
         update_fields["seat_status"] = normalize_seat_status(body["seat_status"])
+    partner_fields = {
+        "partner_review_lane_enabled",
+        "partner_label_tools_enabled",
+        "partner_priority_support_enabled",
+        "partner_artist_type",
+        "label_name",
+    }
+    if any(field in body for field in partner_fields):
+        target_plan = (update_fields.get("plan") or target.get("plan") or "").strip().lower()
+        if target_plan != "partner":
+            raise HTTPException(status_code=400, detail="Partner settings can only be changed for Partner accounts")
+        if "partner_review_lane_enabled" in body:
+            update_fields["partner_review_lane_enabled"] = bool(body["partner_review_lane_enabled"])
+        if "partner_label_tools_enabled" in body:
+            update_fields["partner_label_tools_enabled"] = bool(body["partner_label_tools_enabled"])
+        if "partner_priority_support_enabled" in body:
+            update_fields["partner_priority_support_enabled"] = bool(body["partner_priority_support_enabled"])
+        if "partner_artist_type" in body:
+            update_fields["partner_artist_type"] = normalize_partner_artist_type(body.get("partner_artist_type"))
+        if "label_name" in body:
+            update_fields["label_name"] = (body.get("label_name") or "").strip() or None
 
     if not update_fields:
         raise HTTPException(status_code=400, detail="No valid fields to update")

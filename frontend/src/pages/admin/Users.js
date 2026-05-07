@@ -65,6 +65,16 @@ const departmentOptions = [
   'General',
 ];
 
+const partnerTypeOptions = [
+  { value: 'artist', label: 'Artist' },
+  { value: 'producer', label: 'Producer' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'label', label: 'Label / Imprint' },
+  { value: 'collective', label: 'Collective' },
+  { value: 'creator', label: 'Creator' },
+  { value: 'other', label: 'Other' },
+];
+
 const roleDefaults = {
   owner: { power_level: 10, seat_title: 'Chairman', seat_department: 'Boardroom' },
   coo: { power_level: 9, seat_title: 'Vice Chairman', seat_department: 'Operations' },
@@ -117,6 +127,11 @@ export default function AdminUsers() {
   const [editSeatStatus, setEditSeatStatus] = useState('active');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(false);
   const [w9Verified, setW9Verified] = useState(false);
+  const [partnerRecordLabelName, setPartnerRecordLabelName] = useState('');
+  const [partnerArtistType, setPartnerArtistType] = useState('artist');
+  const [partnerReviewLaneEnabled, setPartnerReviewLaneEnabled] = useState(true);
+  const [partnerLabelToolsEnabled, setPartnerLabelToolsEnabled] = useState(false);
+  const [partnerPrioritySupportEnabled, setPartnerPrioritySupportEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [banUserRecord, setBanUserRecord] = useState(null);
   const [banDuration, setBanDuration] = useState('30');
@@ -150,13 +165,22 @@ export default function AdminUsers() {
     setEditSeatStatus(user.seat_status || 'active');
     setTeamAccessEnabled(!!user.team_access_enabled);
     setW9Verified(!!user.w9_verified);
+    setPartnerRecordLabelName(user.label_name || '');
+    setPartnerArtistType(
+      partnerTypeOptions.some((option) => option.value === user.partner_artist_type)
+        ? user.partner_artist_type
+        : 'artist'
+    );
+    setPartnerReviewLaneEnabled(user.partner_review_lane_enabled !== false);
+    setPartnerLabelToolsEnabled(!!user.partner_label_tools_enabled);
+    setPartnerPrioritySupportEnabled(user.partner_priority_support_enabled !== false);
   };
 
   const handleSave = async () => {
     if (!editUser) return;
     setSaving(true);
     try {
-      await adminAPI.updateUser(editUser.id, {
+      const payload = {
         plan: editPlan,
         role: editRole,
         power_level: editPowerLevel,
@@ -165,7 +189,17 @@ export default function AdminUsers() {
         seat_status: editSeatStatus,
         team_access_enabled: teamAccessEnabled,
         w9_verified: w9Verified,
-      });
+      };
+      if (editPlan === 'partner') {
+        Object.assign(payload, {
+          label_name: partnerRecordLabelName,
+          partner_artist_type: partnerArtistType,
+          partner_review_lane_enabled: partnerReviewLaneEnabled,
+          partner_label_tools_enabled: partnerLabelToolsEnabled,
+          partner_priority_support_enabled: partnerPrioritySupportEnabled,
+        });
+      }
+      await adminAPI.updateUser(editUser.id, payload);
       setEditUser(null);
       loadUsers();
     } catch (err) {
@@ -252,6 +286,15 @@ export default function AdminUsers() {
   const planBadge = (plan) => {
     const p = planOptions.find(o => o.value === plan) || planOptions[0];
     return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${p.bg} ${p.color}`}>{p.label}</span>;
+  };
+
+  const partnerBadge = (user) => {
+    if ((user?.plan || '').toLowerCase() !== 'partner') return null;
+    return (
+      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-200 border border-purple-400/20">
+        Partner Account
+      </span>
+    );
   };
 
   const roleBadge = (role) => {
@@ -372,7 +415,12 @@ export default function AdminUsers() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 hidden sm:table-cell">{planBadge(u.plan)}</td>
+                      <td className="px-4 py-3 hidden sm:table-cell">
+                        <div className="flex flex-wrap gap-2">
+                          {planBadge(u.plan)}
+                          {partnerBadge(u)}
+                        </div>
+                      </td>
                       <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
                       <td className="px-4 py-3 hidden lg:table-cell text-xs text-gray-500">
                         <div>
@@ -431,7 +479,7 @@ export default function AdminUsers() {
 
         {/* Edit User Dialog */}
         <Dialog open={!!editUser} onOpenChange={(open) => !open && setEditUser(null)}>
-          <DialogContent className="bg-surface border-white/10 max-w-sm">
+          <DialogContent className="bg-surface border-white/10 max-w-lg">
             <DialogHeader>
               <DialogTitle className="text-white font-unbounded">Edit User</DialogTitle>
             </DialogHeader>
@@ -485,6 +533,67 @@ export default function AdminUsers() {
                     </SelectContent>
                   </Select>
                 </div>
+
+                {editPlan === 'partner' && (
+                  <div className="rounded-lg border border-purple-400/20 bg-purple-500/10 p-4 space-y-4">
+                    <div>
+                      <p className="text-sm text-white font-medium">Partner Settings</p>
+                      <p className="text-xs text-purple-100/70 mt-1">
+                        These controls only apply while this account is marked as Partner.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="text-gray-300 text-sm block mb-1">Record Label Name</label>
+                      <Input
+                        value={partnerRecordLabelName}
+                        onChange={(e) => setPartnerRecordLabelName(e.target.value)}
+                        placeholder="Partner label or imprint"
+                        className="bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-gray-300 text-sm block mb-1">Partner Type</label>
+                      <Select value={partnerArtistType} onValueChange={setPartnerArtistType}>
+                        <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-surface border-white/10">
+                          {partnerTypeOptions.map((option) => (
+                            <SelectItem key={option.value} value={option.value} className="text-white hover:bg-white/10">
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between rounded-lg bg-black/20 border border-white/10 px-3 py-2">
+                        <div className="pr-4">
+                          <p className="text-sm text-white">Partner Review Lane</p>
+                          <p className="text-xs text-gray-400">Pending releases show as Priority Pending.</p>
+                        </div>
+                        <Switch checked={partnerReviewLaneEnabled} onCheckedChange={setPartnerReviewLaneEnabled} className="data-[state=checked]:bg-purple-500" />
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-black/20 border border-white/10 px-3 py-2">
+                        <div className="pr-4">
+                          <p className="text-sm text-white">Label Tools</p>
+                          <p className="text-xs text-gray-400">Marks this partner as allowed for label-style setup.</p>
+                        </div>
+                        <Switch checked={partnerLabelToolsEnabled} onCheckedChange={setPartnerLabelToolsEnabled} className="data-[state=checked]:bg-purple-500" />
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-black/20 border border-white/10 px-3 py-2">
+                        <div className="pr-4">
+                          <p className="text-sm text-white">Priority Support</p>
+                          <p className="text-xs text-gray-400">Keeps the Partner support tag active internally.</p>
+                        </div>
+                        <Switch checked={partnerPrioritySupportEnabled} onCheckedChange={setPartnerPrioritySupportEnabled} className="data-[state=checked]:bg-purple-500" />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="text-gray-400 text-sm block mb-1">Role</label>
