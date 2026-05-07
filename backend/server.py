@@ -11001,6 +11001,44 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
 
+
+DEMO_ACCOUNT_SECTION_KEYS = {"overview", "releases", "analytics", "fans", "links", "team"}
+
+
+def normalize_demo_visible_sections(sections: Optional[List[str]]) -> List[str]:
+    requested = sections or []
+    normalized = []
+    for section in requested:
+        key = str(section or "").strip().lower()
+        if key in DEMO_ACCOUNT_SECTION_KEYS and key not in normalized:
+            normalized.append(key)
+    return normalized or ["overview", "releases", "analytics", "fans", "links", "team"]
+
+
+def generate_demo_password() -> str:
+    return f"TRB-{secrets.token_urlsafe(9)}"
+
+
+def serialize_demo_account(user: dict, include_password: Optional[str] = None) -> dict:
+    user_id = str(user.get("_id") or user.get("id") or "")
+    payload = {
+        "id": user_id,
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "active": user.get("demo_account_active", True),
+        "visible_sections": normalize_demo_visible_sections(user.get("demo_visible_sections")),
+        "notes": user.get("demo_notes") or "",
+        "login_url": f"{FRONTEND_URL}/login",
+        "demo_url": f"{FRONTEND_URL}/demo",
+        "created_at": user.get("created_at"),
+        "updated_at": user.get("updated_at"),
+        "last_login_at": user.get("last_login_at"),
+        "created_by": user.get("demo_created_by"),
+    }
+    if include_password:
+        payload["password"] = include_password
+    return payload
+
 # JWT helpers
 def create_access_token(user_id: str, email: str) -> str:
     payload = {"sub": user_id, "email": email, "type": "access"}
@@ -12564,6 +12602,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "news": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
     "legal": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "users_admin": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "demo_accounts": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cmo"},
     "owner_vault": {"owner", "coo", "aceo", "acoo"},
     "content_id": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
 }
@@ -13577,6 +13616,24 @@ class AdminTrialOfferRequest(BaseModel):
 
 class AdminTrialOfferRevokeRequest(BaseModel):
     reason: Optional[str] = None
+
+
+class AdminDemoAccountCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+    visible_sections: List[str] = Field(default_factory=list)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+    active: bool = True
+
+
+class AdminDemoAccountUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=120)
+    visible_sections: Optional[List[str]] = None
+    notes: Optional[str] = Field(default=None, max_length=1000)
+    active: Optional[bool] = None
+    reset_password: bool = False
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 class MarketingBroadcastRequest(BaseModel):
@@ -15284,6 +15341,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     ban_message = get_active_ban_message(user)
     if ban_message:
         raise HTTPException(status_code=403, detail=ban_message)
+
+    if user.get("is_demo_account") and not user.get("demo_account_active", True):
+        raise HTTPException(status_code=403, detail="This demo account is disabled.")
     
     if not verify_password(credentials.password, user["password_hash"]):
         await increment_login_attempts(identifier)
@@ -15297,6 +15357,8 @@ async def login(credentials: UserLogin, response: Response, request: Request):
     
     set_auth_cookies(response, access_token, refresh_token)
     subscription = await get_active_paid_subscription_best_effort({"_id": user_id})
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": now}})
     
     return {
         "id": user_id,
@@ -15329,6 +15391,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "w9_verified": is_w9_verified(user),
         "created_at": user.get("created_at"),
         "bank_balance": get_user_available_funds(user),
+        "is_demo_account": bool(user.get("is_demo_account")),
+        "demo_account_active": user.get("demo_account_active", True),
+        "demo_visible_sections": normalize_demo_visible_sections(user.get("demo_visible_sections")) if user.get("is_demo_account") else [],
     }
 
 async def increment_login_attempts(identifier: str):
@@ -15384,6 +15449,8 @@ async def accept_agreement(request: Request):
 @api_router.get("/auth/me")
 async def get_me(request: Request):
     user = await get_current_user(request)
+    if user.get("is_demo_account") and not user.get("demo_account_active", True):
+        raise HTTPException(status_code=403, detail="This demo account is disabled.")
     account_manager_assignment = await get_account_manager_assignment_for_user(user)
     return {
         "id": user["_id"],
@@ -15420,6 +15487,9 @@ async def get_me(request: Request):
         "account_manager_eligible": account_manager_assignment.get("eligible", False),
         "account_manager_assignment_source": account_manager_assignment.get("source"),
         "account_manager": account_manager_assignment.get("manager"),
+        "is_demo_account": bool(user.get("is_demo_account")),
+        "demo_account_active": user.get("demo_account_active", True),
+        "demo_visible_sections": normalize_demo_visible_sections(user.get("demo_visible_sections")) if user.get("is_demo_account") else [],
     }
 
 
@@ -23835,6 +23905,126 @@ async def get_all_users(request: Request):
         u["id"] = str(u.pop("_id"))
         users_list.append(u)
     return users_list
+
+
+@api_router.get("/admin/demo-accounts")
+async def get_demo_accounts(request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "demo_accounts")
+
+    records = await db.users.find(
+        {"is_demo_account": True},
+        {"password_hash": 0},
+    ).sort("created_at", -1).to_list(200)
+    return [serialize_demo_account(record) for record in records]
+
+
+@api_router.post("/admin/demo-accounts")
+async def create_demo_account(payload: AdminDemoAccountCreateRequest, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "demo_accounts")
+
+    email = str(payload.email).strip().lower()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="A user with that email already exists")
+
+    password = (payload.password or "").strip() or generate_demo_password()
+    now = datetime.now(timezone.utc).isoformat()
+    visible_sections = normalize_demo_visible_sections(payload.visible_sections)
+    user_doc = {
+        "email": email,
+        "password_hash": hash_password(password),
+        "name": payload.name.strip(),
+        "role": "viewer",
+        "power_level": ROLE_POWER_LEVELS["viewer"],
+        "seat_title": "Demo Viewer",
+        "seat_department": "Demo",
+        "seat_status": SEAT_STATUS_ACTIVE,
+        "agreement_version_accepted": 3,
+        "label_name": "The Record Base Demo",
+        "artist_name": payload.name.strip(),
+        "legal_name": payload.name.strip(),
+        "compliance_status": "VERIFIED",
+        "plan": "enterprise",
+        "onboarding_complete": True,
+        "team_id": None,
+        "team_access_enabled": False,
+        "enterprise_portal_enabled": False,
+        "enterprise_access_enabled": False,
+        "enterprise_partner": False,
+        "team_seat_limit": None,
+        "seat_limit": None,
+        "max_team_seats": None,
+        "w9_uploaded": False,
+        "w9_verified": True,
+        "bank_balance": 0.0,
+        "wallet_balance": 0.0,
+        "is_demo_account": True,
+        "demo_account_active": bool(payload.active),
+        "demo_visible_sections": visible_sections,
+        "demo_notes": (payload.notes or "").strip(),
+        "demo_created_by": admin.get("_id"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    result = await db.users.insert_one(user_doc)
+    created = await db.users.find_one({"_id": result.inserted_id}, {"password_hash": 0})
+    return serialize_demo_account(created or {**user_doc, "_id": result.inserted_id}, include_password=password)
+
+
+@api_router.patch("/admin/demo-accounts/{account_id}")
+async def update_demo_account(account_id: str, payload: AdminDemoAccountUpdateRequest, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "demo_accounts")
+
+    try:
+        object_id = ObjectId(account_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid demo account id")
+
+    target = await db.users.find_one({"_id": object_id, "is_demo_account": True})
+    if not target:
+        raise HTTPException(status_code=404, detail="Demo account not found")
+
+    update_fields = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    include_password = None
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Name is required")
+        update_fields["name"] = name
+        update_fields["artist_name"] = name
+        update_fields["legal_name"] = name
+    if payload.visible_sections is not None:
+        update_fields["demo_visible_sections"] = normalize_demo_visible_sections(payload.visible_sections)
+    if payload.notes is not None:
+        update_fields["demo_notes"] = payload.notes.strip()
+    if payload.active is not None:
+        update_fields["demo_account_active"] = bool(payload.active)
+    if payload.reset_password:
+        include_password = (payload.password or "").strip() or generate_demo_password()
+        update_fields["password_hash"] = hash_password(include_password)
+
+    await db.users.update_one({"_id": object_id}, {"$set": update_fields})
+    updated = await db.users.find_one({"_id": object_id}, {"password_hash": 0})
+    return serialize_demo_account(updated, include_password=include_password)
+
+
+@api_router.delete("/admin/demo-accounts/{account_id}")
+async def delete_demo_account(account_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "demo_accounts")
+
+    try:
+        object_id = ObjectId(account_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid demo account id")
+
+    result = await db.users.delete_one({"_id": object_id, "is_demo_account": True})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Demo account not found")
+    return {"message": "Demo account deleted"}
 
 
 @api_router.get("/admin/compliance")

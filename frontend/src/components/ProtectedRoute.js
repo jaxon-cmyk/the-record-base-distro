@@ -52,6 +52,10 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  if (user.is_demo_account && !location.pathname.startsWith('/demo')) {
+    return <Navigate to="/demo" replace />;
+  }
+
   // Check if user has completed onboarding
   if (!user.onboarding_complete && 
       !location.pathname.startsWith('/onboarding') && 
@@ -108,6 +112,7 @@ export const adminPanelRoles = {
   affiliates: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
   news: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
   legal: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
+  demoAccounts: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'cmo'],
   compliance: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'cfo'],
   ownerVault: ['owner', 'coo', 'aceo', 'acoo'],
   enterpriseAccess: ['owner', 'coo', 'aceo', 'acoo', 'admin'],

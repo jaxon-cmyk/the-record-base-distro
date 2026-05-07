@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Area,
@@ -40,6 +40,7 @@ import { PublicSiteNav } from '../components/PublicSiteNav';
 import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
 import {
   demoFans,
@@ -98,8 +99,16 @@ function DemoAction({ children, onClick, variant = 'outline', className = '' }) 
 }
 
 export default function PublicDemo() {
+  const { user, logout } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
   const [modalAction, setModalAction] = useState('');
+  const isCredentialDemo = Boolean(user?.is_demo_account);
+  const visibleTabs = useMemo(() => {
+    const visibleSectionKeys = isCredentialDemo && Array.isArray(user?.demo_visible_sections) && user.demo_visible_sections.length
+      ? user.demo_visible_sections
+      : tabs.map((tab) => tab.key);
+    return tabs.filter((tab) => visibleSectionKeys.includes(tab.key));
+  }, [isCredentialDemo, user?.demo_visible_sections]);
 
   useDocumentMeta({
     title: 'Public Demo | The Record Base',
@@ -123,18 +132,33 @@ export default function PublicDemo() {
     setModalAction(action);
   };
 
+  useEffect(() => {
+    if (!visibleTabs.some((tab) => tab.key === activeTab)) {
+      setActiveTab(visibleTabs[0]?.key || 'overview');
+    }
+  }, [activeTab, visibleTabs]);
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
       <PublicSiteNav
         extraLinks={demoNavLinks}
         trailing={(
           <div className="hidden items-center gap-2 md:flex">
-            <Link to="/login">
-              <Button variant="ghost" className="text-gray-300 hover:text-white">Login</Button>
-            </Link>
-            <Link to="/signup" state={{ plan: 'artist' }}>
-              <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Start Free</Button>
-            </Link>
+            {user && user !== false ? (
+              <>
+                <span className="max-w-[180px] truncate text-sm text-gray-300">{isCredentialDemo ? 'Demo account' : user.email}</span>
+                <Button variant="ghost" onClick={logout} className="text-gray-300 hover:text-white">Logout</Button>
+              </>
+            ) : (
+              <>
+                <Link to="/login">
+                  <Button variant="ghost" className="text-gray-300 hover:text-white">Login</Button>
+                </Link>
+                <Link to="/signup" state={{ plan: 'artist' }}>
+                  <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Start Free</Button>
+                </Link>
+              </>
+            )}
           </div>
         )}
         mobileFooter={(
@@ -156,13 +180,15 @@ export default function PublicDemo() {
             <div>
               <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/15 px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#9cc7ff]">
                 <Sparkles className="h-4 w-4" />
-                Public demo workspace
+                {isCredentialDemo ? 'Custom demo workspace' : 'Public demo workspace'}
               </div>
               <h1 className="font-unbounded text-4xl font-black tracking-tight sm:text-5xl">
                 Preview the release system before signing in.
               </h1>
               <p className="mt-5 max-w-2xl text-lg leading-8 text-gray-300">
-                Explore sample releases, analytics, fan capture, smart links, and team workflow with safe demo data. Nothing here touches a real account.
+                {isCredentialDemo
+                  ? 'This demo account is customized by The Record Base team. Explore the enabled areas with safe sample data.'
+                  : 'Explore sample releases, analytics, fan capture, smart links, and team workflow with safe demo data. Nothing here touches a real account.'}
               </p>
               <div className="mt-7 flex flex-col gap-3 sm:flex-row">
                 <Link to="/signup" state={{ plan: 'artist' }}>
@@ -199,7 +225,7 @@ export default function PublicDemo() {
           </div>
 
           <div className="flex gap-2 overflow-x-auto border-t border-white/10 pt-4">
-            {tabs.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.key;
               return (

@@ -112,6 +112,7 @@ import AdminOwnerVault from "./pages/admin/OwnerVault";
 import AdminEnterpriseAccess from "./pages/admin/EnterpriseAccess";
 import AdminStaffMenu from "./pages/admin/StaffMenu";
 import AdminContentID from "./pages/admin/ContentID";
+import AdminDemoAccounts from "./pages/admin/DemoAccounts";
 
 function ScrollToTop() {
   const location = useLocation();
@@ -588,6 +589,11 @@ function App() {
           <Route path="/admin/content-id" element={
             <AdminRoute requiredRoles={adminPanelRoles.contentId}>
               <AdminContentID />
+            </AdminRoute>
+          } />
+          <Route path="/admin/demo-accounts" element={
+            <AdminRoute requiredRoles={adminPanelRoles.demoAccounts}>
+              <AdminDemoAccounts />
             </AdminRoute>
           } />
 

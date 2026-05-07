@@ -55,6 +55,8 @@ export default function Login() {
         navigate('/admin/boardroom');
       } else if (user.role === 'owner' || user.role === 'admin' || user.role === 'qc_officer') {
         navigate('/admin/queue');
+      } else if (user.is_demo_account) {
+        navigate('/demo');
       } else if (!user.onboarding_complete) {
         navigate('/onboarding/plan');
       } else {

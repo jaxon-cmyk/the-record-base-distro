@@ -53,6 +53,7 @@ const adminNavItems = [
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
   { path: '/admin/affiliates', label: 'Affiliates', roles: adminPanelRoles.affiliates, icon: Percent, group: 'Publishing' },
+  { path: '/admin/demo-accounts', label: 'Demo Accounts', roles: adminPanelRoles.demoAccounts, icon: Sparkles, group: 'Publishing' },
   { path: '/admin/help-articles', label: 'Articles', roles: adminPanelRoles.helpArticles, group: 'Publishing' },
   { path: '/admin/legal', label: 'Legal', roles: adminPanelRoles.legal, icon: FileText, group: 'Publishing' },
   { path: '/admin/staff', label: 'Staff', roles: adminPanelRoles.staff, group: 'People' },
