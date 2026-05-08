@@ -165,14 +165,37 @@ function HostGate({ children }) {
 
 const APP_VERSION_STORAGE_KEY = 'therecordbase:app-version';
 
-function forceVersionReload(version) {
+function reloadForVersion(version) {
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set('__v', version || 'dev');
   window.location.replace(nextUrl.toString());
 }
 
+function UpdateAvailableBanner({ version, onRefresh }) {
+  if (!version) return null;
+
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-[100] border-t border-[#66a8ff]/25 bg-[#07080d]/95 px-4 py-3 text-white shadow-[0_-18px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+      <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-white">Update available</p>
+          <p className="text-xs text-gray-400">Refresh when you are ready to load the newest version of The Record Base.</p>
+        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          className="inline-flex h-10 items-center justify-center rounded-md bg-[#0070f3] px-4 text-sm font-medium text-white transition-colors hover:bg-[#328bf6]"
+        >
+          Refresh
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
+  const [availableVersion, setAvailableVersion] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -185,8 +208,7 @@ function App() {
         if (version) {
           if (lastVersion && lastVersion !== version) {
             window.localStorage.setItem(APP_VERSION_STORAGE_KEY, version);
-            forceVersionReload(version);
-            return;
+            setAvailableVersion(version);
           }
           if (!lastVersion) {
             window.localStorage.setItem(APP_VERSION_STORAGE_KEY, version);
@@ -204,11 +226,22 @@ function App() {
     };
     loadSiteStatus();
     const timer = window.setInterval(loadSiteStatus, 60000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadSiteStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
+
+  const handleRefreshForUpdate = () => {
+    reloadForVersion(availableVersion);
+  };
 
   if (maintenanceState.checked && maintenanceState.enabled) {
     return <Maintenance message={maintenanceState.message} />;
@@ -603,6 +636,7 @@ function App() {
         </HostGate>
         <AgreementModal />
       </BrowserRouter>
+      <UpdateAvailableBanner version={availableVersion} onRefresh={handleRefreshForUpdate} />
       <Toaster position="top-right" />
     </AuthProvider>
   );

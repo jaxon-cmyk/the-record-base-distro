@@ -9,6 +9,20 @@ const api = axios.create({
   withCredentials: true,
 });
 
+let refreshSessionPromise = null;
+
+async function refreshSession() {
+  if (!refreshSessionPromise) {
+    refreshSessionPromise = api.post('/auth/refresh', null, {
+      skipAuthRefresh: true,
+      timeout: 15000,
+    }).finally(() => {
+      refreshSessionPromise = null;
+    });
+  }
+  return refreshSessionPromise;
+}
+
 const AGREEMENT_ALLOWLIST = [
   '/auth/',
   '/user/accept-agreement',
@@ -56,6 +70,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
+    const originalConfig = error.config || {};
+    const status = error.response?.status;
+
     if (error.response?.status === 503 && error.response?.data?.code === 'maintenance' && typeof window !== 'undefined') {
       const nextUrl = '/';
       if (window.location.pathname !== nextUrl) {
@@ -64,6 +81,27 @@ api.interceptors.response.use(
         window.location.reload();
       }
     }
+
+    const requestUrl = (originalConfig.url || '').toString();
+    const shouldTryRefresh =
+      status === 401 &&
+      !originalConfig._retryAfterRefresh &&
+      !originalConfig.skipAuthRefresh &&
+      !requestUrl.startsWith('/auth/login') &&
+      !requestUrl.startsWith('/auth/register') &&
+      !requestUrl.startsWith('/auth/refresh') &&
+      !requestUrl.startsWith('/auth/logout');
+
+    if (shouldTryRefresh) {
+      try {
+        await refreshSession();
+        originalConfig._retryAfterRefresh = true;
+        return api(originalConfig);
+      } catch (refreshError) {
+        return Promise.reject(refreshError);
+      }
+    }
+
     return Promise.reject(error);
   }
 );

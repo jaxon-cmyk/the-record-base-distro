@@ -83,8 +83,8 @@ db = client[os.environ['DB_NAME']]
 
 # JWT Config
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "900") or 900))
-REFRESH_TOKEN_TTL_SECONDS = max(3600, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
+ACCESS_TOKEN_TTL_SECONDS = max(60 * 60 * 24 * 30, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
+REFRESH_TOKEN_TTL_SECONDS = max(60 * 60 * 24 * 365 * 10, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 365 * 10)) or (60 * 60 * 24 * 365 * 10)))
 OWNER_VAULT_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_TOKEN_TTL_SECONDS", "900") or 900))
 OWNER_VAULT_FILE_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_FILE_TOKEN_TTL_SECONDS", "900") or 900))
 PASSWORD_RESET_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "3600") or 3600))
