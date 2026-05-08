@@ -5,12 +5,40 @@ import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from fastapi import Response
+
 
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 os.environ.setdefault("DB_NAME", "test_db")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
 server = importlib.import_module("backend.server")
+
+
+def test_set_auth_cookies_uses_none_for_secure_deployments(monkeypatch):
+    monkeypatch.setattr(server, "COOKIE_SECURE", True)
+    monkeypatch.setattr(server, "COOKIE_SAMESITE", "none")
+
+    response = Response()
+    server.set_auth_cookies(response, "access-token", "refresh-token")
+
+    set_cookie_headers = response.headers.getlist("set-cookie")
+    assert len(set_cookie_headers) == 2
+    assert all("SameSite=none" in header for header in set_cookie_headers)
+    assert all("Secure" in header for header in set_cookie_headers)
+
+
+def test_set_auth_cookies_uses_lax_for_insecure_local_deployments(monkeypatch):
+    monkeypatch.setattr(server, "COOKIE_SECURE", False)
+    monkeypatch.setattr(server, "COOKIE_SAMESITE", "lax")
+
+    response = Response()
+    server.set_auth_cookies(response, "access-token", "refresh-token")
+
+    set_cookie_headers = response.headers.getlist("set-cookie")
+    assert len(set_cookie_headers) == 2
+    assert all("SameSite=lax" in header for header in set_cookie_headers)
+    assert all("Secure" not in header for header in set_cookie_headers)
 
 
 def test_registered_routes_are_exposed_in_openapi():

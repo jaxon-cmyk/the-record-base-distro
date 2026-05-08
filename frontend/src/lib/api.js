@@ -11,6 +11,16 @@ const api = axios.create({
 
 let refreshSessionPromise = null;
 
+function createUploadProgressHandler(onProgress) {
+  return (event) => {
+    if (!onProgress) return;
+    const loaded = Number(event?.loaded || 0);
+    const total = Number(event?.total || 0);
+    if (loaded <= 0 || total <= 0) return;
+    onProgress(Math.max(0, Math.min(100, Math.round((loaded * 100) / total))));
+  };
+}
+
 async function refreshSession() {
   if (!refreshSessionPromise) {
     refreshSessionPromise = api.post('/auth/refresh', null, {
@@ -306,7 +316,7 @@ export const releasesAPI = {
     formData.append('file', file);
     return api.post(`/releases/${id}/artwork`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total))
+      onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
   uploadVideo: (id, file, onProgress) => {
@@ -314,7 +324,7 @@ export const releasesAPI = {
     formData.append('file', file);
     return api.post(`/releases/${id}/video`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
+      onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
   uploadAgreementDocument: (id, file, onProgress) => {
@@ -322,7 +332,7 @@ export const releasesAPI = {
     formData.append('file', file);
     return api.post(`/releases/${id}/agreement-document`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
+      onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
   uploadAudio: (id, file, onProgress) => {
@@ -330,7 +340,7 @@ export const releasesAPI = {
     formData.append('file', file);
     return api.post(`/releases/${id}/audio`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total))
+      onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
   uploadTrackAudio: (id, trackNumber, file, onProgress) => {
@@ -338,7 +348,7 @@ export const releasesAPI = {
     formData.append('file', file);
     return api.post(`/releases/${id}/tracks/${trackNumber}/audio`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      onUploadProgress: (e) => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
+      onUploadProgress: createUploadProgressHandler(onProgress),
     });
   },
   getTrackStatus: (taskId) => api.get(`/track-status/${taskId}`),

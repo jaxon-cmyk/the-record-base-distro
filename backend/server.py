@@ -219,6 +219,9 @@ COOKIE_SECURE = os.environ.get(
     "COOKIE_SECURE",
     "true" if FRONTEND_URL.startswith("https://") or ADMIN_FRONTEND_URL.startswith("https://") else "false",
 ).strip().lower() in {"1", "true", "yes", "on"}
+COOKIE_SAMESITE = (os.environ.get("COOKIE_SAMESITE") or ("none" if COOKIE_SECURE else "lax")).strip().lower()
+if COOKIE_SAMESITE not in {"lax", "strict", "none"}:
+    COOKIE_SAMESITE = "none" if COOKIE_SECURE else "lax"
 FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 CATALOG_RECONCILIATION_INTERVAL_SECONDS = max(120, int(os.environ.get("CATALOG_RECONCILIATION_INTERVAL_SECONDS", "120")))
@@ -11077,7 +11080,7 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: Optio
     access_cookie_kwargs = {
         "httponly": True,
         "secure": COOKIE_SECURE,
-        "samesite": "lax",
+        "samesite": COOKIE_SAMESITE,
         "path": "/",
         "max_age": ACCESS_TOKEN_TTL_SECONDS,
     }
@@ -24369,7 +24372,7 @@ async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Respons
         raise HTTPException(status_code=401, detail="Invalid owner vault password")
 
     access_token = create_owner_vault_token(str(user.get("_id") or ""))
-    response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/")
+    response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=COOKIE_SECURE, samesite=COOKIE_SAMESITE, path="/")
     return {
         "message": "Owner vault unlocked",
         "password_configured": True,
@@ -24399,7 +24402,7 @@ async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, respons
         raise HTTPException(status_code=401, detail="Invalid owner vault file password")
 
     file_access_token = create_owner_vault_file_token(str(user.get("_id") or ""))
-    response.set_cookie(key=OWNER_VAULT_FILE_ACCESS_COOKIE, value=file_access_token, httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/")
+    response.set_cookie(key=OWNER_VAULT_FILE_ACCESS_COOKIE, value=file_access_token, httponly=True, secure=COOKIE_SECURE, samesite=COOKIE_SAMESITE, path="/")
     return {
         "message": "Owner vault files unlocked",
         "password_configured": True,

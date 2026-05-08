@@ -1024,6 +1024,7 @@ export default function Upload({ enterpriseMode = false }) {
     return new Promise((resolve, reject) => {
       let isSettled = false;
       let pollFailures = 0;
+      let pollInFlight = false;
       const startedAt = Date.now();
 
       const finish = (callback, value) => {
@@ -1036,11 +1037,13 @@ export default function Upload({ enterpriseMode = false }) {
       };
 
       const poll = async () => {
+        if (pollInFlight || isSettled) return;
         if (Date.now() - startedAt > 10 * 60 * 1000) {
           finish(reject, new Error('Audio processing is taking longer than expected. Your draft was saved, so please check Music and refresh the release status.'));
           return;
         }
 
+        pollInFlight = true;
         try {
           const responses = await Promise.all(uniqueTaskIds.map((taskId) => releasesAPI.getTrackStatus(taskId)));
           pollFailures = 0;
@@ -1056,8 +1059,10 @@ export default function Upload({ enterpriseMode = false }) {
         } catch (err) {
           pollFailures += 1;
           if (pollFailures >= 3) {
-            finish(reject, err);
+            finish(reject, new Error('We could not confirm audio processing right now. Your upload was saved, so please check Music and refresh the release status.'));
           }
+        } finally {
+          pollInFlight = false;
         }
       };
 
@@ -1703,6 +1708,16 @@ export default function Upload({ enterpriseMode = false }) {
         : 'Failed to create release';
       const apiMessage = getApiErrorMessage(err, fallbackMessage);
       const phasePrefix = uploadPhase ? `${uploadPhase} failed.` : '';
+      if (uploadPhase.toLowerCase().includes('track')) {
+        setTrackUploadStatus((current) => Object.fromEntries(
+          Object.entries(current).map(([key, value]) => [
+            key,
+            value?.state === 'uploading' || value?.state === 'retrying' || value?.state === 'processing'
+              ? { state: 'error', message: apiMessage }
+              : value,
+          ]),
+        ));
+      }
       if (uploadPhase.toLowerCase().includes('artwork')) {
         setArtworkUploadStatus({ state: 'error', message: apiMessage });
       }
