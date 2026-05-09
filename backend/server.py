@@ -231,7 +231,8 @@ CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO
 CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
 CHROMAPRINT_FPCALC_TIMEOUT_SECONDS = max(10, int(os.environ.get("CHROMAPRINT_FPCALC_TIMEOUT_SECONDS", "45")))
 CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_RUN_TIMEOUT_SECONDS", "180")))
-CHROMAPRINT_MAX_CONCURRENT_JOBS = min(2, max(1, int(os.environ.get("CHROMAPRINT_MAX_CONCURRENT_JOBS", "2") or 2)))
+CHROMAPRINT_MAX_CONCURRENT_JOBS = 1
+CHROMAPRINT_MANUAL_SCAN_SECONDS = max(5, min(20, int(os.environ.get("CHROMAPRINT_MANUAL_SCAN_SECONDS", "20") or 20)))
 MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD = float(os.environ.get("MODERATION_AUTO_CLEAR_CONFIDENCE_THRESHOLD", "0.9") or 0.9)
 MODERATION_AUTO_CLEAR_MIN_SOURCES = max(2, int(os.environ.get("MODERATION_AUTO_CLEAR_MIN_SOURCES", "2") or 2))
 WEB_EVIDENCE_ENABLED = os.environ.get("WEB_EVIDENCE_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
@@ -5694,6 +5695,24 @@ def _summarize_audio_scan_evidence(track_results: List[dict]) -> list[dict]:
                 "warnings": scan.get("warnings") or [],
             })
 
+        chromaprint = track.get("chromaprint") if isinstance(track.get("chromaprint"), dict) else None
+        if chromaprint:
+            chromaprint_failed = chromaprint.get("passed") is False
+            chromaprint_unavailable = chromaprint.get("available") is False or chromaprint.get("passed") is None
+            if chromaprint_failed or chromaprint_unavailable:
+                evidence.append({
+                    "track_number": track.get("track_number"),
+                    "track_title": track.get("title"),
+                    "scan_status": "source_mismatch" if chromaprint_failed else "provider_unavailable",
+                    "provider": "chromaprint",
+                    "match_type": (chromaprint.get("raw") or {}).get("match", {}).get("match_type"),
+                    "evidence_type": chromaprint.get("evidence_type") or ("direct_reupload" if chromaprint_failed else "provider_unavailable"),
+                    "confidence": chromaprint.get("score"),
+                    "reason": chromaprint.get("reason"),
+                    "sources_checked": ["chromaprint"],
+                    "warnings": chromaprint.get("warnings") or [],
+                })
+
         if track.get("similarity_warning"):
             evidence.append({
                 "track_number": track.get("track_number"),
@@ -5878,6 +5897,19 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
         "reason": "No internal approved catalog match detected.",
         "confidence": 0.6,
     })
+
+    if include_acrcloud:
+        provider_names.append("acrcloud")
+        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
+        if acrcloud_result:
+            source_results.append(acrcloud_result)
+            if acrcloud_result.get("status") == "matched":
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
 
     if WEB_EVIDENCE_ENABLED:
         if context["track_title"]:
@@ -6349,19 +6381,6 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
                 "reason": "No Apple Music search match detected.",
                 "confidence": 0.7,
             })
-
-    if include_acrcloud:
-        provider_names.append("acrcloud")
-        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
-        if acrcloud_result:
-            source_results.append(acrcloud_result)
-            if acrcloud_result.get("status") == "matched":
-                return _finalize_audio_source_scan_result(
-                    source_results=source_results,
-                    provider_names=provider_names,
-                    provider_errors=provider_errors,
-                    query=query,
-                )
 
     return _finalize_audio_source_scan_result(
         source_results=source_results,
@@ -7769,6 +7788,8 @@ def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_t
         "passed": False,
         "reason": reason,
         "score": score,
+        "provider": "chromaprint",
+        "source": "chromaprint",
         "evidence_type": evidence_type,
         "evidence_label": "Possible sample or reuse" if evidence_type == "sample_or_reuse" else "Likely direct reupload or duplicate release",
         "raw": {
@@ -7778,64 +7799,103 @@ def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_t
     }
 
 
-def _run_fpcalc_json(audio_path: str, fpcalc_path: str) -> dict:
-    try:
-        process = subprocess.run(
-            [fpcalc_path, "-json", audio_path],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"fpcalc timed out after {CHROMAPRINT_FPCALC_TIMEOUT_SECONDS} seconds.") from exc
-    if process.returncode != 0:
-        raise RuntimeError(process.stderr.decode(errors="ignore").strip() or "fpcalc failed.")
+def _prepare_chromaprint_sample(audio_path: str, duration_seconds: Optional[int]) -> tuple[str, Optional[Path]]:
+    if not duration_seconds:
+        return audio_path, None
 
-    try:
-        payload = json.loads(process.stdout.decode().strip() or "{}")
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(process.stdout.decode(errors="ignore").strip() or "fpcalc returned invalid JSON.") from exc
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        return audio_path, None
 
-    fingerprint = payload.get("fingerprint")
-    duration = payload.get("duration")
-    if not fingerprint or duration in {None, ""}:
-        raise RuntimeError("fpcalc returned incomplete fingerprint data.")
-
+    temp_handle = tempfile.NamedTemporaryFile(prefix="chromaprint-sample-", suffix=".wav", delete=False)
+    temp_path = Path(temp_handle.name)
+    temp_handle.close()
+    command = [
+        ffmpeg_path,
+        "-y",
+        "-i", audio_path,
+        "-vn",
+        "-t", str(duration_seconds),
+        "-ac", "1",
+        "-ar", "44100",
+        "-f", "wav",
+        str(temp_path),
+    ]
     try:
-        raw_process = subprocess.run(
-            [fpcalc_path, "-json", "-raw", audio_path],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raw_process = None
-    raw_fingerprint = []
-    if raw_process is not None and raw_process.returncode == 0:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=45)
+    except Exception:
+        remove_file_if_exists(temp_path)
+        return audio_path, None
+    if result.returncode != 0 or not temp_path.exists() or temp_path.stat().st_size <= 0:
+        remove_file_if_exists(temp_path)
+        return audio_path, None
+    return str(temp_path), temp_path
+
+
+def _run_fpcalc_json(audio_path: str, fpcalc_path: str, *, sample_seconds: Optional[int] = None) -> dict:
+    fpcalc_audio_path, temp_sample_path = _prepare_chromaprint_sample(audio_path, sample_seconds)
+    try:
         try:
-            raw_payload = json.loads(raw_process.stdout.decode().strip() or "{}")
-        except json.JSONDecodeError:
-            raw_payload = {}
-        raw_fingerprint = _normalize_chromaprint_hashes(raw_payload.get("fingerprint"))
-    if not raw_fingerprint:
-        raw_fingerprint = _normalize_chromaprint_hashes(fingerprint)
+            process = subprocess.run(
+                [fpcalc_path, "-json", fpcalc_audio_path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"fpcalc timed out after {CHROMAPRINT_FPCALC_TIMEOUT_SECONDS} seconds.") from exc
+        if process.returncode != 0:
+            raise RuntimeError(process.stderr.decode(errors="ignore").strip() or "fpcalc failed.")
 
-    return {
-        "fingerprint": fingerprint,
-        "duration": float(duration),
-        "raw_fingerprint": raw_fingerprint,
-        "raw": payload,
-    }
+        try:
+            payload = json.loads(process.stdout.decode().strip() or "{}")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(process.stdout.decode(errors="ignore").strip() or "fpcalc returned invalid JSON.") from exc
+
+        fingerprint = payload.get("fingerprint")
+        duration = payload.get("duration")
+        if not fingerprint or duration in {None, ""}:
+            raise RuntimeError("fpcalc returned incomplete fingerprint data.")
+
+        try:
+            raw_process = subprocess.run(
+                [fpcalc_path, "-json", "-raw", fpcalc_audio_path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raw_process = None
+        raw_fingerprint = []
+        if raw_process is not None and raw_process.returncode == 0:
+            try:
+                raw_payload = json.loads(raw_process.stdout.decode().strip() or "{}")
+            except json.JSONDecodeError:
+                raw_payload = {}
+            raw_fingerprint = _normalize_chromaprint_hashes(raw_payload.get("fingerprint"))
+        if not raw_fingerprint:
+            raw_fingerprint = _normalize_chromaprint_hashes(fingerprint)
+
+        return {
+            "fingerprint": fingerprint,
+            "duration": float(duration),
+            "raw_fingerprint": raw_fingerprint,
+            "sample_seconds": sample_seconds,
+            "raw": payload,
+        }
+    finally:
+        if temp_sample_path:
+            remove_file_if_exists(temp_sample_path)
 
 
-async def _run_fpcalc_json_async(audio_path: str, fpcalc_path: str) -> dict:
+async def _run_fpcalc_json_async(audio_path: str, fpcalc_path: str, *, sample_seconds: Optional[int] = None) -> dict:
     # Keep Chromaprint work serialized by default so multiple submissions do not
     # spike CPU and I/O at the same time and stall the rest of the app.
     async with _chromaprint_fpcalc_semaphore:
         return await asyncio.wait_for(
-            asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path),
+            asyncio.to_thread(_run_fpcalc_json, audio_path, fpcalc_path, sample_seconds=sample_seconds),
             timeout=CHROMAPRINT_FPCALC_TIMEOUT_SECONDS + 5,
         )
 
@@ -8508,21 +8568,22 @@ async def _delete_chromaprint_catalog_entries(release_id: str) -> dict:
     return {"deleted": result.deleted_count if hasattr(result, "deleted_count") else 0}
 
 
-async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
+async def _find_chromaprint_catalog_match(audio_path: str, *, sample_seconds: Optional[int] = None) -> dict:
     fpcalc_path = resolve_media_binary("fpcalc", FPCALC_BINARY_PATH)
     if not fpcalc_path:
         return {
             "passed": None,
+            "provider": "chromaprint",
             "available": False,
             "reason": "fpcalc is not installed.",
             "support_action": "Install Chromaprint/fpcalc before relying on fingerprint checks.",
         }
 
     try:
-        fpcalc_result = await _run_fpcalc_json_async(audio_path, fpcalc_path)
+        fpcalc_result = await _run_fpcalc_json_async(audio_path, fpcalc_path, sample_seconds=sample_seconds)
     except Exception as exc:
         logger.warning("Chromaprint fingerprinting failed: %s", exc)
-        return {"passed": None, "available": False, "reason": str(exc)}
+        return {"passed": None, "provider": "chromaprint", "available": False, "reason": str(exc)}
 
     catalog = _get_chromaprint_catalog_collection()
     match = await catalog.find_one({"fingerprint": fpcalc_result["fingerprint"], "status": {"$in": ["approved", "distributed"]}}, {"_id": 0})
@@ -8533,6 +8594,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
     if not query_hashes:
         return {
             "passed": True,
+            "provider": "chromaprint",
             "reason": "No Chromaprint catalog match detected.",
             "raw": {"query": fpcalc_result["raw"]},
         }
@@ -8541,6 +8603,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
     if not callable(find_method):
         return {
             "passed": True,
+            "provider": "chromaprint",
             "reason": "No Chromaprint catalog match detected.",
             "raw": {"query": fpcalc_result["raw"]},
         }
@@ -8569,6 +8632,7 @@ async def _find_chromaprint_catalog_match(audio_path: str) -> dict:
 
     return {
         "passed": True,
+        "provider": "chromaprint",
         "reason": "No Chromaprint catalog match detected.",
         "raw": {"query": fpcalc_result["raw"]},
     }
@@ -8881,7 +8945,17 @@ async def run_chromaprint_check(audio_path: str) -> dict:
             "reason": preflight_result.get("reason") or "Audio preflight failed.",
             "raw_error": preflight_result.get("raw_error"),
         }
-    return await _find_chromaprint_catalog_match(audio_path)
+    result = await _find_chromaprint_catalog_match(audio_path, sample_seconds=CHROMAPRINT_MANUAL_SCAN_SECONDS)
+    result["manual_scan"] = True
+    result["sample_seconds"] = CHROMAPRINT_MANUAL_SCAN_SECONDS
+    result["sources_checked"] = ["chromaprint"]
+    result["confidence"] = float(result.get("score") or result.get("confidence") or (0.9 if result.get("passed") is False else 0.55))
+    if result.get("passed") is False:
+        result["scan_status"] = "source_mismatch"
+    if result.get("passed") is not False:
+        result["scan_status"] = "needs_review"
+        result["reason"] = result.get("reason") or f"No Chromaprint catalog match detected in the first {CHROMAPRINT_MANUAL_SCAN_SECONDS} seconds."
+    return result
 
 
 async def run_acoustid_check(audio_path: str) -> dict:
@@ -9032,6 +9106,12 @@ async def set_release_moderation_state(release_id: str, status: str, reason: Opt
 
 def build_release_audio_scan_decision(track_results: List[dict]) -> dict:
     audio_scans = [track.get("audio_source_scan") for track in track_results if isinstance(track.get("audio_source_scan"), dict)]
+    audio_scans.extend(
+        track.get("chromaprint")
+        for track in track_results
+        if isinstance(track.get("chromaprint"), dict)
+        and (track.get("chromaprint", {}).get("passed") is False or track.get("chromaprint", {}).get("available") is False)
+    )
     evidence = _summarize_audio_scan_evidence(track_results)
     if not audio_scans:
         return {
@@ -9550,36 +9630,6 @@ async def run_release_moderation_pipeline(release_id: str):
                     release_id,
                     "FLAGGED",
                     f'{format_track_context(target)} failed audio QC: {audio_qc_result["reason"]}.',
-                    {
-                        "levenshtein": levenshtein_result,
-                        "free_ai": first_free_ai_result,
-                        "audio_qc": first_audio_qc_result,
-                        "metadata_match": first_metadata_match_result,
-                        "acoustid": first_acoustid_result,
-                        "tracks": track_results,
-                    },
-                )
-                return
-
-            chromaprint_result = await run_chromaprint_check(target["audio_path"])
-            first_acoustid_result = first_acoustid_result or chromaprint_result
-
-            if chromaprint_result.get("passed") is False:
-                track_results.append({
-                    "track_number": target["track_number"],
-                    "title": target["title"],
-                    "audio_hash": audio_hash,
-                    "free_ai": free_ai_result,
-                    "audio_qc": audio_qc_result,
-                    "metadata_match": metadata_match_result,
-                    "audio_source_scan": metadata_match_result,
-                    "acoustid": chromaprint_result,
-                    "chromaprint": chromaprint_result,
-                })
-                await set_release_moderation_state(
-                    release_id,
-                    "FLAGGED",
-                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, chromaprint_result["reason"], chromaprint_result)}',
                     {
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
@@ -25605,6 +25655,88 @@ async def rescan_release_moderation(release_id: str, request: Request):
     updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not updated_release:
         raise HTTPException(status_code=404, detail="Release not found")
+    return serialize_release(updated_release)
+
+
+@api_router.post("/admin/releases/{release_id}/chromaprint-scan")
+async def run_manual_release_chromaprint_scan(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    audio_targets = get_release_audio_targets(release)
+    if not audio_targets:
+        raise HTTPException(status_code=400, detail="No uploaded audio was found for this release.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    existing_details = release.get("moderation_details") if isinstance(release.get("moderation_details"), dict) else {}
+    existing_tracks = {
+        int(track.get("track_number") or 0): track
+        for track in (existing_details.get("tracks") or [])
+        if isinstance(track, dict)
+    }
+    track_results = []
+    first_chromaprint_result = None
+    matched_result = None
+
+    for target in audio_targets:
+        result = await run_chromaprint_check(target["audio_path"])
+        first_chromaprint_result = first_chromaprint_result or result
+        track_number = int(target.get("track_number") or 1)
+        merged_track = {
+            **(existing_tracks.get(track_number) or {}),
+            "track_number": track_number,
+            "title": target.get("title"),
+            "chromaprint": result,
+            "acoustid": result,
+            "manual_chromaprint_scanned_at": now,
+        }
+        track_results.append(merged_track)
+        if result.get("passed") is False and not matched_result:
+            matched_result = result
+
+    merged_details = {
+        **existing_details,
+        "chromaprint": first_chromaprint_result,
+        "acoustid": first_chromaprint_result,
+        "manual_chromaprint_scan": {
+            "scanned_at": now,
+            "scanned_by": user.get("email"),
+            "sample_seconds": CHROMAPRINT_MANUAL_SCAN_SECONDS,
+            "track_count": len(track_results),
+        },
+        "tracks": track_results,
+    }
+    scan_decision = build_release_audio_scan_decision(track_results)
+    merged_details["scan_decision"] = scan_decision
+
+    update_doc = {
+        "moderation_details": merged_details,
+        "moderation_checked_at": now,
+        "updated_at": now,
+    }
+    if matched_result:
+        update_doc["moderation_status"] = "FLAGGED"
+        update_doc["moderation_reason"] = matched_result.get("reason") or "Manual Chromaprint scan found a possible match."
+
+    await db.releases.update_one(
+        {"id": release_id},
+        {
+            "$set": update_doc,
+            "$push": {
+                "moderation_history": {
+                    "status": update_doc.get("moderation_status") or release.get("moderation_status") or "PENDING",
+                    "reason": update_doc.get("moderation_reason") or "Manual Chromaprint scan completed.",
+                    "checked_at": now,
+                    "source": "manual_chromaprint",
+                    "sample_seconds": CHROMAPRINT_MANUAL_SCAN_SECONDS,
+                }
+            },
+        },
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     return serialize_release(updated_release)
 
 @api_router.post("/admin/releases/{release_id}/reject")

@@ -414,6 +414,18 @@ export default function AdminQueue() {
     }
   };
 
+  const handleManualChromaprintScan = async (releaseId) => {
+    setActionLoading(true);
+    try {
+      await adminAPI.runReleaseChromaprintScan(releaseId);
+      await loadQueue();
+    } catch (err) {
+      console.error('Failed to run Chromaprint scan:', err);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const updateQueueDraft = (releaseId, field, value) => {
     setQueueDrafts((current) => ({
       ...current,
@@ -734,6 +746,18 @@ export default function AdminQueue() {
               >
                 <RefreshCw className="w-3.5 h-3.5 mr-1" />
                 Rescan
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => handleManualChromaprintScan(release.id)}
+                disabled={actionLoading}
+                className="h-7 px-2 text-xs text-gray-300 hover:text-white hover:bg-white/5"
+                title="Run a manual 20-second Chromaprint scan"
+              >
+                <Search className="w-3.5 h-3.5 mr-1" />
+                Chromaprint
               </Button>
             </div>
             <p className="text-sm text-white mt-2">{scanDecision.reason || 'Audio verification completed.'}</p>
