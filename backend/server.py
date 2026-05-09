@@ -13744,7 +13744,11 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         tracks = [first_track]
 
     selected_track_isrc = sanitize_export_code((tracks[0] if tracks else {}).get("isrc") or release.get("isrc"))
-    duplicate_case = await _find_content_id_case_by_isrc(selected_track_isrc, exclude_case_id=case_doc.get("id"))
+    duplicate_case = await _find_existing_content_id_library_case(
+        selected_track_isrc,
+        (tracks[0] if tracks else {}).get("title") or release.get("title"),
+        exclude_case_id=case_doc.get("id"),
+    )
     if duplicate_case and duplicate_case.get("sourceaudio_track_id"):
         return {
             "job_id": duplicate_case.get("sourceaudio_import_job_id"),
@@ -13914,6 +13918,31 @@ async def _find_content_id_case_by_isrc(track_isrc: Optional[str], *, exclude_ca
     if exclude_case_id:
         query["id"] = {"$ne": exclude_case_id}
     return await db.youtube_content_id_cases.find_one(query, {"_id": 0})
+
+
+def _normalize_content_id_track_title(value: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip()).lower()
+
+
+async def _find_content_id_case_by_track_title(track_title: Optional[str], *, exclude_case_id: Optional[str] = None) -> Optional[dict]:
+    normalized_title = _normalize_content_id_track_title(track_title)
+    if not normalized_title:
+        return None
+    query = {
+        "type": "application",
+        "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        "content_id_track_title_normalized": normalized_title,
+    }
+    if exclude_case_id:
+        query["id"] = {"$ne": exclude_case_id}
+    return await db.youtube_content_id_cases.find_one(query, {"_id": 0})
+
+
+async def _find_existing_content_id_library_case(track_isrc: Optional[str], track_title: Optional[str], *, exclude_case_id: Optional[str] = None) -> Optional[dict]:
+    return (
+        await _find_content_id_case_by_isrc(track_isrc, exclude_case_id=exclude_case_id)
+        or await _find_content_id_case_by_track_title(track_title, exclude_case_id=exclude_case_id)
+    )
 
 
 def serialize_youtube_resolution_case(case_doc: dict) -> dict:
@@ -23165,9 +23194,9 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
     if existing_application:
         raise HTTPException(status_code=409, detail="This track already has an active Content ID application.")
 
-    duplicate_case = await _find_content_id_case_by_isrc(selected_track_isrc)
+    duplicate_case = await _find_existing_content_id_library_case(selected_track_isrc, selected_track_title)
     if duplicate_case:
-        raise HTTPException(status_code=409, detail="This ISRC is already active in Content ID.")
+        raise HTTPException(status_code=409, detail="This song is already active in the Content ID library.")
 
     now = datetime.now(timezone.utc).isoformat()
     existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release, selected_track_number)
@@ -23179,6 +23208,7 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         "release_title": release.get("title"),
         "content_id_track_number": selected_track_number,
         "content_id_track_title": selected_track_title,
+        "content_id_track_title_normalized": _normalize_content_id_track_title(selected_track_title),
         "content_id_track_isrc": selected_track_isrc,
         "label_name": (owner or {}).get("label_name") or release.get("label_name"),
         "label_email": (owner or {}).get("email") or user.get("email"),
@@ -23301,9 +23331,9 @@ async def create_tools_content_id_application_with_audio(
     if existing_application:
         raise HTTPException(status_code=409, detail="This track already has an active Content ID application.")
 
-    duplicate_case = await _find_content_id_case_by_isrc(selected_track_isrc)
+    duplicate_case = await _find_existing_content_id_library_case(selected_track_isrc, selected_track_title)
     if duplicate_case:
-        raise HTTPException(status_code=409, detail="This ISRC is already active in Content ID.")
+        raise HTTPException(status_code=409, detail="This song is already active in the Content ID library.")
 
     normalized_audio_source = (audio_source or "existing").strip().lower()
     if normalized_audio_source not in {"existing", "upload"}:
@@ -23350,6 +23380,7 @@ async def create_tools_content_id_application_with_audio(
         "release_title": release.get("title"),
         "content_id_track_number": selected_track_number,
         "content_id_track_title": selected_track_title,
+        "content_id_track_title_normalized": _normalize_content_id_track_title(selected_track_title),
         "content_id_track_isrc": selected_track_isrc,
         "label_name": (owner or {}).get("label_name") or release.get("label_name"),
         "label_email": (owner or {}).get("email") or user.get("email"),
@@ -23456,10 +23487,27 @@ async def get_my_content_id_applications(request: Request):
         for case in active_isrc_docs
         if sanitize_display_code(case.get("content_id_track_isrc"))
     })
+    active_title_docs = await db.youtube_content_id_cases.find(
+        {
+            "type": "application",
+            "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+            "$or": [
+                {"content_id_track_title_normalized": {"$nin": [None, ""]}},
+                {"content_id_track_title": {"$nin": [None, ""]}},
+            ],
+        },
+        {"_id": 0, "content_id_track_title": 1, "content_id_track_title_normalized": 1},
+    ).to_list(1000)
+    active_track_titles = sorted({
+        case.get("content_id_track_title_normalized") or _normalize_content_id_track_title(case.get("content_id_track_title"))
+        for case in active_title_docs
+        if case.get("content_id_track_title_normalized") or _normalize_content_id_track_title(case.get("content_id_track_title"))
+    })
     return {
         "items": serialized_cases,
         "count": len(serialized_cases),
         "active_isrcs": active_isrcs,
+        "active_track_titles": active_track_titles,
         "has_content_id_access": any(
             (case.get("status") or "").upper() in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"}
             for case in serialized_cases
@@ -23923,6 +23971,7 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
         "release_title": release.get("title"),
         "content_id_track_number": selected_track_number,
         "content_id_track_title": selected_track_title,
+        "content_id_track_title_normalized": _normalize_content_id_track_title(selected_track_title),
         "content_id_track_isrc": selected_track_isrc,
         "label_name": (owner or {}).get("label_name") or release.get("label_name"),
         "label_email": (owner or {}).get("email") or user.get("email"),

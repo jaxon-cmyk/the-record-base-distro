@@ -27,6 +27,10 @@ const getContentIdStatusClass = (status) => ({
   REJECTED: 'border-red-400/30 bg-red-400/10 text-red-200',
 }[status] || 'border-white/10 bg-white/5 text-gray-300');
 
+function normalizeTrackTitle(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 function youtubeVideoUrl(videoId) {
   const id = String(videoId || '').trim();
   return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : '';
@@ -43,6 +47,7 @@ export default function ContentIDDashboard() {
   const [releases, setReleases] = useState([]);
   const [applications, setApplications] = useState([]);
   const [libraryIsrcs, setLibraryIsrcs] = useState([]);
+  const [libraryTrackTitles, setLibraryTrackTitles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -76,6 +81,7 @@ export default function ContentIDDashboard() {
       setReleases(Array.isArray(releaseData) ? releaseData : []);
       setApplications(Array.isArray(contentIdData?.items) ? contentIdData.items : []);
       setLibraryIsrcs(Array.isArray(contentIdData?.active_isrcs) ? contentIdData.active_isrcs : []);
+      setLibraryTrackTitles(Array.isArray(contentIdData?.active_track_titles) ? contentIdData.active_track_titles : []);
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load Content ID dashboard.');
     } finally {
@@ -125,6 +131,16 @@ export default function ContentIDDashboard() {
     ]),
     [applications, libraryIsrcs],
   );
+  const activeTrackTitles = useMemo(
+    () => new Set([
+      ...applications
+        .filter((item) => activeContentIdStatuses.includes(item.status))
+        .map((item) => normalizeTrackTitle(item.content_id_track_title || item.release_title || item.release?.title))
+        .filter(Boolean),
+      ...libraryTrackTitles.map(normalizeTrackTitle).filter(Boolean),
+    ]),
+    [applications, libraryTrackTitles],
+  );
   const songOptions = useMemo(
     () => releaseOptions.flatMap((release) => {
       const tracks = Array.isArray(release.tracks) && release.tracks.length
@@ -134,19 +150,22 @@ export default function ContentIDDashboard() {
         .map((track) => {
           const trackNumber = track.track_number || 1;
           const isrc = String(track.isrc || release.isrc || '').trim().toUpperCase();
+          const title = track.title || release.title || 'Untitled Track';
           return {
             release_id: release.id,
             release_title: release.title,
             track_number: trackNumber,
-            title: track.title || release.title || 'Untitled Track',
+            title,
+            normalized_title: normalizeTrackTitle(title),
             isrc,
             value: `${release.id}:${trackNumber}`,
           };
         })
         .filter((track) => !activeTrackKeys.has(`${track.release_id}:${track.track_number}`))
-        .filter((track) => !track.isrc || !activeIsrcs.has(track.isrc));
+        .filter((track) => !track.isrc || !activeIsrcs.has(track.isrc))
+        .filter((track) => !track.normalized_title || !activeTrackTitles.has(track.normalized_title));
     }),
-    [activeIsrcs, activeTrackKeys, releaseOptions],
+    [activeIsrcs, activeTrackKeys, activeTrackTitles, releaseOptions],
   );
   const selectedSongValue = form.release_id ? `${form.release_id}:${form.track_number || 1}` : '';
   const selectedSongOption = useMemo(
