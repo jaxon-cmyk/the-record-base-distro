@@ -13523,13 +13523,28 @@ def _sourceaudio_track_audio_path(release: dict, track: dict) -> Optional[str]:
     return None
 
 
-def _content_id_existing_release_audio(release: dict) -> tuple[Optional[str], Optional[str]]:
+def _content_id_track_for_release(release: dict, track_number: Optional[int] = None) -> dict:
     tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
-    track = tracks[0] if tracks and isinstance(tracks[0], dict) else {
+    if tracks:
+        if track_number:
+            for track in tracks:
+                if isinstance(track, dict) and int(track.get("track_number") or 0) == int(track_number):
+                    return track
+        first_track = tracks[0]
+        if isinstance(first_track, dict):
+            return first_track
+    return {
         "track_number": 1,
+        "title": release.get("title") or "Untitled Track",
+        "isrc": release.get("isrc"),
+        "primary_artists": release.get("primary_artists"),
         "audio_path": release.get("audio_path"),
         "audio_url": build_public_upload_url(release.get("audio_path")),
     }
+
+
+def _content_id_existing_release_audio(release: dict, track_number: Optional[int] = None) -> tuple[Optional[str], Optional[str]]:
+    track = _content_id_track_for_release(release, track_number)
     audio_url = _sourceaudio_track_audio_url(release, track)
     audio_path = _sourceaudio_track_audio_path(release, track)
     filename = None
@@ -13538,6 +13553,16 @@ def _content_id_existing_release_audio(release: dict) -> tuple[Optional[str], Op
     elif audio_url:
         filename = Path(urlparse(audio_url).path).name
     return audio_url or None, filename
+
+
+def _content_id_track_payload(release: dict, track: dict) -> dict:
+    return {
+        "track_number": track.get("track_number") or 1,
+        "title": track.get("title") or release.get("title") or "Untitled Track",
+        "isrc": sanitize_export_code(track.get("isrc") or release.get("isrc")) or None,
+        "audio_url": _sourceaudio_track_audio_url(release, track) or None,
+        "audio_original_filename": Path(_sourceaudio_track_audio_path(release, track)).name if _sourceaudio_track_audio_path(release, track) else None,
+    }
 
 
 async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[str, Optional[str]]:
@@ -13704,16 +13729,8 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
     if not release:
         raise HTTPException(status_code=404, detail="Release not found.")
 
-    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
-    if not tracks:
-        tracks = [{
-            "track_number": 1,
-            "title": release.get("title") or "Untitled Track",
-            "audio_path": release.get("audio_path"),
-            "audio_url": build_public_upload_url(release.get("audio_path")),
-            "isrc": release.get("isrc"),
-            "primary_artists": release.get("primary_artists"),
-        }]
+    selected_track = _content_id_track_for_release(release, case_doc.get("content_id_track_number"))
+    tracks = [dict(selected_track)] if isinstance(selected_track, dict) else []
     content_id_audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
     if content_id_audio_path:
         first_track = dict(tracks[0]) if tracks and isinstance(tracks[0], dict) else {
@@ -13725,6 +13742,35 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         first_track["audio_path"] = content_id_audio_path
         first_track["audio_url"] = build_sourceaudio_upload_url(content_id_audio_path)
         tracks = [first_track]
+
+    selected_track_isrc = sanitize_export_code((tracks[0] if tracks else {}).get("isrc") or release.get("isrc"))
+    duplicate_case = await _find_content_id_case_by_isrc(selected_track_isrc, exclude_case_id=case_doc.get("id"))
+    if duplicate_case and duplicate_case.get("sourceaudio_track_id"):
+        return {
+            "job_id": duplicate_case.get("sourceaudio_import_job_id"),
+            "job_response": {"duplicate_isrc": True},
+            "uploads": [{
+                "track_number": (tracks[0] if tracks else {}).get("track_number") or 1,
+                "track_title": (tracks[0] if tracks else {}).get("title") or release.get("title"),
+                "album_title": _sourceaudio_album_title(release, tracks[0] if tracks else {}),
+                "upload_id": duplicate_case.get("sourceaudio_track_id"),
+                "duplicate_isrc": selected_track_isrc,
+                "duplicate_case_id": duplicate_case.get("id"),
+                "sourceaudio_response": {"skipped": True, "note": "Skipped because this ISRC is already active in Content ID."},
+            }],
+            "list_snapshots": [],
+            "list_error": None,
+            "publish_job_id": duplicate_case.get("sourceaudio_import_publish_job_id"),
+            "list_before_publish": None,
+            "list_after_publish": None,
+            "publish_response": {"skipped": True},
+            "publish_error": None,
+            "job_status_response": {"skipped": True},
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+            "submitted_by": (admin_user.get("name") or admin_user.get("email") or "Admin").strip(),
+            "duplicate_case_id": duplicate_case.get("id"),
+            "duplicate_isrc": selected_track_isrc,
+        }
 
     job_name = f"Content ID - {release.get('title') or release_id} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
     owner_email = case_doc.get("rights_owner_email") or case_doc.get("label_email") or case_doc.get("created_by_email") or ""
@@ -13856,6 +13902,20 @@ async def _resolve_release_details_for_content_id(release_id: Optional[str]) -> 
     return release, owner
 
 
+async def _find_content_id_case_by_isrc(track_isrc: Optional[str], *, exclude_case_id: Optional[str] = None) -> Optional[dict]:
+    normalized_isrc = sanitize_export_code(track_isrc)
+    if not normalized_isrc:
+        return None
+    query = {
+        "type": "application",
+        "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        "content_id_track_isrc": normalized_isrc,
+    }
+    if exclude_case_id:
+        query["id"] = {"$ne": exclude_case_id}
+    return await db.youtube_content_id_cases.find_one(query, {"_id": 0})
+
+
 def serialize_youtube_resolution_case(case_doc: dict) -> dict:
     release = case_doc.get("release") or {}
     return {
@@ -13876,6 +13936,10 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
         "content_id_audio_size_bytes": case_doc.get("content_id_audio_size_bytes"),
         "content_id_audio_uploaded_at": case_doc.get("content_id_audio_uploaded_at"),
+        "content_id_track_number": case_doc.get("content_id_track_number"),
+        "content_id_track_title": case_doc.get("content_id_track_title"),
+        "content_id_track_isrc": sanitize_display_code(case_doc.get("content_id_track_isrc")),
+        "content_id_duplicate_of_case_id": case_doc.get("content_id_duplicate_of_case_id"),
         "sourceaudio_track_id": case_doc.get("sourceaudio_track_id"),
         "sourceaudio_submitted_at": case_doc.get("sourceaudio_submitted_at"),
         "sourceaudio_submitted_by": case_doc.get("sourceaudio_submitted_by"),
@@ -22848,6 +22912,7 @@ class YoutubeDisputeCreateRequest(BaseModel):
 
 class ContentIdApplicationCreateRequest(BaseModel):
     release_id: str
+    track_number: Optional[int] = None
     rights_owner_name: str
     rights_owner_email: Optional[EmailStr] = None
     rights_attestation: bool
@@ -22863,6 +22928,8 @@ class YoutubeResolutionUpdateRequest(BaseModel):
 
 class ManualSourceAudioImportRequest(BaseModel):
     release_id: str
+    track_number: Optional[int] = None
+    account_email: Optional[EmailStr] = None
     sourceaudio_track_id: Optional[str] = None
     sourceaudio_import_job_id: Optional[str] = None
     rights_owner_name: Optional[str] = None
@@ -23073,29 +23140,46 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         raise HTTPException(status_code=403, detail="Access denied")
 
     release, owner = await _resolve_release_details_for_content_id(release_id)
+    selected_track = _content_id_track_for_release(release, data.track_number)
+    selected_track_number = int(selected_track.get("track_number") or 1)
+    selected_track_title = selected_track.get("title") or release.get("title") or "Untitled Track"
+    selected_track_isrc = sanitize_export_code(selected_track.get("isrc") or release.get("isrc")) or None
     existing_application = await db.youtube_content_id_cases.find_one(
         {
             "type": "application",
             "release_id": release_id,
-            "$or": [
-                {"created_by_user_id": str(user.get("_id") or "")},
-                {"created_by_email": user.get("email")},
+            "$and": [
+                {"$or": [
+                    {"content_id_track_number": selected_track_number},
+                    {"content_id_track_number": {"$exists": False}},
+                ]},
+                {"$or": [
+                    {"created_by_user_id": str(user.get("_id") or "")},
+                    {"created_by_email": user.get("email")},
+                ]},
             ],
             "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
         },
         {"_id": 0},
     )
     if existing_application:
-        raise HTTPException(status_code=409, detail="This song already has an active Content ID application.")
+        raise HTTPException(status_code=409, detail="This track already has an active Content ID application.")
+
+    duplicate_case = await _find_content_id_case_by_isrc(selected_track_isrc)
+    if duplicate_case:
+        raise HTTPException(status_code=409, detail="This ISRC is already active in Content ID.")
 
     now = datetime.now(timezone.utc).isoformat()
-    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release, selected_track_number)
     case_doc = {
         "id": str(uuid.uuid4()),
         "type": "application",
         "status": "CLEARING",
         "release_id": release.get("id"),
         "release_title": release.get("title"),
+        "content_id_track_number": selected_track_number,
+        "content_id_track_title": selected_track_title,
+        "content_id_track_isrc": selected_track_isrc,
         "label_name": (owner or {}).get("label_name") or release.get("label_name"),
         "label_email": (owner or {}).get("email") or user.get("email"),
         "rights_owner_name": rights_owner_name,
@@ -23165,6 +23249,7 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
 async def create_tools_content_id_application_with_audio(
     request: Request,
     release_id: str = Form(...),
+    track_number: Optional[int] = Form(None),
     rights_owner_name: str = Form(...),
     rights_owner_email: Optional[str] = Form(None),
     rights_attestation: bool = Form(...),
@@ -23191,20 +23276,34 @@ async def create_tools_content_id_application_with_audio(
         raise HTTPException(status_code=403, detail="Access denied")
 
     release, owner = await _resolve_release_details_for_content_id(release_id)
+    selected_track = _content_id_track_for_release(release, track_number)
+    selected_track_number = int(selected_track.get("track_number") or 1)
+    selected_track_title = selected_track.get("title") or release.get("title") or "Untitled Track"
+    selected_track_isrc = sanitize_export_code(selected_track.get("isrc") or release.get("isrc")) or None
     existing_application = await db.youtube_content_id_cases.find_one(
         {
             "type": "application",
             "release_id": release_id,
-            "$or": [
-                {"created_by_user_id": str(user.get("_id") or "")},
-                {"created_by_email": user.get("email")},
+            "$and": [
+                {"$or": [
+                    {"content_id_track_number": selected_track_number},
+                    {"content_id_track_number": {"$exists": False}},
+                ]},
+                {"$or": [
+                    {"created_by_user_id": str(user.get("_id") or "")},
+                    {"created_by_email": user.get("email")},
+                ]},
             ],
             "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
         },
         {"_id": 0},
     )
     if existing_application:
-        raise HTTPException(status_code=409, detail="This song already has an active Content ID application.")
+        raise HTTPException(status_code=409, detail="This track already has an active Content ID application.")
+
+    duplicate_case = await _find_content_id_case_by_isrc(selected_track_isrc)
+    if duplicate_case:
+        raise HTTPException(status_code=409, detail="This ISRC is already active in Content ID.")
 
     normalized_audio_source = (audio_source or "existing").strip().lower()
     if normalized_audio_source not in {"existing", "upload"}:
@@ -23217,7 +23316,7 @@ async def create_tools_content_id_application_with_audio(
     content_id_audio_path = None
     content_id_audio_original_filename = None
     content_id_audio_size_bytes = None
-    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release, selected_track_number)
     if normalized_audio_source == "upload" and file:
         extension = validate_upload_file(
             file,
@@ -23249,6 +23348,9 @@ async def create_tools_content_id_application_with_audio(
         "status": "CLEARING",
         "release_id": release.get("id"),
         "release_title": release.get("title"),
+        "content_id_track_number": selected_track_number,
+        "content_id_track_title": selected_track_title,
+        "content_id_track_isrc": selected_track_isrc,
         "label_name": (owner or {}).get("label_name") or release.get("label_name"),
         "label_email": (owner or {}).get("email") or user.get("email"),
         "rights_owner_name": rights_owner_name,
@@ -23371,7 +23473,11 @@ async def get_accessible_content_id_application(application_id: str, user: dict)
     if not release_id:
         raise HTTPException(status_code=400, detail="This Content ID application is not linked to a release.")
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
-    if not release or not can_access_release(user, release):
+    owns_case = (
+        str(case_doc.get("created_by_user_id") or "") == str(user.get("_id") or "")
+        or (case_doc.get("created_by_email") and case_doc.get("created_by_email") == user.get("email"))
+    )
+    if not release or (not owns_case and not can_access_release(user, release)):
         raise HTTPException(status_code=403, detail="Access denied")
 
     return case_doc
@@ -23770,21 +23876,28 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
 
     now = datetime.now(timezone.utc).isoformat()
     resolved_by_name = (user.get("name") or user.get("email") or "Admin").strip()
+    selected_track = _content_id_track_for_release(release, data.track_number)
+    selected_track_number = int(selected_track.get("track_number") or 1)
+    selected_track_title = selected_track.get("title") or release.get("title") or "Untitled Track"
+    selected_track_isrc = sanitize_export_code(selected_track.get("isrc") or release.get("isrc")) or None
+    assigned_user = None
+    if data.account_email:
+        assigned_user = await db.users.find_one({"email": str(data.account_email).strip().lower()}, {"password_hash": 0})
     sourceaudio_track_id = (data.sourceaudio_track_id or "").strip() or None
     sourceaudio_import_job_id = (data.sourceaudio_import_job_id or "").strip() or None
     rights_owner_name = (
         (data.rights_owner_name or "").strip()
+        or (assigned_user or {}).get("name")
         or (owner or {}).get("name")
         or release.get("artist_name")
         or "Rights owner"
     )
-    rights_owner_email = (data.rights_owner_email or (owner or {}).get("email") or user.get("email") or "").strip() or None
-    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
-    first_track = (release.get("tracks") or [{}])[0] if isinstance(release.get("tracks"), list) and release.get("tracks") else {}
+    rights_owner_email = (data.rights_owner_email or (assigned_user or {}).get("email") or (owner or {}).get("email") or user.get("email") or "").strip() or None
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release, selected_track_number)
     upload_record = {
-        "track_number": first_track.get("track_number") or 1,
-        "track_title": first_track.get("title") or release.get("title") or "Untitled release",
-        "album_title": _sourceaudio_album_title(release, first_track if isinstance(first_track, dict) else {}),
+        "track_number": selected_track_number,
+        "track_title": selected_track_title,
+        "album_title": _sourceaudio_album_title(release, selected_track),
         "upload_id": sourceaudio_track_id,
         "manual_import": True,
         "sourceaudio_response": {"manual": True, "note": "Recorded manually in The Record Base admin."},
@@ -23794,6 +23907,9 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
         "status": "SOURCEAUDIO_SUBMITTED",
         "release_id": release.get("id"),
         "release_title": release.get("title"),
+        "content_id_track_number": selected_track_number,
+        "content_id_track_title": selected_track_title,
+        "content_id_track_isrc": selected_track_isrc,
         "label_name": (owner or {}).get("label_name") or release.get("label_name"),
         "label_email": (owner or {}).get("email") or user.get("email"),
         "rights_owner_name": rights_owner_name,
@@ -23834,6 +23950,7 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
         {
             "type": "application",
             "release_id": release_id,
+            "content_id_track_number": selected_track_number,
             "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
         },
         {"_id": 0},
@@ -23844,9 +23961,9 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
     else:
         case_doc = {
             "id": str(uuid.uuid4()),
-            "created_by_user_id": str((owner or {}).get("_id") or ""),
-            "created_by_name": (owner or {}).get("name") or resolved_by_name,
-            "created_by_email": (owner or {}).get("email") or user.get("email"),
+            "created_by_user_id": str((assigned_user or owner or {}).get("_id") or ""),
+            "created_by_name": (assigned_user or owner or {}).get("name") or resolved_by_name,
+            "created_by_email": (assigned_user or owner or {}).get("email") or rights_owner_email or user.get("email"),
             "created_at": now,
             **update_doc,
         }
@@ -24228,6 +24345,10 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         update_doc["sourceaudio_import_error"] = None
         update_doc["sourceaudio_submitted_at"] = sourceaudio_import.get("submitted_at") or now
         update_doc["sourceaudio_submitted_by"] = sourceaudio_import.get("submitted_by") or resolved_by_name
+        if sourceaudio_import.get("duplicate_case_id"):
+            update_doc["content_id_duplicate_of_case_id"] = sourceaudio_import.get("duplicate_case_id")
+        if sourceaudio_import.get("duplicate_isrc"):
+            update_doc["content_id_track_isrc"] = sourceaudio_import.get("duplicate_isrc")
     await db.youtube_content_id_cases.update_one({"id": case_id}, {"$set": update_doc})
 
     updated_case = {**case_doc, **update_doc}
@@ -24287,6 +24408,11 @@ async def get_youtube_resolution_release_options(request: Request):
             "label_name": release.get("label_name"),
             "owner_name": owner.get("name"),
             "owner_email": owner.get("email"),
+            "tracks": [
+                _content_id_track_payload(release, track)
+                for track in (release.get("tracks") or [])
+                if isinstance(track, dict)
+            ] or [_content_id_track_payload(release, _content_id_track_for_release(release))],
             "created_at": release.get("created_at"),
         })
 

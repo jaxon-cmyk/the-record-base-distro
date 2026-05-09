@@ -262,6 +262,8 @@ export default function AdminContentID() {
   const [releaseResult, setReleaseResult] = useState(null);
   const [manualImport, setManualImport] = useState({
     release_id: '',
+    track_number: '',
+    account_email: '',
     sourceaudio_track_id: '',
     sourceaudio_import_job_id: '',
     rights_owner_name: '',
@@ -327,6 +329,10 @@ export default function AdminContentID() {
     () => releaseOptions.find((release) => release.id === manualImport.release_id) || null,
     [manualImport.release_id, releaseOptions]
   );
+  const selectedManualTrack = useMemo(
+    () => (selectedManualRelease?.tracks || []).find((track) => String(track.track_number || 1) === String(manualImport.track_number || '1')) || null,
+    [manualImport.track_number, selectedManualRelease]
+  );
 
   const updateApplication = async (item, status) => {
     setWorkingId(`${item.id}:${status}`);
@@ -361,6 +367,8 @@ export default function AdminContentID() {
     try {
       await adminAPI.createManualContentIdImport({
         release_id: manualImport.release_id,
+        track_number: Number(manualImport.track_number || 1),
+        account_email: manualImport.account_email.trim() || undefined,
         sourceaudio_track_id: manualImport.sourceaudio_track_id.trim() || undefined,
         sourceaudio_import_job_id: manualImport.sourceaudio_import_job_id.trim() || undefined,
         rights_owner_name: manualImport.rights_owner_name.trim() || selectedManualRelease?.owner_name || undefined,
@@ -370,6 +378,8 @@ export default function AdminContentID() {
       toast.success('Manual Content ID record saved.');
       setManualImport({
         release_id: '',
+        track_number: '',
+        account_email: '',
         sourceaudio_track_id: '',
         sourceaudio_import_job_id: '',
         rights_owner_name: '',
@@ -564,6 +574,8 @@ export default function AdminContentID() {
                   setManualImport((current) => ({
                     ...current,
                     release_id: event.target.value,
+                    track_number: String((release?.tracks || [])[0]?.track_number || 1),
+                    account_email: current.account_email || release?.owner_email || '',
                     rights_owner_name: current.rights_owner_name || release?.owner_name || '',
                     rights_owner_email: current.rights_owner_email || release?.owner_email || '',
                   }));
@@ -577,6 +589,31 @@ export default function AdminContentID() {
                   </option>
                 ))}
               </select>
+            </div>
+            <div>
+              <Label className="text-gray-300">Track</Label>
+              <select
+                value={manualImport.track_number}
+                onChange={(event) => setManualImport((current) => ({ ...current, track_number: event.target.value }))}
+                className="mt-1 h-10 w-full rounded-md border border-white/10 bg-surface-elevated px-3 text-sm text-white outline-none focus:border-[#0070f3]"
+                disabled={!selectedManualRelease}
+              >
+                {(selectedManualRelease?.tracks || []).map((track) => (
+                  <option key={track.track_number || track.title} value={track.track_number || 1}>
+                    {track.track_number || 1}. {track.title || selectedManualRelease?.title || 'Untitled track'}{track.isrc ? ` (${track.isrc})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label className="text-gray-300">Artist Account Email</Label>
+              <Input
+                type="email"
+                value={manualImport.account_email}
+                onChange={(event) => setManualImport((current) => ({ ...current, account_email: event.target.value }))}
+                placeholder={selectedManualRelease?.owner_email || 'artist@example.com'}
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
             </div>
             <div>
               <Label className="text-gray-300">SourceAudio Track ID</Label>
@@ -615,6 +652,11 @@ export default function AdminContentID() {
                 className="mt-1 bg-surface-elevated border-white/10 text-white"
               />
             </div>
+            {selectedManualTrack && (
+              <div className="rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-300 lg:col-span-3">
+                Saving manual Content ID record for track {selectedManualTrack.track_number || 1}: {selectedManualTrack.title || 'Untitled track'}{selectedManualTrack.isrc ? ` · ISRC ${selectedManualTrack.isrc}` : ''}
+              </div>
+            )}
             <div>
               <Label className="text-gray-300">Notes</Label>
               <Input
@@ -831,6 +873,11 @@ export default function AdminContentID() {
                       )}
                     </div>
                     <h2 className="font-unbounded text-xl text-white">{item.release_title || item.release?.title || 'Untitled release'}</h2>
+                    {item.content_id_track_title && (
+                      <p className="mt-1 text-sm text-gray-300">
+                        Track {item.content_id_track_number || 1}: {item.content_id_track_title}{item.content_id_track_isrc ? ` · ISRC ${item.content_id_track_isrc}` : ''}
+                      </p>
+                    )}
                     <div className="mt-3 grid gap-3 text-sm text-gray-300 md:grid-cols-2 xl:grid-cols-3">
                       <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
                       <p><span className="text-gray-500">Rights owner:</span> {item.rights_owner_name || 'N/A'}</p>
@@ -969,6 +1016,11 @@ export default function AdminContentID() {
                     )}
                   </div>
                   <h3 className="font-unbounded text-lg text-white">{item.release_title || item.release?.title || 'Untitled release'}</h3>
+                  {item.content_id_track_title && (
+                    <p className="mt-1 text-sm text-gray-300">
+                      Track {item.content_id_track_number || 1}: {item.content_id_track_title}{item.content_id_track_isrc ? ` · ISRC ${item.content_id_track_isrc}` : ''}
+                    </p>
+                  )}
                   <div className="mt-3 grid gap-2 text-sm text-gray-300 sm:grid-cols-2">
                     <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
                     <p><span className="text-gray-500">Rights owner:</span> {item.rights_owner_name || 'N/A'}</p>
