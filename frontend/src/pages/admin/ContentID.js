@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BadgeCheck, Loader2, Search, ShieldCheck, UploadCloud, XCircle } from 'lucide-react';
+import { BadgeCheck, ExternalLink, Loader2, Search, ShieldCheck, UploadCloud, XCircle } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { toast } from '../../components/ui/sonner';
@@ -64,6 +64,16 @@ function SourceAudioError({ error }) {
   if (!error) return null;
   const message = error.error || error.msg || error.reason || 'SourceAudio returned an error.';
   return <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{message}</p>;
+}
+
+function youtubeVideoUrl(videoId) {
+  const id = String(videoId || '').trim();
+  return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : '';
+}
+
+function youtubeChannelUrl(channelId) {
+  const id = String(channelId || '').trim();
+  return id ? `https://www.youtube.com/channel/${encodeURIComponent(id)}` : '';
 }
 
 function getSourceAudioImportItems(result) {
@@ -152,13 +162,42 @@ function ClaimsSummary({ result }) {
           {claims.map((claim) => (
             <div key={claim.claim_id || `${claim.video_id}-${claim.track_id}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
+                {claim.video_id ? (
+                  <a
+                    href={youtubeVideoUrl(claim.video_id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-white hover:text-[#66a8ff]"
+                  >
+                    <span className="truncate">{claim.video_title || claim.video_id}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  </a>
+                ) : (
+                  <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
+                )}
                 <span className={`rounded-full border px-2 py-0.5 text-xs ${claim.released ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}`}>
                   {claim.released ? 'Released' : 'Active'}
                 </span>
               </div>
               <p className="mt-1 text-xs text-gray-400">Claim {claim.claim_id || 'N/A'} · Track {claim.track_id || 'N/A'}</p>
-              <p className="mt-1 break-all text-xs text-gray-500">Video {claim.video_id || 'N/A'} · Channel {claim.channel_id || 'N/A'}</p>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
+                {claim.video_id ? (
+                  <a href={youtubeVideoUrl(claim.video_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all hover:text-[#66a8ff]">
+                    Video {claim.video_id}
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : (
+                  <span>Video N/A</span>
+                )}
+                {claim.channel_id ? (
+                  <a href={youtubeChannelUrl(claim.channel_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all hover:text-[#66a8ff]">
+                    Channel {claim.channel_id}
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : (
+                  <span>Channel N/A</span>
+                )}
+              </div>
             </div>
           ))}
         </div>

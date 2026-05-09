@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Checkbox } from '../components/ui/checkbox';
 import { useAuth } from '../contexts/AuthContext';
-import { CheckCircle2, Loader2, Mail, Search, ShieldCheck, UploadCloud, Youtube } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, Mail, Search, ShieldCheck, UploadCloud, Youtube } from 'lucide-react';
 
 const activeContentIdStatuses = ['CLEARING', 'CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
 const approvedContentIdStatuses = ['CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
@@ -26,6 +26,16 @@ const getContentIdStatusClass = (status) => ({
   SOURCEAUDIO_SUBMITTED: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
   REJECTED: 'border-red-400/30 bg-red-400/10 text-red-200',
 }[status] || 'border-white/10 bg-white/5 text-gray-300');
+
+function youtubeVideoUrl(videoId) {
+  const id = String(videoId || '').trim();
+  return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : '';
+}
+
+function youtubeChannelUrl(channelId) {
+  const id = String(channelId || '').trim();
+  return id ? `https://www.youtube.com/channel/${encodeURIComponent(id)}` : '';
+}
 
 export default function ContentIDDashboard() {
   const { user } = useAuth();
@@ -374,8 +384,38 @@ export default function ContentIDDashboard() {
                           <div className="space-y-2">
                             {(claimsResult.claim || []).map((claim) => (
                               <div key={claim.claim_id || claim.video_id} className="rounded-md border border-white/5 bg-surface px-3 py-2">
-                                <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
-                                <p className="mt-1 text-xs text-gray-400">Claim {claim.claim_id || 'N/A'} · Video {claim.video_id || 'N/A'}</p>
+                                {claim.video_id ? (
+                                  <a
+                                    href={youtubeVideoUrl(claim.video_id)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex max-w-full items-center gap-1.5 text-sm font-medium text-white hover:text-[#66a8ff]"
+                                  >
+                                    <span className="truncate">{claim.video_title || claim.video_id}</span>
+                                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                                  </a>
+                                ) : (
+                                  <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
+                                )}
+                                <p className="mt-1 text-xs text-gray-400">Claim {claim.claim_id || 'N/A'} · Track {claim.track_id || 'N/A'}</p>
+                                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
+                                  {claim.video_id ? (
+                                    <a href={youtubeVideoUrl(claim.video_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all hover:text-[#66a8ff]">
+                                      Video {claim.video_id}
+                                      <ExternalLink className="h-3 w-3 shrink-0" />
+                                    </a>
+                                  ) : (
+                                    <span>Video N/A</span>
+                                  )}
+                                  {claim.channel_id ? (
+                                    <a href={youtubeChannelUrl(claim.channel_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all hover:text-[#66a8ff]">
+                                      Channel {claim.channel_id}
+                                      <ExternalLink className="h-3 w-3 shrink-0" />
+                                    </a>
+                                  ) : (
+                                    <span>Channel N/A</span>
+                                  )}
+                                </div>
                               </div>
                             ))}
                           </div>
