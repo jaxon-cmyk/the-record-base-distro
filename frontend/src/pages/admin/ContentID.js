@@ -644,6 +644,16 @@ export default function AdminContentID() {
                         SourceAudio import error: {item.sourceaudio_import_error}
                       </p>
                     )}
+                    {item.sourceaudio_import_publish_error && (
+                      <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+                        SourceAudio publish status: {item.sourceaudio_import_publish_error}
+                      </p>
+                    )}
+                    {item.sourceaudio_import_job_status && (
+                      <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
+                        Job status: {Object.entries(item.sourceaudio_import_job_status).map(([key, value]) => `${key}: ${value}`).join(' · ')}
+                      </p>
+                    )}
                     {item.notes && (
                       <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">{item.notes}</p>
                     )}

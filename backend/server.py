@@ -13546,15 +13546,29 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
     publish_payload = {"job_id": job_id}
     if SOURCEAUDIO_IMPORT_ONCOMPLETE:
         publish_payload["oncomplete"] = SOURCEAUDIO_IMPORT_ONCOMPLETE
-    publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload)
-    if isinstance(publish_response, dict) and publish_response.get("error"):
-        raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(publish_response, "SourceAudio publish failed."))
+    publish_response = None
+    publish_error = None
+    job_status_response = None
+    try:
+        publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload)
+        if isinstance(publish_response, dict) and publish_response.get("error"):
+            publish_error = _sourceaudio_error_detail(publish_response, "SourceAudio publish is pending or failed.")
+    except HTTPException as exc:
+        publish_error = str(exc.detail)
+
+    try:
+        job_status_response = await sourceaudio_import_request("/api/import/checkJob", {"job_id": job_id})
+    except HTTPException as exc:
+        if not publish_error:
+            publish_error = f"Could not check SourceAudio publish job: {exc.detail}"
 
     return {
         "job_id": job_id,
         "job_response": job_response,
         "uploads": upload_results,
         "publish_response": publish_response,
+        "publish_error": publish_error,
+        "job_status_response": job_status_response,
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "submitted_by": (admin_user.get("name") or admin_user.get("email") or "Admin").strip(),
     }
@@ -13621,6 +13635,8 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "sourceaudio_import_job_id": case_doc.get("sourceaudio_import_job_id"),
         "sourceaudio_import_uploads": case_doc.get("sourceaudio_import_uploads") or [],
         "sourceaudio_import_publish": case_doc.get("sourceaudio_import_publish"),
+        "sourceaudio_import_publish_error": case_doc.get("sourceaudio_import_publish_error"),
+        "sourceaudio_import_job_status": case_doc.get("sourceaudio_import_job_status"),
         "sourceaudio_import_error": case_doc.get("sourceaudio_import_error"),
         "processing_target": case_doc.get("processing_target"),
         "notes": case_doc.get("notes"),
@@ -23621,6 +23637,8 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
                 "job_id": case_doc.get("sourceaudio_import_job_id"),
                 "uploads": case_doc.get("sourceaudio_import_uploads") or [],
                 "publish_response": case_doc.get("sourceaudio_import_publish"),
+                "publish_error": case_doc.get("sourceaudio_import_publish_error"),
+                "job_status_response": case_doc.get("sourceaudio_import_job_status"),
                 "submitted_at": case_doc.get("sourceaudio_submitted_at") or now,
                 "submitted_by": case_doc.get("sourceaudio_submitted_by") or resolved_by_name,
             }
@@ -23659,6 +23677,8 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         update_doc["sourceaudio_import_job_id"] = sourceaudio_import.get("job_id")
         update_doc["sourceaudio_import_uploads"] = sourceaudio_import.get("uploads") or []
         update_doc["sourceaudio_import_publish"] = sourceaudio_import.get("publish_response")
+        update_doc["sourceaudio_import_publish_error"] = sourceaudio_import.get("publish_error")
+        update_doc["sourceaudio_import_job_status"] = sourceaudio_import.get("job_status_response")
         update_doc["sourceaudio_import_error"] = None
         update_doc["sourceaudio_submitted_at"] = sourceaudio_import.get("submitted_at") or now
         update_doc["sourceaudio_submitted_by"] = sourceaudio_import.get("submitted_by") or resolved_by_name
