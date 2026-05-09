@@ -28,6 +28,25 @@ function isApplication(item) {
   return (item?.type || '').toLowerCase() === 'application';
 }
 
+function extractErrorDetail(err, fallback = 'Something went wrong.') {
+  const data = err?.response?.data;
+  if (typeof data === 'string') {
+    if (data.includes('<html') || data.includes('<!doctype')) {
+      return 'The server returned an HTML error page. Check nginx/upstream logs for the real backend error.';
+    }
+    return data;
+  }
+  const detail = data?.detail || data?.error || data?.message;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => item?.msg || item?.message || String(item)).join(', ');
+  }
+  if (detail && typeof detail === 'object') {
+    return detail.error || detail.msg || detail.reason || JSON.stringify(detail);
+  }
+  return err?.message || fallback;
+}
+
 function ResultShell({ title, children }) {
   return (
     <div className="rounded-lg border border-white/10 bg-black/20 p-3">
@@ -188,7 +207,7 @@ export default function AdminContentID() {
       setItems((data?.items || []).filter((item) => isApplication(item) && item.status !== 'REJECTED'));
       setAuditLog(Array.isArray(data?.audit_log) ? data.audit_log : []);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load Content ID applications.');
+      setError(extractErrorDetail(err, 'Failed to load Content ID applications.'));
     } finally {
       setLoading(false);
     }
@@ -239,7 +258,7 @@ export default function AdminContentID() {
       await loadCenter();
     } catch (err) {
       console.error('Failed to update Content ID application:', err.response?.data || err);
-      toast.error(err.response?.data?.detail || 'Could not update the application.');
+      toast.error(extractErrorDetail(err, 'Could not update the application.'));
     } finally {
       setWorkingId('');
     }
@@ -256,7 +275,7 @@ export default function AdminContentID() {
       setWhitelistResult(data);
       toast.success('Whitelist loaded from SourceAudio.');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not load SourceAudio whitelist.');
+      toast.error(extractErrorDetail(err, 'Could not load SourceAudio whitelist.'));
     } finally {
       setSourceAudioWorking('');
     }
@@ -281,7 +300,7 @@ export default function AdminContentID() {
       setWhitelistNote('');
       toast.success('Channel sent to SourceAudio whitelist.');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not add SourceAudio whitelist channel.');
+      toast.error(extractErrorDetail(err, 'Could not add SourceAudio whitelist channel.'));
     } finally {
       setSourceAudioWorking('');
     }
@@ -301,7 +320,7 @@ export default function AdminContentID() {
       setWhitelistRemoveChannel('');
       toast.success('Channel removal sent to SourceAudio.');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not remove SourceAudio whitelist channel.');
+      toast.error(extractErrorDetail(err, 'Could not remove SourceAudio whitelist channel.'));
     } finally {
       setSourceAudioWorking('');
     }
@@ -323,7 +342,7 @@ export default function AdminContentID() {
       setClaimsResult(data);
       toast.success('Claims loaded from SourceAudio.');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not load SourceAudio claims.');
+      toast.error(extractErrorDetail(err, 'Could not load SourceAudio claims.'));
     } finally {
       setSourceAudioWorking('');
     }
@@ -350,7 +369,7 @@ export default function AdminContentID() {
       setReleaseResult(data);
       toast.success('Claim release sent to SourceAudio.');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not release SourceAudio claim.');
+      toast.error(extractErrorDetail(err, 'Could not release SourceAudio claim.'));
     } finally {
       setSourceAudioWorking('');
     }
