@@ -301,8 +301,8 @@ export default function PublicDemo() {
             <section className="rounded-3xl border border-white/10 bg-surface p-6">
               <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">Activity</p>
               <h2 className="mt-2 font-unbounded text-2xl text-white">Streams over time</h2>
-              <div className="mt-6 h-72">
-                <ResponsiveContainer width="100%" height="100%">
+              <div className="mt-6 h-72 min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <AreaChart data={demoStreamData}>
                     <defs>
                       <linearGradient id="demoStreams" x1="0" y1="0" x2="0" y2="1">
@@ -389,8 +389,8 @@ export default function PublicDemo() {
             <section className="rounded-3xl border border-white/10 bg-surface p-6">
               <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">Royalty estimate</p>
               <h2 className="mt-2 font-unbounded text-2xl text-white">Streams and earnings together</h2>
-              <div className="mt-6 h-80">
-                <ResponsiveContainer width="100%" height="100%">
+              <div className="mt-6 h-80 min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <AreaChart data={demoStreamData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#242424" vertical={false} />
                     <XAxis dataKey="label" stroke="#6b7280" fontSize={12} tickLine={false} axisLine={false} />

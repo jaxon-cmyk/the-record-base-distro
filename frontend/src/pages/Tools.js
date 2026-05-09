@@ -14,7 +14,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getEffectivePlan, hasBrandingAccess, hasTeamAccess } from '../lib/entitlements';
 import {
   Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Globe, Loader2,
-  Mail, Music, Sparkles, Wrench, Youtube
+  Mail, Music, Search, Sparkles, Wrench, Youtube
 } from 'lucide-react';
 
 const specialAccessOptions = [

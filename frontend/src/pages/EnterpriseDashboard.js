@@ -1051,8 +1051,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               <Badge className="border-white/10 bg-white/[0.04] text-white/70">Last 30 days</Badge>
             </div>
           </div>
-          <div className="h-[340px] px-4 py-6">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[340px] min-w-0 px-4 py-6">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <AreaChart data={chartData}>
                 <defs>
                   <linearGradient id="portalRevenueGradient" x1="0" y1="0" x2="0" y2="1">
@@ -1477,8 +1477,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               </p>
             </div>
           ) : (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
+            <div className="h-64 min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <AreaChart data={streamActivityData}>
                   <defs>
                     <linearGradient id="streamActivityGradient" x1="0" y1="0" x2="0" y2="1">

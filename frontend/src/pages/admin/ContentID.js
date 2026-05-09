@@ -261,6 +261,14 @@ export default function AdminContentID() {
       item.notes,
     ].filter(Boolean).join(' ').toLowerCase().includes(query));
   }, [items, search]);
+  const acceptanceQueueItems = useMemo(
+    () => filteredItems.filter((item) => item.status !== 'SOURCEAUDIO_SUBMITTED'),
+    [filteredItems]
+  );
+  const sourceAudioDashboardItems = useMemo(
+    () => filteredItems.filter((item) => item.status === 'SOURCEAUDIO_SUBMITTED'),
+    [filteredItems]
+  );
 
   const updateApplication = async (item, status) => {
     setWorkingId(`${item.id}:${status}`);
@@ -609,15 +617,19 @@ export default function AdminContentID() {
           <div className="flex items-center justify-center py-24">
             <Loader2 className="h-8 w-8 animate-spin text-[#66a8ff]" />
           </div>
-        ) : filteredItems.length === 0 ? (
+        ) : acceptanceQueueItems.length === 0 ? (
           <div className="rounded-xl border border-white/10 bg-surface py-20 text-center">
             <ShieldCheck className="mx-auto mb-4 h-12 w-12 text-gray-600" />
-            <p className="text-white">No Content ID applications yet.</p>
-            <p className="mt-1 text-sm text-gray-500">Artist submissions from Tools will appear here.</p>
+            <p className="text-white">No applications waiting for review.</p>
+            <p className="mt-1 text-sm text-gray-500">New artist submissions will appear in this acceptance queue.</p>
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredItems.map((item, index) => (
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Acceptance Queue</p>
+              <h2 className="mt-1 font-unbounded text-lg text-white">Applications To Review</h2>
+            </div>
+            {acceptanceQueueItems.map((item, index) => (
               <motion.div
                 key={item.id}
                 initial={{ opacity: 0, y: 10 }}
@@ -738,6 +750,78 @@ export default function AdminContentID() {
                 </div>
               </motion.div>
             ))}
+          </div>
+        )}
+
+        {!loading && sourceAudioDashboardItems.length > 0 && (
+          <div className="mt-10 space-y-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-emerald-300">SourceAudio Dashboard</p>
+                <h2 className="mt-1 font-unbounded text-lg text-white">Submitted Tracks</h2>
+                <p className="mt-1 text-sm text-gray-500">Approved Content ID songs live here after they leave the review queue.</p>
+              </div>
+              <span className="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-sm text-emerald-200">
+                {sourceAudioDashboardItems.length} active
+              </span>
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              {sourceAudioDashboardItems.map((item) => (
+                <div key={item.id} className="rounded-xl border border-emerald-400/15 bg-surface p-5">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full border px-3 py-1 text-xs font-medium ${statusStyles[item.status] || statusStyles.SOURCEAUDIO_SUBMITTED}`}>
+                      {item.status_label || 'Submitted to SourceAudio'}
+                    </span>
+                    {item.rights_attestation && (
+                      <span className="inline-flex items-center rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
+                        <BadgeCheck className="mr-1 h-3 w-3" />
+                        100% rights confirmed
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-unbounded text-lg text-white">{item.release_title || item.release?.title || 'Untitled release'}</h3>
+                  <div className="mt-3 grid gap-2 text-sm text-gray-300 sm:grid-cols-2">
+                    <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
+                    <p><span className="text-gray-500">Rights owner:</span> {item.rights_owner_name || 'N/A'}</p>
+                    <p><span className="text-gray-500">SourceAudio track:</span> {item.sourceaudio_track_id || 'Pending'}</p>
+                    <p><span className="text-gray-500">Import job:</span> {item.sourceaudio_import_job_id || 'Pending'}</p>
+                  </div>
+                  {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
+                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Uploads</p>
+                      <div className="space-y-2">
+                        {item.sourceaudio_import_uploads.map((upload) => (
+                          <div key={`${item.id}-${upload.track_number || ''}-${upload.upload_id || upload.track_title}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2 text-sm">
+                            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                              <span className="text-gray-200">{upload.track_title || `Track ${upload.track_number || ''}`}</span>
+                              <span className="text-xs text-gray-500">Upload ID {upload.upload_id || 'pending'}</span>
+                            </div>
+                            {upload.upload_warning && (
+                              <p className="mt-2 text-xs text-amber-200">SourceAudio note: {upload.upload_warning}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {item.sourceaudio_import_job_status && (
+                    <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
+                      Job status: {Object.entries(item.sourceaudio_import_job_status).map(([key, value]) => `${key}: ${value}`).join(' · ')}
+                    </p>
+                  )}
+                  {getSourceAudioQueueSummary(item) && (
+                    <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
+                      SourceAudio queue: {getSourceAudioQueueSummary(item)}
+                    </p>
+                  )}
+                  {item.sourceaudio_import_publish_error && (
+                    <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+                      SourceAudio publish status: {item.sourceaudio_import_publish_error}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
