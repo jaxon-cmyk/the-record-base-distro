@@ -5415,6 +5415,26 @@ def _prepare_acrcloud_identify_sample(path: Path) -> tuple[Path, Optional[Path],
     return temp_path, temp_path, []
 
 
+def _acrcloud_music_match_summary(match: dict) -> dict:
+    artists = match.get("artists") or []
+    artist_text = ", ".join(
+        (artist.get("name") or "").strip()
+        for artist in artists
+        if isinstance(artist, dict) and (artist.get("name") or "").strip()
+    )
+    raw_score = match.get("score")
+    confidence = float(raw_score) if isinstance(raw_score, (int, float, str)) and str(raw_score).strip() else 0.0
+    confidence = round(max(0.0, min(0.99, confidence / 100.0 if confidence > 1 else confidence)), 2)
+    return {
+        "title": (match.get("title") or "").strip(),
+        "artist_text": artist_text,
+        "release_title": ((match.get("album") or {}).get("name") or "").strip() or None,
+        "score": confidence,
+        "id": match.get("acrid"),
+        "external_metadata": match.get("external_metadata") or {},
+    }
+
+
 def _run_acrcloud_identify(audio_path: str) -> dict:
     if not ACRCLOUD_HOST or not ACRCLOUD_ACCESS_KEY:
         return {
@@ -5489,7 +5509,7 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
     code = int(status.get("code") or response.status_code or 0)
     message = (status.get("msg") or "").strip()
 
-    if response.status_code >= 400 or code not in {0, 1001}:
+    if response.status_code >= 400 or code not in {0, 200, 1001}:
         return {
             "provider": "acrcloud",
             "status": "unavailable",
@@ -5516,17 +5536,10 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
             },
         }
 
-    top_match = music_matches[0] or {}
-    artists = top_match.get("artists") or []
-    artist_text = ", ".join(
-        (artist.get("name") or "").strip()
-        for artist in artists
-        if isinstance(artist, dict) and (artist.get("name") or "").strip()
-    )
-    release_title = ((top_match.get("album") or {}).get("name") or "").strip() or None
-    raw_score = top_match.get("score")
-    confidence = float(raw_score) if isinstance(raw_score, (int, float, str)) and str(raw_score).strip() else 0.95
-    confidence = round(max(0.0, min(0.99, confidence / 100.0 if confidence > 1 else confidence)), 2)
+    related_matches = [_acrcloud_music_match_summary(match) for match in music_matches if isinstance(match, dict)]
+    top_match = related_matches[0] if related_matches else {}
+    artist_text = top_match.get("artist_text") or ""
+    confidence = top_match.get("score") or 0.95
 
     return {
         "provider": "acrcloud",
@@ -5544,12 +5557,13 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
             "match": {
                 "title": (top_match.get("title") or "").strip(),
                 "artist_text": artist_text,
-                "release_title": release_title,
+                "release_title": top_match.get("release_title"),
                 "score": confidence or 0.95,
                 "match_type": "audio_recognition",
-                "id": top_match.get("acrid"),
+                "id": top_match.get("id"),
                 "external_metadata": top_match.get("external_metadata") or {},
             },
+            "matches": related_matches,
         },
     }
 
@@ -23941,7 +23955,9 @@ async def get_vault(request: Request):
 # Admin routes
 def serialize_acrcloud_scan(scan: dict) -> dict:
     result = scan.get("result") or {}
-    raw_match = ((result.get("raw") or {}).get("match") or {})
+    raw = result.get("raw") or {}
+    raw_match = raw.get("match") or {}
+    related_matches = raw.get("matches") or ([] if not raw_match else [raw_match])
     return {
         "id": scan.get("id"),
         "filename": scan.get("filename"),
@@ -23957,6 +23973,7 @@ def serialize_acrcloud_scan(scan: dict) -> dict:
         "matched_release": raw_match.get("release_title"),
         "acrid": raw_match.get("id"),
         "external_metadata": raw_match.get("external_metadata") or {},
+        "related_matches": related_matches,
         "warnings": result.get("warnings") or [],
         "raw": result,
         "created_at": scan.get("created_at"),

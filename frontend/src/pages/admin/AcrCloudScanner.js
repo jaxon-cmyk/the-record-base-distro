@@ -19,6 +19,14 @@ function getStatusClass(status) {
   return 'border-red-400/30 bg-red-400/10 text-red-200';
 }
 
+function externalIds(metadata = {}) {
+  return [
+    metadata?.youtube?.vid ? `YouTube ${metadata.youtube.vid}` : '',
+    metadata?.spotify?.track?.id ? `Spotify ${metadata.spotify.track.id}` : '',
+    metadata?.apple_music?.track?.id ? `Apple Music ${metadata.apple_music.track.id}` : '',
+  ].filter(Boolean);
+}
+
 function ScanResult({ scan, compact = false }) {
   if (!scan) return null;
   const matched = scan.status === 'matched';
@@ -26,6 +34,7 @@ function ScanResult({ scan, compact = false }) {
   const youtubeId = externalMetadata?.youtube?.vid;
   const spotifyId = externalMetadata?.spotify?.track?.id;
   const appleId = externalMetadata?.apple_music?.track?.id;
+  const relatedMatches = Array.isArray(scan.related_matches) ? scan.related_matches : [];
 
   return (
     <div className={`rounded-xl border border-white/10 bg-black/20 ${compact ? 'p-4' : 'p-5'}`}>
@@ -61,6 +70,39 @@ function ScanResult({ scan, compact = false }) {
           {youtubeId && <p><span className="text-gray-500">YouTube:</span> {youtubeId}</p>}
           {spotifyId && <p><span className="text-gray-500">Spotify:</span> {spotifyId}</p>}
           {appleId && <p><span className="text-gray-500">Apple Music:</span> {appleId}</p>}
+        </div>
+      )}
+
+      {relatedMatches.length > 0 && (
+        <div className="mt-4 rounded-lg border border-white/10 bg-surface/80 p-3">
+          <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-500">
+            Related Songs
+          </p>
+          <div className="space-y-2">
+            {relatedMatches.slice(0, compact ? 3 : 8).map((match, index) => {
+              const ids = externalIds(match.external_metadata || {});
+              return (
+                <div key={`${match.id || match.title || 'match'}-${index}`} className="rounded-md border border-white/5 bg-black/20 px-3 py-2">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-white">
+                        {match.title || 'Untitled match'}
+                      </p>
+                      <p className="truncate text-xs text-gray-400">
+                        {[match.artist_text, match.release_title].filter(Boolean).join(' · ') || 'No artist metadata'}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-xs text-gray-500">
+                      {formatConfidence(match.score)}
+                    </span>
+                  </div>
+                  {ids.length > 0 && (
+                    <p className="mt-1 truncate text-xs text-gray-500">{ids.join(' · ')}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
