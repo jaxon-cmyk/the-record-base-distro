@@ -197,6 +197,7 @@ SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 ACCOUNT_MANAGER_UPLOAD_DIR = UPLOADS_ROOT / "account-managers"
 CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
+ACRCLOUD_SCAN_UPLOAD_DIR = UPLOADS_ROOT / "acrcloud-scans"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 COMPLIANCE_FILE_ENCRYPTION_MAGIC = b"TRBENC1"
@@ -325,6 +326,7 @@ def ensure_upload_dirs() -> None:
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ACCOUNT_MANAGER_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CHROMAPRINT_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
+    ACRCLOUD_SCAN_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -12709,6 +12711,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "demo_accounts": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cmo"},
     "owner_vault": {"owner", "coo", "aceo", "acoo"},
     "content_id": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
+    "acrcloud": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
 }
 
 
@@ -23895,6 +23898,102 @@ async def get_vault(request: Request):
     return [serialize_release(release) for release in releases]
 
 # Admin routes
+def serialize_acrcloud_scan(scan: dict) -> dict:
+    result = scan.get("result") or {}
+    raw_match = ((result.get("raw") or {}).get("match") or {})
+    return {
+        "id": scan.get("id"),
+        "filename": scan.get("filename"),
+        "size_bytes": scan.get("size_bytes"),
+        "notes": scan.get("notes"),
+        "status": result.get("status") or "unknown",
+        "available": bool(result.get("available")),
+        "reason": result.get("reason"),
+        "confidence": result.get("confidence"),
+        "match_type": result.get("match_type"),
+        "matched_title": raw_match.get("title"),
+        "matched_artist": raw_match.get("artist_text"),
+        "matched_release": raw_match.get("release_title"),
+        "acrid": raw_match.get("id"),
+        "external_metadata": raw_match.get("external_metadata") or {},
+        "warnings": result.get("warnings") or [],
+        "raw": result,
+        "created_at": scan.get("created_at"),
+        "created_by_name": scan.get("created_by_name"),
+        "created_by_email": scan.get("created_by_email"),
+    }
+
+
+@api_router.get("/admin/acrcloud-scans")
+async def get_admin_acrcloud_scans(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "acrcloud")
+
+    scans = await db.acrcloud_scans.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return {
+        "configured": acrcloud_is_configured(),
+        "items": [serialize_acrcloud_scan(scan) for scan in scans],
+    }
+
+
+@api_router.post("/admin/acrcloud-scans")
+async def create_admin_acrcloud_scan(
+    request: Request,
+    file: UploadFile = File(...),
+    notes: str = Form(""),
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "acrcloud")
+
+    extension = validate_upload_file(
+        file,
+        allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
+        max_bytes=200 * 1024 * 1024,
+        label="Audio file",
+    )
+
+    scan_id = str(uuid.uuid4())
+    safe_stem = slugify_text(Path(file.filename or "audio").stem) or "audio"
+    path = ACRCLOUD_SCAN_UPLOAD_DIR / f"{scan_id}_{safe_stem}.{extension}"
+    temp_path = path.with_name(f"{path.name}.part")
+    bytes_written = 0
+    try:
+        bytes_written = await stream_upload_file_to_path(
+            file,
+            temp_path,
+            max_bytes=200 * 1024 * 1024,
+            chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+            size_error_detail="Audio file exceeds the 200MB upload limit",
+        )
+        os.replace(temp_path, path)
+        result = await acrcloud_identify_audio(str(path))
+    finally:
+        remove_file_if_exists(temp_path)
+        remove_file_if_exists(path)
+
+    now = datetime.now(timezone.utc).isoformat()
+    scan_doc = {
+        "id": scan_id,
+        "filename": file.filename,
+        "size_bytes": bytes_written,
+        "notes": (notes or "").strip() or None,
+        "result": result,
+        "created_at": now,
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": user.get("name") or user.get("email") or "Admin",
+        "created_by_email": user.get("email"),
+    }
+    await db.acrcloud_scans.insert_one(scan_doc)
+    await log_audit_event(
+        actor_user=user,
+        action="ACRCLOUD_SCAN",
+        subject=f"ACRCloud scan for {file.filename or 'audio upload'}",
+        note=result.get("reason") or result.get("status") or "Scan completed",
+        department="Security",
+    )
+    return serialize_acrcloud_scan(scan_doc)
+
+
 @api_router.get("/admin/youtube-resolution")
 async def get_youtube_resolution_center(request: Request):
     user = await get_current_user(request)

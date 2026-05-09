@@ -18,6 +18,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Megaphone,
+  Search,
   ShieldCheck,
   Users,
   Video,
@@ -55,6 +56,7 @@ const sections = [
     description: 'Claims, compliance, and rights-clearance tooling.',
     items: [
       { label: 'Content ID Apps', href: '/admin/content-id', icon: Video, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.contentId },
+      { label: 'ACRCloud Scanner', href: '/admin/acrcloud-scanner', icon: Search, tone: 'from-sky-500/20 to-blue-400/10', roles: adminPanelRoles.acrCloud },
     ],
   },
   {

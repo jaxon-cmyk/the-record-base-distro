@@ -506,6 +506,17 @@ export const adminAPI = {
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
   getRiskQueue: (minimumScore = 0) => api.get('/admin/risk-queue', { params: { minimum_score: minimumScore } }),
   updateRiskScore: (userId, data) => api.patch(`/admin/risk-queue/${userId}`, data),
+  getAcrCloudScans: () => api.get('/admin/acrcloud-scans'),
+  createAcrCloudScan: (file, notes = '', onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (notes) formData.append('notes', notes);
+    return api.post('/admin/acrcloud-scans', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+      timeout: 120000,
+    });
+  },
   generateCareerListing: (data) => api.post('/admin/careers/listings/generate', data),
   getTakedowns: () => api.get('/admin/takedowns'),
   getTakedownSummary: () => api.get('/admin/takedowns/summary'),
