@@ -13176,7 +13176,10 @@ SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.g
 SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claims").strip() or "/api/contentid/claims"
 SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3,wav").strip()
 SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "").strip()
-SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (os.environ.get("SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL") or PUBLIC_API_BASE_URL).strip().rstrip("/")
+SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (
+    os.environ.get("SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL")
+    or (FRONTEND_URL if urlparse(PUBLIC_API_BASE_URL).hostname == "api.therecordbase.com" else PUBLIC_API_BASE_URL)
+).strip().rstrip("/")
 SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS = {"mp3", "wav", "aiff", "aif"}
 
 
@@ -13397,7 +13400,7 @@ def _validate_sourceaudio_external_url(url: str, label: str) -> None:
     if parsed.scheme != "https" or not host:
         raise HTTPException(status_code=400, detail=f"{label} must be an externally reachable HTTPS URL for SourceAudio.")
     if host in {"localhost", "127.0.0.1", "0.0.0.0"} or host.startswith("10.") or host.startswith("192.168.") or host.endswith(".local"):
-        raise HTTPException(status_code=400, detail=f"{label} is not publicly reachable by SourceAudio. Check PUBLIC_API_BASE_URL.")
+        raise HTTPException(status_code=400, detail=f"{label} is not publicly reachable by SourceAudio. Check SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL.")
     extension = Path(parsed.path).suffix.lower().lstrip(".")
     if extension not in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"{label} must end in mp3, wav, or aiff for SourceAudio.")
