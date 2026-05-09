@@ -13176,6 +13176,7 @@ SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.g
 SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claims").strip() or "/api/contentid/claims"
 SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3,wav").strip()
 SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "").strip()
+SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (os.environ.get("SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL") or PUBLIC_API_BASE_URL).strip().rstrip("/")
 SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS = {"mp3", "wav", "aiff", "aif"}
 
 
@@ -13314,6 +13315,19 @@ def _sourceaudio_track_audio_url(release: dict, track: dict) -> str:
     return ""
 
 
+def build_sourceaudio_upload_url(file_path: Optional[str]) -> str:
+    if not file_path:
+        return ""
+    path_obj = Path(file_path)
+    if path_obj.parent.name in {"audio", "artwork", "video"}:
+        normalized = f"{path_obj.parent.name}/{path_obj.name}"
+    else:
+        normalized = file_path.replace("\\", "/").lstrip("/")
+        if normalized.startswith("uploads/"):
+            normalized = normalized[len("uploads/"):]
+    return f"{SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL}/uploads/{normalized}"
+
+
 def _sourceaudio_track_audio_path(release: dict, track: dict) -> Optional[str]:
     audio_path = resolve_track_audio_path(str(release.get("id") or ""), track)
     if audio_path:
@@ -13326,12 +13340,14 @@ def _sourceaudio_track_audio_path(release: dict, track: dict) -> Optional[str]:
 
 async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[str, Optional[str]]:
     original_url = _sourceaudio_track_audio_url(release, track)
+    source_path_value = _sourceaudio_track_audio_path(release, track)
     parsed_url = urlparse(original_url or "")
     url_extension = Path(parsed_url.path).suffix.lower().lstrip(".")
     if url_extension in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
+        if source_path_value and Path(source_path_value).exists():
+            return build_sourceaudio_upload_url(source_path_value), None
         return original_url, None
 
-    source_path_value = _sourceaudio_track_audio_path(release, track)
     if not source_path_value:
         return original_url, None
     source_path = Path(source_path_value)
@@ -13340,7 +13356,7 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
 
     source_extension = source_path.suffix.lower().lstrip(".")
     if source_extension in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
-        return build_public_upload_url(str(source_path)), None
+        return build_sourceaudio_upload_url(str(source_path)), None
 
     ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
     if not ffmpeg_path:
@@ -13350,7 +13366,7 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
     track_number = str(track.get("track_number") or "1").strip()
     converted_path = AUDIO_UPLOAD_DIR / f"{release_id}_track_{track_number}_sourceaudio.mp3"
     if converted_path.exists() and converted_path.stat().st_size > 0 and converted_path.stat().st_mtime >= source_path.stat().st_mtime:
-        return build_public_upload_url(str(converted_path)), str(converted_path)
+        return build_sourceaudio_upload_url(str(converted_path)), str(converted_path)
 
     converted_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = converted_path.with_name(f"{converted_path.name}.part")
@@ -13372,7 +13388,7 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
         detail = (result.get("stderr") or result.get("stdout") or "FFmpeg conversion failed.").strip()
         raise HTTPException(status_code=500, detail=f"Could not convert track {track_number} to MP3 for SourceAudio: {detail[:300]}")
     temp_path.replace(converted_path)
-    return build_public_upload_url(str(converted_path)), str(converted_path)
+    return build_sourceaudio_upload_url(str(converted_path)), str(converted_path)
 
 
 def _validate_sourceaudio_external_url(url: str, label: str) -> None:
@@ -13382,6 +13398,27 @@ def _validate_sourceaudio_external_url(url: str, label: str) -> None:
         raise HTTPException(status_code=400, detail=f"{label} must be an externally reachable HTTPS URL for SourceAudio.")
     if host in {"localhost", "127.0.0.1", "0.0.0.0"} or host.startswith("10.") or host.startswith("192.168.") or host.endswith(".local"):
         raise HTTPException(status_code=400, detail=f"{label} is not publicly reachable by SourceAudio. Check PUBLIC_API_BASE_URL.")
+    extension = Path(parsed.path).suffix.lower().lstrip(".")
+    if extension not in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"{label} must end in mp3, wav, or aiff for SourceAudio.")
+
+
+async def _preflight_sourceaudio_url(url: str, label: str) -> None:
+    def _fetch() -> tuple[int, str, int]:
+        response = requests.get(url, headers={"Range": "bytes=0-1023"}, timeout=20, allow_redirects=True)
+        content_type = response.headers.get("content-type", "")
+        return response.status_code, content_type, len(response.content or b"")
+
+    try:
+        status_code, content_type, size = await asyncio.to_thread(_fetch)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=400, detail=f"{label} could not be fetched from its public URL: {exc}") from exc
+    if status_code not in {200, 206}:
+        raise HTTPException(status_code=400, detail=f"{label} public URL returned HTTP {status_code}. Check SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL.")
+    if size <= 0:
+        raise HTTPException(status_code=400, detail=f"{label} public URL returned an empty file.")
+    if content_type and not content_type.startswith(("audio/", "application/octet-stream")):
+        raise HTTPException(status_code=400, detail=f"{label} public URL returned {content_type}, not an audio file.")
 
 
 def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> dict:
@@ -13452,6 +13489,7 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         if not audio_url:
             raise HTTPException(status_code=400, detail=f"Track {track.get('track_number') or ''} is missing an externally reachable audio URL.")
         _validate_sourceaudio_external_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
+        await _preflight_sourceaudio_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
         upload_payload = {
             "url": audio_url,
             "job_id": job_id,
