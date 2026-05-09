@@ -242,7 +242,7 @@ export default function Dashboard() {
           : release.status === 'draft'
           ? 'Finish assets and submit when you are ready.'
           : release.status === 'owner_review'
-          ? 'Waiting on label-owner approval before platform review.'
+          ? 'Waiting on owner or manager approval before platform review.'
           : isUpcoming
           ? `Scheduled for ${releaseDate.toLocaleDateString()}`
           : 'Share your link, monitor delivery, and keep campaign momentum going.',

@@ -622,7 +622,8 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
             {filteredReleases.map((release, i) => {
               const status = statusConfig[release.status] || statusConfig.draft;
               const StatusIcon = status.icon;
-              const canOwnerApprove = release.status === 'owner_review' && (user?.role === 'label_owner' || ['owner', 'admin', 'qc_officer'].includes(user?.role));
+              const canOwnerApprove = release.status === 'owner_review'
+                && (['label_owner', 'label_manager'].includes(user?.role) || ['owner', 'admin', 'qc_officer'].includes(user?.role));
 
               return (
                 <motion.div
@@ -834,7 +835,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                     <div className="mt-3 p-3 rounded bg-white/5 border border-white/10 space-y-2">
                       {release.status === 'owner_review' && (
                         <p className="text-sm text-amber-200">
-                          This release is waiting on a label owner before it enters platform review.
+                          This release is waiting on a label owner or manager before it enters platform review.
                         </p>
                       )}
                       {release.internal_notes && (

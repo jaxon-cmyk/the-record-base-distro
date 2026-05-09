@@ -643,6 +643,7 @@ export const adminAPI = {
   getYoutubeResolutionCenter: () => api.get('/admin/youtube-resolution'),
   getYoutubeReleaseOptions: () => api.get('/admin/youtube-resolution/releases'),
   createManualContentIdImport: (data) => api.post('/admin/youtube-resolution/manual-import', data),
+  bulkSourceAudioImport: (data) => api.post('/admin/youtube-resolution/bulk-sourceaudio-import', data, { timeout: 300000 }),
   createYoutubeWhitelistRequest: (data) => api.post('/admin/youtube-resolution/whitelist', data),
   createYoutubeDisputeRequest: (data) => api.post('/admin/youtube-resolution/disputes', data),
   generateYoutubeReleaseOfClaim: (caseId) => api.post(`/admin/youtube-resolution/${caseId}/release-of-claim`),

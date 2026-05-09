@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
+import { Checkbox } from '../../components/ui/checkbox';
 
 const statusStyles = {
   CLEARING: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
@@ -96,6 +97,57 @@ function getSourceAudioQueueSummary(item) {
   }, {});
   const statusText = Object.entries(statuses).map(([status, count]) => `${count} ${status}`).join(' · ');
   return `${items.length} queued item${items.length === 1 ? '' : 's'}${statusText ? ` (${statusText})` : ''}`;
+}
+
+function AcrCloudSummary({ item }) {
+  const status = item?.content_id_acrcloud_status;
+  if (!status) return null;
+  const matches = Array.isArray(item.content_id_acrcloud_matches) ? item.content_id_acrcloud_matches : [];
+  const warnings = Array.isArray(item.content_id_acrcloud_warnings) ? item.content_id_acrcloud_warnings : [];
+  const statusClass = status === 'matched'
+    ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+    : status === 'passed'
+      ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+      : status === 'scanning'
+        ? 'border-sky-400/30 bg-sky-400/10 text-sky-200'
+        : 'border-white/10 bg-white/5 text-gray-300';
+
+  return (
+    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">ACRCloud Scan</p>
+        <span className={`rounded-full border px-2.5 py-1 text-xs ${statusClass}`}>
+          {status === 'matched' ? 'Detected' : status === 'passed' ? 'No match' : status}
+        </span>
+      </div>
+      {item.content_id_acrcloud_reason && (
+        <p className="text-sm text-gray-300">{item.content_id_acrcloud_reason}</p>
+      )}
+      {matches.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {matches.map((match, index) => (
+            <div key={`${match.id || match.title || 'match'}-${index}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-white">{match.title || 'Unknown song'}</p>
+                  <p className="text-xs text-gray-400">{match.artist_text || 'Unknown artist'}{match.release_title ? ` · ${match.release_title}` : ''}</p>
+                </div>
+                <span className="text-xs text-gray-500">
+                  {Math.round((Number(match.score) || 0) * 100)}%
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <p className="mt-2 text-xs text-amber-200">{warnings.join(' ')}</p>
+      )}
+      {item.content_id_acrcloud_scanned_at && (
+        <p className="mt-2 text-xs text-gray-500">Scanned {formatDate(item.content_id_acrcloud_scanned_at)}</p>
+      )}
+    </div>
+  );
 }
 
 function WhitelistSummary({ result }) {
@@ -271,6 +323,8 @@ export default function AdminContentID() {
     notes: '',
   });
   const [manualImportWorking, setManualImportWorking] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
+  const [bulkWorking, setBulkWorking] = useState(false);
 
   const loadCenter = useCallback(async () => {
     setLoading(true);
@@ -333,6 +387,14 @@ export default function AdminContentID() {
     () => (selectedManualRelease?.tracks || []).find((track) => String(track.track_number || 1) === String(manualImport.track_number || '1')) || null,
     [manualImport.track_number, selectedManualRelease]
   );
+  const selectedBulkItems = useMemo(
+    () => acceptanceQueueItems.filter((item) => bulkSelectedIds.includes(item.id)),
+    [acceptanceQueueItems, bulkSelectedIds]
+  );
+
+  useEffect(() => {
+    setBulkSelectedIds((current) => current.filter((id) => acceptanceQueueItems.some((item) => item.id === id)));
+  }, [acceptanceQueueItems]);
 
   const updateApplication = async (item, status) => {
     setWorkingId(`${item.id}:${status}`);
@@ -355,6 +417,43 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not update the application.'));
     } finally {
       setWorkingId('');
+    }
+  };
+
+  const toggleBulkSelection = (itemId, checked) => {
+    setBulkSelectedIds((current) => {
+      if (checked) return current.includes(itemId) ? current : [...current, itemId];
+      return current.filter((id) => id !== itemId);
+    });
+  };
+
+  const toggleAllBulkSelection = (checked) => {
+    setBulkSelectedIds(checked ? acceptanceQueueItems.map((item) => item.id) : []);
+  };
+
+  const runBulkSourceAudioImport = async () => {
+    if (!bulkSelectedIds.length) {
+      toast.error('Choose at least one application to bulk upload.');
+      return;
+    }
+    setBulkWorking(true);
+    try {
+      const { data } = await adminAPI.bulkSourceAudioImport({
+        case_ids: bulkSelectedIds,
+        notes: `Bulk SourceAudio import from admin portal (${bulkSelectedIds.length} application${bulkSelectedIds.length === 1 ? '' : 's'}).`,
+      });
+      const failed = Number(data?.failure_count || 0);
+      if (failed > 0) {
+        toast.error(`Bulk import finished with ${failed} failed application${failed === 1 ? '' : 's'}.`);
+      } else {
+        toast.success(`Bulk import uploaded ${data?.success_count || bulkSelectedIds.length} application${bulkSelectedIds.length === 1 ? '' : 's'} in one SourceAudio job.`);
+      }
+      setBulkSelectedIds([]);
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not run the bulk SourceAudio import.'));
+    } finally {
+      setBulkWorking(false);
     }
   };
 
@@ -847,9 +946,31 @@ export default function AdminContentID() {
           </div>
         ) : (
           <div className="space-y-4">
-            <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Acceptance Queue</p>
-              <h2 className="mt-1 font-unbounded text-lg text-white">Applications To Review</h2>
+            <div className="flex flex-col gap-4 rounded-xl border border-white/10 bg-surface p-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Acceptance Queue</p>
+                <h2 className="mt-1 font-unbounded text-lg text-white">Applications To Review</h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  Select multiple applications to upload them to SourceAudio in one sequential import job.
+                </p>
+              </div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-300">
+                  <Checkbox
+                    checked={acceptanceQueueItems.length > 0 && selectedBulkItems.length === acceptanceQueueItems.length}
+                    onCheckedChange={(checked) => toggleAllBulkSelection(Boolean(checked))}
+                  />
+                  Select all
+                </label>
+                <Button
+                  onClick={runBulkSourceAudioImport}
+                  disabled={bulkWorking || selectedBulkItems.length === 0 || Boolean(workingId)}
+                  className="bg-emerald-600 text-white hover:bg-emerald-500"
+                >
+                  {bulkWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
+                  Bulk Upload {selectedBulkItems.length > 0 ? `(${selectedBulkItems.length})` : ''}
+                </Button>
+              </div>
             </div>
             {acceptanceQueueItems.map((item, index) => (
               <motion.div
@@ -862,6 +983,13 @@ export default function AdminContentID() {
                 <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-gray-300">
+                        <Checkbox
+                          checked={bulkSelectedIds.includes(item.id)}
+                          onCheckedChange={(checked) => toggleBulkSelection(item.id, Boolean(checked))}
+                        />
+                        Bulk
+                      </label>
                       <span className={`rounded-full border px-3 py-1 text-xs font-medium ${statusStyles[item.status] || statusStyles.CLEARING}`}>
                         {item.status_label || item.status}
                       </span>
@@ -940,6 +1068,7 @@ export default function AdminContentID() {
                         </audio>
                       </div>
                     )}
+                    <AcrCloudSummary item={item} />
                   </div>
 
                   <div className="w-full space-y-3 xl:w-[360px]">
@@ -964,7 +1093,7 @@ export default function AdminContentID() {
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
                       <Button
                         onClick={() => updateApplication(item, 'SOURCEAUDIO_SUBMITTED')}
-                        disabled={Boolean(workingId)}
+                        disabled={Boolean(workingId) || bulkWorking}
                         className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                       >
                         {workingId === `${item.id}:SOURCEAUDIO_SUBMITTED` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
@@ -972,7 +1101,7 @@ export default function AdminContentID() {
                       </Button>
                       <Button
                         onClick={() => updateApplication(item, 'REJECTED')}
-                        disabled={Boolean(workingId)}
+                        disabled={Boolean(workingId) || bulkWorking}
                         variant="outline"
                         className="border-red-500/30 text-red-300 hover:bg-red-500/10"
                       >
@@ -1065,6 +1194,7 @@ export default function AdminContentID() {
                       </audio>
                     </div>
                   )}
+                  <AcrCloudSummary item={item} />
                 </div>
               ))}
             </div>

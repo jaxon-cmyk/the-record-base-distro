@@ -62,6 +62,45 @@ function youtubeChannelUrl(channelId) {
   return id ? `https://www.youtube.com/channel/${encodeURIComponent(id)}` : '';
 }
 
+function AcrCloudSummary({ item }) {
+  const status = item?.content_id_acrcloud_status;
+  if (!status) return null;
+  const matches = Array.isArray(item.content_id_acrcloud_matches) ? item.content_id_acrcloud_matches : [];
+  const statusClass = status === 'matched'
+    ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+    : status === 'passed'
+      ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+      : status === 'scanning'
+        ? 'border-sky-400/30 bg-sky-400/10 text-sky-200'
+        : 'border-white/10 bg-white/5 text-gray-300';
+
+  return (
+    <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs uppercase tracking-[0.2em] text-gray-500">ACRCloud Scan</p>
+        <span className={`rounded-full border px-2.5 py-1 text-xs ${statusClass}`}>
+          {status === 'matched' ? 'Detected' : status === 'passed' ? 'No match' : status}
+        </span>
+      </div>
+      {item.content_id_acrcloud_reason && (
+        <p className="text-xs text-gray-400">{item.content_id_acrcloud_reason}</p>
+      )}
+      {matches.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {matches.slice(0, 3).map((match, index) => (
+            <div key={`${match.id || match.title || 'match'}-${index}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
+              <p className="text-sm font-medium text-white">{match.title || 'Unknown song'}</p>
+              <p className="text-xs text-gray-400">
+                {match.artist_text || 'Unknown artist'}{match.release_title ? ` · ${match.release_title}` : ''} · {Math.round((Number(match.score) || 0) * 100)}%
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ContentIDDashboard() {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
@@ -411,6 +450,7 @@ export default function ContentIDDashboard() {
                           {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} submitted to The Record Base
                         </p>
                       )}
+                      <AcrCloudSummary item={item} />
                       <p className="mt-1 text-xs text-gray-500">Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'recently'}</p>
                     </div>
                   ))}
@@ -427,6 +467,7 @@ export default function ContentIDDashboard() {
                       <div>
                         <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
                         <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
+                        <AcrCloudSummary item={item} />
                       </div>
                       <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
                         {getContentIdStatusLabel(item.status)}
