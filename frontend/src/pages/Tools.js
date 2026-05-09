@@ -192,6 +192,10 @@ export default function Tools() {
     () => contentIdApplications.filter((item) => approvedContentIdStatuses.includes(item.status)),
     [contentIdApplications],
   );
+  const pendingContentIdApplications = useMemo(
+    () => contentIdApplications.filter((item) => !approvedContentIdStatuses.includes(item.status) && item.status !== 'REJECTED'),
+    [contentIdApplications],
+  );
   const activeContentIdReleaseIds = useMemo(
     () => new Set(contentIdApplications
       .filter((item) => activeContentIdStatuses.includes(item.status))
@@ -1190,6 +1194,24 @@ export default function Tools() {
                       </div>
                     ))}
                   </div>
+                  {pendingContentIdApplications.length > 0 && (
+                    <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-4">
+                      <p className="text-xs uppercase tracking-[0.2em] text-amber-200">Waiting For Review</p>
+                      <div className="mt-3 space-y-2">
+                        {pendingContentIdApplications.map((item) => (
+                          <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
+                              <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
+                            </div>
+                            <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
+                              {getContentIdStatusLabel(item.status)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                   <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
@@ -1318,9 +1340,14 @@ export default function Tools() {
                 </div>
               ) : null}
 
-              {!hasContentIdDashboardAccess && (
               <div className="grid lg:grid-cols-2 gap-6">
                 <div className="space-y-4">
+                  {hasContentIdDashboardAccess && (
+                    <div>
+                      <h3 className="font-unbounded text-lg text-white">Submit Another Release</h3>
+                      <p className="mt-1 text-sm text-gray-400">Send another approved song into the Content ID review flow.</p>
+                    </div>
+                  )}
                   <div>
                     <Label className="text-gray-300">Song</Label>
                     <Select value={contentIdRelease} onValueChange={setContentIdRelease}>
@@ -1401,7 +1428,6 @@ export default function Tools() {
                   </div>
                 </div>
               </div>
-              )}
             </motion.div>
           </TabsContent>
         </Tabs>

@@ -13448,6 +13448,35 @@ def _sourceaudio_names(values: Any) -> str:
     return ", ".join(names)
 
 
+def _sourceaudio_track_title(release: dict, track: dict) -> str:
+    return str(track.get("title") or release.get("title") or "Untitled Track").strip()
+
+
+def _sourceaudio_artist_name(release: dict, track: dict) -> str:
+    return (
+        _sourceaudio_names(track.get("primary_artists"))
+        or _sourceaudio_names(release.get("primary_artists"))
+        or str(release.get("artist_name") or "").strip()
+    )
+
+
+def _sourceaudio_album_title(release: dict, track: dict) -> str:
+    title = _sourceaudio_track_title(release, track)
+    release_title = str(release.get("title") or title).strip()
+    release_format = infer_release_format(release)
+    if release_format == "Single" and release_title and not release_title.lower().endswith(" - single"):
+        return f"{release_title} - Single"
+    return release_title or title
+
+
+def _sourceaudio_clean_filename(title: str, extension: str = "mp3") -> str:
+    slug = slugify_text(title) or "track"
+    normalized_extension = (extension or "mp3").lower().lstrip(".")
+    if normalized_extension == "aif":
+        normalized_extension = "aiff"
+    return f"{slug}.{normalized_extension}"
+
+
 def _sourceaudio_track_audio_url(release: dict, track: dict) -> str:
     audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
     if audio_url:
@@ -13491,9 +13520,7 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
     source_path_value = _sourceaudio_track_audio_path(release, track)
     parsed_url = urlparse(original_url or "")
     url_extension = Path(parsed_url.path).suffix.lower().lstrip(".")
-    if url_extension in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
-        if source_path_value and Path(source_path_value).exists():
-            return build_sourceaudio_upload_url(source_path_value), None
+    if url_extension in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS and not source_path_value:
         return original_url, None
 
     if not source_path_value:
@@ -13502,21 +13529,24 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
     if not source_path.exists() or not source_path.is_file():
         return original_url, None
 
-    source_extension = source_path.suffix.lower().lstrip(".")
-    if source_extension in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
-        return build_sourceaudio_upload_url(str(source_path)), None
-
-    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
-    if not ffmpeg_path:
-        raise HTTPException(status_code=500, detail="FFmpeg is required to convert this audio file to MP3 for SourceAudio.")
-
-    release_id = str(release.get("id") or "release").strip()
+    title = _sourceaudio_track_title(release, track)
+    album_title = _sourceaudio_album_title(release, track)
+    artist_name = _sourceaudio_artist_name(release, track)
     track_number = str(track.get("track_number") or "1").strip()
-    converted_path = AUDIO_UPLOAD_DIR / f"{release_id}_track_{track_number}_sourceaudio.mp3"
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+
+    converted_path = AUDIO_UPLOAD_DIR / _sourceaudio_clean_filename(title, "mp3")
     if converted_path.exists() and converted_path.stat().st_size > 0 and converted_path.stat().st_mtime >= source_path.stat().st_mtime:
         return build_sourceaudio_upload_url(str(converted_path)), str(converted_path)
 
     converted_path.parent.mkdir(parents=True, exist_ok=True)
+    source_extension = source_path.suffix.lower().lstrip(".")
+    if not ffmpeg_path and source_extension in SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS:
+        shutil.copy2(source_path, converted_path)
+        return build_sourceaudio_upload_url(str(converted_path)), str(converted_path)
+    if not ffmpeg_path:
+        raise HTTPException(status_code=500, detail="FFmpeg is required to convert this audio file to MP3 for SourceAudio.")
+
     temp_path = converted_path.with_name(f"{converted_path.name}.part")
     remove_file_if_exists(temp_path)
     result = await run_media_command(
@@ -13528,6 +13558,9 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
         "-b:a", "320k",
         "-ar", "44100",
         "-ac", "2",
+        "-metadata", f"title={title}",
+        "-metadata", f"album={album_title}",
+        "-metadata", f"artist={artist_name}",
         "-f", "mp3",
         str(temp_path),
     )
@@ -13573,21 +13606,18 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
     release_date = str(release.get("release_date") or "").strip()
     if release_date:
         release_date = release_date[:10]
-    artist_name = (
-        _sourceaudio_names(track.get("primary_artists"))
-        or _sourceaudio_names(release.get("primary_artists"))
-        or str(release.get("artist_name") or "").strip()
-    )
+    artist_name = _sourceaudio_artist_name(release, track)
     featured = _sourceaudio_names(track.get("featured_artists"))
-    title = str(track.get("title") or release.get("title") or "Untitled Track").strip()
+    title = _sourceaudio_track_title(release, track)
+    album_title = _sourceaudio_album_title(release, track)
     meta = {
         "Title": title,
-        "Album": str(release.get("title") or title).strip(),
+        "Album": album_title,
         "Artist": artist_name,
         "ISRC": sanitize_export_code(track.get("isrc") or release.get("isrc")),
         "Release Date": release_date,
         "Label": get_release_display_label(release),
-        "Filename": Path(urlparse(audio_url).path).name or f"{slugify_text(title) or 'track'}.wav",
+        "Filename": Path(urlparse(audio_url).path).name or _sourceaudio_clean_filename(title),
     }
     if featured:
         meta["Featuring"] = featured
@@ -13678,10 +13708,11 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
             raise HTTPException(status_code=400, detail=f"Track {track.get('track_number') or ''} is missing an externally reachable audio URL.")
         _validate_sourceaudio_external_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
         await _preflight_sourceaudio_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
+        track_metadata = _sourceaudio_track_metadata(release, track, audio_url)
         upload_payload = {
             "url": audio_url,
             "job_id": job_id,
-            "meta": _sourceaudio_track_metadata(release, track, audio_url),
+            "meta": track_metadata,
         }
         sourceaudio_formats = _sourceaudio_import_formats_for_audio(audio_url)
         if sourceaudio_formats:
@@ -13705,15 +13736,30 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
                 upload_id = upload_id or _sourceaudio_upload_id_from_response(matched_upload)
         if upload_warning and not matched_upload and not upload_id:
             raise HTTPException(status_code=400, detail=upload_warning)
+        metadata_response = None
+        metadata_warning = None
+        if upload_id:
+            metadata_payload = {
+                "upload_id": upload_id,
+                "meta": track_metadata,
+            }
+            if sourceaudio_formats:
+                metadata_payload["formats"] = sourceaudio_formats
+            metadata_response = await sourceaudio_import_request("/api/import/setMetadata", metadata_payload, allow_sourceaudio_error=True)
+            if isinstance(metadata_response, dict) and metadata_response.get("_sourceaudio_error"):
+                metadata_warning = metadata_response.get("_sourceaudio_error")
         upload_results.append({
             "track_number": track.get("track_number"),
             "track_title": track.get("title") or release.get("title"),
+            "album_title": track_metadata.get("Album"),
             "audio_url": audio_url,
             "converted_audio_path": converted_audio_path,
             "upload_id": upload_id,
             "upload_warning": upload_warning,
+            "metadata_warning": metadata_warning,
             "import_queue_item": matched_upload,
             "sourceaudio_response": upload_response,
+            "metadata_response": metadata_response,
         })
 
     finalize_response = await _finalize_sourceaudio_import_job(job_id)
