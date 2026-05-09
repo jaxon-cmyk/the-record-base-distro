@@ -872,11 +872,9 @@ export default function AdminContentID() {
                         </span>
                       )}
                     </div>
-                    <h2 className="font-unbounded text-xl text-white">{item.release_title || item.release?.title || 'Untitled release'}</h2>
-                    {item.content_id_track_title && (
-                      <p className="mt-1 text-sm text-gray-300">
-                        Track {item.content_id_track_number || 1}: {item.content_id_track_title}{item.content_id_track_isrc ? ` · ISRC ${item.content_id_track_isrc}` : ''}
-                      </p>
+                    <h2 className="font-unbounded text-xl text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</h2>
+                    {item.content_id_track_isrc && (
+                      <p className="mt-1 text-sm text-gray-300">ISRC {item.content_id_track_isrc}</p>
                     )}
                     <div className="mt-3 grid gap-3 text-sm text-gray-300 md:grid-cols-2 xl:grid-cols-3">
                       <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
@@ -1015,11 +1013,9 @@ export default function AdminContentID() {
                       </span>
                     )}
                   </div>
-                  <h3 className="font-unbounded text-lg text-white">{item.release_title || item.release?.title || 'Untitled release'}</h3>
-                  {item.content_id_track_title && (
-                    <p className="mt-1 text-sm text-gray-300">
-                      Track {item.content_id_track_number || 1}: {item.content_id_track_title}{item.content_id_track_isrc ? ` · ISRC ${item.content_id_track_isrc}` : ''}
-                    </p>
+                  <h3 className="font-unbounded text-lg text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</h3>
+                  {item.content_id_track_isrc && (
+                    <p className="mt-1 text-sm text-gray-300">ISRC {item.content_id_track_isrc}</p>
                   )}
                   <div className="mt-3 grid gap-2 text-sm text-gray-300 sm:grid-cols-2">
                     <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>

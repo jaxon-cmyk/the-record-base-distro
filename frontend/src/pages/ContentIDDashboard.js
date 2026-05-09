@@ -149,6 +149,10 @@ export default function ContentIDDashboard() {
     [activeIsrcs, activeTrackKeys, releaseOptions],
   );
   const selectedSongValue = form.release_id ? `${form.release_id}:${form.track_number || 1}` : '';
+  const selectedSongOption = useMemo(
+    () => songOptions.find((song) => song.value === selectedSongValue) || null,
+    [selectedSongValue, songOptions],
+  );
   const selectedApplication = useMemo(
     () => approvedApplications.find((item) => item.id === selectedApplicationId) || approvedApplications[0] || null,
     [approvedApplications, selectedApplicationId],
@@ -333,10 +337,7 @@ export default function ContentIDDashboard() {
                           </span>
                         )}
                       </div>
-                      <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
-                      {item.content_id_track_title && (
-                        <p className="mt-1 text-sm text-gray-300">Track: {item.content_id_track_title}</p>
-                      )}
+                      <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
                       <p className="mt-1 text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
                       <p className="mt-1 text-xs text-gray-500">
                         Audio: {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Using release audio'}
@@ -360,10 +361,7 @@ export default function ContentIDDashboard() {
                   {pendingApplications.map((item) => (
                     <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
-                        {item.content_id_track_title && (
-                          <p className="text-sm text-gray-300">Track: {item.content_id_track_title}</p>
-                        )}
+                        <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
                         <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
                       </div>
                       <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
@@ -389,7 +387,7 @@ export default function ContentIDDashboard() {
                         </SelectTrigger>
                         <SelectContent className="bg-surface border-white/10">
                           {approvedApplications.map((item) => (
-                            <SelectItem key={item.id} value={item.id} className="text-white">{item.release_title || item.release?.title || 'Untitled release'}</SelectItem>
+                            <SelectItem key={item.id} value={item.id} className="text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -535,13 +533,27 @@ export default function ContentIDDashboard() {
                         setForm((current) => ({ ...current, release_id: releaseId, track_number: trackNumber || '1' }));
                       }}
                     >
-                      <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
-                        <SelectValue placeholder="Choose the song to submit" />
+                      <SelectTrigger className="mt-1 h-auto min-h-10 bg-surface-elevated border-white/10 py-2 text-white">
+                        {selectedSongOption ? (
+                          <span className="flex min-w-0 flex-col items-start text-left">
+                            <span className="max-w-full truncate">{selectedSongOption.title}</span>
+                            <span className="max-w-full truncate text-xs text-gray-500">
+                              {selectedSongOption.release_title || 'Single'}{selectedSongOption.isrc ? ` · ${selectedSongOption.isrc}` : ''}
+                            </span>
+                          </span>
+                        ) : (
+                          <SelectValue placeholder="Choose the song to submit" />
+                        )}
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
                         {songOptions.map((song) => (
-                          <SelectItem key={song.value} value={song.value} className="text-white">
-                            {song.title}
+                          <SelectItem key={song.value} value={song.value} className="py-2 text-white">
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate">{song.title}</span>
+                              <span className="truncate text-xs text-gray-500">
+                                {song.release_title || 'Single'}{song.isrc ? ` · ${song.isrc}` : ''}
+                              </span>
+                            </span>
                           </SelectItem>
                         ))}
                         {songOptions.length === 0 && (
@@ -655,7 +667,7 @@ export default function ContentIDDashboard() {
                     <div className="space-y-2">
                       {visibleApplications.map((item) => (
                         <div key={item.id} className="flex items-center justify-between gap-3">
-                          <span className="text-sm text-white">{item.release_title || item.release?.title || 'Untitled release'}</span>
+                          <span className="text-sm text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</span>
                           <span className={`rounded-full border px-2.5 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
                             {getContentIdStatusLabel(item.status)}
                           </span>
