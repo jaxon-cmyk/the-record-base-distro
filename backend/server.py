@@ -13157,7 +13157,7 @@ async def log_audit_event(
 YOUTUBE_RESOLUTION_STATUS_LABELS = {
     "CLEARING": "Clearing",
     "CONTENT_ID_ACCEPTED": "Accepted",
-    "SOURCEAUDIO_SUBMITTED": "Submitted to SourceAudio",
+    "SOURCEAUDIO_SUBMITTED": "Submitted to The Record Base",
     "REJECTED": "Rejected",
     "WHITELISTED": "Whitelisted",
     "DISPUTE_RESOLVED": "Dispute Resolved",
@@ -13523,6 +13523,23 @@ def _sourceaudio_track_audio_path(release: dict, track: dict) -> Optional[str]:
     return None
 
 
+def _content_id_existing_release_audio(release: dict) -> tuple[Optional[str], Optional[str]]:
+    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    track = tracks[0] if tracks and isinstance(tracks[0], dict) else {
+        "track_number": 1,
+        "audio_path": release.get("audio_path"),
+        "audio_url": build_public_upload_url(release.get("audio_path")),
+    }
+    audio_url = _sourceaudio_track_audio_url(release, track)
+    audio_path = _sourceaudio_track_audio_path(release, track)
+    filename = None
+    if audio_path:
+        filename = Path(audio_path).name
+    elif audio_url:
+        filename = Path(urlparse(audio_url).path).name
+    return audio_url or None, filename
+
+
 async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[str, Optional[str]]:
     original_url = _sourceaudio_track_audio_url(release, track)
     source_path_value = _sourceaudio_track_audio_path(release, track)
@@ -13855,7 +13872,7 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "rights_attestation": bool(case_doc.get("rights_attestation")),
         "rights_attested_at": case_doc.get("rights_attested_at"),
         "content_id_audio_source": case_doc.get("content_id_audio_source") or "existing",
-        "content_id_audio_url": case_doc.get("content_id_audio_url"),
+        "content_id_audio_url": case_doc.get("content_id_audio_url") or (build_public_upload_url(case_doc.get("content_id_audio_path")) if case_doc.get("content_id_audio_path") else None),
         "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
         "content_id_audio_size_bytes": case_doc.get("content_id_audio_size_bytes"),
         "content_id_audio_uploaded_at": case_doc.get("content_id_audio_uploaded_at"),
@@ -13872,6 +13889,7 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "sourceaudio_import_publish_error": case_doc.get("sourceaudio_import_publish_error"),
         "sourceaudio_import_job_status": case_doc.get("sourceaudio_import_job_status"),
         "sourceaudio_import_error": case_doc.get("sourceaudio_import_error"),
+        "sourceaudio_manual_import": bool(case_doc.get("sourceaudio_manual_import")),
         "processing_target": case_doc.get("processing_target"),
         "notes": case_doc.get("notes"),
         "release_id": case_doc.get("release_id"),
@@ -22843,6 +22861,15 @@ class YoutubeResolutionUpdateRequest(BaseModel):
     sourceaudio_track_id: Optional[str] = None
 
 
+class ManualSourceAudioImportRequest(BaseModel):
+    release_id: str
+    sourceaudio_track_id: Optional[str] = None
+    sourceaudio_import_job_id: Optional[str] = None
+    rights_owner_name: Optional[str] = None
+    rights_owner_email: Optional[EmailStr] = None
+    notes: Optional[str] = None
+
+
 class SourceAudioWhitelistChannelItem(BaseModel):
     channel_id: str
     release_claims: Optional[int] = 1
@@ -22963,6 +22990,7 @@ async def create_tools_content_id_dispute(data: YoutubeDisputeCreateRequest, req
     if not release:
         raise HTTPException(status_code=404, detail="Release not found.")
 
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
     now = datetime.now(timezone.utc).isoformat()
     case_doc = {
         "id": str(uuid.uuid4()),
@@ -23076,6 +23104,8 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         "notes": (data.notes or "").strip() or None,
         "processing_target": "sourceaudio",
         "content_id_audio_source": "existing",
+        "content_id_audio_url": existing_audio_url,
+        "content_id_audio_original_filename": existing_audio_filename,
         "release": {
             "id": release.get("id"),
             "title": release.get("title"),
@@ -23186,6 +23216,7 @@ async def create_tools_content_id_application_with_audio(
     content_id_audio_path = None
     content_id_audio_original_filename = None
     content_id_audio_size_bytes = None
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
     if normalized_audio_source == "upload" and file:
         extension = validate_upload_file(
             file,
@@ -23227,8 +23258,8 @@ async def create_tools_content_id_application_with_audio(
         "processing_target": "sourceaudio",
         "content_id_audio_source": normalized_audio_source,
         "content_id_audio_path": content_id_audio_path,
-        "content_id_audio_url": build_public_upload_url(content_id_audio_path) if content_id_audio_path else None,
-        "content_id_audio_original_filename": content_id_audio_original_filename,
+        "content_id_audio_url": build_public_upload_url(content_id_audio_path) if content_id_audio_path else existing_audio_url,
+        "content_id_audio_original_filename": content_id_audio_original_filename or existing_audio_filename,
         "content_id_audio_size_bytes": content_id_audio_size_bytes,
         "content_id_audio_uploaded_at": now if content_id_audio_path else None,
         "release": {
@@ -23720,6 +23751,116 @@ async def get_youtube_resolution_center(request: Request):
         "whitelist_count": whitelist_count,
         "dispute_count": dispute_count,
         "audit_log": recent_logs,
+    }
+
+
+@api_router.post("/admin/youtube-resolution/manual-import")
+async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    release_id = (data.release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release is required.")
+
+    release, owner = await _resolve_release_details_for_content_id(release_id)
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    resolved_by_name = (user.get("name") or user.get("email") or "Admin").strip()
+    sourceaudio_track_id = (data.sourceaudio_track_id or "").strip() or None
+    sourceaudio_import_job_id = (data.sourceaudio_import_job_id or "").strip() or None
+    rights_owner_name = (
+        (data.rights_owner_name or "").strip()
+        or (owner or {}).get("name")
+        or release.get("artist_name")
+        or "Rights owner"
+    )
+    rights_owner_email = (data.rights_owner_email or (owner or {}).get("email") or user.get("email") or "").strip() or None
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
+    first_track = (release.get("tracks") or [{}])[0] if isinstance(release.get("tracks"), list) and release.get("tracks") else {}
+    upload_record = {
+        "track_number": first_track.get("track_number") or 1,
+        "track_title": first_track.get("title") or release.get("title") or "Untitled release",
+        "album_title": _sourceaudio_album_title(release, first_track if isinstance(first_track, dict) else {}),
+        "upload_id": sourceaudio_track_id,
+        "manual_import": True,
+        "sourceaudio_response": {"manual": True, "note": "Recorded manually in The Record Base admin."},
+    }
+    update_doc = {
+        "type": "application",
+        "status": "SOURCEAUDIO_SUBMITTED",
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "label_name": (owner or {}).get("label_name") or release.get("label_name"),
+        "label_email": (owner or {}).get("email") or user.get("email"),
+        "rights_owner_name": rights_owner_name,
+        "rights_owner_email": rights_owner_email,
+        "rights_attestation": True,
+        "rights_attested_at": now,
+        "notes": (data.notes or "").strip() or None,
+        "resolution_notes": (data.notes or "").strip() or None,
+        "processing_target": "manual_record_base",
+        "content_id_audio_source": "existing",
+        "content_id_audio_url": existing_audio_url,
+        "content_id_audio_original_filename": existing_audio_filename,
+        "sourceaudio_track_id": sourceaudio_track_id,
+        "sourceaudio_import_job_id": sourceaudio_import_job_id,
+        "sourceaudio_import_uploads": [upload_record] if sourceaudio_track_id or sourceaudio_import_job_id else [],
+        "sourceaudio_import_publish": {"manual": True},
+        "sourceaudio_import_publish_error": None,
+        "sourceaudio_import_job_status": {"manual": "recorded"},
+        "sourceaudio_import_error": None,
+        "sourceaudio_manual_import": True,
+        "sourceaudio_submitted_at": now,
+        "sourceaudio_submitted_by": resolved_by_name,
+        "resolved_at": now,
+        "resolved_by_name": resolved_by_name,
+        "resolved_by_email": user.get("email"),
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": (owner or {}).get("name"),
+            "owner_email": (owner or {}).get("email"),
+        },
+        "updated_at": now,
+    }
+
+    existing_case = await db.youtube_content_id_cases.find_one(
+        {
+            "type": "application",
+            "release_id": release_id,
+            "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        },
+        {"_id": 0},
+    )
+    if existing_case:
+        await db.youtube_content_id_cases.update_one({"id": existing_case["id"]}, {"$set": update_doc})
+        case_doc = {**existing_case, **update_doc}
+    else:
+        case_doc = {
+            "id": str(uuid.uuid4()),
+            "created_by_user_id": str((owner or {}).get("_id") or ""),
+            "created_by_name": (owner or {}).get("name") or resolved_by_name,
+            "created_by_email": (owner or {}).get("email") or user.get("email"),
+            "created_at": now,
+            **update_doc,
+        }
+        await db.youtube_content_id_cases.insert_one(case_doc)
+
+    await log_audit_event(
+        actor_user=user,
+        action="MANUAL_SOURCEAUDIO_IMPORT",
+        subject=f"Manual Content ID record for {release.get('title') or 'release'}",
+        note=(data.notes or "").strip() or f"Track ID {sourceaudio_track_id or 'N/A'}",
+        department="Content ID",
+    )
+    return {
+        "message": "Manual Content ID record saved",
+        "item": serialize_youtube_resolution_case(case_doc),
     }
 
 

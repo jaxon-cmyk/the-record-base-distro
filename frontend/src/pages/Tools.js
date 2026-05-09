@@ -32,7 +32,7 @@ const approvedContentIdStatuses = ['CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED
 const getContentIdStatusLabel = (status) => ({
   CLEARING: 'Application pending',
   CONTENT_ID_ACCEPTED: 'Dashboard unlocked',
-  SOURCEAUDIO_SUBMITTED: 'Submitted to SourceAudio',
+  SOURCEAUDIO_SUBMITTED: 'Submitted to The Record Base',
   REJECTED: 'Rejected',
 }[status] || status || 'Pending');
 
@@ -1208,7 +1208,7 @@ export default function Tools() {
                         </p>
                         {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
                           <p className="mt-1 text-sm text-gray-400">
-                            {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} uploaded to SourceAudio
+                            {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} submitted to The Record Base
                           </p>
                         )}
                         <p className="mt-1 text-xs text-gray-500">Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'recently'}</p>

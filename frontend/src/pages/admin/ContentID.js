@@ -197,6 +197,7 @@ function ReleaseSummary({ result }) {
 
 export default function AdminContentID() {
   const [items, setItems] = useState([]);
+  const [releaseOptions, setReleaseOptions] = useState([]);
   const [auditLog, setAuditLog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [workingId, setWorkingId] = useState('');
@@ -220,13 +221,27 @@ export default function AdminContentID() {
   const [claimsResult, setClaimsResult] = useState(null);
   const [releaseTarget, setReleaseTarget] = useState({ type: 'claim', id: '' });
   const [releaseResult, setReleaseResult] = useState(null);
+  const [manualImport, setManualImport] = useState({
+    release_id: '',
+    sourceaudio_track_id: '',
+    sourceaudio_import_job_id: '',
+    rights_owner_name: '',
+    rights_owner_email: '',
+    notes: '',
+  });
+  const [manualImportWorking, setManualImportWorking] = useState(false);
 
   const loadCenter = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const { data } = await adminAPI.getYoutubeResolutionCenter();
+      const [{ data }, { data: releaseData }] = await Promise.all([
+        adminAPI.getYoutubeResolutionCenter(),
+        adminAPI.getYoutubeReleaseOptions(),
+      ]);
+      const releases = Array.isArray(releaseData?.items) ? releaseData.items : [];
       setItems((data?.items || []).filter((item) => isApplication(item) && item.status !== 'REJECTED'));
+      setReleaseOptions(releases);
       setAuditLog(Array.isArray(data?.audit_log) ? data.audit_log : []);
     } catch (err) {
       setError(extractErrorDetail(err, 'Failed to load Content ID applications.'));
@@ -269,6 +284,10 @@ export default function AdminContentID() {
     () => filteredItems.filter((item) => item.status === 'SOURCEAUDIO_SUBMITTED'),
     [filteredItems]
   );
+  const selectedManualRelease = useMemo(
+    () => releaseOptions.find((release) => release.id === manualImport.release_id) || null,
+    [manualImport.release_id, releaseOptions]
+  );
 
   const updateApplication = async (item, status) => {
     setWorkingId(`${item.id}:${status}`);
@@ -280,7 +299,7 @@ export default function AdminContentID() {
       });
       toast.success(
         status === 'SOURCEAUDIO_SUBMITTED'
-          ? 'Accepted and uploaded to SourceAudio.'
+          ? 'Accepted and submitted to The Record Base.'
           : status === 'CONTENT_ID_ACCEPTED'
             ? 'Application accepted.'
             : 'Application rejected.'
@@ -291,6 +310,38 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not update the application.'));
     } finally {
       setWorkingId('');
+    }
+  };
+
+  const saveManualImport = async () => {
+    if (!manualImport.release_id) {
+      toast.error('Choose a release first.');
+      return;
+    }
+    setManualImportWorking(true);
+    try {
+      await adminAPI.createManualContentIdImport({
+        release_id: manualImport.release_id,
+        sourceaudio_track_id: manualImport.sourceaudio_track_id.trim() || undefined,
+        sourceaudio_import_job_id: manualImport.sourceaudio_import_job_id.trim() || undefined,
+        rights_owner_name: manualImport.rights_owner_name.trim() || selectedManualRelease?.owner_name || undefined,
+        rights_owner_email: manualImport.rights_owner_email.trim() || selectedManualRelease?.owner_email || undefined,
+        notes: manualImport.notes.trim() || undefined,
+      });
+      toast.success('Manual Content ID record saved.');
+      setManualImport({
+        release_id: '',
+        sourceaudio_track_id: '',
+        sourceaudio_import_job_id: '',
+        rights_owner_name: '',
+        rights_owner_email: '',
+        notes: '',
+      });
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not save manual Content ID record.'));
+    } finally {
+      setManualImportWorking(false);
     }
   };
 
@@ -446,6 +497,96 @@ export default function AdminContentID() {
             {error}
           </div>
         )}
+
+        <div className="mb-8 rounded-xl border border-white/10 bg-surface p-5">
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-emerald-300">Manual Record</p>
+              <h2 className="mt-1 font-unbounded text-base text-white">Record Existing Content ID Import</h2>
+              <p className="mt-1 text-sm text-gray-400">Use this when a song was already imported outside The Record Base. This saves notes only and does not call SourceAudio.</p>
+            </div>
+            <Button
+              type="button"
+              onClick={saveManualImport}
+              disabled={manualImportWorking || !manualImport.release_id}
+              className="bg-emerald-600 text-white hover:bg-emerald-500"
+            >
+              {manualImportWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BadgeCheck className="mr-2 h-4 w-4" />}
+              Save Manual Record
+            </Button>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div>
+              <Label className="text-gray-300">Release</Label>
+              <select
+                value={manualImport.release_id}
+                onChange={(event) => {
+                  const release = releaseOptions.find((item) => item.id === event.target.value);
+                  setManualImport((current) => ({
+                    ...current,
+                    release_id: event.target.value,
+                    rights_owner_name: current.rights_owner_name || release?.owner_name || '',
+                    rights_owner_email: current.rights_owner_email || release?.owner_email || '',
+                  }));
+                }}
+                className="mt-1 h-10 w-full rounded-md border border-white/10 bg-surface-elevated px-3 text-sm text-white outline-none focus:border-[#0070f3]"
+              >
+                <option value="">Choose release</option>
+                {releaseOptions.map((release) => (
+                  <option key={release.id} value={release.id}>
+                    {release.title || 'Untitled release'}{release.owner_email ? ` - ${release.owner_email}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label className="text-gray-300">SourceAudio Track ID</Label>
+              <Input
+                value={manualImport.sourceaudio_track_id}
+                onChange={(event) => setManualImport((current) => ({ ...current, sourceaudio_track_id: event.target.value }))}
+                placeholder="Optional track id"
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
+            </div>
+            <div>
+              <Label className="text-gray-300">Import Job ID</Label>
+              <Input
+                value={manualImport.sourceaudio_import_job_id}
+                onChange={(event) => setManualImport((current) => ({ ...current, sourceaudio_import_job_id: event.target.value }))}
+                placeholder="Optional job id"
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
+            </div>
+            <div>
+              <Label className="text-gray-300">Rights Owner Name</Label>
+              <Input
+                value={manualImport.rights_owner_name}
+                onChange={(event) => setManualImport((current) => ({ ...current, rights_owner_name: event.target.value }))}
+                placeholder={selectedManualRelease?.owner_name || 'Optional'}
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
+            </div>
+            <div>
+              <Label className="text-gray-300">Rights Owner Email</Label>
+              <Input
+                type="email"
+                value={manualImport.rights_owner_email}
+                onChange={(event) => setManualImport((current) => ({ ...current, rights_owner_email: event.target.value }))}
+                placeholder={selectedManualRelease?.owner_email || 'Optional'}
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
+            </div>
+            <div>
+              <Label className="text-gray-300">Notes</Label>
+              <Input
+                value={manualImport.notes}
+                onChange={(event) => setManualImport((current) => ({ ...current, notes: event.target.value }))}
+                placeholder="Imported directly in SourceAudio"
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
+            </div>
+          </div>
+        </div>
 
         <div className="mb-8 grid gap-4 xl:grid-cols-3">
           <div className="rounded-xl border border-white/10 bg-surface p-5">
@@ -707,6 +848,14 @@ export default function AdminContentID() {
                     {item.notes && (
                       <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">{item.notes}</p>
                     )}
+                    {item.content_id_audio_url && (
+                      <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                        <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
+                        <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
+                          <a href={item.content_id_audio_url}>Open audio</a>
+                        </audio>
+                      </div>
+                    )}
                   </div>
 
                   <div className="w-full space-y-3 xl:w-[360px]">
@@ -771,7 +920,7 @@ export default function AdminContentID() {
                 <div key={item.id} className="rounded-xl border border-emerald-400/15 bg-surface p-5">
                   <div className="mb-3 flex flex-wrap items-center gap-2">
                     <span className={`rounded-full border px-3 py-1 text-xs font-medium ${statusStyles[item.status] || statusStyles.SOURCEAUDIO_SUBMITTED}`}>
-                      {item.status_label || 'Submitted to SourceAudio'}
+                      {item.status_label || 'Submitted to The Record Base'}
                     </span>
                     {item.rights_attestation && (
                       <span className="inline-flex items-center rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
@@ -820,6 +969,14 @@ export default function AdminContentID() {
                     <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
                       SourceAudio publish status: {item.sourceaudio_import_publish_error}
                     </p>
+                  )}
+                  {item.content_id_audio_url && (
+                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
+                      <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
+                        <a href={item.content_id_audio_url}>Open audio</a>
+                      </audio>
+                    </div>
                   )}
                 </div>
               ))}
