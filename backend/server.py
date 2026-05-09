@@ -5379,6 +5379,42 @@ def _build_acrcloud_signature(timestamp: str) -> str:
     return base64.b64encode(digest).decode("utf-8")
 
 
+def _prepare_acrcloud_identify_sample(path: Path) -> tuple[Path, Optional[Path], list[str]]:
+    ffmpeg_path = resolve_media_binary("ffmpeg", FFMPEG_BINARY_PATH)
+    if not ffmpeg_path:
+        return path, None, ["ffmpeg is not installed, so the full file was sent to ACRCloud."]
+
+    temp_handle = tempfile.NamedTemporaryFile(prefix="acrcloud-sample-", suffix=".mp3", delete=False)
+    temp_path = Path(temp_handle.name)
+    temp_handle.close()
+
+    command = [
+        ffmpeg_path,
+        "-y",
+        "-i", str(path),
+        "-vn",
+        "-t", "15",
+        "-ac", "1",
+        "-ar", "44100",
+        "-codec:a", "libmp3lame",
+        "-b:a", "128k",
+        "-f", "mp3",
+        str(temp_path),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=45)
+    except Exception as exc:
+        remove_file_if_exists(temp_path)
+        return path, None, [f"Could not create a short ACRCloud sample, so the full file was sent: {exc}"]
+
+    if result.returncode != 0 or not temp_path.exists() or temp_path.stat().st_size <= 0:
+        detail = (result.stderr or result.stdout or "ffmpeg sample conversion failed").strip()
+        remove_file_if_exists(temp_path)
+        return path, None, [f"Could not create a short ACRCloud sample, so the full file was sent: {detail[:180]}"]
+
+    return temp_path, temp_path, []
+
+
 def _run_acrcloud_identify(audio_path: str) -> dict:
     if not ACRCLOUD_HOST or not ACRCLOUD_ACCESS_KEY:
         return {
@@ -5414,22 +5450,27 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
     signature = _build_acrcloud_signature(timestamp)
     endpoint = f"https://{ACRCLOUD_HOST.rstrip('/')}/v1/identify"
 
-    with path.open("rb") as audio_handle:
-        response = requests.post(
-            endpoint,
-            data={
-                "access_key": ACRCLOUD_ACCESS_KEY,
-                "sample_bytes": str(path.stat().st_size),
-                "timestamp": timestamp,
-                "signature": signature,
-                "data_type": "audio",
-                "signature_version": "1",
-            },
-            files={
-                "sample": (path.name, audio_handle, "application/octet-stream"),
-            },
-            timeout=45,
-        )
+    sample_path, temp_sample_path, sample_warnings = _prepare_acrcloud_identify_sample(path)
+    try:
+        with sample_path.open("rb") as audio_handle:
+            response = requests.post(
+                endpoint,
+                data={
+                    "access_key": ACRCLOUD_ACCESS_KEY,
+                    "sample_bytes": str(sample_path.stat().st_size),
+                    "timestamp": timestamp,
+                    "signature": signature,
+                    "data_type": "audio",
+                    "signature_version": "1",
+                },
+                files={
+                    "sample": (sample_path.name, audio_handle, "application/octet-stream"),
+                },
+                timeout=45,
+            )
+    finally:
+        if temp_sample_path:
+            remove_file_if_exists(temp_sample_path)
 
     try:
         payload = response.json()
@@ -5439,7 +5480,7 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
             "status": "unavailable",
             "available": False,
             "reason": "ACRCloud returned a non-JSON response.",
-            "warnings": [f"HTTP {response.status_code} from ACRCloud."],
+            "warnings": [f"HTTP {response.status_code} from ACRCloud.", *sample_warnings],
             "confidence": 0.0,
             "raw_error": response.text[:240],
         }
@@ -5454,7 +5495,7 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
             "status": "unavailable",
             "available": False,
             "reason": message or "ACRCloud is unavailable right now.",
-            "warnings": [f"ACRCloud returned status code {code}."],
+            "warnings": [f"ACRCloud returned status code {code}.", *sample_warnings],
             "confidence": 0.0,
             "raw_error": json.dumps(payload)[:400],
         }
@@ -5467,7 +5508,7 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
             "available": True,
             "reason": "No ACRCloud match detected.",
             "confidence": 0.76,
-            "warnings": [],
+            "warnings": sample_warnings,
             "raw": {
                 "provider": "acrcloud",
                 "rawStatus": status,
@@ -5495,7 +5536,7 @@ def _run_acrcloud_identify(audio_path: str) -> dict:
         "confidence": confidence or 0.95,
         "match_type": "audio_recognition",
         "evidence_type": "direct_reupload",
-        "warnings": [],
+        "warnings": sample_warnings,
         "raw": {
             "provider": "acrcloud",
             "rawStatus": status,

@@ -132,7 +132,7 @@ export default function AdminAcrCloudScanner() {
             <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">ACRCloud</p>
             <h1 className="mt-2 font-unbounded text-2xl font-bold text-white sm:text-3xl">Audio Recognition Scanner</h1>
             <p className="mt-2 max-w-3xl text-sm text-gray-400">
-              Upload an audio file and send it to ACRCloud for a one-off recognition scan. Files are removed after the scan completes.
+              Upload an audio file and send a short sample to ACRCloud for a one-off recognition scan. Files are removed after the scan completes.
             </p>
           </div>
           <div className="rounded-lg border border-white/10 bg-surface px-4 py-3 text-sm text-gray-300">
@@ -164,7 +164,7 @@ export default function AdminAcrCloudScanner() {
               </div>
               <div>
                 <h2 className="font-unbounded text-lg text-white">Scan Audio</h2>
-                <p className="text-sm text-gray-400">Supports WAV, MP3, FLAC, M4A, AIFF, and AIF.</p>
+                <p className="text-sm text-gray-400">Supports WAV, MP3, FLAC, M4A, AIFF, and AIF. The backend sends a 15-second sample.</p>
               </div>
             </div>
 
