@@ -13191,6 +13191,33 @@ def _sourceaudio_error_detail(response_data: Any, fallback: str = "SourceAudio r
             text = re.sub(r"\s+", " ", text).strip()
         return text[:500] if text else fallback
 
+    def _collect_errors(value: Any) -> list[str]:
+        errors: list[str] = []
+        if isinstance(value, dict):
+            error_obj = value.get("error")
+            if isinstance(error_obj, dict):
+                errors.append(_clean(error_obj.get("error") or error_obj.get("msg") or error_obj.get("reason") or fallback))
+            elif isinstance(error_obj, str):
+                errors.append(_clean(error_obj))
+            for key in ("reason", "msg", "message"):
+                if value.get(key):
+                    errors.append(_clean(value.get(key)))
+            for nested_key in ("errors", "result", "results", "channel", "claim", "claims", "uploads", "actions"):
+                nested = value.get(nested_key)
+                if nested:
+                    errors.extend(_collect_errors(nested))
+        elif isinstance(value, list):
+            for item in value:
+                errors.extend(_collect_errors(item))
+        return [error for index, error in enumerate(errors) if error and error not in errors[:index]]
+
+    collected_errors = _collect_errors(response_data)
+    if collected_errors:
+        detail = "; ".join(collected_errors[:4])
+        if detail != "Errors found in sub-actions. Check for details." or len(collected_errors) == 1:
+            return detail[:500]
+        return "; ".join(collected_errors[1:5])[:500] or detail
+
     if isinstance(response_data, dict):
         error_obj = response_data.get("error")
         if isinstance(error_obj, dict):
@@ -13224,6 +13251,7 @@ async def sourceaudio_request(endpoint: str, payload: dict) -> Any:
         return response.status_code, data
 
     status_code, response_data = await asyncio.to_thread(_post)
+    logger.info("SourceAudio import %s response status=%s body=%s", normalized_endpoint, status_code, _sourceaudio_error_detail(response_data, str(response_data)) if status_code >= 400 else str(response_data)[:500])
     if status_code >= 400:
         raise HTTPException(
             status_code=502,
@@ -13501,12 +13529,17 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         if SOURCEAUDIO_IMPORT_FORMATS:
             upload_payload["formats"] = SOURCEAUDIO_IMPORT_FORMATS
         upload_response = await sourceaudio_import_request("/api/import/upload", upload_payload)
+        if isinstance(upload_response, dict) and upload_response.get("error"):
+            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(upload_response, "SourceAudio upload failed."))
+        upload_id = (upload_response or {}).get("upload_id") if isinstance(upload_response, dict) else None
+        if not upload_id:
+            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(upload_response, "SourceAudio did not return an upload ID."))
         upload_results.append({
             "track_number": track.get("track_number"),
             "track_title": track.get("title") or release.get("title"),
             "audio_url": audio_url,
             "converted_audio_path": converted_audio_path,
-            "upload_id": (upload_response or {}).get("upload_id") if isinstance(upload_response, dict) else None,
+            "upload_id": upload_id,
             "sourceaudio_response": upload_response,
         })
 
@@ -13514,6 +13547,8 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
     if SOURCEAUDIO_IMPORT_ONCOMPLETE:
         publish_payload["oncomplete"] = SOURCEAUDIO_IMPORT_ONCOMPLETE
     publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload)
+    if isinstance(publish_response, dict) and publish_response.get("error"):
+        raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(publish_response, "SourceAudio publish failed."))
 
     return {
         "job_id": job_id,
