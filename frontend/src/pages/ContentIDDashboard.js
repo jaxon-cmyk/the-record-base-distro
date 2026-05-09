@@ -42,6 +42,7 @@ export default function ContentIDDashboard() {
   const isViewer = user?.role === 'viewer';
   const [releases, setReleases] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [libraryIsrcs, setLibraryIsrcs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -74,6 +75,7 @@ export default function ContentIDDashboard() {
       ]);
       setReleases(Array.isArray(releaseData) ? releaseData : []);
       setApplications(Array.isArray(contentIdData?.items) ? contentIdData.items : []);
+      setLibraryIsrcs(Array.isArray(contentIdData?.active_isrcs) ? contentIdData.active_isrcs : []);
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load Content ID dashboard.');
     } finally {
@@ -114,11 +116,14 @@ export default function ContentIDDashboard() {
     [applications],
   );
   const activeIsrcs = useMemo(
-    () => new Set(applications
-      .filter((item) => activeContentIdStatuses.includes(item.status))
-      .map((item) => String(item.content_id_track_isrc || '').trim().toUpperCase())
-      .filter(Boolean)),
-    [applications],
+    () => new Set([
+      ...applications
+        .filter((item) => activeContentIdStatuses.includes(item.status))
+        .map((item) => String(item.content_id_track_isrc || '').trim().toUpperCase())
+        .filter(Boolean),
+      ...libraryIsrcs.map((isrc) => String(isrc || '').trim().toUpperCase()).filter(Boolean),
+    ]),
+    [applications, libraryIsrcs],
   );
   const songOptions = useMemo(
     () => releaseOptions.flatMap((release) => {
@@ -536,7 +541,7 @@ export default function ContentIDDashboard() {
                       <SelectContent className="bg-surface border-white/10">
                         {songOptions.map((song) => (
                           <SelectItem key={song.value} value={song.value} className="text-white">
-                            {song.title}{song.release_title && song.release_title !== song.title ? ` - ${song.release_title}` : ''}{song.isrc ? ` (${song.isrc})` : ''}
+                            {song.title}
                           </SelectItem>
                         ))}
                         {songOptions.length === 0 && (

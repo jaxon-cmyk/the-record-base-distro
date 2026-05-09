@@ -23443,9 +23443,23 @@ async def get_my_content_id_applications(request: Request):
     }
     cases = await db.youtube_content_id_cases.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
     serialized_cases = [serialize_youtube_resolution_case(case) for case in cases]
+    active_isrc_docs = await db.youtube_content_id_cases.find(
+        {
+            "type": "application",
+            "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+            "content_id_track_isrc": {"$nin": [None, ""]},
+        },
+        {"_id": 0, "content_id_track_isrc": 1},
+    ).to_list(1000)
+    active_isrcs = sorted({
+        sanitize_display_code(case.get("content_id_track_isrc"))
+        for case in active_isrc_docs
+        if sanitize_display_code(case.get("content_id_track_isrc"))
+    })
     return {
         "items": serialized_cases,
         "count": len(serialized_cases),
+        "active_isrcs": active_isrcs,
         "has_content_id_access": any(
             (case.get("status") or "").upper() in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"}
             for case in serialized_cases
