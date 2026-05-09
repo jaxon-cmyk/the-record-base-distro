@@ -13179,14 +13179,21 @@ SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE")
 
 
 def _sourceaudio_error_detail(response_data: Any, fallback: str = "SourceAudio request failed.") -> str:
+    def _clean(value: Any) -> str:
+        text = str(value or "").strip()
+        if "<" in text and ">" in text:
+            text = re.sub(r"<[^>]+>", " ", text)
+            text = re.sub(r"\s+", " ", text).strip()
+        return text[:500] if text else fallback
+
     if isinstance(response_data, dict):
         error_obj = response_data.get("error")
         if isinstance(error_obj, dict):
-            return error_obj.get("error") or error_obj.get("msg") or error_obj.get("reason") or fallback
+            return _clean(error_obj.get("error") or error_obj.get("msg") or error_obj.get("reason") or fallback)
         if isinstance(response_data.get("error"), str):
-            return response_data["error"]
+            return _clean(response_data["error"])
         if response_data.get("reason"):
-            return str(response_data["reason"])
+            return _clean(response_data["reason"])
     return fallback
 
 
@@ -13252,8 +13259,8 @@ async def sourceaudio_import_request(endpoint: str, payload: dict) -> Any:
     def _post() -> tuple[int, Any]:
         response = requests.post(
             f"{SOURCEAUDIO_BASE_URL}{normalized_endpoint}",
-            data=request_payload,
-            timeout=60,
+            params=request_payload,
+            timeout=120,
         )
         try:
             data = response.json()
@@ -13261,7 +13268,10 @@ async def sourceaudio_import_request(endpoint: str, payload: dict) -> Any:
             data = {"error": response.text}
         return response.status_code, data
 
-    status_code, response_data = await asyncio.to_thread(_post)
+    try:
+        status_code, response_data = await asyncio.to_thread(_post)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach SourceAudio import API: {exc}") from exc
     if status_code >= 400:
         raise HTTPException(
             status_code=502,
@@ -13301,6 +13311,15 @@ def _sourceaudio_track_audio_url(release: dict, track: dict) -> str:
         if release_audio_path:
             return build_public_upload_url(release_audio_path)
     return ""
+
+
+def _validate_sourceaudio_external_url(url: str, label: str) -> None:
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        raise HTTPException(status_code=400, detail=f"{label} must be an externally reachable HTTPS URL for SourceAudio.")
+    if host in {"localhost", "127.0.0.1", "0.0.0.0"} or host.startswith("10.") or host.startswith("192.168.") or host.endswith(".local"):
+        raise HTTPException(status_code=400, detail=f"{label} is not publicly reachable by SourceAudio. Check PUBLIC_API_BASE_URL.")
 
 
 def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> dict:
@@ -13370,6 +13389,7 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         audio_url = _sourceaudio_track_audio_url(release, track)
         if not audio_url:
             raise HTTPException(status_code=400, detail=f"Track {track.get('track_number') or ''} is missing an externally reachable audio URL.")
+        _validate_sourceaudio_external_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
         upload_payload = {
             "url": audio_url,
             "job_id": job_id,

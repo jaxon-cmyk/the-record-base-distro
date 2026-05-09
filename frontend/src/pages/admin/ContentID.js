@@ -238,6 +238,7 @@ export default function AdminContentID() {
       );
       await loadCenter();
     } catch (err) {
+      console.error('Failed to update Content ID application:', err.response?.data || err);
       toast.error(err.response?.data?.detail || 'Could not update the application.');
     } finally {
       setWorkingId('');
