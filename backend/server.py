@@ -13364,6 +13364,7 @@ async def _ensure_sourceaudio_import_audio(release: dict, track: dict) -> tuple[
         "-b:a", "320k",
         "-ar", "44100",
         "-ac", "2",
+        "-f", "mp3",
         str(temp_path),
     )
     if result["returncode"] != 0:
