@@ -22470,6 +22470,20 @@ class SourceAudioClaimReleaseItem(BaseModel):
 class SourceAudioReleaseClaimRequest(BaseModel):
     release: List[SourceAudioClaimReleaseItem]
 
+
+class ArtistContentIdClaimsQueryRequest(BaseModel):
+    application_id: str
+    claim_id: Optional[str] = None
+    video_id: Optional[str] = None
+    channel_id: Optional[str] = None
+    track_id: Optional[int] = None
+
+
+class ArtistContentIdClaimReleaseRequest(BaseModel):
+    application_id: str
+    type: str
+    id: Any
+
 @api_router.post("/tools/youtube-oac-request")
 async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     user = await get_current_user(request)
@@ -22722,6 +22736,7 @@ async def get_my_content_id_applications(request: Request):
         ownership_filters.append({"release_id": {"$in": accessible_release_ids}})
     query = {
         "type": "application",
+        "status": {"$ne": "REJECTED"},
         "$or": ownership_filters,
     }
     cases = await db.youtube_content_id_cases.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
@@ -22734,6 +22749,94 @@ async def get_my_content_id_applications(request: Request):
             for case in serialized_cases
         ),
     }
+
+
+async def get_accessible_content_id_application(application_id: str, user: dict) -> dict:
+    application_id = (application_id or "").strip()
+    if not application_id:
+        raise HTTPException(status_code=400, detail="Content ID application is required.")
+
+    case_doc = await db.youtube_content_id_cases.find_one(
+        {
+            "id": application_id,
+            "type": "application",
+            "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        },
+        {"_id": 0},
+    )
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Approved Content ID application not found.")
+
+    release_id = case_doc.get("release_id")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="This Content ID application is not linked to a release.")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release or not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    return case_doc
+
+
+def _sourceaudio_track_id_from_case(case_doc: dict) -> Optional[int]:
+    raw_track_id = str(case_doc.get("sourceaudio_track_id") or "").strip()
+    return int(raw_track_id) if raw_track_id.isdigit() else None
+
+
+@api_router.post("/tools/content-id/claims/query")
+async def query_my_content_id_claims(data: ArtistContentIdClaimsQueryRequest, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+
+    case_doc = await get_accessible_content_id_application(data.application_id, user)
+    payload = {}
+    for key in ("claim_id", "video_id", "channel_id"):
+        value = getattr(data, key)
+        if value and str(value).strip():
+            payload[key] = str(value).strip()
+    if data.track_id:
+        payload["track_id"] = data.track_id
+    elif _sourceaudio_track_id_from_case(case_doc):
+        payload["track_id"] = _sourceaudio_track_id_from_case(case_doc)
+    if not payload:
+        raise HTTPException(status_code=400, detail="Enter a claim ID, video ID, channel ID, or SourceAudio track ID.")
+
+    try:
+        return await sourceaudio_request(SOURCEAUDIO_CLAIMS_ENDPOINT, payload)
+    except HTTPException:
+        if SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") == "/api/contentid/claims":
+            return await sourceaudio_request("/api/contentid/claim", payload)
+        raise
+
+
+@api_router.post("/tools/content-id/claims/release")
+async def release_my_content_id_claim(data: ArtistContentIdClaimReleaseRequest, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+
+    case_doc = await get_accessible_content_id_application(data.application_id, user)
+    release_type = (data.type or "").strip().lower()
+    if release_type not in {"claim", "video", "track", "channel"}:
+        raise HTTPException(status_code=400, detail="Release type must be claim, video, track, or channel.")
+    release_id = data.id
+    if isinstance(release_id, str):
+        release_id = release_id.strip()
+    if release_id in ("", None):
+        if release_type == "track" and _sourceaudio_track_id_from_case(case_doc):
+            release_id = _sourceaudio_track_id_from_case(case_doc)
+        else:
+            raise HTTPException(status_code=400, detail="Release ID is required.")
+
+    result = await sourceaudio_request("/api/contentid/releaseClaim", {
+        "release": [{"type": release_type, "id": release_id}],
+    })
+    await log_audit_event(
+        actor_user=user,
+        action="ARTIST_SOURCEAUDIO_CLAIM_RELEASE",
+        subject=f"Artist claim release by {release_type} {release_id}",
+        note=f"Application {case_doc.get('id')}",
+        department="Content ID",
+    )
+    return result
 
 
 @api_router.post("/tools/spotify-verification-request")
@@ -23349,7 +23452,11 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         "updated_at": now,
     }
     sourceaudio_track_id = (data.sourceaudio_track_id or "").strip()
-    if case_type == "application" and normalized_status == "SOURCEAUDIO_SUBMITTED":
+    should_submit_sourceaudio_import = (
+        case_type == "application"
+        and normalized_status in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"}
+    )
+    if should_submit_sourceaudio_import:
         if case_doc.get("sourceaudio_import_job_id") and case_doc.get("sourceaudio_import_uploads"):
             sourceaudio_import = {
                 "job_id": case_doc.get("sourceaudio_import_job_id"),

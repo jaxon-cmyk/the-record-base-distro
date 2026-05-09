@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BadgeCheck, CheckCircle2, Loader2, Search, ShieldCheck, UploadCloud, XCircle } from 'lucide-react';
+import { BadgeCheck, Loader2, Search, ShieldCheck, UploadCloud, XCircle } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { toast } from '../../components/ui/sonner';
@@ -28,13 +28,130 @@ function isApplication(item) {
   return (item?.type || '').toLowerCase() === 'application';
 }
 
-function prettyJson(value) {
-  if (!value) return '';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch (error) {
-    return String(value);
+function ResultShell({ title, children }) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+function EmptyResult({ children }) {
+  return <p className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2 text-sm text-gray-400">{children}</p>;
+}
+
+function SourceAudioError({ error }) {
+  if (!error) return null;
+  const message = error.error || error.msg || error.reason || 'SourceAudio returned an error.';
+  return <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{message}</p>;
+}
+
+function WhitelistSummary({ result }) {
+  if (!result) return null;
+  const listed = Array.isArray(result.whitelist) ? result.whitelist : null;
+  const changed = Array.isArray(result.channel) ? result.channel : null;
+
+  if (listed) {
+    return (
+      <ResultShell title="Whitelist Result">
+        {listed.length === 0 ? (
+          <EmptyResult>No whitelisted channels found.</EmptyResult>
+        ) : (
+          <div className="space-y-2">
+            {listed.map((channel) => (
+              <div key={channel.white_id || channel.channel_id} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-medium text-white">{channel.channel_name || 'Unnamed channel'}</p>
+                  <span className="text-xs text-gray-500">{channel.date || 'Listed'}</span>
+                </div>
+                <p className="mt-1 break-all text-xs text-gray-400">{channel.channel_id}</p>
+                {channel.data?.note && <p className="mt-1 text-xs text-gray-500">{channel.data.note}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-2 text-xs text-gray-500">Total: {result.total ?? listed.length}</p>
+      </ResultShell>
+    );
   }
+
+  if (changed) {
+    return (
+      <ResultShell title="Whitelist Update">
+        <div className="space-y-2">
+          {changed.map((channel) => (
+            <div key={channel.channel_id} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="break-all text-sm text-white">{channel.channel_name || channel.channel_id}</p>
+                <span className={`rounded-full border px-2 py-0.5 text-xs ${channel.added || channel.removed ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-red-400/30 bg-red-400/10 text-red-200'}`}>
+                  {channel.added ? 'Added' : channel.removed ? 'Removed' : 'Failed'}
+                </span>
+              </div>
+              <SourceAudioError error={channel.error} />
+            </div>
+          ))}
+        </div>
+      </ResultShell>
+    );
+  }
+
+  return null;
+}
+
+function ClaimsSummary({ result }) {
+  if (!result) return null;
+  const claims = Array.isArray(result.claim) ? result.claim : [];
+  return (
+    <ResultShell title="Claims Result">
+      {claims.length === 0 ? (
+        <EmptyResult>No SourceAudio claims found.</EmptyResult>
+      ) : (
+        <div className="space-y-2">
+          {claims.map((claim) => (
+            <div key={claim.claim_id || `${claim.video_id}-${claim.track_id}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
+                <span className={`rounded-full border px-2 py-0.5 text-xs ${claim.released ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}`}>
+                  {claim.released ? 'Released' : 'Active'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-gray-400">Claim {claim.claim_id || 'N/A'} · Track {claim.track_id || 'N/A'}</p>
+              <p className="mt-1 break-all text-xs text-gray-500">Video {claim.video_id || 'N/A'} · Channel {claim.channel_id || 'N/A'}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="mt-2 text-xs text-gray-500">Count: {result.res?.count ?? claims.length}</p>
+    </ResultShell>
+  );
+}
+
+function ReleaseSummary({ result }) {
+  if (!result) return null;
+  const rows = Array.isArray(result) ? result : [];
+  return (
+    <ResultShell title="Release Result">
+      {rows.length === 0 ? (
+        <EmptyResult>No unreleased claims were found.</EmptyResult>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((row) => (
+            <div key={`${row.type}-${row.id}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="break-all text-sm text-white">{row.type}: {row.id}</p>
+                <span className={`rounded-full border px-2 py-0.5 text-xs ${row.success ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-red-400/30 bg-red-400/10 text-red-200'}`}>
+                  {row.success ? 'Released' : 'Failed'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-gray-500">{row.claim_total ?? 0} claim{row.claim_total === 1 ? '' : 's'} matched</p>
+              <SourceAudioError error={row.error} />
+            </div>
+          ))}
+        </div>
+      )}
+    </ResultShell>
+  );
 }
 
 export default function AdminContentID() {
@@ -68,7 +185,7 @@ export default function AdminContentID() {
     setError('');
     try {
       const { data } = await adminAPI.getYoutubeResolutionCenter();
-      setItems((data?.items || []).filter(isApplication));
+      setItems((data?.items || []).filter((item) => isApplication(item) && item.status !== 'REJECTED'));
       setAuditLog(Array.isArray(data?.audit_log) ? data.audit_log : []);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load Content ID applications.');
@@ -113,10 +230,10 @@ export default function AdminContentID() {
         sourceaudio_track_id: sourceAudioById[item.id] || item.sourceaudio_track_id || undefined,
       });
       toast.success(
-        status === 'CONTENT_ID_ACCEPTED'
-          ? 'Application accepted.'
-          : status === 'SOURCEAUDIO_SUBMITTED'
-            ? 'Marked as submitted to SourceAudio.'
+        status === 'SOURCEAUDIO_SUBMITTED'
+          ? 'Accepted and uploaded to SourceAudio.'
+          : status === 'CONTENT_ID_ACCEPTED'
+            ? 'Application accepted.'
             : 'Application rejected.'
       );
       await loadCenter();
@@ -362,11 +479,7 @@ export default function AdminContentID() {
                   Remove
                 </Button>
               </div>
-              {whitelistResult && (
-                <pre className="max-h-52 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-gray-300">
-                  {prettyJson(whitelistResult)}
-                </pre>
-              )}
+              <WhitelistSummary result={whitelistResult} />
             </div>
           </div>
 
@@ -405,11 +518,9 @@ export default function AdminContentID() {
                 </div>
               ))}
             </div>
-            {claimsResult && (
-              <pre className="mt-4 max-h-80 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-gray-300">
-                {prettyJson(claimsResult)}
-              </pre>
-            )}
+            <div className="mt-4">
+              <ClaimsSummary result={claimsResult} />
+            </div>
           </div>
 
           <div className="rounded-xl border border-white/10 bg-surface p-5">
@@ -447,11 +558,7 @@ export default function AdminContentID() {
                 {sourceAudioWorking === 'claims-release' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
                 Release Claim
               </Button>
-              {releaseResult && (
-                <pre className="max-h-64 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-gray-300">
-                  {prettyJson(releaseResult)}
-                </pre>
-              )}
+              <ReleaseSummary result={releaseResult} />
             </div>
           </div>
         </div>
@@ -541,22 +648,14 @@ export default function AdminContentID() {
                         className="mt-1 bg-surface-elevated border-white/10 text-white"
                       />
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-1">
-                      <Button
-                        onClick={() => updateApplication(item, 'CONTENT_ID_ACCEPTED')}
-                        disabled={Boolean(workingId)}
-                        className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
-                      >
-                        {workingId === `${item.id}:CONTENT_ID_ACCEPTED` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
-                        Accept
-                      </Button>
+                    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
                       <Button
                         onClick={() => updateApplication(item, 'SOURCEAUDIO_SUBMITTED')}
                         disabled={Boolean(workingId)}
-                        className="bg-emerald-600 text-white hover:bg-emerald-500"
+                        className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                       >
                         {workingId === `${item.id}:SOURCEAUDIO_SUBMITTED` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
-                        Mark SourceAudio Submitted
+                        Accept & Upload
                       </Button>
                       <Button
                         onClick={() => updateApplication(item, 'REJECTED')}

@@ -111,6 +111,13 @@ export default function Tools() {
   const [contentIdSubmitting, setContentIdSubmitting] = useState(false);
   const [contentIdSuccess, setContentIdSuccess] = useState('');
   const [contentIdApplications, setContentIdApplications] = useState([]);
+  const [contentIdDashboardApplication, setContentIdDashboardApplication] = useState('');
+  const [contentIdClaimFilters, setContentIdClaimFilters] = useState({ claim_id: '', video_id: '', channel_id: '', track_id: '' });
+  const [contentIdClaimsResult, setContentIdClaimsResult] = useState(null);
+  const [contentIdReleaseType, setContentIdReleaseType] = useState('claim');
+  const [contentIdReleaseId, setContentIdReleaseId] = useState('');
+  const [contentIdReleaseResult, setContentIdReleaseResult] = useState(null);
+  const [contentIdDashboardLoading, setContentIdDashboardLoading] = useState(false);
 
   const [promoRelease, setPromoRelease] = useState('');
   const [promoThemeKey, setPromoThemeKey] = useState('midnight');
@@ -197,6 +204,14 @@ export default function Tools() {
     [activeContentIdReleaseIds, releaseOptions],
   );
   const hasContentIdDashboardAccess = approvedContentIdApplications.length > 0;
+  const visibleContentIdApplications = useMemo(
+    () => contentIdApplications.filter((item) => item.status !== 'REJECTED'),
+    [contentIdApplications],
+  );
+  const selectedContentIdDashboardApplication = useMemo(
+    () => approvedContentIdApplications.find((item) => item.id === contentIdDashboardApplication) || approvedContentIdApplications[0] || null,
+    [approvedContentIdApplications, contentIdDashboardApplication],
+  );
   const accountPlan = getEffectivePlan(user);
   const serverPlan = getEffectivePlan({
     active_paid_plan: billingSummary?.active_paid_plan,
@@ -238,6 +253,13 @@ export default function Tools() {
     setPromoHeadline(settings.headline || '');
     setPromoFanMessage(settings.fan_message || '');
   }, [selectedPromoRelease]);
+
+  useEffect(() => {
+    if (!approvedContentIdApplications.length) return;
+    if (!contentIdDashboardApplication || !approvedContentIdApplications.some((item) => item.id === contentIdDashboardApplication)) {
+      setContentIdDashboardApplication(approvedContentIdApplications[0].id);
+    }
+  }, [approvedContentIdApplications, contentIdDashboardApplication]);
 
   const copyToClipboard = async (value) => {
     if (!value) return;
@@ -350,6 +372,46 @@ export default function Tools() {
       console.error('Failed to submit Content ID application:', err);
     } finally {
       setContentIdSubmitting(false);
+    }
+  };
+
+  const handleContentIdClaimsQuery = async () => {
+    if (!selectedContentIdDashboardApplication) return;
+    setContentIdDashboardLoading(true);
+    setContentIdClaimsResult(null);
+    try {
+      const payload = { application_id: selectedContentIdDashboardApplication.id };
+      Object.entries(contentIdClaimFilters).forEach(([key, value]) => {
+        const trimmed = String(value || '').trim();
+        if (trimmed) payload[key] = key === 'track_id' ? Number(trimmed) : trimmed;
+      });
+      const { data } = await toolsAPI.queryContentIdClaims(payload);
+      setContentIdClaimsResult(data);
+    } catch (err) {
+      console.error('Failed to query Content ID claims:', err);
+      setContentIdClaimsResult({ error: err.response?.data?.detail || 'Could not load claims.' });
+    } finally {
+      setContentIdDashboardLoading(false);
+    }
+  };
+
+  const handleContentIdClaimRelease = async () => {
+    if (!selectedContentIdDashboardApplication || !contentIdReleaseId.trim()) return;
+    setContentIdDashboardLoading(true);
+    setContentIdReleaseResult(null);
+    try {
+      const { data } = await toolsAPI.releaseContentIdClaim({
+        application_id: selectedContentIdDashboardApplication.id,
+        type: contentIdReleaseType,
+        id: contentIdReleaseType === 'track' ? Number(contentIdReleaseId) : contentIdReleaseId.trim(),
+      });
+      setContentIdReleaseResult(data);
+      setContentIdReleaseId('');
+    } catch (err) {
+      console.error('Failed to release Content ID claim:', err);
+      setContentIdReleaseResult([{ success: 0, error: { error: err.response?.data?.detail || 'Could not release claim.' } }]);
+    } finally {
+      setContentIdDashboardLoading(false);
     }
   };
 
@@ -494,7 +556,7 @@ export default function Tools() {
             </TabsTrigger>
             <TabsTrigger value="content-id" className="data-[state=active]:bg-[#0070f3] data-[state=active]:text-white text-gray-400">
               <Youtube className="w-4 h-4 mr-2" />
-              Content ID Application
+              {hasContentIdDashboardAccess ? 'Content ID Dashboard' : 'Content ID Application'}
             </TabsTrigger>
           </TabsList>
 
@@ -1090,12 +1152,13 @@ export default function Tools() {
               )}
 
               {hasContentIdDashboardAccess ? (
-                <div className="mb-6 rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-5">
+                <div className="space-y-6">
+                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-5">
                   <div className="mb-4 flex items-center gap-3">
                     <CheckCircle2 className="h-5 w-5 text-emerald-300" />
                     <div>
                       <h3 className="font-unbounded text-base text-white">Dashboard Access Active</h3>
-                      <p className="text-sm text-gray-300">Approved songs are ready for Content ID tracking.</p>
+                      <p className="text-sm text-gray-300">Approved songs can look up and release SourceAudio Content ID claims.</p>
                     </div>
                   </div>
                   <div className="grid gap-3 md:grid-cols-2">
@@ -1128,11 +1191,119 @@ export default function Tools() {
                     ))}
                   </div>
                 </div>
-              ) : contentIdApplications.length > 0 ? (
+
+                  <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                      <h3 className="font-unbounded text-lg text-white">Claim Lookup</h3>
+                      <p className="mt-1 text-sm text-gray-400">Select an approved song, then search by claim, video, channel, or SourceAudio track ID.</p>
+                      <div className="mt-4 space-y-4">
+                        <div>
+                          <Label className="text-gray-300">Approved Song</Label>
+                          <Select value={contentIdDashboardApplication} onValueChange={setContentIdDashboardApplication}>
+                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                              <SelectValue placeholder="Choose approved song" />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              {approvedContentIdApplications.map((item) => (
+                                <SelectItem key={item.id} value={item.id} className="text-white">{item.release_title || item.release?.title || 'Untitled release'}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {[
+                            ['claim_id', 'Claim ID'],
+                            ['video_id', 'Video ID'],
+                            ['channel_id', 'Channel ID'],
+                            ['track_id', 'Track ID'],
+                          ].map(([key, label]) => (
+                            <div key={key}>
+                              <Label className="text-gray-300">{label}</Label>
+                              <Input
+                                value={contentIdClaimFilters[key]}
+                                onChange={(event) => setContentIdClaimFilters((current) => ({ ...current, [key]: event.target.value }))}
+                                placeholder={key === 'track_id' ? selectedContentIdDashboardApplication?.sourceaudio_track_id || 'Optional' : 'Optional'}
+                                className="mt-1 bg-surface border-white/10 text-white"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <Button onClick={handleContentIdClaimsQuery} disabled={contentIdDashboardLoading || !selectedContentIdDashboardApplication} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                          {contentIdDashboardLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Search className="w-4 h-4 mr-2" />}
+                          Look Up Claims
+                        </Button>
+                        {contentIdClaimsResult && (
+                          <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                            {contentIdClaimsResult.error ? (
+                              <p className="text-sm text-red-300">{contentIdClaimsResult.error}</p>
+                            ) : (contentIdClaimsResult.claim || []).length === 0 ? (
+                              <p className="text-sm text-gray-400">No claims found for that search.</p>
+                            ) : (
+                              <div className="space-y-2">
+                                {(contentIdClaimsResult.claim || []).map((claim) => (
+                                  <div key={claim.claim_id || claim.video_id} className="rounded-md border border-white/5 bg-surface px-3 py-2">
+                                    <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
+                                    <p className="mt-1 text-xs text-gray-400">Claim {claim.claim_id || 'N/A'} · Video {claim.video_id || 'N/A'}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+                      <h3 className="font-unbounded text-lg text-white">Release A Claim</h3>
+                      <p className="mt-1 text-sm text-gray-400">Use the claim, video, channel, or track ID from SourceAudio to release the claim.</p>
+                      <div className="mt-4 space-y-4">
+                        <div>
+                          <Label className="text-gray-300">Release by</Label>
+                          <Select value={contentIdReleaseType} onValueChange={setContentIdReleaseType}>
+                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="bg-surface border-white/10">
+                              <SelectItem value="claim" className="text-white">Claim ID</SelectItem>
+                              <SelectItem value="video" className="text-white">Video ID</SelectItem>
+                              <SelectItem value="channel" className="text-white">Channel ID</SelectItem>
+                              <SelectItem value="track" className="text-white">Track ID</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label className="text-gray-300">ID</Label>
+                          <Input
+                            value={contentIdReleaseId}
+                            onChange={(event) => setContentIdReleaseId(event.target.value)}
+                            placeholder={contentIdReleaseType === 'track' ? selectedContentIdDashboardApplication?.sourceaudio_track_id || 'Track ID' : 'Paste ID'}
+                            className="mt-1 bg-surface border-white/10 text-white"
+                          />
+                        </div>
+                        <Button onClick={handleContentIdClaimRelease} disabled={contentIdDashboardLoading || !selectedContentIdDashboardApplication || !contentIdReleaseId.trim()} className="bg-emerald-600 text-white hover:bg-emerald-500">
+                          {contentIdDashboardLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
+                          Release Claim
+                        </Button>
+                        {contentIdReleaseResult && (
+                          <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                            {(Array.isArray(contentIdReleaseResult) ? contentIdReleaseResult : []).map((row) => (
+                              <div key={`${row.type || 'claim'}-${row.id || row.error?.error}`} className="rounded-md border border-white/5 bg-surface px-3 py-2">
+                                <p className={row.success ? 'text-sm text-emerald-300' : 'text-sm text-red-300'}>
+                                  {row.success ? 'Claim release sent successfully.' : row.error?.error || row.error?.msg || 'Claim release failed.'}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : visibleContentIdApplications.length > 0 ? (
                 <div className="mb-6 rounded-lg border border-amber-500/20 bg-amber-500/10 p-5">
                   <h3 className="font-unbounded text-base text-white">Application Status</h3>
                   <div className="mt-4 space-y-3">
-                    {contentIdApplications.map((item) => (
+                    {visibleContentIdApplications.map((item) => (
                       <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                           <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
@@ -1147,6 +1318,7 @@ export default function Tools() {
                 </div>
               ) : null}
 
+              {!hasContentIdDashboardAccess && (
               <div className="grid lg:grid-cols-2 gap-6">
                 <div className="space-y-4">
                   <div>
@@ -1229,6 +1401,7 @@ export default function Tools() {
                   </div>
                 </div>
               </div>
+              )}
             </motion.div>
           </TabsContent>
         </Tabs>
