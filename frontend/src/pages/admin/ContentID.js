@@ -66,6 +66,28 @@ function SourceAudioError({ error }) {
   return <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{message}</p>;
 }
 
+function getSourceAudioImportItems(result) {
+  if (Array.isArray(result)) return result.filter((item) => item && typeof item === 'object');
+  if (!result || typeof result !== 'object') return [];
+  const key = ['uploads', 'upload', 'tracks', 'track', 'items', 'results'].find((name) => result[name]);
+  const value = key ? result[key] : null;
+  if (Array.isArray(value)) return value.filter((item) => item && typeof item === 'object');
+  if (value && typeof value === 'object') return [value];
+  return [];
+}
+
+function getSourceAudioQueueSummary(item) {
+  const items = getSourceAudioImportItems(item?.sourceaudio_import_list_after_publish || item?.sourceaudio_import_list_before_publish);
+  if (!items.length) return '';
+  const statuses = items.reduce((counts, upload) => {
+    const status = upload.status || upload.Status || 'queued';
+    counts[status] = (counts[status] || 0) + 1;
+    return counts;
+  }, {});
+  const statusText = Object.entries(statuses).map(([status, count]) => `${count} ${status}`).join(' · ');
+  return `${items.length} queued item${items.length === 1 ? '' : 's'}${statusText ? ` (${statusText})` : ''}`;
+}
+
 function WhitelistSummary({ result }) {
   if (!result) return null;
   const listed = Array.isArray(result.whitelist) ? result.whitelist : null;
@@ -631,9 +653,14 @@ export default function AdminContentID() {
                         <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">SourceAudio Uploads</p>
                         <div className="space-y-2">
                           {item.sourceaudio_import_uploads.map((upload) => (
-                            <div key={`${upload.track_number || ''}-${upload.upload_id || upload.track_title}`} className="flex flex-col gap-1 rounded-md border border-white/5 bg-surface-elevated px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
-                              <span className="text-gray-200">{upload.track_title || `Track ${upload.track_number || ''}`}</span>
-                              <span className="text-xs text-gray-500">Upload ID {upload.upload_id || 'pending'}</span>
+                            <div key={`${upload.track_number || ''}-${upload.upload_id || upload.track_title}`} className="rounded-md border border-white/5 bg-surface-elevated px-3 py-2 text-sm">
+                              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                                <span className="text-gray-200">{upload.track_title || `Track ${upload.track_number || ''}`}</span>
+                                <span className="text-xs text-gray-500">Upload ID {upload.upload_id || 'pending'}</span>
+                              </div>
+                              {upload.upload_warning && (
+                                <p className="mt-2 text-xs text-amber-200">SourceAudio note: {upload.upload_warning}</p>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -652,6 +679,16 @@ export default function AdminContentID() {
                     {item.sourceaudio_import_job_status && (
                       <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
                         Job status: {Object.entries(item.sourceaudio_import_job_status).map(([key, value]) => `${key}: ${value}`).join(' · ')}
+                      </p>
+                    )}
+                    {getSourceAudioQueueSummary(item) && (
+                      <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
+                        SourceAudio queue: {getSourceAudioQueueSummary(item)}
+                      </p>
+                    )}
+                    {item.sourceaudio_import_list_error && (
+                      <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+                        SourceAudio queue check: {item.sourceaudio_import_list_error}
                       </p>
                     )}
                     {item.notes && (

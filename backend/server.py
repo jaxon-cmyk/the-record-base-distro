@@ -13174,8 +13174,8 @@ YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER
 SOURCEAUDIO_BASE_URL = (os.environ.get("SOURCEAUDIO_BASE_URL") or "https://therecordbase.sourceaudio.com").strip().rstrip("/")
 SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.get("SOURCEAUDIO_TOKEN") or "").strip()
 SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claims").strip() or "/api/contentid/claims"
-SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3,wav").strip()
-SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "").strip()
+SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3").strip()
+SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "jaxon@therecordbase.com").strip()
 SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (
     os.environ.get("SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL")
     or (FRONTEND_URL if urlparse(PUBLIC_API_BASE_URL).hostname == "api.therecordbase.com" else PUBLIC_API_BASE_URL)
@@ -13260,7 +13260,7 @@ async def sourceaudio_request(endpoint: str, payload: dict) -> Any:
 
     if isinstance(response_data, dict):
         error_obj = response_data.get("error")
-        if response_data.get("error_code") or isinstance(error_obj, dict):
+        if response_data.get("error_code") or isinstance(error_obj, dict) or (isinstance(error_obj, str) and error_obj.strip()):
             raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(response_data))
 
     return response_data
@@ -13280,7 +13280,7 @@ def _flatten_sourceaudio_import_payload(payload: dict) -> dict:
     return flattened
 
 
-async def sourceaudio_import_request(endpoint: str, payload: dict) -> Any:
+async def sourceaudio_import_request(endpoint: str, payload: dict, *, allow_sourceaudio_error: bool = False) -> Any:
     if not SOURCEAUDIO_API_TOKEN:
         raise HTTPException(status_code=500, detail="SourceAudio API token is not configured.")
     if not SOURCEAUDIO_BASE_URL:
@@ -13304,17 +13304,134 @@ async def sourceaudio_import_request(endpoint: str, payload: dict) -> Any:
     try:
         status_code, response_data = await asyncio.to_thread(_post)
     except requests.RequestException as exc:
+        if allow_sourceaudio_error:
+            return {
+                "_sourceaudio_error": f"Could not reach SourceAudio import API: {exc}",
+                "_sourceaudio_response": None,
+            }
         raise HTTPException(status_code=400, detail=f"Could not reach SourceAudio import API: {exc}") from exc
+    logger.info(
+        "SourceAudio import %s response status=%s body=%s",
+        normalized_endpoint,
+        status_code,
+        _sourceaudio_error_detail(response_data, str(response_data)) if status_code >= 400 else str(response_data)[:800],
+    )
     if status_code >= 400:
+        detail = _sourceaudio_error_detail(response_data, f"SourceAudio returned HTTP {status_code}.")
+        if allow_sourceaudio_error:
+            return {
+                "_sourceaudio_error": detail,
+                "_sourceaudio_status": status_code,
+                "_sourceaudio_response": response_data,
+            }
         raise HTTPException(
             status_code=400,
-            detail=_sourceaudio_error_detail(response_data, f"SourceAudio returned HTTP {status_code}."),
+            detail=detail,
         )
     if isinstance(response_data, dict):
         error_obj = response_data.get("error")
-        if response_data.get("error_code") or isinstance(error_obj, dict):
-            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(response_data))
+        if response_data.get("error_code") or isinstance(error_obj, dict) or (isinstance(error_obj, str) and error_obj.strip()):
+            detail = _sourceaudio_error_detail(response_data)
+            if allow_sourceaudio_error:
+                return {**response_data, "_sourceaudio_error": detail}
+            raise HTTPException(status_code=400, detail=detail)
     return response_data
+
+
+def _sourceaudio_upload_id_from_response(response_data: Any) -> Optional[str]:
+    if not isinstance(response_data, dict):
+        return None
+    for key in ("upload_id", "uploadId", "import_id", "importId", "id", "Import ID"):
+        value = response_data.get(key)
+        if value not in (None, ""):
+            return str(value)
+    for nested_key in ("track", "upload", "data"):
+        nested = response_data.get(nested_key)
+        if isinstance(nested, dict):
+            nested_upload_id = _sourceaudio_upload_id_from_response(nested)
+            if nested_upload_id:
+                return nested_upload_id
+    return None
+
+
+def _sourceaudio_import_items(response_data: Any) -> list[dict]:
+    if isinstance(response_data, list):
+        return [item for item in response_data if isinstance(item, dict)]
+    if not isinstance(response_data, dict):
+        return []
+    for key in ("uploads", "upload", "tracks", "track", "items", "results"):
+        value = response_data.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+        if isinstance(value, dict):
+            return [value]
+    return []
+
+
+def _sourceaudio_upload_match_score(item: dict, audio_url: str, track: dict) -> int:
+    filename = Path(urlparse(audio_url).path).name.lower()
+    stem = Path(filename).stem
+    track_title = str(track.get("title") or "").strip().lower()
+    values: list[str] = []
+    for key in ("Filename", "filename", "file", "name", "title", "Title"):
+        value = item.get(key)
+        if value:
+            values.append(str(value).lower())
+    meta = item.get("meta")
+    if isinstance(meta, dict):
+        for key in ("Filename", "Title"):
+            value = meta.get(key)
+            if value:
+                values.append(str(value).lower())
+    sources = item.get("sources")
+    if isinstance(sources, list):
+        values.extend(str(source).lower() for source in sources if source)
+
+    score = 0
+    if filename and any(filename in value or value.endswith(filename) for value in values):
+        score += 4
+    if stem and any(stem in value for value in values):
+        score += 3
+    if track_title and any(track_title == value or track_title in value for value in values):
+        score += 2
+    if _sourceaudio_upload_id_from_response(item):
+        score += 1
+    return score
+
+
+def _sourceaudio_match_upload_from_list(list_response: Any, audio_url: str, track: dict) -> Optional[dict]:
+    items = _sourceaudio_import_items(list_response)
+    if not items:
+        return None
+    scored_items = sorted(
+        ((_sourceaudio_upload_match_score(item, audio_url, track), index, item) for index, item in enumerate(items)),
+        key=lambda scored: (scored[0], -scored[1]),
+        reverse=True,
+    )
+    best_score, _, best_item = scored_items[0]
+    if best_score > 0:
+        return best_item
+    if len(items) == 1:
+        return items[0]
+    return None
+
+
+def _sourceaudio_import_formats_for_audio(audio_url: str) -> Optional[str]:
+    configured = [
+        value.strip().lower()
+        for value in SOURCEAUDIO_IMPORT_FORMATS.split(",")
+        if value.strip()
+    ]
+    configured = ["aiff" if value == "aif" else value for value in configured]
+    configured = [value for value in configured if value in {"mp3", "wav", "aiff"}]
+    if not configured:
+        return None
+
+    extension = Path(urlparse(audio_url).path).suffix.lower().lstrip(".")
+    extension = "aiff" if extension == "aif" else extension
+    if extension == "mp3" and "mp3" in configured:
+        return "mp3"
+    return ",".join(dict.fromkeys(configured))
 
 
 def _sourceaudio_names(values: Any) -> str:
@@ -13483,6 +13600,44 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
     return {key: value for key, value in meta.items() if value not in (None, "")}
 
 
+async def _finalize_sourceaudio_import_job(job_id: Any) -> dict:
+    list_error = None
+    list_before_publish = await sourceaudio_import_request("/api/import/list", {"job_id": job_id}, allow_sourceaudio_error=True)
+    if isinstance(list_before_publish, dict) and list_before_publish.get("_sourceaudio_error"):
+        list_error = list_before_publish.get("_sourceaudio_error")
+
+    publish_payload = {"job_id": job_id}
+    if SOURCEAUDIO_IMPORT_ONCOMPLETE:
+        publish_payload["oncomplete"] = SOURCEAUDIO_IMPORT_ONCOMPLETE
+    publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload, allow_sourceaudio_error=True)
+    publish_error = None
+    if isinstance(publish_response, dict) and publish_response.get("_sourceaudio_error"):
+        publish_error = publish_response.get("_sourceaudio_error")
+
+    publish_job_id = job_id
+    if isinstance(publish_response, dict) and publish_response.get("job_id"):
+        publish_job_id = publish_response.get("job_id")
+
+    job_status_response = await sourceaudio_import_request("/api/import/checkJob", {"job_id": publish_job_id}, allow_sourceaudio_error=True)
+    if isinstance(job_status_response, dict) and job_status_response.get("_sourceaudio_error"):
+        if not publish_error:
+            publish_error = f"Could not check SourceAudio publish job: {job_status_response.get('_sourceaudio_error')}"
+
+    list_after_publish = await sourceaudio_import_request("/api/import/list", {"job_id": publish_job_id}, allow_sourceaudio_error=True)
+    if isinstance(list_after_publish, dict) and list_after_publish.get("_sourceaudio_error"):
+        list_error = list_error or list_after_publish.get("_sourceaudio_error")
+
+    return {
+        "publish_job_id": publish_job_id,
+        "list_before_publish": list_before_publish,
+        "list_after_publish": list_after_publish,
+        "list_error": list_error,
+        "publish_response": publish_response,
+        "publish_error": publish_error,
+        "job_status_response": job_status_response,
+    }
+
+
 async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict) -> dict:
     release_id = case_doc.get("release_id")
     if not release_id:
@@ -13513,6 +13668,8 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         raise HTTPException(status_code=400, detail="SourceAudio did not return an import job ID.")
 
     upload_results = []
+    list_snapshots = []
+    list_error = None
     for track in tracks:
         if not isinstance(track, dict):
             continue
@@ -13526,51 +13683,51 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
             "job_id": job_id,
             "meta": _sourceaudio_track_metadata(release, track, audio_url),
         }
-        if SOURCEAUDIO_IMPORT_FORMATS:
-            upload_payload["formats"] = SOURCEAUDIO_IMPORT_FORMATS
-        upload_response = await sourceaudio_import_request("/api/import/upload", upload_payload)
-        if isinstance(upload_response, dict) and upload_response.get("error"):
-            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(upload_response, "SourceAudio upload failed."))
-        upload_id = (upload_response or {}).get("upload_id") if isinstance(upload_response, dict) else None
-        if not upload_id:
-            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(upload_response, "SourceAudio did not return an upload ID."))
+        sourceaudio_formats = _sourceaudio_import_formats_for_audio(audio_url)
+        if sourceaudio_formats:
+            upload_payload["formats"] = sourceaudio_formats
+        upload_response = await sourceaudio_import_request("/api/import/upload", upload_payload, allow_sourceaudio_error=True)
+        upload_warning = upload_response.get("_sourceaudio_error") if isinstance(upload_response, dict) else None
+        upload_id = _sourceaudio_upload_id_from_response(upload_response)
+        matched_upload = None
+        list_after_upload = None
+        if not upload_id or upload_warning:
+            list_after_upload = await sourceaudio_import_request("/api/import/list", {"job_id": job_id}, allow_sourceaudio_error=True)
+            if isinstance(list_after_upload, dict) and list_after_upload.get("_sourceaudio_error"):
+                list_error = list_after_upload.get("_sourceaudio_error")
+            else:
+                list_snapshots.append({
+                    "track_number": track.get("track_number"),
+                    "track_title": track.get("title") or release.get("title"),
+                    "response": list_after_upload,
+                })
+                matched_upload = _sourceaudio_match_upload_from_list(list_after_upload, audio_url, track)
+                upload_id = upload_id or _sourceaudio_upload_id_from_response(matched_upload)
+        if upload_warning and not matched_upload and not upload_id:
+            raise HTTPException(status_code=400, detail=upload_warning)
         upload_results.append({
             "track_number": track.get("track_number"),
             "track_title": track.get("title") or release.get("title"),
             "audio_url": audio_url,
             "converted_audio_path": converted_audio_path,
             "upload_id": upload_id,
+            "upload_warning": upload_warning,
+            "import_queue_item": matched_upload,
             "sourceaudio_response": upload_response,
         })
 
-    publish_payload = {"job_id": job_id}
-    if SOURCEAUDIO_IMPORT_ONCOMPLETE:
-        publish_payload["oncomplete"] = SOURCEAUDIO_IMPORT_ONCOMPLETE
-    publish_response = None
-    publish_error = None
-    job_status_response = None
-    try:
-        publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload)
-        if isinstance(publish_response, dict) and publish_response.get("error"):
-            publish_error = _sourceaudio_error_detail(publish_response, "SourceAudio publish is pending or failed.")
-    except HTTPException as exc:
-        publish_error = str(exc.detail)
-
-    try:
-        job_status_response = await sourceaudio_import_request("/api/import/checkJob", {"job_id": job_id})
-    except HTTPException as exc:
-        if not publish_error:
-            publish_error = f"Could not check SourceAudio publish job: {exc.detail}"
+    finalize_response = await _finalize_sourceaudio_import_job(job_id)
+    list_error = list_error or finalize_response.get("list_error")
 
     return {
         "job_id": job_id,
         "job_response": job_response,
         "uploads": upload_results,
-        "publish_response": publish_response,
-        "publish_error": publish_error,
-        "job_status_response": job_status_response,
+        "list_snapshots": list_snapshots,
+        "list_error": list_error,
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "submitted_by": (admin_user.get("name") or admin_user.get("email") or "Admin").strip(),
+        **finalize_response,
     }
 
 
@@ -13633,7 +13790,11 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "sourceaudio_submitted_at": case_doc.get("sourceaudio_submitted_at"),
         "sourceaudio_submitted_by": case_doc.get("sourceaudio_submitted_by"),
         "sourceaudio_import_job_id": case_doc.get("sourceaudio_import_job_id"),
+        "sourceaudio_import_publish_job_id": case_doc.get("sourceaudio_import_publish_job_id"),
         "sourceaudio_import_uploads": case_doc.get("sourceaudio_import_uploads") or [],
+        "sourceaudio_import_list_before_publish": case_doc.get("sourceaudio_import_list_before_publish"),
+        "sourceaudio_import_list_after_publish": case_doc.get("sourceaudio_import_list_after_publish"),
+        "sourceaudio_import_list_error": case_doc.get("sourceaudio_import_list_error"),
         "sourceaudio_import_publish": case_doc.get("sourceaudio_import_publish"),
         "sourceaudio_import_publish_error": case_doc.get("sourceaudio_import_publish_error"),
         "sourceaudio_import_job_status": case_doc.get("sourceaudio_import_job_status"),
@@ -23635,13 +23796,20 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         if case_doc.get("sourceaudio_import_job_id") and case_doc.get("sourceaudio_import_uploads"):
             sourceaudio_import = {
                 "job_id": case_doc.get("sourceaudio_import_job_id"),
+                "publish_job_id": case_doc.get("sourceaudio_import_publish_job_id") or case_doc.get("sourceaudio_import_job_id"),
                 "uploads": case_doc.get("sourceaudio_import_uploads") or [],
+                "list_before_publish": case_doc.get("sourceaudio_import_list_before_publish"),
+                "list_after_publish": case_doc.get("sourceaudio_import_list_after_publish"),
+                "list_error": case_doc.get("sourceaudio_import_list_error"),
                 "publish_response": case_doc.get("sourceaudio_import_publish"),
                 "publish_error": case_doc.get("sourceaudio_import_publish_error"),
                 "job_status_response": case_doc.get("sourceaudio_import_job_status"),
                 "submitted_at": case_doc.get("sourceaudio_submitted_at") or now,
                 "submitted_by": case_doc.get("sourceaudio_submitted_by") or resolved_by_name,
             }
+            if normalized_status == "SOURCEAUDIO_SUBMITTED" and (sourceaudio_import.get("publish_error") or not sourceaudio_import.get("publish_response")):
+                retry_publish = await _finalize_sourceaudio_import_job(sourceaudio_import["job_id"])
+                sourceaudio_import.update(retry_publish)
         else:
             try:
                 sourceaudio_import = await submit_content_id_case_to_sourceaudio(case_doc, user)
@@ -23675,7 +23843,11 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         )
         update_doc["sourceaudio_track_id"] = sourceaudio_track_id or first_upload_id or None
         update_doc["sourceaudio_import_job_id"] = sourceaudio_import.get("job_id")
+        update_doc["sourceaudio_import_publish_job_id"] = sourceaudio_import.get("publish_job_id") or sourceaudio_import.get("job_id")
         update_doc["sourceaudio_import_uploads"] = sourceaudio_import.get("uploads") or []
+        update_doc["sourceaudio_import_list_before_publish"] = sourceaudio_import.get("list_before_publish")
+        update_doc["sourceaudio_import_list_after_publish"] = sourceaudio_import.get("list_after_publish")
+        update_doc["sourceaudio_import_list_error"] = sourceaudio_import.get("list_error")
         update_doc["sourceaudio_import_publish"] = sourceaudio_import.get("publish_response")
         update_doc["sourceaudio_import_publish_error"] = sourceaudio_import.get("publish_error")
         update_doc["sourceaudio_import_job_status"] = sourceaudio_import.get("job_status_response")
