@@ -13181,6 +13181,8 @@ SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (
     or (FRONTEND_URL if urlparse(PUBLIC_API_BASE_URL).hostname == "api.therecordbase.com" else PUBLIC_API_BASE_URL)
 ).strip().rstrip("/")
 SOURCEAUDIO_SUPPORTED_IMPORT_EXTENSIONS = {"mp3", "wav", "aiff", "aif"}
+SOURCEAUDIO_CATALOG_NAME = (os.environ.get("SOURCEAUDIO_CATALOG_NAME") or "The Record Base").strip()
+SOURCEAUDIO_DEFAULT_CUE_TYPE = (os.environ.get("SOURCEAUDIO_DEFAULT_CUE_TYPE") or "Instrumental Compilations").strip()
 
 
 def _sourceaudio_error_detail(response_data: Any, fallback: str = "SourceAudio request failed.") -> str:
@@ -13477,6 +13479,12 @@ def _sourceaudio_clean_filename(title: str, extension: str = "mp3") -> str:
     return f"{slug}.{normalized_extension}"
 
 
+def _sourceaudio_display_filename(release: dict, track: dict) -> str:
+    title = _sourceaudio_track_title(release, track)
+    artist_name = _sourceaudio_artist_name(release, track)
+    return f"{artist_name} - {title}".strip(" -") or title
+
+
 def _sourceaudio_track_audio_url(release: dict, track: dict) -> str:
     audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
     if audio_url:
@@ -13617,7 +13625,10 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
         "ISRC": sanitize_export_code(track.get("isrc") or release.get("isrc")),
         "Release Date": release_date,
         "Label": get_release_display_label(release),
-        "Filename": Path(urlparse(audio_url).path).name or _sourceaudio_clean_filename(title),
+        "Catalog": str(release.get("catalog") or release.get("catalog_name") or SOURCEAUDIO_CATALOG_NAME).strip(),
+        "Cue Type": str(release.get("cue_type") or SOURCEAUDIO_DEFAULT_CUE_TYPE).strip(),
+        "Track Number": str(track.get("track_number") or "1").strip(),
+        "Filename": _sourceaudio_display_filename(release, track),
     }
     if featured:
         meta["Featuring"] = featured
@@ -13686,6 +13697,17 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
             "isrc": release.get("isrc"),
             "primary_artists": release.get("primary_artists"),
         }]
+    content_id_audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
+    if content_id_audio_path:
+        first_track = dict(tracks[0]) if tracks and isinstance(tracks[0], dict) else {
+            "track_number": 1,
+            "title": release.get("title") or "Untitled Track",
+            "isrc": release.get("isrc"),
+            "primary_artists": release.get("primary_artists"),
+        }
+        first_track["audio_path"] = content_id_audio_path
+        first_track["audio_url"] = build_sourceaudio_upload_url(content_id_audio_path)
+        tracks = [first_track]
 
     job_name = f"Content ID - {release.get('title') or release_id} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
     owner_email = case_doc.get("rights_owner_email") or case_doc.get("label_email") or case_doc.get("created_by_email") or ""
@@ -13832,6 +13854,11 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "rights_owner_email": case_doc.get("rights_owner_email"),
         "rights_attestation": bool(case_doc.get("rights_attestation")),
         "rights_attested_at": case_doc.get("rights_attested_at"),
+        "content_id_audio_source": case_doc.get("content_id_audio_source") or "existing",
+        "content_id_audio_url": case_doc.get("content_id_audio_url"),
+        "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
+        "content_id_audio_size_bytes": case_doc.get("content_id_audio_size_bytes"),
+        "content_id_audio_uploaded_at": case_doc.get("content_id_audio_uploaded_at"),
         "sourceaudio_track_id": case_doc.get("sourceaudio_track_id"),
         "sourceaudio_submitted_at": case_doc.get("sourceaudio_submitted_at"),
         "sourceaudio_submitted_by": case_doc.get("sourceaudio_submitted_by"),
@@ -22807,6 +22834,7 @@ class ContentIdApplicationCreateRequest(BaseModel):
     rights_owner_email: Optional[EmailStr] = None
     rights_attestation: bool
     notes: Optional[str] = None
+    audio_source: Optional[str] = "existing"
 
 
 class YoutubeResolutionUpdateRequest(BaseModel):
@@ -23047,6 +23075,7 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         "rights_attested_at": now,
         "notes": (data.notes or "").strip() or None,
         "processing_target": "sourceaudio",
+        "content_id_audio_source": "existing",
         "release": {
             "id": release.get("id"),
             "title": release.get("title"),
@@ -23079,6 +23108,163 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(user.get('email') or '')}</p>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(release.get('title') or 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Rights Owner</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(rights_owner_name)}</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights for this song.</p>
+            </div>
+        </div>
+        """,
+    )
+    await send_notification_email(
+        user["email"],
+        f"Content ID Application Received: {release.get('title', 'Your release')}",
+        """
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">We received your Content ID application and sent it to the acceptance queue.</p>
+        </div>
+        """
+    )
+    return {
+        "message": "Content ID application submitted",
+        "item": serialize_youtube_resolution_case(case_doc),
+    }
+
+
+@api_router.post("/tools/content-id-applications-with-audio")
+async def create_tools_content_id_application_with_audio(
+    request: Request,
+    release_id: str = Form(...),
+    rights_owner_name: str = Form(...),
+    rights_owner_email: Optional[str] = Form(None),
+    rights_attestation: bool = Form(...),
+    notes: Optional[str] = Form(None),
+    audio_source: str = Form("existing"),
+    file: Optional[UploadFile] = File(None),
+):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+
+    release_id = (release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release is required.")
+    if not rights_attestation:
+        raise HTTPException(status_code=400, detail="You must confirm that you own 100% of the rights.")
+    rights_owner_name = (rights_owner_name or "").strip()
+    if not rights_owner_name:
+        raise HTTPException(status_code=400, detail="Rights owner name is required.")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    release, owner = await _resolve_release_details_for_content_id(release_id)
+    existing_application = await db.youtube_content_id_cases.find_one(
+        {
+            "type": "application",
+            "release_id": release_id,
+            "$or": [
+                {"created_by_user_id": str(user.get("_id") or "")},
+                {"created_by_email": user.get("email")},
+            ],
+            "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        },
+        {"_id": 0},
+    )
+    if existing_application:
+        raise HTTPException(status_code=409, detail="This song already has an active Content ID application.")
+
+    normalized_audio_source = (audio_source or "existing").strip().lower()
+    if normalized_audio_source not in {"existing", "upload"}:
+        raise HTTPException(status_code=400, detail="Audio source must be existing or upload.")
+    if normalized_audio_source == "upload" and not file:
+        raise HTTPException(status_code=400, detail="Upload an audio file or choose the existing song audio.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    case_id = str(uuid.uuid4())
+    content_id_audio_path = None
+    content_id_audio_original_filename = None
+    content_id_audio_size_bytes = None
+    if normalized_audio_source == "upload" and file:
+        extension = validate_upload_file(
+            file,
+            allowed_extensions={"wav", "mp3", "flac", "m4a", "aiff", "aif"},
+            max_bytes=200 * 1024 * 1024,
+            label="Content ID audio file",
+        )
+        title = str(release.get("title") or "content-id-audio").strip()
+        path = AUDIO_UPLOAD_DIR / f"{case_id}_content_id_{slugify_text(title) or 'audio'}.{extension}"
+        temp_path = path.with_name(f"{path.name}.part")
+        try:
+            content_id_audio_size_bytes = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=200 * 1024 * 1024,
+                chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+                size_error_detail="Content ID audio file exceeds the 200MB upload limit",
+            )
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
+        content_id_audio_path = str(path)
+        content_id_audio_original_filename = file.filename
+
+    case_doc = {
+        "id": case_id,
+        "type": "application",
+        "status": "CLEARING",
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "label_name": (owner or {}).get("label_name") or release.get("label_name"),
+        "label_email": (owner or {}).get("email") or user.get("email"),
+        "rights_owner_name": rights_owner_name,
+        "rights_owner_email": (rights_owner_email or user.get("email") or "").strip() or None,
+        "rights_attestation": True,
+        "rights_attested_at": now,
+        "notes": (notes or "").strip() or None,
+        "processing_target": "sourceaudio",
+        "content_id_audio_source": normalized_audio_source,
+        "content_id_audio_path": content_id_audio_path,
+        "content_id_audio_url": build_public_upload_url(content_id_audio_path) if content_id_audio_path else None,
+        "content_id_audio_original_filename": content_id_audio_original_filename,
+        "content_id_audio_size_bytes": content_id_audio_size_bytes,
+        "content_id_audio_uploaded_at": now if content_id_audio_path else None,
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": (owner or {}).get("name"),
+            "owner_email": (owner or {}).get("email"),
+        },
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": (user.get("name") or user.get("email") or "User").strip(),
+        "created_by_email": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.youtube_content_id_cases.insert_one(case_doc)
+    await log_audit_event(
+        actor_user=user,
+        action="CREATE_CONTENT_ID_APPLICATION",
+        subject=f"Content ID application for {release.get('title')}",
+        note=f"Artist confirmed 100% rights ownership. Audio source: {normalized_audio_source}.",
+        department="Content ID",
+    )
+    await send_admin_alert_email(
+        subject=f"New Content ID Application: {release.get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Content ID Application</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(user.get('email') or '')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(release.get('title') or 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Audio Source</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(normalized_audio_source.title())}</p>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Rights Owner</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(rights_owner_name)}</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights for this song.</p>

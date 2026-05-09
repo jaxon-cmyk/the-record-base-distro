@@ -108,6 +108,8 @@ export default function Tools() {
   const [contentIdRightsOwnerEmail, setContentIdRightsOwnerEmail] = useState(user?.email || '');
   const [contentIdRightsAttestation, setContentIdRightsAttestation] = useState(false);
   const [contentIdEvidenceNotes, setContentIdEvidenceNotes] = useState('');
+  const [contentIdAudioSource, setContentIdAudioSource] = useState('existing');
+  const [contentIdAudioFile, setContentIdAudioFile] = useState(null);
   const [contentIdSubmitting, setContentIdSubmitting] = useState(false);
   const [contentIdSuccess, setContentIdSuccess] = useState('');
   const [contentIdApplications, setContentIdApplications] = useState([]);
@@ -356,22 +358,38 @@ export default function Tools() {
 
   const handleContentIdSubmit = async () => {
     if (!contentIdRelease || !contentIdRightsOwnerName.trim() || !contentIdRightsAttestation) return;
+    if (contentIdAudioSource === 'upload' && !contentIdAudioFile) return;
     setContentIdSubmitting(true);
     setContentIdSuccess('');
     try {
-      await toolsAPI.createContentIdApplication({
-        release_id: contentIdRelease,
-        rights_owner_name: contentIdRightsOwnerName.trim(),
-        rights_owner_email: contentIdRightsOwnerEmail.trim() || undefined,
-        rights_attestation: contentIdRightsAttestation,
-        notes: contentIdEvidenceNotes.trim() || undefined,
-      });
+      if (contentIdAudioSource === 'upload') {
+        const payload = new FormData();
+        payload.append('release_id', contentIdRelease);
+        payload.append('rights_owner_name', contentIdRightsOwnerName.trim());
+        payload.append('rights_owner_email', contentIdRightsOwnerEmail.trim() || '');
+        payload.append('rights_attestation', String(contentIdRightsAttestation));
+        payload.append('notes', contentIdEvidenceNotes.trim() || '');
+        payload.append('audio_source', 'upload');
+        payload.append('file', contentIdAudioFile);
+        await toolsAPI.createContentIdApplicationWithAudio(payload);
+      } else {
+        await toolsAPI.createContentIdApplication({
+          release_id: contentIdRelease,
+          rights_owner_name: contentIdRightsOwnerName.trim(),
+          rights_owner_email: contentIdRightsOwnerEmail.trim() || undefined,
+          rights_attestation: contentIdRightsAttestation,
+          notes: contentIdEvidenceNotes.trim() || undefined,
+          audio_source: 'existing',
+        });
+      }
       const { data } = await toolsAPI.getContentIdApplications();
       setContentIdApplications(Array.isArray(data?.items) ? data.items : []);
       setContentIdSuccess('Content ID application submitted to the acceptance queue.');
       setContentIdRelease('');
       setContentIdRightsAttestation(false);
       setContentIdEvidenceNotes('');
+      setContentIdAudioSource('existing');
+      setContentIdAudioFile(null);
     } catch (err) {
       console.error('Failed to submit Content ID application:', err);
     } finally {
@@ -1185,6 +1203,9 @@ export default function Tools() {
                         </div>
                         <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
                         <p className="mt-1 text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
+                        <p className="mt-1 text-xs text-gray-500">
+                          Audio: {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Using release audio'}
+                        </p>
                         {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
                           <p className="mt-1 text-sm text-gray-400">
                             {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} uploaded to SourceAudio
@@ -1203,6 +1224,9 @@ export default function Tools() {
                             <div>
                               <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
                               <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
+                              <p className="text-xs text-gray-500">
+                                Audio: {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Using release audio'}
+                              </p>
                             </div>
                             <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
                               {getContentIdStatusLabel(item.status)}
@@ -1365,6 +1389,44 @@ export default function Tools() {
                     </Select>
                   </div>
 
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <Label className="text-gray-300">Audio Source</Label>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContentIdAudioSource('existing');
+                          setContentIdAudioFile(null);
+                        }}
+                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${contentIdAudioSource === 'existing' ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
+                      >
+                        <span className="font-medium">Use song audio</span>
+                        <span className="mt-1 block text-xs text-gray-500">Use the audio already uploaded on this release.</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setContentIdAudioSource('upload')}
+                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${contentIdAudioSource === 'upload' ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
+                      >
+                        <span className="font-medium">Upload audio</span>
+                        <span className="mt-1 block text-xs text-gray-500">Attach a Content ID-specific WAV, MP3, AIFF, FLAC, or M4A.</span>
+                      </button>
+                    </div>
+                    {contentIdAudioSource === 'upload' && (
+                      <div className="mt-4">
+                        <Input
+                          type="file"
+                          accept=".wav,.mp3,.aiff,.aif,.flac,.m4a,audio/*"
+                          onChange={(event) => setContentIdAudioFile(event.target.files?.[0] || null)}
+                          className="bg-surface border-white/10 text-white"
+                        />
+                        {contentIdAudioFile && (
+                          <p className="mt-2 text-xs text-gray-400">{contentIdAudioFile.name}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div>
                       <Label className="text-gray-300">Rights Owner Name</Label>
@@ -1410,7 +1472,7 @@ export default function Tools() {
 
                   <Button
                     onClick={handleContentIdSubmit}
-                    disabled={contentIdSubmitting || !contentIdRelease || contentIdReleaseOptions.length === 0 || !contentIdRightsOwnerName.trim() || !contentIdRightsAttestation}
+                    disabled={contentIdSubmitting || !contentIdRelease || contentIdReleaseOptions.length === 0 || !contentIdRightsOwnerName.trim() || !contentIdRightsAttestation || (contentIdAudioSource === 'upload' && !contentIdAudioFile)}
                     className="bg-white text-black hover:bg-white/90"
                   >
                     {contentIdSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Mail className="w-4 h-4 mr-2" />}

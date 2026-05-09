@@ -657,6 +657,7 @@ export default function AdminContentID() {
                       <p><span className="text-gray-500">Rights email:</span> {item.rights_owner_email || item.label_email || 'N/A'}</p>
                       <p><span className="text-gray-500">Submitted:</span> {formatDate(item.created_at)}</p>
                       <p><span className="text-gray-500">Attested:</span> {formatDate(item.rights_attested_at)}</p>
+                      <p><span className="text-gray-500">Audio:</span> {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Release audio'}</p>
                       <p><span className="text-gray-500">SourceAudio track:</span> {item.sourceaudio_track_id || 'Not submitted yet'}</p>
                       <p><span className="text-gray-500">Import job:</span> {item.sourceaudio_import_job_id || 'Not uploaded yet'}</p>
                     </div>
@@ -783,6 +784,7 @@ export default function AdminContentID() {
                   <div className="mt-3 grid gap-2 text-sm text-gray-300 sm:grid-cols-2">
                     <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
                     <p><span className="text-gray-500">Rights owner:</span> {item.rights_owner_name || 'N/A'}</p>
+                    <p><span className="text-gray-500">Audio:</span> {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Release audio'}</p>
                     <p><span className="text-gray-500">SourceAudio track:</span> {item.sourceaudio_track_id || 'Pending'}</p>
                     <p><span className="text-gray-500">Import job:</span> {item.sourceaudio_import_job_id || 'Pending'}</p>
                   </div>

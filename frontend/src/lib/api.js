@@ -427,6 +427,7 @@ export const toolsAPI = {
     api.post('/tools/spotify-verification-request', { spotify_uri: spotifyUri, release_id: releaseId }),
   createContentIdDispute: (data) => api.post('/tools/content-id-dispute', data),
   createContentIdApplication: (data) => api.post('/tools/content-id-applications', data),
+  createContentIdApplicationWithAudio: (data) => api.post('/tools/content-id-applications-with-audio', data),
   getContentIdApplications: () => api.get('/tools/content-id-applications'),
   queryContentIdClaims: (data) => api.post('/tools/content-id/claims/query', data),
   releaseContentIdClaim: (data) => api.post('/tools/content-id/claims/release', data),
