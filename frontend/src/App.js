@@ -64,6 +64,7 @@ import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 import Bank from "./pages/Bank";
 import Billing from "./pages/Billing";
 import Tools from "./pages/Tools";
+import ContentIDDashboard from "./pages/ContentIDDashboard";
 import LabelTeam from "./pages/LabelTeam";
 import EnterpriseArtists from "./pages/EnterpriseArtists";
 import Support from "./pages/Support";
@@ -401,6 +402,11 @@ function App() {
           <Route path="/tools" element={
             <ProtectedRoute>
               <Tools />
+            </ProtectedRoute>
+          } />
+          <Route path="/content-id" element={
+            <ProtectedRoute>
+              <ContentIDDashboard />
             </ProtectedRoute>
           } />
           <Route path="/fans" element={

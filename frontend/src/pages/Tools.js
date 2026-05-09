@@ -14,7 +14,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getEffectivePlan, hasBrandingAccess, hasTeamAccess } from '../lib/entitlements';
 import {
   Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Globe, Loader2,
-  Mail, Music, Search, Sparkles, Wrench, Youtube
+  Music, Sparkles, Wrench
 } from 'lucide-react';
 
 const specialAccessOptions = [
@@ -26,22 +26,6 @@ const specialAccessOptions = [
 
 const fixerPlatforms = ['spotify', 'apple_music', 'youtube_music', 'amazon_music', 'deezer', 'tidal', 'other'];
 const fixerIssueTypes = ['remove_from_platform', 'metadata_issue', 'artwork_issue', 'audio_issue', 'other'];
-const activeContentIdStatuses = ['CLEARING', 'CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
-const approvedContentIdStatuses = ['CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
-
-const getContentIdStatusLabel = (status) => ({
-  CLEARING: 'Application pending',
-  CONTENT_ID_ACCEPTED: 'Dashboard unlocked',
-  SOURCEAUDIO_SUBMITTED: 'Submitted to The Record Base',
-  REJECTED: 'Rejected',
-}[status] || status || 'Pending');
-
-const getContentIdStatusClass = (status) => ({
-  CLEARING: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
-  CONTENT_ID_ACCEPTED: 'border-sky-400/30 bg-sky-400/10 text-sky-200',
-  SOURCEAUDIO_SUBMITTED: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
-  REJECTED: 'border-red-400/30 bg-red-400/10 text-red-200',
-}[status] || 'border-white/10 bg-white/5 text-gray-300');
 
 const buildPromoCopy = (release) => {
   if (!release) return null;
@@ -103,23 +87,6 @@ export default function Tools() {
   const [lyricsText, setLyricsText] = useState('');
   const [lyricsSubmitting, setLyricsSubmitting] = useState(false);
   const [lyricsSuccess, setLyricsSuccess] = useState('');
-  const [contentIdRelease, setContentIdRelease] = useState('');
-  const [contentIdRightsOwnerName, setContentIdRightsOwnerName] = useState(user?.legal_name || user?.name || '');
-  const [contentIdRightsOwnerEmail, setContentIdRightsOwnerEmail] = useState(user?.email || '');
-  const [contentIdRightsAttestation, setContentIdRightsAttestation] = useState(false);
-  const [contentIdEvidenceNotes, setContentIdEvidenceNotes] = useState('');
-  const [contentIdAudioSource, setContentIdAudioSource] = useState('existing');
-  const [contentIdAudioFile, setContentIdAudioFile] = useState(null);
-  const [contentIdSubmitting, setContentIdSubmitting] = useState(false);
-  const [contentIdSuccess, setContentIdSuccess] = useState('');
-  const [contentIdApplications, setContentIdApplications] = useState([]);
-  const [contentIdDashboardApplication, setContentIdDashboardApplication] = useState('');
-  const [contentIdClaimFilters, setContentIdClaimFilters] = useState({ claim_id: '', video_id: '', channel_id: '', track_id: '' });
-  const [contentIdClaimsResult, setContentIdClaimsResult] = useState(null);
-  const [contentIdReleaseType, setContentIdReleaseType] = useState('claim');
-  const [contentIdReleaseId, setContentIdReleaseId] = useState('');
-  const [contentIdReleaseResult, setContentIdReleaseResult] = useState(null);
-  const [contentIdDashboardLoading, setContentIdDashboardLoading] = useState(false);
 
   const [promoRelease, setPromoRelease] = useState('');
   const [promoThemeKey, setPromoThemeKey] = useState('midnight');
@@ -131,14 +98,12 @@ export default function Tools() {
   useEffect(() => {
     const load = async () => {
       try {
-        const [{ data: releaseData }, { data: lyricData }, { data: contentIdData }] = await Promise.all([
+        const [{ data: releaseData }, { data: lyricData }] = await Promise.all([
           releasesAPI.getAll(undefined, true),
           toolsAPI.getLyrics(),
-          toolsAPI.getContentIdApplications(),
         ]);
         setReleases(Array.isArray(releaseData) ? releaseData : []);
         setLyricsSubmissions(Array.isArray(lyricData) ? lyricData : []);
-        setContentIdApplications(Array.isArray(contentIdData?.items) ? contentIdData.items : []);
         try {
           const { data: billingData } = await billingAPI.getSummary();
           setBillingSummary(billingData || null);
@@ -152,15 +117,6 @@ export default function Tools() {
 
     load();
   }, []);
-
-  useEffect(() => {
-    if (!contentIdRightsOwnerName && (user?.legal_name || user?.name)) {
-      setContentIdRightsOwnerName(user.legal_name || user.name);
-    }
-    if (!contentIdRightsOwnerEmail && user?.email) {
-      setContentIdRightsOwnerEmail(user.email);
-    }
-  }, [contentIdRightsOwnerEmail, contentIdRightsOwnerName, user]);
 
   useEffect(() => {
     const loadVault = async () => {
@@ -189,34 +145,6 @@ export default function Tools() {
   const lyricsReleaseRecord = useMemo(
     () => releaseOptions.find((release) => release.id === lyricsRelease) || null,
     [lyricsRelease, releaseOptions],
-  );
-  const approvedContentIdApplications = useMemo(
-    () => contentIdApplications.filter((item) => approvedContentIdStatuses.includes(item.status)),
-    [contentIdApplications],
-  );
-  const pendingContentIdApplications = useMemo(
-    () => contentIdApplications.filter((item) => !approvedContentIdStatuses.includes(item.status) && item.status !== 'REJECTED'),
-    [contentIdApplications],
-  );
-  const activeContentIdReleaseIds = useMemo(
-    () => new Set(contentIdApplications
-      .filter((item) => activeContentIdStatuses.includes(item.status))
-      .map((item) => item.release_id)
-      .filter(Boolean)),
-    [contentIdApplications],
-  );
-  const contentIdReleaseOptions = useMemo(
-    () => releaseOptions.filter((release) => !activeContentIdReleaseIds.has(release.id)),
-    [activeContentIdReleaseIds, releaseOptions],
-  );
-  const hasContentIdDashboardAccess = approvedContentIdApplications.length > 0;
-  const visibleContentIdApplications = useMemo(
-    () => contentIdApplications.filter((item) => item.status !== 'REJECTED'),
-    [contentIdApplications],
-  );
-  const selectedContentIdDashboardApplication = useMemo(
-    () => approvedContentIdApplications.find((item) => item.id === contentIdDashboardApplication) || approvedContentIdApplications[0] || null,
-    [approvedContentIdApplications, contentIdDashboardApplication],
   );
   const accountPlan = getEffectivePlan(user);
   const serverPlan = getEffectivePlan({
@@ -259,13 +187,6 @@ export default function Tools() {
     setPromoHeadline(settings.headline || '');
     setPromoFanMessage(settings.fan_message || '');
   }, [selectedPromoRelease]);
-
-  useEffect(() => {
-    if (!approvedContentIdApplications.length) return;
-    if (!contentIdDashboardApplication || !approvedContentIdApplications.some((item) => item.id === contentIdDashboardApplication)) {
-      setContentIdDashboardApplication(approvedContentIdApplications[0].id);
-    }
-  }, [approvedContentIdApplications, contentIdDashboardApplication]);
 
   const copyToClipboard = async (value) => {
     if (!value) return;
@@ -353,87 +274,6 @@ export default function Tools() {
       console.error('Failed to submit lyrics:', err);
     } finally {
       setLyricsSubmitting(false);
-    }
-  };
-
-  const handleContentIdSubmit = async () => {
-    if (!contentIdRelease || !contentIdRightsOwnerName.trim() || !contentIdRightsAttestation) return;
-    if (contentIdAudioSource === 'upload' && !contentIdAudioFile) return;
-    setContentIdSubmitting(true);
-    setContentIdSuccess('');
-    try {
-      if (contentIdAudioSource === 'upload') {
-        const payload = new FormData();
-        payload.append('release_id', contentIdRelease);
-        payload.append('rights_owner_name', contentIdRightsOwnerName.trim());
-        payload.append('rights_owner_email', contentIdRightsOwnerEmail.trim() || '');
-        payload.append('rights_attestation', String(contentIdRightsAttestation));
-        payload.append('notes', contentIdEvidenceNotes.trim() || '');
-        payload.append('audio_source', 'upload');
-        payload.append('file', contentIdAudioFile);
-        await toolsAPI.createContentIdApplicationWithAudio(payload);
-      } else {
-        await toolsAPI.createContentIdApplication({
-          release_id: contentIdRelease,
-          rights_owner_name: contentIdRightsOwnerName.trim(),
-          rights_owner_email: contentIdRightsOwnerEmail.trim() || undefined,
-          rights_attestation: contentIdRightsAttestation,
-          notes: contentIdEvidenceNotes.trim() || undefined,
-          audio_source: 'existing',
-        });
-      }
-      const { data } = await toolsAPI.getContentIdApplications();
-      setContentIdApplications(Array.isArray(data?.items) ? data.items : []);
-      setContentIdSuccess('Content ID application submitted to the acceptance queue.');
-      setContentIdRelease('');
-      setContentIdRightsAttestation(false);
-      setContentIdEvidenceNotes('');
-      setContentIdAudioSource('existing');
-      setContentIdAudioFile(null);
-    } catch (err) {
-      console.error('Failed to submit Content ID application:', err);
-    } finally {
-      setContentIdSubmitting(false);
-    }
-  };
-
-  const handleContentIdClaimsQuery = async () => {
-    if (!selectedContentIdDashboardApplication) return;
-    setContentIdDashboardLoading(true);
-    setContentIdClaimsResult(null);
-    try {
-      const payload = { application_id: selectedContentIdDashboardApplication.id };
-      Object.entries(contentIdClaimFilters).forEach(([key, value]) => {
-        const trimmed = String(value || '').trim();
-        if (trimmed) payload[key] = key === 'track_id' ? Number(trimmed) : trimmed;
-      });
-      const { data } = await toolsAPI.queryContentIdClaims(payload);
-      setContentIdClaimsResult(data);
-    } catch (err) {
-      console.error('Failed to query Content ID claims:', err);
-      setContentIdClaimsResult({ error: err.response?.data?.detail || 'Could not load claims.' });
-    } finally {
-      setContentIdDashboardLoading(false);
-    }
-  };
-
-  const handleContentIdClaimRelease = async () => {
-    if (!selectedContentIdDashboardApplication || !contentIdReleaseId.trim()) return;
-    setContentIdDashboardLoading(true);
-    setContentIdReleaseResult(null);
-    try {
-      const { data } = await toolsAPI.releaseContentIdClaim({
-        application_id: selectedContentIdDashboardApplication.id,
-        type: contentIdReleaseType,
-        id: contentIdReleaseType === 'track' ? Number(contentIdReleaseId) : contentIdReleaseId.trim(),
-      });
-      setContentIdReleaseResult(data);
-      setContentIdReleaseId('');
-    } catch (err) {
-      console.error('Failed to release Content ID claim:', err);
-      setContentIdReleaseResult([{ success: 0, error: { error: err.response?.data?.detail || 'Could not release claim.' } }]);
-    } finally {
-      setContentIdDashboardLoading(false);
     }
   };
 
@@ -575,10 +415,6 @@ export default function Tools() {
             <TabsTrigger value="vault" className="data-[state=active]:bg-[#0070f3] data-[state=active]:text-white text-gray-400">
               <Archive className="w-4 h-4 mr-2" />
               Vault
-            </TabsTrigger>
-            <TabsTrigger value="content-id" className="data-[state=active]:bg-[#0070f3] data-[state=active]:text-white text-gray-400">
-              <Youtube className="w-4 h-4 mr-2" />
-              {hasContentIdDashboardAccess ? 'Content ID Dashboard' : 'Content ID Application'}
             </TabsTrigger>
           </TabsList>
 
@@ -1149,349 +985,6 @@ export default function Tools() {
             </motion.div>
           </TabsContent>
 
-          <TabsContent value="content-id">
-            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="rounded-lg bg-surface border border-white/10 p-6">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="w-12 h-12 rounded-lg bg-white/10 flex items-center justify-center">
-                  <Youtube className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h2 className="font-unbounded font-semibold text-white">
-                    {hasContentIdDashboardAccess ? 'Content ID Dashboard' : 'Content ID Application'}
-                  </h2>
-                  <p className="text-sm text-gray-400">
-                    {hasContentIdDashboardAccess
-                      ? 'Manage approved Content ID access and track SourceAudio handoffs.'
-                      : 'Apply to unlock the Content ID dashboard. You must own 100% of the rights.'}
-                  </p>
-                </div>
-              </div>
-
-              {contentIdSuccess && (
-                <div className="mb-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
-                  {contentIdSuccess}
-                </div>
-              )}
-
-              {hasContentIdDashboardAccess ? (
-                <div className="space-y-6">
-                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-5">
-                  <div className="mb-4 flex items-center gap-3">
-                    <CheckCircle2 className="h-5 w-5 text-emerald-300" />
-                    <div>
-                      <h3 className="font-unbounded text-base text-white">Dashboard Access Active</h3>
-                      <p className="text-sm text-gray-300">Approved songs can look up and release SourceAudio Content ID claims.</p>
-                    </div>
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {approvedContentIdApplications.map((item) => (
-                      <div key={item.id} className="rounded-lg border border-white/10 bg-black/20 p-4">
-                        <div className="mb-3 flex flex-wrap items-center gap-2">
-                          <span className={`rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
-                            {getContentIdStatusLabel(item.status)}
-                          </span>
-                          {item.sourceaudio_track_id && (
-                            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
-                              Track {item.sourceaudio_track_id}
-                            </span>
-                          )}
-                          {item.sourceaudio_import_job_id && (
-                            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
-                              Job {item.sourceaudio_import_job_id}
-                            </span>
-                          )}
-                        </div>
-                        <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
-                        <p className="mt-1 text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
-                        <p className="mt-1 text-xs text-gray-500">
-                          Audio: {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Using release audio'}
-                        </p>
-                        {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
-                          <p className="mt-1 text-sm text-gray-400">
-                            {item.sourceaudio_import_uploads.length} track{item.sourceaudio_import_uploads.length === 1 ? '' : 's'} submitted to The Record Base
-                          </p>
-                        )}
-                        <p className="mt-1 text-xs text-gray-500">Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'recently'}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {pendingContentIdApplications.length > 0 && (
-                    <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-4">
-                      <p className="text-xs uppercase tracking-[0.2em] text-amber-200">Waiting For Review</p>
-                      <div className="mt-3 space-y-2">
-                        {pendingContentIdApplications.map((item) => (
-                          <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div>
-                              <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
-                              <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
-                              <p className="text-xs text-gray-500">
-                                Audio: {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Using release audio'}
-                              </p>
-                            </div>
-                            <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
-                              {getContentIdStatusLabel(item.status)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                  <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-                      <h3 className="font-unbounded text-lg text-white">Claim Lookup</h3>
-                      <p className="mt-1 text-sm text-gray-400">Select an approved song, then search by claim, video, channel, or SourceAudio track ID.</p>
-                      <div className="mt-4 space-y-4">
-                        <div>
-                          <Label className="text-gray-300">Approved Song</Label>
-                          <Select value={contentIdDashboardApplication} onValueChange={setContentIdDashboardApplication}>
-                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
-                              <SelectValue placeholder="Choose approved song" />
-                            </SelectTrigger>
-                            <SelectContent className="bg-surface border-white/10">
-                              {approvedContentIdApplications.map((item) => (
-                                <SelectItem key={item.id} value={item.id} className="text-white">{item.release_title || item.release?.title || 'Untitled release'}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          {[
-                            ['claim_id', 'Claim ID'],
-                            ['video_id', 'Video ID'],
-                            ['channel_id', 'Channel ID'],
-                            ['track_id', 'Track ID'],
-                          ].map(([key, label]) => (
-                            <div key={key}>
-                              <Label className="text-gray-300">{label}</Label>
-                              <Input
-                                value={contentIdClaimFilters[key]}
-                                onChange={(event) => setContentIdClaimFilters((current) => ({ ...current, [key]: event.target.value }))}
-                                placeholder={key === 'track_id' ? selectedContentIdDashboardApplication?.sourceaudio_track_id || 'Optional' : 'Optional'}
-                                className="mt-1 bg-surface border-white/10 text-white"
-                              />
-                            </div>
-                          ))}
-                        </div>
-                        <Button onClick={handleContentIdClaimsQuery} disabled={contentIdDashboardLoading || !selectedContentIdDashboardApplication} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                          {contentIdDashboardLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Search className="w-4 h-4 mr-2" />}
-                          Look Up Claims
-                        </Button>
-                        {contentIdClaimsResult && (
-                          <div className="rounded-lg border border-white/10 bg-black/20 p-4">
-                            {contentIdClaimsResult.error ? (
-                              <p className="text-sm text-red-300">{contentIdClaimsResult.error}</p>
-                            ) : (contentIdClaimsResult.claim || []).length === 0 ? (
-                              <p className="text-sm text-gray-400">No claims found for that search.</p>
-                            ) : (
-                              <div className="space-y-2">
-                                {(contentIdClaimsResult.claim || []).map((claim) => (
-                                  <div key={claim.claim_id || claim.video_id} className="rounded-md border border-white/5 bg-surface px-3 py-2">
-                                    <p className="text-sm font-medium text-white">{claim.video_title || 'Untitled video'}</p>
-                                    <p className="mt-1 text-xs text-gray-400">Claim {claim.claim_id || 'N/A'} · Video {claim.video_id || 'N/A'}</p>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-                      <h3 className="font-unbounded text-lg text-white">Release A Claim</h3>
-                      <p className="mt-1 text-sm text-gray-400">Use the claim, video, channel, or track ID from SourceAudio to release the claim.</p>
-                      <div className="mt-4 space-y-4">
-                        <div>
-                          <Label className="text-gray-300">Release by</Label>
-                          <Select value={contentIdReleaseType} onValueChange={setContentIdReleaseType}>
-                            <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="bg-surface border-white/10">
-                              <SelectItem value="claim" className="text-white">Claim ID</SelectItem>
-                              <SelectItem value="video" className="text-white">Video ID</SelectItem>
-                              <SelectItem value="channel" className="text-white">Channel ID</SelectItem>
-                              <SelectItem value="track" className="text-white">Track ID</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div>
-                          <Label className="text-gray-300">ID</Label>
-                          <Input
-                            value={contentIdReleaseId}
-                            onChange={(event) => setContentIdReleaseId(event.target.value)}
-                            placeholder={contentIdReleaseType === 'track' ? selectedContentIdDashboardApplication?.sourceaudio_track_id || 'Track ID' : 'Paste ID'}
-                            className="mt-1 bg-surface border-white/10 text-white"
-                          />
-                        </div>
-                        <Button onClick={handleContentIdClaimRelease} disabled={contentIdDashboardLoading || !selectedContentIdDashboardApplication || !contentIdReleaseId.trim()} className="bg-emerald-600 text-white hover:bg-emerald-500">
-                          {contentIdDashboardLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-                          Release Claim
-                        </Button>
-                        {contentIdReleaseResult && (
-                          <div className="rounded-lg border border-white/10 bg-black/20 p-4">
-                            {(Array.isArray(contentIdReleaseResult) ? contentIdReleaseResult : []).map((row) => (
-                              <div key={`${row.type || 'claim'}-${row.id || row.error?.error}`} className="rounded-md border border-white/5 bg-surface px-3 py-2">
-                                <p className={row.success ? 'text-sm text-emerald-300' : 'text-sm text-red-300'}>
-                                  {row.success ? 'Claim release sent successfully.' : row.error?.error || row.error?.msg || 'Claim release failed.'}
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : visibleContentIdApplications.length > 0 ? (
-                <div className="mb-6 rounded-lg border border-amber-500/20 bg-amber-500/10 p-5">
-                  <h3 className="font-unbounded text-base text-white">Application Status</h3>
-                  <div className="mt-4 space-y-3">
-                    {visibleContentIdApplications.map((item) => (
-                      <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <p className="font-medium text-white">{item.release_title || item.release?.title || 'Untitled release'}</p>
-                          <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
-                        </div>
-                        <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
-                          {getContentIdStatusLabel(item.status)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="grid lg:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                  {hasContentIdDashboardAccess && (
-                    <div>
-                      <h3 className="font-unbounded text-lg text-white">Submit Another Release</h3>
-                      <p className="mt-1 text-sm text-gray-400">Send another approved song into the Content ID review flow.</p>
-                    </div>
-                  )}
-                  <div>
-                    <Label className="text-gray-300">Song</Label>
-                    <Select value={contentIdRelease} onValueChange={setContentIdRelease}>
-                      <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
-                        <SelectValue placeholder="Choose the song to submit" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-surface border-white/10">
-                        {contentIdReleaseOptions.map((release) => (
-                          <SelectItem key={release.id} value={release.id} className="text-white">{release.title}</SelectItem>
-                        ))}
-                        {contentIdReleaseOptions.length === 0 && (
-                          <SelectItem value="none" disabled className="text-gray-400">No available songs</SelectItem>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
-                    <Label className="text-gray-300">Audio Source</Label>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setContentIdAudioSource('existing');
-                          setContentIdAudioFile(null);
-                        }}
-                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${contentIdAudioSource === 'existing' ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
-                      >
-                        <span className="font-medium">Use song audio</span>
-                        <span className="mt-1 block text-xs text-gray-500">Use the audio already uploaded on this release.</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setContentIdAudioSource('upload')}
-                        className={`rounded-lg border px-4 py-3 text-left text-sm transition ${contentIdAudioSource === 'upload' ? 'border-[#0070f3]/50 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'}`}
-                      >
-                        <span className="font-medium">Upload audio</span>
-                        <span className="mt-1 block text-xs text-gray-500">Attach a Content ID-specific WAV, MP3, AIFF, FLAC, or M4A.</span>
-                      </button>
-                    </div>
-                    {contentIdAudioSource === 'upload' && (
-                      <div className="mt-4">
-                        <Input
-                          type="file"
-                          accept=".wav,.mp3,.aiff,.aif,.flac,.m4a,audio/*"
-                          onChange={(event) => setContentIdAudioFile(event.target.files?.[0] || null)}
-                          className="bg-surface border-white/10 text-white"
-                        />
-                        {contentIdAudioFile && (
-                          <p className="mt-2 text-xs text-gray-400">{contentIdAudioFile.name}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
-                      <Label className="text-gray-300">Rights Owner Name</Label>
-                      <Input
-                        value={contentIdRightsOwnerName}
-                        onChange={(event) => setContentIdRightsOwnerName(event.target.value)}
-                        placeholder="Legal name or company"
-                        className="mt-1 bg-surface-elevated border-white/10 text-white"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-gray-300">Rights Owner Email</Label>
-                      <Input
-                        type="email"
-                        value={contentIdRightsOwnerEmail}
-                        onChange={(event) => setContentIdRightsOwnerEmail(event.target.value)}
-                        placeholder="rights@example.com"
-                        className="mt-1 bg-surface-elevated border-white/10 text-white"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <Label className="text-gray-300">Notes</Label>
-                    <Textarea
-                      value={contentIdEvidenceNotes}
-                      onChange={(event) => setContentIdEvidenceNotes(event.target.value)}
-                      placeholder="Anything we should know before submitting this to SourceAudio."
-                      className="mt-1 min-h-32 bg-surface-elevated border-white/10 text-white"
-                    />
-                  </div>
-
-                  <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface-elevated p-4">
-                    <Checkbox
-                      checked={contentIdRightsAttestation}
-                      onCheckedChange={(checked) => setContentIdRightsAttestation(Boolean(checked))}
-                      className="mt-1"
-                    />
-                    <span className="text-sm text-gray-300">
-                      I confirm that I own 100% of the rights to this song and that it does not contain uncleared samples, beats, loops, covers, remixes, or third-party content.
-                    </span>
-                  </label>
-
-                  <Button
-                    onClick={handleContentIdSubmit}
-                    disabled={contentIdSubmitting || !contentIdRelease || contentIdReleaseOptions.length === 0 || !contentIdRightsOwnerName.trim() || !contentIdRightsAttestation || (contentIdAudioSource === 'upload' && !contentIdAudioFile)}
-                    className="bg-white text-black hover:bg-white/90"
-                  >
-                    {contentIdSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Mail className="w-4 h-4 mr-2" />}
-                    Submit Application
-                  </Button>
-                </div>
-
-                <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
-                  <h3 className="font-unbounded text-lg text-white mb-3">What We Need</h3>
-                  <div className="space-y-3 text-sm text-gray-300">
-                    <p>Pick the exact song you want reviewed for Content ID.</p>
-                    <p>You must own 100% of the master and composition rights.</p>
-                    <p>Do not submit songs with uncleared samples, leased beats that prohibit Content ID, remixes, covers, or third-party loops.</p>
-                    <p>The application goes to the admin Content ID acceptance queue before anything is submitted to SourceAudio.</p>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          </TabsContent>
         </Tabs>
       </div>
     </Layout>

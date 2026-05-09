@@ -23089,6 +23089,7 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         raise HTTPException(status_code=409, detail="This song already has an active Content ID application.")
 
     now = datetime.now(timezone.utc).isoformat()
+    existing_audio_url, existing_audio_filename = _content_id_existing_release_audio(release)
     case_doc = {
         "id": str(uuid.uuid4()),
         "type": "application",
