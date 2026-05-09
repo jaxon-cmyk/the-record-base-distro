@@ -31,6 +31,27 @@ function normalizeTrackTitle(value) {
   return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function normalizeArtistKey(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function getReleaseArtistName(release) {
+  const explicitName = String(release?.assigned_artist_name || release?.artist_name || '').trim();
+  if (explicitName) return explicitName;
+
+  const artistFields = [release?.primary_artists_full, release?.primary_artists, release?.artists_full, release?.artists];
+  for (const field of artistFields) {
+    if (!Array.isArray(field)) continue;
+    const names = field
+      .map((artist) => (typeof artist === 'string' ? artist : artist?.name))
+      .map((name) => String(name || '').trim())
+      .filter(Boolean);
+    if (names.length) return names.join(', ');
+  }
+
+  return 'Unknown Artist';
+}
+
 function youtubeVideoUrl(videoId) {
   const id = String(videoId || '').trim();
   return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : '';
@@ -59,6 +80,7 @@ export default function ContentIDDashboard() {
   const [releaseResult, setReleaseResult] = useState(null);
   const [dashboardWorking, setDashboardWorking] = useState(false);
   const [form, setForm] = useState({
+    artist_key: '',
     release_id: '',
     track_number: '',
     rights_owner_name: user?.legal_name || user?.name || '',
@@ -143,6 +165,8 @@ export default function ContentIDDashboard() {
   );
   const songOptions = useMemo(
     () => releaseOptions.flatMap((release) => {
+      const artistName = getReleaseArtistName(release);
+      const artistKey = normalizeArtistKey(artistName);
       const tracks = Array.isArray(release.tracks) && release.tracks.length
         ? release.tracks
         : [{ track_number: 1, title: release.title, isrc: release.isrc }];
@@ -152,6 +176,8 @@ export default function ContentIDDashboard() {
           const isrc = String(track.isrc || release.isrc || '').trim().toUpperCase();
           const title = track.title || release.title || 'Untitled Track';
           return {
+            artist_name: artistName,
+            artist_key: artistKey,
             release_id: release.id,
             release_title: release.title,
             track_number: trackNumber,
@@ -167,10 +193,28 @@ export default function ContentIDDashboard() {
     }),
     [activeIsrcs, activeTrackKeys, activeTrackTitles, releaseOptions],
   );
+  const artistOptions = useMemo(() => {
+    const artists = new Map();
+    songOptions.forEach((song) => {
+      if (!artists.has(song.artist_key)) {
+        artists.set(song.artist_key, {
+          key: song.artist_key,
+          name: song.artist_name || 'Unknown Artist',
+          count: 0,
+        });
+      }
+      artists.get(song.artist_key).count += 1;
+    });
+    return Array.from(artists.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [songOptions]);
+  const filteredSongOptions = useMemo(
+    () => (form.artist_key ? songOptions.filter((song) => song.artist_key === form.artist_key) : []),
+    [form.artist_key, songOptions],
+  );
   const selectedSongValue = form.release_id ? `${form.release_id}:${form.track_number || 1}` : '';
   const selectedSongOption = useMemo(
-    () => songOptions.find((song) => song.value === selectedSongValue) || null,
-    [selectedSongValue, songOptions],
+    () => filteredSongOptions.find((song) => song.value === selectedSongValue) || songOptions.find((song) => song.value === selectedSongValue) || null,
+    [filteredSongOptions, selectedSongValue, songOptions],
   );
   const selectedApplication = useMemo(
     () => approvedApplications.find((item) => item.id === selectedApplicationId) || approvedApplications[0] || null,
@@ -217,6 +261,7 @@ export default function ContentIDDashboard() {
       setSuccess('Content ID application submitted to the acceptance queue.');
       setForm((current) => ({
         ...current,
+        artist_key: '',
         release_id: '',
         track_number: '',
         notes: '',
@@ -544,9 +589,39 @@ export default function ContentIDDashboard() {
                 </div>
                 <div className="space-y-4">
                   <div>
+                    <Label className="text-gray-300">Artist</Label>
+                    <Select
+                      value={form.artist_key}
+                      onValueChange={(value) => {
+                        setForm((current) => ({
+                          ...current,
+                          artist_key: value,
+                          release_id: '',
+                          track_number: '',
+                        }));
+                      }}
+                    >
+                      <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                        <SelectValue placeholder="Choose the artist" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        {artistOptions.map((artist) => (
+                          <SelectItem key={artist.key} value={artist.key} className="text-white">
+                            {artist.name} ({artist.count})
+                          </SelectItem>
+                        ))}
+                        {artistOptions.length === 0 && (
+                          <SelectItem value="none" disabled className="text-gray-400">No artists with available songs</SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
                     <Label className="text-gray-300">Song</Label>
                     <Select
                       value={selectedSongValue}
+                      disabled={!form.artist_key}
                       onValueChange={(value) => {
                         const [releaseId, trackNumber] = value.split(':');
                         setForm((current) => ({ ...current, release_id: releaseId, track_number: trackNumber || '1' }));
@@ -561,11 +636,11 @@ export default function ContentIDDashboard() {
                             </span>
                           </span>
                         ) : (
-                          <SelectValue placeholder="Choose the song to submit" />
+                          <SelectValue placeholder={form.artist_key ? 'Choose the song to submit' : 'Choose an artist first'} />
                         )}
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
-                        {songOptions.map((song) => (
+                        {filteredSongOptions.map((song) => (
                           <SelectItem key={song.value} value={song.value} className="py-2 text-white">
                             <span className="flex min-w-0 flex-col">
                               <span className="truncate">{song.title}</span>
@@ -575,8 +650,11 @@ export default function ContentIDDashboard() {
                             </span>
                           </SelectItem>
                         ))}
-                        {songOptions.length === 0 && (
-                          <SelectItem value="none" disabled className="text-gray-400">No available songs</SelectItem>
+                        {!form.artist_key && (
+                          <SelectItem value="choose-artist" disabled className="text-gray-400">Choose an artist first</SelectItem>
+                        )}
+                        {form.artist_key && filteredSongOptions.length === 0 && (
+                          <SelectItem value="none" disabled className="text-gray-400">No available songs for this artist</SelectItem>
                         )}
                       </SelectContent>
                     </Select>
@@ -660,7 +738,7 @@ export default function ContentIDDashboard() {
 
                   <Button
                     onClick={submitApplication}
-                    disabled={submitting || !form.release_id || songOptions.length === 0 || !form.rights_owner_name.trim() || !form.rights_attestation || (form.audio_source === 'upload' && !form.file)}
+                    disabled={submitting || !form.artist_key || !form.release_id || filteredSongOptions.length === 0 || !form.rights_owner_name.trim() || !form.rights_attestation || (form.audio_source === 'upload' && !form.file)}
                     className="bg-white text-black hover:bg-white/90"
                   >
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
