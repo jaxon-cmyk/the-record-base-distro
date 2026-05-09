@@ -118,6 +118,7 @@ export const adminPanelRoles = {
   enterpriseAccess: ['owner', 'coo', 'aceo', 'acoo', 'admin'],
   contentId: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],
   acrCloud: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cco', 'admin', 'qc_officer', 'support_agent'],
+  needsAttention: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
 };
 
 export function AdminRoute({ children, requiredRoles }) {

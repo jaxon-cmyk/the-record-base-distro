@@ -500,6 +500,7 @@ export const adminAPI = {
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   updateReleaseCodes: (id, data) => api.patch(`/admin/releases/${id}/codes`, data),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
+  getNeedsAttention: () => api.get('/admin/needs-attention'),
   getVevoChannels: (status) => api.get('/admin/vevo-channels', { params: status ? { status } : undefined }),
   getVevoSignups: (status) => api.get('/admin/vevo-signups', { params: status ? { status } : undefined }),
   generateQueueAiSummary: (releaseId, forceRefresh = false) =>

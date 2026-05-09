@@ -150,6 +150,50 @@ function AcrCloudSummary({ item }) {
   );
 }
 
+const contentIdStages = [
+  { key: 'submitted', label: 'Submitted' },
+  { key: 'audio_scanned', label: 'Audio Scanned' },
+  { key: 'admin_review', label: 'Admin Review' },
+  { key: 'sent', label: 'Sent To Content ID' },
+];
+
+function getContentIdStageState(item, key) {
+  const status = item?.status;
+  const acrStatus = item?.content_id_acrcloud_status;
+  if (key === 'submitted') return 'done';
+  if (key === 'audio_scanned') {
+    if (['passed', 'matched', 'unavailable'].includes(acrStatus)) return 'done';
+    if (['queued', 'scanning'].includes(acrStatus)) return 'current';
+    return 'pending';
+  }
+  if (key === 'admin_review') {
+    if (status === 'SOURCEAUDIO_SUBMITTED') return 'done';
+    return status === 'CLEARING' || status === 'CONTENT_ID_ACCEPTED' ? 'current' : 'pending';
+  }
+  if (key === 'sent') return status === 'SOURCEAUDIO_SUBMITTED' ? 'done' : 'pending';
+  return 'pending';
+}
+
+function ContentIdStages({ item }) {
+  return (
+    <div className="mt-4 grid gap-2 sm:grid-cols-4">
+      {contentIdStages.map((stage) => {
+        const state = getContentIdStageState(item, stage.key);
+        const stateClass = state === 'done'
+          ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+          : state === 'current'
+            ? 'border-amber-400/30 bg-amber-500/10 text-amber-200'
+            : 'border-white/10 bg-white/5 text-gray-500';
+        return (
+          <div key={stage.key} className={`rounded-lg border px-3 py-2 text-xs ${stateClass}`}>
+            <p className="font-medium">{stage.label}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function WhitelistSummary({ result }) {
   if (!result) return null;
   const listed = Array.isArray(result.whitelist) ? result.whitelist : null;
@@ -293,6 +337,7 @@ export default function AdminContentID() {
   const [loading, setLoading] = useState(true);
   const [workingId, setWorkingId] = useState('');
   const [search, setSearch] = useState('');
+  const [logSearch, setLogSearch] = useState('');
   const [notesById, setNotesById] = useState({});
   const [sourceAudioById, setSourceAudioById] = useState({});
   const [error, setError] = useState('');
@@ -379,6 +424,18 @@ export default function AdminContentID() {
     () => filteredItems.filter((item) => item.status === 'SOURCEAUDIO_SUBMITTED'),
     [filteredItems]
   );
+  const filteredAuditLog = useMemo(() => {
+    const query = logSearch.trim().toLowerCase();
+    if (!query) return auditLog;
+    return auditLog.filter((log) => [
+      log.log_line,
+      log.action,
+      log.subject,
+      log.note,
+      log.actor_name,
+      log.department,
+    ].filter(Boolean).join(' ').toLowerCase().includes(query));
+  }, [auditLog, logSearch]);
   const selectedManualRelease = useMemo(
     () => releaseOptions.find((release) => release.id === manualImport.release_id) || null,
     [manualImport.release_id, releaseOptions]
@@ -628,9 +685,9 @@ export default function AdminContentID() {
 
         <div className="mb-6 grid gap-4 sm:grid-cols-4">
           {[
-            ['Pending', stats.pending, 'text-amber-300'],
+            ['Admin Review', stats.pending, 'text-amber-300'],
             ['Accepted', stats.accepted, 'text-sky-300'],
-            ['SourceAudio', stats.submitted, 'text-emerald-300'],
+            ['Sent To Content ID', stats.submitted, 'text-emerald-300'],
             ['Rejected', stats.rejected, 'text-red-300'],
           ].map(([label, value, tone]) => (
             <div key={label} className="rounded-xl border border-white/10 bg-surface p-4">
@@ -1004,6 +1061,7 @@ export default function AdminContentID() {
                     {item.content_id_track_isrc && (
                       <p className="mt-1 text-sm text-gray-300">ISRC {item.content_id_track_isrc}</p>
                     )}
+                    <ContentIdStages item={item} />
                     <div className="mt-3 grid gap-3 text-sm text-gray-300 md:grid-cols-2 xl:grid-cols-3">
                       <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
                       <p><span className="text-gray-500">Rights owner:</span> {item.rights_owner_name || 'N/A'}</p>
@@ -1146,6 +1204,7 @@ export default function AdminContentID() {
                   {item.content_id_track_isrc && (
                     <p className="mt-1 text-sm text-gray-300">ISRC {item.content_id_track_isrc}</p>
                   )}
+                  <ContentIdStages item={item} />
                   <div className="mt-3 grid gap-2 text-sm text-gray-300 sm:grid-cols-2">
                     <p><span className="text-gray-500">Applicant:</span> {item.created_by_name || item.created_by_email || 'Unknown'}</p>
                     <p><span className="text-gray-500">Rights owner:</span> {item.rights_owner_name || 'N/A'}</p>
@@ -1203,14 +1262,31 @@ export default function AdminContentID() {
 
         {auditLog.length > 0 && (
           <div className="mt-8 rounded-xl border border-white/10 bg-surface p-5">
-            <p className="mb-4 text-xs uppercase tracking-[0.2em] text-gray-500">Recent Content ID Audit</p>
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Content ID Activity Log</p>
+                <h2 className="mt-1 font-unbounded text-lg text-white">Search Admin Review Actions</h2>
+              </div>
+              <div className="relative w-full sm:w-80">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+                <Input
+                  value={logSearch}
+                  onChange={(event) => setLogSearch(event.target.value)}
+                  placeholder="Search logs..."
+                  className="bg-surface-elevated border-white/10 pl-10 text-white"
+                />
+              </div>
+            </div>
             <div className="space-y-3">
-              {auditLog.slice(0, 8).map((log) => (
+              {filteredAuditLog.slice(0, 30).map((log) => (
                 <div key={log.id} className="rounded-lg border border-white/5 bg-black/20 p-3">
                   <p className="text-sm text-white">{log.log_line || log.subject}</p>
                   <p className="mt-1 text-xs text-gray-500">{formatDate(log.occurred_at || log.created_at)}</p>
                 </div>
               ))}
+              {filteredAuditLog.length === 0 && (
+                <p className="rounded-lg border border-white/5 bg-black/20 p-4 text-sm text-gray-400">No logs match that search.</p>
+              )}
             </div>
           </div>
         )}

@@ -115,6 +115,7 @@ import AdminStaffMenu from "./pages/admin/StaffMenu";
 import AdminContentID from "./pages/admin/ContentID";
 import AdminDemoAccounts from "./pages/admin/DemoAccounts";
 import AdminAcrCloudScanner from "./pages/admin/AcrCloudScanner";
+import AdminNeedsAttention from "./pages/admin/NeedsAttention";
 
 function ScrollToTop() {
   const location = useLocation();
@@ -629,6 +630,11 @@ function App() {
           <Route path="/admin/content-id" element={
             <AdminRoute requiredRoles={adminPanelRoles.contentId}>
               <AdminContentID />
+            </AdminRoute>
+          } />
+          <Route path="/admin/needs-attention" element={
+            <AdminRoute requiredRoles={adminPanelRoles.needsAttention}>
+              <AdminNeedsAttention />
             </AdminRoute>
           } />
           <Route path="/admin/acrcloud-scanner" element={

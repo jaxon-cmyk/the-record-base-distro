@@ -12817,6 +12817,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "owner_vault": {"owner", "coo", "aceo", "acoo"},
     "content_id": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
     "acrcloud": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
+    "needs_attention": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer", "support_agent"},
 }
 
 
@@ -24185,6 +24186,116 @@ async def get_admin_acrcloud_scans(request: Request):
     }
 
 
+@api_router.get("/admin/needs-attention")
+async def get_admin_needs_attention(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "needs_attention")
+
+    release_query = {
+        "$or": [
+            {"status": "pending", "moderation_status": {"$in": ["FLAGGED", "FAILED"]}},
+            {"status": "store_rejected"},
+            {"verification_status": {"$in": ["requested", "responded"]}},
+        ]
+    }
+    releases = await db.releases.find(release_query, {"_id": 0}).sort("updated_at", -1).to_list(50)
+    release_items = []
+    for release in releases:
+        serialized = serialize_release(release)
+        reason = (
+            release.get("moderation_reason")
+            or release.get("store_rejection_reason")
+            or release.get("verification_notes")
+            or "Release needs admin review."
+        )
+        release_items.append({
+            "id": release.get("id"),
+            "type": "release",
+            "title": release.get("title") or "Untitled release",
+            "subtitle": ", ".join(extract_artist_names(release)) or release.get("artist_name") or "",
+            "reason": reason,
+            "status": release.get("moderation_status") or release.get("status"),
+            "href": "/admin/queue",
+            "updated_at": release.get("updated_at") or release.get("created_at"),
+            "release": serialized,
+        })
+
+    content_id_query = {
+        "type": "application",
+        "$or": [
+            {"sourceaudio_import_error": {"$nin": [None, ""]}},
+            {"sourceaudio_import_publish_error": {"$nin": [None, ""]}},
+            {"content_id_acrcloud_status": {"$in": ["matched", "unavailable"]}},
+            {"status": "CLEARING"},
+        ],
+    }
+    content_cases = await db.youtube_content_id_cases.find(content_id_query, {"_id": 0}).sort("updated_at", -1).to_list(50)
+    content_items = []
+    for case in content_cases:
+        acr_status = case.get("content_id_acrcloud_status")
+        reason = (
+            case.get("sourceaudio_import_error")
+            or case.get("sourceaudio_import_publish_error")
+            or case.get("content_id_acrcloud_reason")
+            or "Content ID application is waiting for review."
+        )
+        content_items.append({
+            "id": case.get("id"),
+            "type": "content_id",
+            "title": case.get("content_id_track_title") or case.get("release_title") or "Untitled track",
+            "subtitle": case.get("created_by_email") or case.get("rights_owner_email") or "",
+            "reason": reason,
+            "status": acr_status or case.get("status"),
+            "href": "/admin/content-id",
+            "updated_at": case.get("updated_at") or case.get("created_at"),
+            "case": serialize_youtube_resolution_case(case),
+        })
+
+    ticket_query = {"status": {"$in": ["open", "pending", "waiting_on_admin", "waiting_on_support"]}}
+    tickets = await db.tickets.find(ticket_query, {"_id": 0}).sort("updated_at", -1).to_list(25)
+    ticket_items = [{
+        "id": ticket.get("id"),
+        "type": "ticket",
+        "title": ticket.get("subject") or "Support ticket",
+        "subtitle": ticket.get("user_email") or "",
+        "reason": ticket.get("last_message_preview") or "Support ticket is waiting for staff.",
+        "status": ticket.get("status"),
+        "href": "/admin/tickets",
+        "updated_at": ticket.get("updated_at") or ticket.get("created_at"),
+    } for ticket in tickets]
+
+    acr_scans = await db.acrcloud_scans.find(
+        {"$or": [{"result.status": "matched"}, {"result.status": "unavailable"}]},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(25)
+    acr_items = []
+    for scan in acr_scans:
+        serialized = serialize_acrcloud_scan(scan)
+        acr_items.append({
+            "id": scan.get("id"),
+            "type": "acrcloud",
+            "title": serialized.get("matched_title") or scan.get("filename") or "ACRCloud scan",
+            "subtitle": serialized.get("matched_artist") or scan.get("created_by_email") or "",
+            "reason": serialized.get("reason") or "ACRCloud scan needs review.",
+            "status": serialized.get("status"),
+            "href": "/admin/acrcloud-scanner",
+            "updated_at": scan.get("created_at"),
+            "scan": serialized,
+        })
+
+    sections = [
+        {"key": "releases", "label": "Releases", "items": release_items},
+        {"key": "content_id", "label": "Content ID", "items": content_items},
+        {"key": "tickets", "label": "Support", "items": ticket_items},
+        {"key": "acrcloud", "label": "ACRCloud", "items": acr_items},
+    ]
+    return {
+        "sections": sections,
+        "total": sum(len(section["items"]) for section in sections),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @api_router.post("/admin/acrcloud-scans")
 async def create_admin_acrcloud_scan(
     request: Request,
@@ -24253,7 +24364,7 @@ async def get_youtube_resolution_center(request: Request):
     recent_logs = await db.audit_logs.find(
         {"department": "Content ID"},
         {"_id": 0},
-    ).sort("occurred_at", -1).to_list(20)
+    ).sort("occurred_at", -1).to_list(100)
 
     pending_count = sum(1 for case in serialized_cases if (case.get("status") or "").upper() == "CLEARING")
     application_count = sum(1 for case in serialized_cases if case.get("type") == "application")

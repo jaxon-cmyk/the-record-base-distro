@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import {
   ArrowRight,
+  AlertTriangle,
   Banknote,
   BarChart3,
   BellRing,
@@ -33,6 +34,7 @@ const sections = [
     description: 'Day-to-day release review, queue management, and delivery workflows.',
     items: [
       { label: 'Boardroom Overview', href: '/admin/boardroom', icon: LayoutDashboard, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.boardroom },
+      { label: 'Needs Attention', href: '/admin/needs-attention', icon: AlertTriangle, tone: 'from-amber-500/20 to-yellow-400/10', roles: adminPanelRoles.needsAttention },
       { label: 'Queue', href: '/admin/queue', icon: FolderKanban, tone: 'from-blue-500/20 to-sky-400/10', roles: adminPanelRoles.queue },
       { label: 'Releases', href: '/admin/releases', icon: Headphones, tone: 'from-violet-500/20 to-fuchsia-400/10', roles: adminPanelRoles.releaseManager },
       { label: 'Catalog Import', href: '/admin/releases?tool=catalog-import', icon: FileSearch, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.releaseManager },

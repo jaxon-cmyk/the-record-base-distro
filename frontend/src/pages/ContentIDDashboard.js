@@ -27,6 +27,50 @@ const getContentIdStatusClass = (status) => ({
   REJECTED: 'border-red-400/30 bg-red-400/10 text-red-200',
 }[status] || 'border-white/10 bg-white/5 text-gray-300');
 
+const contentIdStages = [
+  { key: 'submitted', label: 'Submitted' },
+  { key: 'audio_scanned', label: 'Audio Scanned' },
+  { key: 'admin_review', label: 'Admin Review' },
+  { key: 'sent', label: 'Sent To Content ID' },
+];
+
+function getContentIdStageState(item, key) {
+  const status = item?.status;
+  const acrStatus = item?.content_id_acrcloud_status;
+  if (key === 'submitted') return 'done';
+  if (key === 'audio_scanned') {
+    if (['passed', 'matched', 'unavailable'].includes(acrStatus)) return 'done';
+    if (['queued', 'scanning'].includes(acrStatus)) return 'current';
+    return 'pending';
+  }
+  if (key === 'admin_review') {
+    if (status === 'SOURCEAUDIO_SUBMITTED') return 'done';
+    return status === 'CLEARING' || status === 'CONTENT_ID_ACCEPTED' ? 'current' : 'pending';
+  }
+  if (key === 'sent') return status === 'SOURCEAUDIO_SUBMITTED' ? 'done' : 'pending';
+  return 'pending';
+}
+
+function ContentIdStages({ item }) {
+  return (
+    <div className="mt-3 grid gap-2 sm:grid-cols-4">
+      {contentIdStages.map((stage) => {
+        const state = getContentIdStageState(item, stage.key);
+        const stateClass = state === 'done'
+          ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+          : state === 'current'
+            ? 'border-amber-400/30 bg-amber-500/10 text-amber-200'
+            : 'border-white/10 bg-white/5 text-gray-500';
+        return (
+          <div key={stage.key} className={`rounded-lg border px-2 py-2 text-xs ${stateClass}`}>
+            {stage.label}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function normalizeTrackTitle(value) {
   return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -442,6 +486,7 @@ export default function ContentIDDashboard() {
                       </div>
                       <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
                       <p className="mt-1 text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
+                      <ContentIdStages item={item} />
                       <p className="mt-1 text-xs text-gray-500">
                         Audio: {item.content_id_audio_source === 'upload' ? item.content_id_audio_original_filename || 'Uploaded for Content ID' : 'Using release audio'}
                       </p>
@@ -467,6 +512,7 @@ export default function ContentIDDashboard() {
                       <div>
                         <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
                         <p className="text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
+                        <ContentIdStages item={item} />
                         <AcrCloudSummary item={item} />
                       </div>
                       <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
