@@ -54,7 +54,7 @@ const sections = [
     title: 'Security',
     description: 'Claims, compliance, and rights-clearance tooling.',
     items: [
-      { label: 'Content ID', href: '/admin/content-id', icon: Video, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.contentId },
+      { label: 'Content ID Apps', href: '/admin/content-id', icon: Video, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.contentId },
     ],
   },
   {

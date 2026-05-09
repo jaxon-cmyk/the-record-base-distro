@@ -13156,23 +13156,259 @@ async def log_audit_event(
 
 YOUTUBE_RESOLUTION_STATUS_LABELS = {
     "CLEARING": "Clearing",
+    "CONTENT_ID_ACCEPTED": "Accepted",
+    "SOURCEAUDIO_SUBMITTED": "Submitted to SourceAudio",
+    "REJECTED": "Rejected",
     "WHITELISTED": "Whitelisted",
     "DISPUTE_RESOLVED": "Dispute Resolved",
 }
 
 YOUTUBE_RESOLUTION_TYPE_LABELS = {
+    "application": "Content ID Application",
     "whitelist": "Whitelist Request",
     "dispute": "Dispute",
 }
 
 YOUTUBE_CONTENT_ID_PARTNER_EMAIL = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_EMAIL") or "").strip() or None
 YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK") or "").strip() or None
+SOURCEAUDIO_BASE_URL = (os.environ.get("SOURCEAUDIO_BASE_URL") or "https://therecordbase.sourceaudio.com").strip().rstrip("/")
+SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.get("SOURCEAUDIO_TOKEN") or "").strip()
+SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claims").strip() or "/api/contentid/claims"
+SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3,wav").strip()
+SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "").strip()
+
+
+def _sourceaudio_error_detail(response_data: Any, fallback: str = "SourceAudio request failed.") -> str:
+    if isinstance(response_data, dict):
+        error_obj = response_data.get("error")
+        if isinstance(error_obj, dict):
+            return error_obj.get("error") or error_obj.get("msg") or error_obj.get("reason") or fallback
+        if isinstance(response_data.get("error"), str):
+            return response_data["error"]
+        if response_data.get("reason"):
+            return str(response_data["reason"])
+    return fallback
+
+
+async def sourceaudio_request(endpoint: str, payload: dict) -> Any:
+    if not SOURCEAUDIO_API_TOKEN:
+        raise HTTPException(status_code=500, detail="SourceAudio API token is not configured.")
+    if not SOURCEAUDIO_BASE_URL:
+        raise HTTPException(status_code=500, detail="SourceAudio base URL is not configured.")
+
+    normalized_endpoint = endpoint if endpoint.startswith("/") else f"/{endpoint}"
+    request_payload = {**(payload or {}), "token": SOURCEAUDIO_API_TOKEN}
+
+    def _post() -> tuple[int, Any]:
+        response = requests.post(
+            f"{SOURCEAUDIO_BASE_URL}{normalized_endpoint}",
+            json=request_payload,
+            timeout=30,
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            data = {"error": response.text}
+        return response.status_code, data
+
+    status_code, response_data = await asyncio.to_thread(_post)
+    if status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=_sourceaudio_error_detail(response_data, f"SourceAudio returned HTTP {status_code}."),
+        )
+
+    if isinstance(response_data, dict):
+        error_obj = response_data.get("error")
+        if response_data.get("error_code") or isinstance(error_obj, dict):
+            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(response_data))
+
+    return response_data
+
+
+def _flatten_sourceaudio_import_payload(payload: dict) -> dict:
+    flattened = {}
+    for key, value in (payload or {}).items():
+        if value in (None, ""):
+            continue
+        if key == "meta" and isinstance(value, dict):
+            for meta_key, meta_value in value.items():
+                if meta_value not in (None, ""):
+                    flattened[f"meta[{meta_key}]"] = str(meta_value)
+        else:
+            flattened[key] = str(value)
+    return flattened
+
+
+async def sourceaudio_import_request(endpoint: str, payload: dict) -> Any:
+    if not SOURCEAUDIO_API_TOKEN:
+        raise HTTPException(status_code=500, detail="SourceAudio API token is not configured.")
+    if not SOURCEAUDIO_BASE_URL:
+        raise HTTPException(status_code=500, detail="SourceAudio base URL is not configured.")
+
+    normalized_endpoint = endpoint if endpoint.startswith("/") else f"/{endpoint}"
+    request_payload = _flatten_sourceaudio_import_payload({**(payload or {}), "token": SOURCEAUDIO_API_TOKEN})
+
+    def _post() -> tuple[int, Any]:
+        response = requests.post(
+            f"{SOURCEAUDIO_BASE_URL}{normalized_endpoint}",
+            data=request_payload,
+            timeout=60,
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            data = {"error": response.text}
+        return response.status_code, data
+
+    status_code, response_data = await asyncio.to_thread(_post)
+    if status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=_sourceaudio_error_detail(response_data, f"SourceAudio returned HTTP {status_code}."),
+        )
+    if isinstance(response_data, dict):
+        error_obj = response_data.get("error")
+        if response_data.get("error_code") or isinstance(error_obj, dict):
+            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(response_data))
+    return response_data
+
+
+def _sourceaudio_names(values: Any) -> str:
+    if not isinstance(values, list):
+        return str(values or "").strip()
+    names = []
+    for value in values:
+        if isinstance(value, dict):
+            name = str(value.get("name") or value.get("artist_name") or "").strip()
+        else:
+            name = str(value or "").strip()
+        if name:
+            names.append(name)
+    return ", ".join(names)
+
+
+def _sourceaudio_track_audio_url(release: dict, track: dict) -> str:
+    audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
+    if audio_url:
+        return audio_url
+    audio_path = resolve_track_audio_path(str(release.get("id") or ""), track)
+    if audio_path:
+        return build_public_upload_url(audio_path)
+    release_tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    if release_tracks and track == release_tracks[0]:
+        release_audio_path = resolve_release_audio_path(release)
+        if release_audio_path:
+            return build_public_upload_url(release_audio_path)
+    return ""
+
+
+def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> dict:
+    release_date = str(release.get("release_date") or "").strip()
+    if release_date:
+        release_date = release_date[:10]
+    artist_name = (
+        _sourceaudio_names(track.get("primary_artists"))
+        or _sourceaudio_names(release.get("primary_artists"))
+        or str(release.get("artist_name") or "").strip()
+    )
+    featured = _sourceaudio_names(track.get("featured_artists"))
+    title = str(track.get("title") or release.get("title") or "Untitled Track").strip()
+    meta = {
+        "Title": title,
+        "Album": str(release.get("title") or title).strip(),
+        "Artist": artist_name,
+        "ISRC": sanitize_export_code(track.get("isrc") or release.get("isrc")),
+        "Release Date": release_date,
+        "Label": get_release_display_label(release),
+        "Filename": Path(urlparse(audio_url).path).name or f"{slugify_text(title) or 'track'}.wav",
+    }
+    if featured:
+        meta["Featuring"] = featured
+    artwork_url = build_public_upload_url(release.get("artwork_path"))
+    if artwork_url:
+        meta["Album Artwork"] = artwork_url
+        artwork_suffix = Path(urlparse(artwork_url).path).suffix.lower().lstrip(".")
+        if artwork_suffix in {"jpg", "jpeg", "gif", "png"}:
+            meta["Album Artwork Type"] = "jpg" if artwork_suffix == "jpeg" else artwork_suffix
+    return {key: value for key, value in meta.items() if value not in (None, "")}
+
+
+async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict) -> dict:
+    release_id = case_doc.get("release_id")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="This application is not linked to a release.")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+
+    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    if not tracks:
+        tracks = [{
+            "track_number": 1,
+            "title": release.get("title") or "Untitled Track",
+            "audio_path": release.get("audio_path"),
+            "audio_url": build_public_upload_url(release.get("audio_path")),
+            "isrc": release.get("isrc"),
+            "primary_artists": release.get("primary_artists"),
+        }]
+
+    job_name = f"Content ID - {release.get('title') or release_id} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
+    owner_email = case_doc.get("rights_owner_email") or case_doc.get("label_email") or case_doc.get("created_by_email") or ""
+    create_job_payload = {"name": job_name}
+    if owner_email:
+        create_job_payload["email"] = owner_email
+    job_response = await sourceaudio_import_request("/api/import/createJob", create_job_payload)
+    job_id = job_response.get("job_id") if isinstance(job_response, dict) else None
+    if not job_id:
+        raise HTTPException(status_code=502, detail="SourceAudio did not return an import job ID.")
+
+    upload_results = []
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        audio_url = _sourceaudio_track_audio_url(release, track)
+        if not audio_url:
+            raise HTTPException(status_code=400, detail=f"Track {track.get('track_number') or ''} is missing an externally reachable audio URL.")
+        upload_payload = {
+            "url": audio_url,
+            "job_id": job_id,
+            "meta": _sourceaudio_track_metadata(release, track, audio_url),
+        }
+        if SOURCEAUDIO_IMPORT_FORMATS:
+            upload_payload["formats"] = SOURCEAUDIO_IMPORT_FORMATS
+        upload_response = await sourceaudio_import_request("/api/import/upload", upload_payload)
+        upload_results.append({
+            "track_number": track.get("track_number"),
+            "track_title": track.get("title") or release.get("title"),
+            "audio_url": audio_url,
+            "upload_id": (upload_response or {}).get("upload_id") if isinstance(upload_response, dict) else None,
+            "sourceaudio_response": upload_response,
+        })
+
+    publish_payload = {"job_id": job_id}
+    if SOURCEAUDIO_IMPORT_ONCOMPLETE:
+        publish_payload["oncomplete"] = SOURCEAUDIO_IMPORT_ONCOMPLETE
+    publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload)
+
+    return {
+        "job_id": job_id,
+        "job_response": job_response,
+        "uploads": upload_results,
+        "publish_response": publish_response,
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+        "submitted_by": (admin_user.get("name") or admin_user.get("email") or "Admin").strip(),
+    }
 
 
 def normalize_youtube_resolution_status(value: Optional[str], default: str = "CLEARING") -> str:
     normalized = (value or default).strip().upper().replace(" ", "_")
     if normalized == "RESOLVED":
         return "DISPUTE_RESOLVED"
+    if normalized == "ACCEPTED":
+        return "CONTENT_ID_ACCEPTED"
+    if normalized == "SUBMITTED":
+        return "SOURCEAUDIO_SUBMITTED"
     return normalized if normalized in YOUTUBE_RESOLUTION_STATUS_LABELS else default
 
 
@@ -13216,6 +13452,17 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "channel_url": case_doc.get("channel_url"),
         "video_url": case_doc.get("video_url"),
         "claim_id": case_doc.get("claim_id"),
+        "rights_owner_name": case_doc.get("rights_owner_name"),
+        "rights_owner_email": case_doc.get("rights_owner_email"),
+        "rights_attestation": bool(case_doc.get("rights_attestation")),
+        "rights_attested_at": case_doc.get("rights_attested_at"),
+        "sourceaudio_track_id": case_doc.get("sourceaudio_track_id"),
+        "sourceaudio_submitted_at": case_doc.get("sourceaudio_submitted_at"),
+        "sourceaudio_submitted_by": case_doc.get("sourceaudio_submitted_by"),
+        "sourceaudio_import_job_id": case_doc.get("sourceaudio_import_job_id"),
+        "sourceaudio_import_uploads": case_doc.get("sourceaudio_import_uploads") or [],
+        "sourceaudio_import_publish": case_doc.get("sourceaudio_import_publish"),
+        "sourceaudio_import_error": case_doc.get("sourceaudio_import_error"),
         "processing_target": case_doc.get("processing_target"),
         "notes": case_doc.get("notes"),
         "release_id": case_doc.get("release_id"),
@@ -22172,9 +22419,56 @@ class YoutubeDisputeCreateRequest(BaseModel):
     label_email: Optional[EmailStr] = None
 
 
+class ContentIdApplicationCreateRequest(BaseModel):
+    release_id: str
+    rights_owner_name: str
+    rights_owner_email: Optional[EmailStr] = None
+    rights_attestation: bool
+    notes: Optional[str] = None
+
+
 class YoutubeResolutionUpdateRequest(BaseModel):
     status: str
     notes: Optional[str] = None
+    sourceaudio_track_id: Optional[str] = None
+
+
+class SourceAudioWhitelistChannelItem(BaseModel):
+    channel_id: str
+    release_claims: Optional[int] = 1
+    note: Optional[str] = None
+
+
+class SourceAudioWhitelistQueryRequest(BaseModel):
+    pg: Optional[int] = None
+    show: Optional[int] = None
+    channel: Optional[List[str]] = None
+
+
+class SourceAudioWhitelistChannelRequest(BaseModel):
+    channel: List[SourceAudioWhitelistChannelItem]
+
+
+class SourceAudioWhitelistRemoveRequest(BaseModel):
+    channel: List[str]
+
+
+class SourceAudioClaimsQueryRequest(BaseModel):
+    pg: Optional[int] = None
+    show: Optional[int] = None
+    claim_id: Optional[str] = None
+    video_id: Optional[str] = None
+    channel_id: Optional[str] = None
+    track_id: Optional[int] = None
+
+
+class SourceAudioClaimReleaseItem(BaseModel):
+    type: str
+    id: Any
+
+
+class SourceAudioReleaseClaimRequest(BaseModel):
+    release: List[SourceAudioClaimReleaseItem]
 
 @api_router.post("/tools/youtube-oac-request")
 async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
@@ -22304,6 +22598,144 @@ async def create_tools_content_id_dispute(data: YoutubeDisputeCreateRequest, req
         "item": serialize_youtube_resolution_case(case_doc),
     }
 
+
+@api_router.post("/tools/content-id-applications")
+async def create_tools_content_id_application(data: ContentIdApplicationCreateRequest, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+
+    release_id = (data.release_id or "").strip()
+    if not release_id:
+        raise HTTPException(status_code=400, detail="Release is required.")
+    if not data.rights_attestation:
+        raise HTTPException(status_code=400, detail="You must confirm that you own 100% of the rights.")
+
+    rights_owner_name = (data.rights_owner_name or "").strip()
+    if not rights_owner_name:
+        raise HTTPException(status_code=400, detail="Rights owner name is required.")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    release, owner = await _resolve_release_details_for_content_id(release_id)
+    existing_application = await db.youtube_content_id_cases.find_one(
+        {
+            "type": "application",
+            "release_id": release_id,
+            "$or": [
+                {"created_by_user_id": str(user.get("_id") or "")},
+                {"created_by_email": user.get("email")},
+            ],
+            "status": {"$in": ["CLEARING", "CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
+        },
+        {"_id": 0},
+    )
+    if existing_application:
+        raise HTTPException(status_code=409, detail="This song already has an active Content ID application.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    case_doc = {
+        "id": str(uuid.uuid4()),
+        "type": "application",
+        "status": "CLEARING",
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "label_name": (owner or {}).get("label_name") or release.get("label_name"),
+        "label_email": (owner or {}).get("email") or user.get("email"),
+        "rights_owner_name": rights_owner_name,
+        "rights_owner_email": (data.rights_owner_email or user.get("email") or "").strip() or None,
+        "rights_attestation": True,
+        "rights_attested_at": now,
+        "notes": (data.notes or "").strip() or None,
+        "processing_target": "sourceaudio",
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist_name": release.get("artist_name"),
+            "label_name": release.get("label_name"),
+            "owner_name": (owner or {}).get("name"),
+            "owner_email": (owner or {}).get("email"),
+        },
+        "created_by_user_id": str(user.get("_id") or ""),
+        "created_by_name": (user.get("name") or user.get("email") or "User").strip(),
+        "created_by_email": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.youtube_content_id_cases.insert_one(case_doc)
+    await log_audit_event(
+        actor_user=user,
+        action="CREATE_CONTENT_ID_APPLICATION",
+        subject=f"Content ID application for {release.get('title')}",
+        note="Artist confirmed 100% rights ownership.",
+        department="Content ID",
+    )
+    await send_admin_alert_email(
+        subject=f"New Content ID Application: {release.get('title', 'Untitled Release')}",
+        html=f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <h2 style="color: #ffffff; margin: 0 0 16px 0; font-size: 20px;">New Content ID Application</h2>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">User</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(user.get('email') or '')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Release</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(release.get('title') or 'Untitled Release')}</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Rights Owner</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(rights_owner_name)}</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights for this song.</p>
+            </div>
+        </div>
+        """,
+    )
+    await send_notification_email(
+        user["email"],
+        f"Content ID Application Received: {release.get('title', 'Your release')}",
+        """
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <p style="color: #ffffff; font-size: 14px; margin: 0;">We received your Content ID application and sent it to the acceptance queue.</p>
+        </div>
+        """
+    )
+    return {
+        "message": "Content ID application submitted",
+        "item": serialize_youtube_resolution_case(case_doc),
+    }
+
+
+@api_router.get("/tools/content-id-applications")
+async def get_my_content_id_applications(request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot use tools")
+
+    user_id = str(user.get("_id") or "")
+    user_email = user.get("email")
+    scope_query = get_release_scope_query(user)
+    accessible_releases = await db.releases.find(scope_query, {"_id": 0, "id": 1}).to_list(1000)
+    accessible_release_ids = [release.get("id") for release in accessible_releases if release.get("id")]
+    ownership_filters = [{"created_by_user_id": user_id}]
+    if user_email:
+        ownership_filters.append({"created_by_email": user_email})
+    if accessible_release_ids:
+        ownership_filters.append({"release_id": {"$in": accessible_release_ids}})
+    query = {
+        "type": "application",
+        "$or": ownership_filters,
+    }
+    cases = await db.youtube_content_id_cases.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    serialized_cases = [serialize_youtube_resolution_case(case) for case in cases]
+    return {
+        "items": serialized_cases,
+        "count": len(serialized_cases),
+        "has_content_id_access": any(
+            (case.get("status") or "").upper() in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"}
+            for case in serialized_cases
+        ),
+    }
+
+
 @api_router.post("/tools/spotify-verification-request")
 async def spotify_verification_request(data: SpotifyVerificationRequest, request: Request):
     user = await get_current_user(request)
@@ -22416,7 +22848,7 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
         raise HTTPException(status_code=403, detail="Access denied")
 
     request_type = (data.request_type or "").strip().lower()
-    if request_type not in {"content_id", "social_media_back", "spotify_promo", "playlist_pitch"}:
+    if request_type not in {"spotify_promo", "playlist_pitch"}:
         raise HTTPException(status_code=400, detail="Unsupported request type")
 
     details = data.details.strip()
@@ -22436,8 +22868,6 @@ async def create_generic_special_access_request(data: GenericSpecialAccessCreate
     }
     await db.special_access_requests.insert_one(request_doc)
     request_labels = {
-        "content_id": "Content ID Dispute",
-        "social_media_back": "Social Media Pack",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritizing",
     }
@@ -22607,6 +23037,7 @@ async def get_youtube_resolution_center(request: Request):
     ).sort("occurred_at", -1).to_list(20)
 
     pending_count = sum(1 for case in serialized_cases if (case.get("status") or "").upper() == "CLEARING")
+    application_count = sum(1 for case in serialized_cases if case.get("type") == "application")
     whitelist_count = sum(1 for case in serialized_cases if case.get("type") == "whitelist")
     dispute_count = sum(1 for case in serialized_cases if case.get("type") == "dispute")
 
@@ -22614,10 +23045,121 @@ async def get_youtube_resolution_center(request: Request):
         "items": serialized_cases,
         "count": len(serialized_cases),
         "pending_count": pending_count,
+        "application_count": application_count,
         "whitelist_count": whitelist_count,
         "dispute_count": dispute_count,
         "audit_log": recent_logs,
     }
+
+
+@api_router.post("/admin/sourceaudio/whitelist/query")
+async def query_sourceaudio_whitelist(data: SourceAudioWhitelistQueryRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    payload = data.model_dump(exclude_none=True)
+    if payload.get("show") is not None:
+        payload["show"] = max(1, min(int(payload["show"]), 100))
+    return await sourceaudio_request("/api/contentid/whitelist", payload)
+
+
+@api_router.post("/admin/sourceaudio/whitelist")
+async def add_sourceaudio_whitelist_channels(data: SourceAudioWhitelistChannelRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    channels = []
+    for item in data.channel:
+        channel_id = (item.channel_id or "").strip()
+        if not channel_id:
+            continue
+        channels.append({
+            "channel_id": channel_id,
+            "release_claims": "1" if int(item.release_claims or 0) else "0",
+            "note": (item.note or "").strip() or "Added from The Record Base admin.",
+        })
+    if not channels:
+        raise HTTPException(status_code=400, detail="At least one YouTube channel ID is required.")
+
+    result = await sourceaudio_request("/api/contentid/whitelistChannel", {"channel": channels})
+    await log_audit_event(
+        actor_user=user,
+        action="SOURCEAUDIO_WHITELIST_ADD",
+        subject=f"SourceAudio whitelist add for {', '.join(channel['channel_id'] for channel in channels[:3])}",
+        note=f"{len(channels)} channel(s)",
+        department="Content ID",
+    )
+    return result
+
+
+@api_router.post("/admin/sourceaudio/whitelist/remove")
+async def remove_sourceaudio_whitelist_channels(data: SourceAudioWhitelistRemoveRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    channels = [channel.strip() for channel in data.channel if channel and channel.strip()]
+    if not channels:
+        raise HTTPException(status_code=400, detail="At least one YouTube channel ID is required.")
+
+    result = await sourceaudio_request("/api/contentid/whitelistRemove", {"channel": channels})
+    await log_audit_event(
+        actor_user=user,
+        action="SOURCEAUDIO_WHITELIST_REMOVE",
+        subject=f"SourceAudio whitelist remove for {', '.join(channels[:3])}",
+        note=f"{len(channels)} channel(s)",
+        department="Content ID",
+    )
+    return result
+
+
+@api_router.post("/admin/sourceaudio/claims/query")
+async def query_sourceaudio_claims(data: SourceAudioClaimsQueryRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    payload = data.model_dump(exclude_none=True)
+    if payload.get("show") is not None:
+        payload["show"] = max(1, min(int(payload["show"]), 100))
+    for key in ("claim_id", "video_id", "channel_id"):
+        if payload.get(key):
+            payload[key] = str(payload[key]).strip()
+
+    try:
+        return await sourceaudio_request(SOURCEAUDIO_CLAIMS_ENDPOINT, payload)
+    except HTTPException:
+        if SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") == "/api/contentid/claims":
+            return await sourceaudio_request("/api/contentid/claim", payload)
+        raise
+
+
+@api_router.post("/admin/sourceaudio/claims/release")
+async def release_sourceaudio_claims(data: SourceAudioReleaseClaimRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    releases = []
+    for item in data.release:
+        release_type = (item.type or "").strip().lower()
+        if release_type not in {"claim", "video", "track", "channel"}:
+            raise HTTPException(status_code=400, detail="Release type must be claim, video, track, or channel.")
+        release_id = item.id
+        if isinstance(release_id, str):
+            release_id = release_id.strip()
+        if release_id in ("", None):
+            raise HTTPException(status_code=400, detail="Release ID is required.")
+        releases.append({"type": release_type, "id": release_id})
+    if not releases:
+        raise HTTPException(status_code=400, detail="At least one claim release target is required.")
+
+    result = await sourceaudio_request("/api/contentid/releaseClaim", {"release": releases})
+    await log_audit_event(
+        actor_user=user,
+        action="SOURCEAUDIO_CLAIM_RELEASE",
+        subject=f"SourceAudio claim release by {releases[0]['type']} {releases[0]['id']}",
+        note=f"{len(releases)} target(s)",
+        department="Content ID",
+    )
+    return result
 
 
 @api_router.post("/admin/youtube-resolution/whitelist")
@@ -22788,10 +23330,13 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         raise HTTPException(status_code=404, detail="Content ID case not found")
 
     normalized_status = normalize_youtube_resolution_status(data.status)
-    if case_doc.get("type") == "whitelist" and normalized_status != "WHITELISTED":
+    case_type = (case_doc.get("type") or "").strip().lower()
+    if case_type == "whitelist" and normalized_status != "WHITELISTED":
         raise HTTPException(status_code=400, detail="Whitelist requests can only be marked Whitelisted.")
-    if case_doc.get("type") == "dispute" and normalized_status != "DISPUTE_RESOLVED":
+    if case_type == "dispute" and normalized_status != "DISPUTE_RESOLVED":
         raise HTTPException(status_code=400, detail="Disputes can only be marked Dispute Resolved.")
+    if case_type == "application" and normalized_status not in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED", "REJECTED"}:
+        raise HTTPException(status_code=400, detail="Applications can only be accepted, submitted to SourceAudio, or rejected.")
 
     now = datetime.now(timezone.utc).isoformat()
     resolved_by_name = (user.get("name") or user.get("email") or "Admin").strip()
@@ -22803,12 +23348,66 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         "resolved_by_email": user.get("email"),
         "updated_at": now,
     }
+    sourceaudio_track_id = (data.sourceaudio_track_id or "").strip()
+    if case_type == "application" and normalized_status == "SOURCEAUDIO_SUBMITTED":
+        if case_doc.get("sourceaudio_import_job_id") and case_doc.get("sourceaudio_import_uploads"):
+            sourceaudio_import = {
+                "job_id": case_doc.get("sourceaudio_import_job_id"),
+                "uploads": case_doc.get("sourceaudio_import_uploads") or [],
+                "publish_response": case_doc.get("sourceaudio_import_publish"),
+                "submitted_at": case_doc.get("sourceaudio_submitted_at") or now,
+                "submitted_by": case_doc.get("sourceaudio_submitted_by") or resolved_by_name,
+            }
+        else:
+            try:
+                sourceaudio_import = await submit_content_id_case_to_sourceaudio(case_doc, user)
+            except HTTPException as exc:
+                await db.youtube_content_id_cases.update_one(
+                    {"id": case_id},
+                    {"$set": {
+                        "sourceaudio_import_error": str(exc.detail),
+                        "updated_at": now,
+                    }},
+                )
+                raise
+            except Exception as exc:
+                logger.exception("Failed to submit Content ID application to SourceAudio")
+                await db.youtube_content_id_cases.update_one(
+                    {"id": case_id},
+                    {"$set": {
+                        "sourceaudio_import_error": str(exc),
+                        "updated_at": now,
+                    }},
+                )
+                raise HTTPException(status_code=502, detail="SourceAudio import failed.") from exc
+
+        first_upload_id = next(
+            (
+                str(upload.get("upload_id"))
+                for upload in (sourceaudio_import.get("uploads") or [])
+                if upload.get("upload_id")
+            ),
+            "",
+        )
+        update_doc["sourceaudio_track_id"] = sourceaudio_track_id or first_upload_id or None
+        update_doc["sourceaudio_import_job_id"] = sourceaudio_import.get("job_id")
+        update_doc["sourceaudio_import_uploads"] = sourceaudio_import.get("uploads") or []
+        update_doc["sourceaudio_import_publish"] = sourceaudio_import.get("publish_response")
+        update_doc["sourceaudio_import_error"] = None
+        update_doc["sourceaudio_submitted_at"] = sourceaudio_import.get("submitted_at") or now
+        update_doc["sourceaudio_submitted_by"] = sourceaudio_import.get("submitted_by") or resolved_by_name
     await db.youtube_content_id_cases.update_one({"id": case_id}, {"$set": update_doc})
 
     updated_case = {**case_doc, **update_doc}
     await log_audit_event(
         actor_user=user,
-        action="RESOLVE_WHITELIST" if case_doc.get("type") == "whitelist" else "RESOLVE_DISPUTE",
+        action=(
+            "RESOLVE_WHITELIST"
+            if case_type == "whitelist"
+            else "UPDATE_CONTENT_ID_APPLICATION"
+            if case_type == "application"
+            else "RESOLVE_DISPUTE"
+        ),
         subject=f"YouTube {case_doc.get('type')} case for {(case_doc.get('release_title') or case_doc.get('release', {}).get('title') or case_doc.get('channel_url') or 'case')}",
         note=data.notes,
         department="Content ID",
@@ -28532,8 +29131,6 @@ async def update_special_access_request(request_id: str, request: Request, statu
         "youtube_oac": "YouTube OAC",
         "spotify_verification": "Spotify for Artists Verification",
         "fixer_request": "Fixer Tool",
-        "content_id": "Content ID Dispute",
-        "social_media_back": "Social Media Pack",
         "spotify_promo": "Spotify Promo Campaign",
         "playlist_pitch": "Spotify Playlist Prioritization",
     }

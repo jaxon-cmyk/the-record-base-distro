@@ -426,6 +426,8 @@ export const toolsAPI = {
   spotifyVerificationRequest: (spotifyUri, releaseId) => 
     api.post('/tools/spotify-verification-request', { spotify_uri: spotifyUri, release_id: releaseId }),
   createContentIdDispute: (data) => api.post('/tools/content-id-dispute', data),
+  createContentIdApplication: (data) => api.post('/tools/content-id-applications', data),
+  getContentIdApplications: () => api.get('/tools/content-id-applications'),
   fixerRequest: (data) => api.post('/tools/fixer-request', data),
   createSpecialAccessRequest: (data) => api.post('/tools/special-access-request', data),
   getLyrics: () => api.get('/tools/lyrics'),
@@ -630,6 +632,11 @@ export const adminAPI = {
   createYoutubeDisputeRequest: (data) => api.post('/admin/youtube-resolution/disputes', data),
   generateYoutubeReleaseOfClaim: (caseId) => api.post(`/admin/youtube-resolution/${caseId}/release-of-claim`),
   resolveYoutubeResolutionCase: (caseId, data) => api.post(`/admin/youtube-resolution/${caseId}/resolve`, data),
+  querySourceAudioWhitelist: (data) => api.post('/admin/sourceaudio/whitelist/query', data),
+  addSourceAudioWhitelist: (data) => api.post('/admin/sourceaudio/whitelist', data),
+  removeSourceAudioWhitelist: (data) => api.post('/admin/sourceaudio/whitelist/remove', data),
+  querySourceAudioClaims: (data) => api.post('/admin/sourceaudio/claims/query', data),
+  releaseSourceAudioClaims: (data) => api.post('/admin/sourceaudio/claims/release', data),
   uploadSiteStaffImage: (file) => {
     const formData = new FormData();
     formData.append('file', file);
