@@ -13254,14 +13254,14 @@ async def sourceaudio_request(endpoint: str, payload: dict) -> Any:
     logger.info("SourceAudio import %s response status=%s body=%s", normalized_endpoint, status_code, _sourceaudio_error_detail(response_data, str(response_data)) if status_code >= 400 else str(response_data)[:500])
     if status_code >= 400:
         raise HTTPException(
-            status_code=502,
+            status_code=400,
             detail=_sourceaudio_error_detail(response_data, f"SourceAudio returned HTTP {status_code}."),
         )
 
     if isinstance(response_data, dict):
         error_obj = response_data.get("error")
         if response_data.get("error_code") or isinstance(error_obj, dict):
-            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(response_data))
+            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(response_data))
 
     return response_data
 
@@ -13304,16 +13304,16 @@ async def sourceaudio_import_request(endpoint: str, payload: dict) -> Any:
     try:
         status_code, response_data = await asyncio.to_thread(_post)
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach SourceAudio import API: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"Could not reach SourceAudio import API: {exc}") from exc
     if status_code >= 400:
         raise HTTPException(
-            status_code=502,
+            status_code=400,
             detail=_sourceaudio_error_detail(response_data, f"SourceAudio returned HTTP {status_code}."),
         )
     if isinstance(response_data, dict):
         error_obj = response_data.get("error")
         if response_data.get("error_code") or isinstance(error_obj, dict):
-            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(response_data))
+            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(response_data))
     return response_data
 
 
@@ -13510,7 +13510,7 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
     job_response = await sourceaudio_import_request("/api/import/createJob", create_job_payload)
     job_id = job_response.get("job_id") if isinstance(job_response, dict) else None
     if not job_id:
-        raise HTTPException(status_code=502, detail="SourceAudio did not return an import job ID.")
+        raise HTTPException(status_code=400, detail="SourceAudio did not return an import job ID.")
 
     upload_results = []
     for track in tracks:
@@ -13530,10 +13530,10 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
             upload_payload["formats"] = SOURCEAUDIO_IMPORT_FORMATS
         upload_response = await sourceaudio_import_request("/api/import/upload", upload_payload)
         if isinstance(upload_response, dict) and upload_response.get("error"):
-            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(upload_response, "SourceAudio upload failed."))
+            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(upload_response, "SourceAudio upload failed."))
         upload_id = (upload_response or {}).get("upload_id") if isinstance(upload_response, dict) else None
         if not upload_id:
-            raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(upload_response, "SourceAudio did not return an upload ID."))
+            raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(upload_response, "SourceAudio did not return an upload ID."))
         upload_results.append({
             "track_number": track.get("track_number"),
             "track_title": track.get("title") or release.get("title"),
@@ -13548,7 +13548,7 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
         publish_payload["oncomplete"] = SOURCEAUDIO_IMPORT_ONCOMPLETE
     publish_response = await sourceaudio_import_request("/api/import/publish", publish_payload)
     if isinstance(publish_response, dict) and publish_response.get("error"):
-        raise HTTPException(status_code=502, detail=_sourceaudio_error_detail(publish_response, "SourceAudio publish failed."))
+        raise HTTPException(status_code=400, detail=_sourceaudio_error_detail(publish_response, "SourceAudio publish failed."))
 
     return {
         "job_id": job_id,
@@ -23645,7 +23645,7 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
                         "updated_at": now,
                     }},
                 )
-                raise HTTPException(status_code=502, detail="SourceAudio import failed.") from exc
+                raise HTTPException(status_code=400, detail=f"SourceAudio import failed: {exc}") from exc
 
         first_upload_id = next(
             (
