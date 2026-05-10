@@ -12978,11 +12978,6 @@ def calculate_age(dob_value: Optional[str]) -> Optional[int]:
 
 def normalize_tier_title(value: Optional[str]) -> str:
     normalized = (value or "").strip()
-    if not normalized:
-        return ""
-    letters = "".join(re.findall(r"[A-Za-z]", normalized))
-    if len(letters) >= 5 and letters == letters.upper() and letters != letters.lower():
-        raise HTTPException(status_code=400, detail="Song title cannot be written in all caps")
     return normalized
 
 

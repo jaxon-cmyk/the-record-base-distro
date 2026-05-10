@@ -588,16 +588,10 @@ export default function Upload({ enterpriseMode = false }) {
   }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, videoDistributionPaid]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
-  const hasInvalidAllCaps = (value) => {
-    const letters = (value.match(/[A-Za-z]/g) || []).join('');
-    if (letters.length < 5) return false;
-    return letters === letters.toUpperCase() && letters !== letters.toLowerCase();
-  };
-  const getMetadataValidationError = (label, value, options = {}) => {
+  const getMetadataValidationError = (label, value) => {
     const trimmed = (value || '').trim();
     if (!trimmed) return '';
     if (containsEmoji(trimmed)) return `${label} cannot contain emojis`;
-    if (!options.allowAllCaps && hasInvalidAllCaps(trimmed)) return `${label} cannot be written in all caps`;
     if (forbiddenTitlePhrases.some((phrase) => trimmed.toLowerCase().includes(phrase))) {
       return `${label} cannot contain words like "Exclusive" or "Produced by"`;
     }
@@ -1295,7 +1289,7 @@ export default function Upload({ enterpriseMode = false }) {
           return false;
         }
         for (const artist of primaryArtists) {
-          const artistError = getMetadataValidationError('Artist name', artist.name, { allowAllCaps: true });
+          const artistError = getMetadataValidationError('Artist name', artist.name);
           if (artistError) {
             setError(artistError);
             return false;
