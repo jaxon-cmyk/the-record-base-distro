@@ -106,6 +106,89 @@ function youtubeChannelUrl(channelId) {
   return id ? `https://www.youtube.com/channel/${encodeURIComponent(id)}` : '';
 }
 
+function sourceAudioErrorMessage(error) {
+  if (!error) return '';
+  if (typeof error === 'string') return error;
+  return error.error || error.msg || error.reason || 'SourceAudio returned an error.';
+}
+
+function ReleaseResultSummary({ result }) {
+  if (!result) return null;
+  const rows = Array.isArray(result) ? result : [];
+  return (
+    <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+      {rows.length === 0 ? (
+        <p className="rounded-md border border-white/5 bg-surface px-3 py-2 text-sm text-gray-400">No unreleased claims were found.</p>
+      ) : (
+        <div className="space-y-3">
+          {rows.map((row) => (
+            <div key={`${row.type || 'claim'}-${row.id || row.error?.error}`} className="rounded-md border border-white/5 bg-surface px-3 py-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="break-all text-sm text-white">{row.type || 'claim'}: {row.id || 'N/A'}</p>
+                <span className={`rounded-full border px-2 py-0.5 text-xs ${row.success ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-red-400/30 bg-red-400/10 text-red-200'}`}>
+                  {row.success ? 'Released' : 'Failed'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-gray-500">{row.claim_total ?? 0} claim{row.claim_total === 1 ? '' : 's'} matched</p>
+              {Array.isArray(row.released_videos) && row.released_videos.length > 0 && (
+                <div className="mt-3 space-y-2">
+                  {row.released_videos.map((video) => (
+                    <div key={video.video_id || video.claim_id} className="rounded-md border border-emerald-400/15 bg-emerald-500/10 px-3 py-2">
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                        {video.video_id ? (
+                          <a
+                            href={youtubeVideoUrl(video.video_id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-emerald-100 hover:text-[#66a8ff]"
+                          >
+                            <span className="truncate">{video.video_title || video.video_id}</span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          </a>
+                        ) : (
+                          <p className="text-sm font-medium text-emerald-100">{video.video_title || 'Released claim'}</p>
+                        )}
+                        <span className={`w-fit rounded-full border px-2 py-0.5 text-xs ${video.success === 0 ? 'border-red-400/30 bg-red-500/10 text-red-200' : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'}`}>
+                          {video.success === 0 ? 'Release failed' : 'Released'}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400">
+                        <span>Claim {video.claim_id || 'N/A'}</span>
+                        {video.channel_id ? (
+                          <a href={youtubeChannelUrl(video.channel_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all hover:text-[#66a8ff]">
+                            Channel {video.channel_id}
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span>Channel N/A</span>
+                        )}
+                      </div>
+                      {video.error && <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{sourceAudioErrorMessage(video.error)}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(row.result) && row.result.length > 0 && (!row.released_videos || row.released_videos.length === 0) && (
+                <div className="mt-3 space-y-2">
+                  {row.result.map((claim) => (
+                    <div key={claim.claim_id || claim.error?.error || claim.error?.msg} className="rounded-md border border-white/5 bg-black/20 px-3 py-2">
+                      <p className={claim.success ? 'text-sm text-emerald-200' : 'text-sm text-red-200'}>
+                        Claim {claim.claim_id || 'N/A'} {claim.success ? 'released' : 'failed'}
+                      </p>
+                      {claim.error && <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{sourceAudioErrorMessage(claim.error)}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {row.error && <p className="mt-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{sourceAudioErrorMessage(row.error)}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AcrCloudSummary({ item }) {
   const status = item?.content_id_acrcloud_status;
   if (!status) return null;
@@ -568,12 +651,12 @@ export default function ContentIDDashboard() {
                     {claimsResult && (
                       <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                         {claimsResult.error ? (
-                          <p className="text-sm text-red-300">{claimsResult.error}</p>
-                        ) : (claimsResult.claim || []).length === 0 ? (
+                          <p className="text-sm text-red-300">{sourceAudioErrorMessage(claimsResult.error) || claimsResult.error}</p>
+                        ) : ((claimsResult.claim || claimsResult.claims || []).length === 0) ? (
                           <p className="text-sm text-gray-400">No claims found for that search.</p>
                         ) : (
                           <div className="space-y-2">
-                            {(claimsResult.claim || []).map((claim) => (
+                            {(claimsResult.claim || claimsResult.claims || []).map((claim) => (
                               <div key={claim.claim_id || claim.video_id} className="rounded-md border border-white/5 bg-surface px-3 py-2">
                                 {claim.video_id ? (
                                   <a
@@ -647,17 +730,7 @@ export default function ContentIDDashboard() {
                       {dashboardWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
                       Release Claim
                     </Button>
-                    {releaseResult && (
-                      <div className="rounded-lg border border-white/10 bg-black/20 p-4">
-                        {(Array.isArray(releaseResult) ? releaseResult : []).map((row) => (
-                          <div key={`${row.type || 'claim'}-${row.id || row.error?.error}`} className="rounded-md border border-white/5 bg-surface px-3 py-2">
-                            <p className={row.success ? 'text-sm text-emerald-300' : 'text-sm text-red-300'}>
-                              {row.success ? 'Claim release sent successfully.' : row.error?.error || row.error?.msg || 'Claim release failed.'}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <ReleaseResultSummary result={releaseResult} />
                   </div>
                 </div>
               </section>

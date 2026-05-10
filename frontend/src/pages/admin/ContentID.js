@@ -248,10 +248,13 @@ function WhitelistSummary({ result }) {
 
 function ClaimsSummary({ result }) {
   if (!result) return null;
-  const claims = Array.isArray(result.claim) ? result.claim : [];
+  const claims = Array.isArray(result.claim) ? result.claim : Array.isArray(result.claims) ? result.claims : [];
+  const errorMessage = result.error?.error || result.error?.msg || result.error?.reason || (typeof result.error === 'string' ? result.error : '');
   return (
     <ResultShell title="Claims Result">
-      {claims.length === 0 ? (
+      {errorMessage ? (
+        <EmptyResult>{errorMessage}</EmptyResult>
+      ) : claims.length === 0 ? (
         <EmptyResult>No SourceAudio claims found.</EmptyResult>
       ) : (
         <div className="space-y-2">
@@ -321,6 +324,56 @@ function ReleaseSummary({ result }) {
                 </span>
               </div>
               <p className="mt-1 text-xs text-gray-500">{row.claim_total ?? 0} claim{row.claim_total === 1 ? '' : 's'} matched</p>
+              {Array.isArray(row.released_videos) && row.released_videos.length > 0 && (
+                <div className="mt-3 space-y-2">
+                  {row.released_videos.map((video) => (
+                    <div key={`${video.video_id || video.claim_id}`} className="rounded-md border border-emerald-400/15 bg-emerald-500/10 px-3 py-2">
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                        {video.video_id ? (
+                          <a
+                            href={youtubeVideoUrl(video.video_id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-emerald-100 hover:text-[#66a8ff]"
+                          >
+                            <span className="truncate">{video.video_title || video.video_id}</span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          </a>
+                        ) : (
+                          <p className="text-sm font-medium text-emerald-100">{video.video_title || 'Released claim'}</p>
+                        )}
+                        <span className={`w-fit rounded-full border px-2 py-0.5 text-xs ${video.success === 0 ? 'border-red-400/30 bg-red-500/10 text-red-200' : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'}`}>
+                          {video.success === 0 ? 'Release failed' : 'Released'}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400">
+                        <span>Claim {video.claim_id || 'N/A'}</span>
+                        {video.channel_id ? (
+                          <a href={youtubeChannelUrl(video.channel_id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 break-all hover:text-[#66a8ff]">
+                            Channel {video.channel_id}
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span>Channel N/A</span>
+                        )}
+                      </div>
+                      <SourceAudioError error={video.error} />
+                    </div>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(row.result) && row.result.length > 0 && (!row.released_videos || row.released_videos.length === 0) && (
+                <div className="mt-3 space-y-2">
+                  {row.result.map((claim) => (
+                    <div key={claim.claim_id || claim.error?.error || claim.error?.msg} className="rounded-md border border-white/5 bg-black/20 px-3 py-2">
+                      <p className={claim.success ? 'text-sm text-emerald-200' : 'text-sm text-red-200'}>
+                        Claim {claim.claim_id || 'N/A'} {claim.success ? 'released' : 'failed'}
+                      </p>
+                      <SourceAudioError error={claim.error} />
+                    </div>
+                  ))}
+                </div>
+              )}
               <SourceAudioError error={row.error} />
             </div>
           ))}

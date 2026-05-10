@@ -13277,7 +13277,7 @@ YOUTUBE_CONTENT_ID_PARTNER_EMAIL = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_E
 YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK") or "").strip() or None
 SOURCEAUDIO_BASE_URL = (os.environ.get("SOURCEAUDIO_BASE_URL") or "https://therecordbase.sourceaudio.com").strip().rstrip("/")
 SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.get("SOURCEAUDIO_TOKEN") or "").strip()
-SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claims").strip() or "/api/contentid/claims"
+SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claim").strip() or "/api/contentid/claim"
 SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3").strip()
 SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "jaxon@therecordbase.com").strip()
 SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (
@@ -23795,6 +23795,15 @@ def _sourceaudio_track_id_from_case(case_doc: dict) -> Optional[int]:
     return int(raw_track_id) if raw_track_id.isdigit() else None
 
 
+async def sourceaudio_claims_request(payload: dict) -> Any:
+    endpoint = SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") or "/api/contentid/claim"
+    fallback_endpoint = "/api/contentid/claims" if endpoint == "/api/contentid/claim" else "/api/contentid/claim"
+    try:
+        return await sourceaudio_request(endpoint, payload)
+    except HTTPException:
+        return await sourceaudio_request(fallback_endpoint, payload)
+
+
 @api_router.post("/tools/content-id/claims/query")
 async def query_my_content_id_claims(data: ArtistContentIdClaimsQueryRequest, request: Request):
     user = await get_current_user(request)
@@ -23813,12 +23822,88 @@ async def query_my_content_id_claims(data: ArtistContentIdClaimsQueryRequest, re
     if not payload:
         raise HTTPException(status_code=400, detail="Enter a claim ID, video ID, channel ID, or SourceAudio track ID.")
 
-    try:
-        return await sourceaudio_request(SOURCEAUDIO_CLAIMS_ENDPOINT, payload)
-    except HTTPException:
-        if SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") == "/api/contentid/claims":
-            return await sourceaudio_request("/api/contentid/claim", payload)
-        raise
+    return await sourceaudio_claims_request(payload)
+
+
+def _sourceaudio_claim_query_payload_for_release_target(target: dict) -> dict:
+    release_type = str(target.get("type") or "").strip().lower()
+    release_id = target.get("id")
+    if release_type == "claim":
+        return {"claim_id": release_id}
+    if release_type == "video":
+        return {"video_id": release_id}
+    if release_type == "channel":
+        return {"channel_id": release_id}
+    if release_type == "track":
+        return {"track_id": release_id}
+    return {}
+
+
+async def _sourceaudio_claims_for_release_targets(targets: list[dict]) -> dict:
+    claims_by_id = {}
+    for target in targets:
+        payload = _sourceaudio_claim_query_payload_for_release_target(target)
+        if not payload:
+            continue
+        try:
+            claims_response = await sourceaudio_claims_request(payload)
+        except HTTPException:
+            continue
+        for claim in (claims_response or {}).get("claim") or []:
+            claim_id = str(claim.get("claim_id") or claim.get("id") or "").strip()
+            if claim_id:
+                claims_by_id[claim_id] = claim
+    return claims_by_id
+
+
+async def enrich_sourceaudio_release_result(targets: list[dict], result: Any) -> Any:
+    if not isinstance(result, list):
+        return result
+    claims_by_id = await _sourceaudio_claims_for_release_targets(targets)
+    target_by_key = {
+        f"{str(target.get('type') or '').strip().lower()}:{str(target.get('id') or '').strip()}": target
+        for target in targets
+    }
+    enriched_rows = []
+    for row in result:
+        if not isinstance(row, dict):
+            enriched_rows.append(row)
+            continue
+        row_copy = dict(row)
+        target = target_by_key.get(f"{str(row.get('type') or '').strip().lower()}:{str(row.get('id') or '').strip()}", {})
+        released_videos = []
+        next_result = []
+        for claim_result in row.get("result") or []:
+            if not isinstance(claim_result, dict):
+                next_result.append(claim_result)
+                continue
+            claim_copy = dict(claim_result)
+            claim_id = str(claim_copy.get("claim_id") or "").strip()
+            claim_details = claims_by_id.get(claim_id, {})
+            for key in ("video_id", "video_title", "video_author", "channel_id", "track_id", "asset_id"):
+                if claim_details.get(key) not in (None, "") and not claim_copy.get(key):
+                    claim_copy[key] = claim_details.get(key)
+            if not claim_copy.get("video_id") and target.get("type") == "video":
+                claim_copy["video_id"] = target.get("id")
+            if claim_copy.get("video_id"):
+                released_videos.append({
+                    "claim_id": claim_copy.get("claim_id"),
+                    "video_id": claim_copy.get("video_id"),
+                    "video_title": claim_copy.get("video_title"),
+                    "video_author": claim_copy.get("video_author"),
+                    "channel_id": claim_copy.get("channel_id"),
+                    "success": claim_copy.get("success"),
+                    "error": claim_copy.get("error"),
+                })
+            next_result.append(claim_copy)
+        row_copy["result"] = next_result
+        row_copy["released_videos"] = list({
+            str(video.get("video_id") or video.get("claim_id")): video
+            for video in released_videos
+            if video.get("video_id") or video.get("claim_id")
+        }.values())
+        enriched_rows.append(row_copy)
+    return enriched_rows
 
 
 @api_router.post("/tools/content-id/claims/release")
@@ -23839,9 +23924,9 @@ async def release_my_content_id_claim(data: ArtistContentIdClaimReleaseRequest, 
         else:
             raise HTTPException(status_code=400, detail="Release ID is required.")
 
-    result = await sourceaudio_request("/api/contentid/releaseClaim", {
-        "release": [{"type": release_type, "id": release_id}],
-    })
+    releases = [{"type": release_type, "id": release_id}]
+    result = await sourceaudio_request("/api/contentid/releaseClaim", {"release": releases})
+    result = await enrich_sourceaudio_release_result(releases, result)
     await log_audit_event(
         actor_user=user,
         action="ARTIST_SOURCEAUDIO_CLAIM_RELEASE",
@@ -24705,12 +24790,7 @@ async def query_sourceaudio_claims(data: SourceAudioClaimsQueryRequest, request:
         if payload.get(key):
             payload[key] = str(payload[key]).strip()
 
-    try:
-        return await sourceaudio_request(SOURCEAUDIO_CLAIMS_ENDPOINT, payload)
-    except HTTPException:
-        if SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") == "/api/contentid/claims":
-            return await sourceaudio_request("/api/contentid/claim", payload)
-        raise
+    return await sourceaudio_claims_request(payload)
 
 
 @api_router.post("/admin/sourceaudio/claims/release")
@@ -24733,6 +24813,7 @@ async def release_sourceaudio_claims(data: SourceAudioReleaseClaimRequest, reque
         raise HTTPException(status_code=400, detail="At least one claim release target is required.")
 
     result = await sourceaudio_request("/api/contentid/releaseClaim", {"release": releases})
+    result = await enrich_sourceaudio_release_result(releases, result)
     await log_audit_event(
         actor_user=user,
         action="SOURCEAUDIO_CLAIM_RELEASE",
