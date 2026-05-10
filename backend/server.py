@@ -12268,6 +12268,21 @@ async def ensure_user_rss_com_podcast(user: dict, *, raise_on_error: bool = True
             "feed_url": user.get("rss_com_feed_url"),
             "public_url": user.get("rss_com_public_url"),
         }
+    if not (user.get("podcast_title") or "").strip():
+        now = datetime.now(timezone.utc).isoformat()
+        detail = "Podcast setup needs a show title before it can be created."
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user.get("_id"))},
+            {"$set": {
+                "rss_com_podcast_status": "needs_show_title",
+                "rss_com_podcast_error": detail,
+                "rss_com_podcast_last_attempt_at": now,
+                "podcasting_addon_updated_at": now,
+            }},
+        )
+        if raise_on_error:
+            raise HTTPException(status_code=400, detail=detail)
+        return None
     if not RSS_COM_API_KEY:
         if raise_on_error:
             raise HTTPException(status_code=503, detail="RSS.com API key is not configured")
@@ -27219,6 +27234,8 @@ async def provision_admin_podcast(user_id: str, request: Request):
     now = datetime.now(timezone.utc).isoformat()
     title = str(body.get("podcast_title") or target.get("podcast_title") or "").strip()
     description = str(body.get("podcast_description") or target.get("podcast_description") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Enter the actual show title before creating podcast setup")
     update_fields = {
         "podcast_title": title or None,
         "podcast_description": description or None,

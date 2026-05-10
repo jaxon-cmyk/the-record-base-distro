@@ -255,7 +255,7 @@ export default function AdminPodcasts() {
                       </Button>
                       <Button
                         onClick={() => provisionPodcast(item)}
-                        disabled={savingId === item.id || provisioningId === item.id || Boolean(item.rss_com_podcast_id)}
+                        disabled={savingId === item.id || provisioningId === item.id || Boolean(item.rss_com_podcast_id) || !String(draft.podcast_title || '').trim()}
                         className="border border-white/10 bg-white/5 text-white hover:bg-white/10"
                       >
                         {provisioningId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
