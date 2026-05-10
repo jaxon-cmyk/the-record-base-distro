@@ -18593,7 +18593,7 @@ async def get_podcasting_access(request: Request):
         "rss_feed_url": user.get("rss_com_feed_url"),
         "rss_public_url": user.get("rss_com_public_url"),
         "rss_podcast_status": user.get("rss_com_podcast_status"),
-        "rss_podcast_error": user.get("rss_com_podcast_error"),
+        "podcast_ready": bool(user.get("rss_com_podcast_id")),
     }
 
 
@@ -18714,8 +18714,9 @@ async def create_podcast_episode(
     user = await get_current_user(request)
     if not user_has_podcasting_access(user):
         raise HTTPException(status_code=403, detail="Podcasting requires the paid podcasting add-on")
-    podcast_details = await ensure_user_rss_com_podcast(user)
-    podcast_id = (podcast_details or {}).get("podcast_id") or RSS_COM_PODCAST_ID
+    podcast_id = (user.get("rss_com_podcast_id") or "").strip()
+    if not podcast_id:
+        raise HTTPException(status_code=409, detail="Your podcast is still being set up. Try again after setup is complete.")
 
     episode = PodcastEpisodeCreate(
         title=title,

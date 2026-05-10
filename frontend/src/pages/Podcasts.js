@@ -20,6 +20,7 @@ export default function Podcasts() {
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [lastEpisode, setLastEpisode] = useState(null);
+  const podcastReady = Boolean(access?.podcast_ready || access?.rss_podcast_id);
 
   useEffect(() => {
     podcastingAPI.getAccess()
@@ -174,7 +175,7 @@ export default function Podcasts() {
                 </div>
               )}
 
-              <Button type="submit" disabled={submitting || !access?.has_access} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              <Button type="submit" disabled={submitting || !access?.has_access || !podcastReady} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
                 Send Episode
               </Button>
@@ -187,8 +188,10 @@ export default function Podcasts() {
               {access?.has_access ? 'Podcasting Active' : 'Podcasting Locked'}
             </h2>
             <p className="mt-3 text-sm text-gray-400">
-              {access?.has_access
+              {podcastReady
                 ? 'Your account can upload podcast episodes.'
+                : access?.has_access
+                ? 'Your podcast is being set up. Episode uploads will unlock once setup is complete.'
                 : 'Start the podcasting add-on in Billing to unlock this page.'}
             </p>
             <div className="mt-5 space-y-3 text-sm">
@@ -209,7 +212,7 @@ export default function Podcasts() {
               <div className="flex justify-between gap-3 border-t border-white/10 pt-3">
                 <span className="text-gray-400">Show</span>
                 <span className={access?.rss_podcast_id ? 'text-emerald-300' : 'text-amber-200'}>
-                  {access?.rss_podcast_id ? 'Created' : access?.rss_podcast_status || 'Pending'}
+                  {access?.rss_podcast_id ? 'Created' : 'Pending'}
                 </span>
               </div>
               {access?.rss_feed_url && (
@@ -222,9 +225,9 @@ export default function Podcasts() {
                   Public page
                 </a>
               )}
-              {access?.rss_podcast_error && (
+              {access?.has_access && !podcastReady && (
                 <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-100">
-                  {access.rss_podcast_error}
+                  Podcast setup is not complete yet. Episode uploads are locked until setup finishes.
                 </p>
               )}
             </div>
