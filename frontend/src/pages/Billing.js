@@ -39,6 +39,7 @@ export default function Billing() {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
+  const [podcastingCheckoutInterval, setPodcastingCheckoutInterval] = useState('');
   const [changingPlan, setChangingPlan] = useState('');
   const [cancelingSubscription, setCancelingSubscription] = useState(false);
   const [cancelConfirmationArmed, setCancelConfirmationArmed] = useState(false);
@@ -50,7 +51,8 @@ export default function Billing() {
   const currentPaidPlan = (summary?.active_paid_plan || displayPlanSlug || '').toLowerCase();
   const currentRank = getPlanRank(currentPaidPlan);
   const hasActivePaidSubscription = Boolean(summary?.has_paid_subscription);
-  const hasBillingActionInFlight = Boolean(checkoutPlan || changingPlan || cancelingSubscription);
+  const hasBillingActionInFlight = Boolean(checkoutPlan || changingPlan || cancelingSubscription || podcastingCheckoutInterval);
+  const podcastingAddon = summary?.podcasting_addon || {};
   const statusLabels = {
     active: 'Active',
     trialing: 'Trialing',
@@ -109,6 +111,26 @@ export default function Billing() {
       toast.error(err.response?.data?.detail || err.message || 'Could not start checkout.');
     } finally {
       setCheckoutPlan('');
+      setBillingActionMessage('');
+    }
+  };
+
+  const startPodcastingCheckout = async (interval) => {
+    setPodcastingCheckoutInterval(interval);
+    setBillingActionMessage(`Starting podcasting ${interval} checkout...`);
+    setBillingActionError('');
+    try {
+      const { data } = await paymentsAPI.createPodcastingCheckout(window.location.origin, interval);
+      if (!data?.url) {
+        throw new Error('Stripe checkout did not return a redirect URL.');
+      }
+      window.location.href = data.url;
+    } catch (err) {
+      const detail = err.response?.data?.detail || err.message || 'Could not start podcasting checkout.';
+      setBillingActionError(detail);
+      toast.error(detail);
+    } finally {
+      setPodcastingCheckoutInterval('');
       setBillingActionMessage('');
     }
   };
@@ -375,7 +397,7 @@ export default function Billing() {
                         </div>
                         <Button
                           onClick={() => handlePlanAction(planOption.plan)}
-                          disabled={isBusy || isCurrentPlan || hasBillingActionInFlight}
+                          disabled={isBusy || isCurrentPlan || hasBillingActionInFlight || podcastingCheckoutInterval}
                           className={isCurrentPlan ? 'border border-white/10 bg-white/5 text-white' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
                         >
                           {isBusy
@@ -392,6 +414,49 @@ export default function Billing() {
             </section>
 
             <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="mb-6 rounded-xl border border-white/10 bg-surface-elevated p-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Add-on</p>
+                    <h2 className="mt-2 font-unbounded text-lg text-white">Podcasting</h2>
+                    <p className="mt-2 text-sm text-gray-400">
+                      Upload podcast episodes to RSS.com. Access stays locked unless this add-on is active.
+                    </p>
+                    <p className="mt-3 text-sm text-white">
+                      {podcastingAddon.has_access
+                        ? `Active${podcastingAddon.interval ? ` on ${podcastingAddon.interval} billing` : ''}`
+                        : 'Inactive'}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-unbounded text-2xl text-white">$5</p>
+                    <p className="text-xs text-gray-400">monthly</p>
+                    <p className="mt-2 font-unbounded text-xl text-white">$50</p>
+                    <p className="text-xs text-gray-400">yearly</p>
+                  </div>
+                </div>
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <Button
+                    type="button"
+                    onClick={() => startPodcastingCheckout('monthly')}
+                    disabled={podcastingAddon.has_access || hasBillingActionInFlight || Boolean(podcastingCheckoutInterval)}
+                    className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                  >
+                    {podcastingCheckoutInterval === 'monthly' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    Start Monthly
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => startPodcastingCheckout('yearly')}
+                    disabled={podcastingAddon.has_access || hasBillingActionInFlight || Boolean(podcastingCheckoutInterval)}
+                    className="border border-white/10 bg-white/5 text-white hover:bg-white/10"
+                  >
+                    {podcastingCheckoutInterval === 'yearly' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    Start Yearly
+                  </Button>
+                </div>
+              </div>
+
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center">
                   <Receipt className="w-5 h-5 text-white" />

@@ -59,6 +59,7 @@ import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Music from "./pages/Music";
+import Podcasts from "./pages/Podcasts";
 import VevoDashboard from "./pages/Videos";
 import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 import Bank from "./pages/Bank";
@@ -349,6 +350,11 @@ function App() {
           <Route path="/music" element={
             <ProtectedRoute>
               <Music />
+            </ProtectedRoute>
+          } />
+          <Route path="/podcasts" element={
+            <ProtectedRoute requiredAccess="podcasting">
+              <Podcasts />
             </ProtectedRoute>
           } />
           <Route path="/videos" element={

@@ -1,7 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
-import { hasArtistRosterAccess, hasEnterprisePortalAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasEnterprisePortalAccess, hasPodcastingAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 
 const ADMIN_HOST_ROLES = new Set([
   'owner',
@@ -80,6 +80,10 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 
   if (requiredAccess === 'video_distribution' && !hasVideoDistributionAccess(user)) {
     return <Navigate to="/dashboard" replace />;
+  }
+
+  if (requiredAccess === 'podcasting' && !hasPodcastingAccess(user)) {
+    return <Navigate to="/billing" replace />;
   }
 
   if (requiredAccess === 'enterprise_portal' && !hasEnterprisePortalAccess(user)) {

@@ -156,6 +156,24 @@ COVER_SONG_LICENSE_CONFIG = {
     "display_name": (os.environ.get("STRIPE_COVER_SONG_LICENSE_DISPLAY_NAME") or "Cover Song Licensing").strip() or "Cover Song Licensing",
 }
 
+PODCASTING_ADDON_CONFIG = {
+    "monthly_price_id": os.environ.get("STRIPE_PODCASTING_MONTHLY_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_PODCASTING_MONTHLY"),
+    "yearly_price_id": os.environ.get("STRIPE_PODCASTING_YEARLY_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_PODCASTING_YEARLY"),
+    "monthly_amount_cents": max(500, int(os.environ.get("STRIPE_PODCASTING_MONTHLY_AMOUNT_CENTS", "500") or 500)),
+    "yearly_amount_cents": max(5000, int(os.environ.get("STRIPE_PODCASTING_YEARLY_AMOUNT_CENTS", "5000") or 5000)),
+    "display_name": (os.environ.get("STRIPE_PODCASTING_DISPLAY_NAME") or "Podcasting Add-on").strip() or "Podcasting Add-on",
+}
+
+RSS_COM_API_BASE_URL = (os.environ.get("RSS_COM_API_BASE_URL") or "https://api.rss.com/v4").rstrip("/")
+RSS_COM_API_KEY = (os.environ.get("RSS_COM_API_KEY") or "").strip()
+RSS_COM_PODCAST_ID = (os.environ.get("RSS_COM_PODCAST_ID") or "").strip()
+RSS_COM_CREATE_PODCAST_PATH = (os.environ.get("RSS_COM_CREATE_PODCAST_PATH") or "/podcasts").strip() or "/podcasts"
+RSS_COM_AUDIO_UPLOAD_PATH = (os.environ.get("RSS_COM_AUDIO_UPLOAD_PATH") or "/audio-uploads").strip() or "/audio-uploads"
+RSS_COM_EPISODES_PATH_TEMPLATE = (os.environ.get("RSS_COM_EPISODES_PATH_TEMPLATE") or "/podcasts/{podcast_id}/episodes").strip() or "/podcasts/{podcast_id}/episodes"
+RSS_COM_AUTH_HEADER = (os.environ.get("RSS_COM_AUTH_HEADER") or "Authorization").strip() or "Authorization"
+RSS_COM_DEFAULT_LANGUAGE = (os.environ.get("RSS_COM_DEFAULT_LANGUAGE") or "en").strip() or "en"
+RSS_COM_DEFAULT_CATEGORY = (os.environ.get("RSS_COM_DEFAULT_CATEGORY") or "Music").strip() or "Music"
+
 
 def get_paid_plan_config(plan: str) -> dict:
     config = PAID_PLAN_CONFIG.get(plan)
@@ -184,6 +202,28 @@ def get_priority_release_config() -> dict:
 
 def get_cover_song_license_config() -> dict:
     return COVER_SONG_LICENSE_CONFIG
+
+
+def get_podcasting_addon_config(interval: str) -> dict:
+    normalized = (interval or "").strip().lower()
+    if normalized not in {"monthly", "yearly"}:
+        raise HTTPException(status_code=400, detail="Choose monthly or yearly podcasting billing")
+    price_id = (
+        PODCASTING_ADDON_CONFIG["monthly_price_id"]
+        if normalized == "monthly"
+        else PODCASTING_ADDON_CONFIG["yearly_price_id"]
+    )
+    amount_cents = (
+        PODCASTING_ADDON_CONFIG["monthly_amount_cents"]
+        if normalized == "monthly"
+        else PODCASTING_ADDON_CONFIG["yearly_amount_cents"]
+    )
+    return {
+        **PODCASTING_ADDON_CONFIG,
+        "interval": normalized,
+        "price_id": price_id,
+        "amount_cents": amount_cents,
+    }
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
@@ -11985,6 +12025,18 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         invoice_status = "incomplete_expired"
         payment_status = "failed"
 
+    if (txn.get("purpose") or "").strip().lower() == "podcasting_addon":
+        await sync_podcasting_addon_from_stripe_event(
+            txn=txn,
+            event_type=event_type,
+            data_object=data_object,
+            payment_status=payment_status,
+            invoice_status=invoice_status,
+            subscription_id=subscription_id,
+            session_id=session_id,
+        )
+        return txn
+
     if event_type == "customer.subscription.deleted" or status == "canceled":
         await update_billing_state_from_stripe_status(
             user_id=user_id,
@@ -12059,6 +12111,294 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         return txn
 
     return txn
+
+
+def user_has_podcasting_access(user: dict) -> bool:
+    if (user.get("role") or "").strip().lower() in INTERNAL_ROLES:
+        return True
+    if not user.get("podcasting_addon_active"):
+        return False
+    status = (user.get("podcasting_addon_status") or "").strip().lower()
+    return status in {"active", "trialing", "canceling"}
+
+
+def get_podcasting_addon_activation_update(
+    *,
+    interval: str,
+    subscription_status: str,
+    subscription_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    current_period_end: Optional[datetime] = None,
+) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    update = {
+        "podcasting_addon_active": subscription_status in {"active", "trialing", "canceling"},
+        "podcasting_addon_status": subscription_status,
+        "podcasting_addon_interval": interval,
+        "podcasting_addon_activated_at": now,
+        "podcasting_addon_updated_at": now,
+    }
+    if subscription_id:
+        update["podcasting_addon_subscription_id"] = subscription_id
+    if session_id:
+        update["podcasting_addon_session_id"] = session_id
+    if current_period_end:
+        update["podcasting_addon_current_period_end"] = current_period_end.isoformat()
+    return update
+
+
+def build_default_rss_podcast_payload(user: dict) -> dict:
+    title = (
+        (user.get("podcast_title") or "").strip()
+        or (user.get("label_name") or "").strip()
+        or (user.get("artist_name") or "").strip()
+        or (user.get("name") or "").strip()
+        or "The Record Base Podcast"
+    )
+    if not title.lower().endswith("podcast"):
+        title = f"{title} Podcast"
+    author = (
+        (user.get("artist_name") or "").strip()
+        or (user.get("label_name") or "").strip()
+        or (user.get("name") or "").strip()
+        or title
+    )
+    description = (
+        (user.get("podcast_description") or "").strip()
+        or f"Official podcast feed for {author}."
+    )
+    slug_source = f"{author}-{str(user.get('_id') or '')[-6:]}"
+    return {
+        "title": title[:180],
+        "description": description,
+        "author": author[:180],
+        "language": RSS_COM_DEFAULT_LANGUAGE,
+        "category": RSS_COM_DEFAULT_CATEGORY,
+        "explicit": False,
+        "slug": slugify_text(slug_source)[:80],
+    }
+
+
+def _extract_rss_podcast_details(payload: dict) -> dict:
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    podcast = data.get("podcast") if isinstance(data.get("podcast"), dict) else data
+    podcast_id = next(
+        (
+            str(value).strip()
+            for value in [
+                podcast.get("id"),
+                podcast.get("podcast_id"),
+                podcast.get("podcastId"),
+                podcast.get("uuid"),
+                podcast.get("slug"),
+            ]
+            if str(value or "").strip()
+        ),
+        None,
+    )
+    feed_url = next(
+        (
+            str(value).strip()
+            for value in [
+                podcast.get("feed_url"),
+                podcast.get("feedUrl"),
+                podcast.get("rss_feed_url"),
+                podcast.get("rssFeedUrl"),
+                podcast.get("rss_url"),
+                podcast.get("rssUrl"),
+            ]
+            if str(value or "").strip()
+        ),
+        None,
+    )
+    public_url = next(
+        (
+            str(value).strip()
+            for value in [
+                podcast.get("url"),
+                podcast.get("website"),
+                podcast.get("public_url"),
+                podcast.get("publicUrl"),
+            ]
+            if str(value or "").strip()
+        ),
+        None,
+    )
+    return {
+        "podcast_id": podcast_id,
+        "feed_url": feed_url,
+        "public_url": public_url,
+        "raw": payload,
+    }
+
+
+def _create_rss_com_podcast_for_user(user: dict) -> dict:
+    headers = _rss_com_headers()
+    podcast_payload = build_default_rss_podcast_payload(user)
+    create_url = _rss_com_url(RSS_COM_CREATE_PODCAST_PATH)
+    try:
+        response = requests.post(
+            create_url,
+            headers={**headers, "Content-Type": "application/json"},
+            json=podcast_payload,
+            timeout=60,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"RSS.com podcast creation failed: {exc}") from exc
+
+    if response.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"RSS.com podcast creation failed with status {response.status_code}")
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="RSS.com podcast creation returned invalid JSON") from exc
+
+    details = _extract_rss_podcast_details(result)
+    if not details.get("podcast_id"):
+        raise HTTPException(status_code=502, detail="RSS.com podcast creation did not return a podcast ID")
+    return {**details, "request": podcast_payload}
+
+
+async def ensure_user_rss_com_podcast(user: dict, *, raise_on_error: bool = True) -> Optional[dict]:
+    existing_id = (user.get("rss_com_podcast_id") or "").strip()
+    if existing_id:
+        return {
+            "podcast_id": existing_id,
+            "feed_url": user.get("rss_com_feed_url"),
+            "public_url": user.get("rss_com_public_url"),
+        }
+    if not RSS_COM_API_KEY:
+        if raise_on_error:
+            raise HTTPException(status_code=503, detail="RSS.com API key is not configured")
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        details = await asyncio.to_thread(_create_rss_com_podcast_for_user, user)
+    except HTTPException as exc:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user.get("_id"))},
+            {"$set": {
+                "rss_com_podcast_status": "provisioning_failed",
+                "rss_com_podcast_error": exc.detail,
+                "rss_com_podcast_last_attempt_at": now,
+                "podcasting_addon_updated_at": now,
+            }},
+        )
+        if raise_on_error:
+            raise
+        logger.warning("RSS.com podcast provisioning failed for user %s: %s", user.get("email"), exc.detail)
+        return None
+
+    update = {
+        "rss_com_podcast_id": details["podcast_id"],
+        "rss_com_feed_url": details.get("feed_url"),
+        "rss_com_public_url": details.get("public_url"),
+        "rss_com_podcast_status": "created",
+        "rss_com_podcast_error": None,
+        "rss_com_podcast_created_at": now,
+        "rss_com_podcast_last_attempt_at": now,
+        "rss_com_podcast_request": details.get("request"),
+        "rss_com_podcast_response": details.get("raw"),
+        "podcasting_addon_updated_at": now,
+    }
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user.get("_id"))},
+        {"$set": update},
+    )
+    await db.podcasts.update_one(
+        {"user_id": str(user.get("_id"))},
+        {"$set": {
+            "user_id": str(user.get("_id")),
+            "user_email": user.get("email"),
+            "rss_com_podcast_id": details["podcast_id"],
+            "rss_com_feed_url": details.get("feed_url"),
+            "rss_com_public_url": details.get("public_url"),
+            "status": "created",
+            "updated_at": now,
+        }, "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now}},
+        upsert=True,
+    )
+    return details
+
+
+async def sync_podcasting_addon_from_stripe_event(
+    *,
+    txn: dict,
+    event_type: str,
+    data_object: dict,
+    payment_status: Optional[str] = None,
+    invoice_status: Optional[str] = None,
+    subscription_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+) -> None:
+    user_id = (txn.get("user_id") or "").strip()
+    if not user_id:
+        return
+
+    normalized_event_type = (event_type or "").strip().lower()
+    status = (data_object.get("status") or invoice_status or "").strip().lower()
+    if normalized_event_type == "checkout.session.completed":
+        status = "active"
+        payment_status = payment_status or "paid"
+    elif normalized_event_type == "invoice.paid":
+        status = "active"
+        payment_status = "paid"
+    elif normalized_event_type in {"invoice.payment_failed", "invoice.payment_action_required"}:
+        status = "past_due"
+        payment_status = "failed"
+    elif normalized_event_type == "customer.subscription.deleted" or status == "canceled":
+        status = "canceled"
+
+    current_period_end = parse_stripe_timestamp(data_object.get("current_period_end"))
+    if not current_period_end and normalized_event_type.startswith("invoice"):
+        current_period_end = parse_stripe_timestamp(data_object.get("period_end"))
+    cancel_at_period_end = bool(data_object.get("cancel_at_period_end"))
+    if cancel_at_period_end and status in {"active", "trialing"}:
+        status = "canceling"
+
+    now = datetime.now(timezone.utc).isoformat()
+    user_update = {
+        "podcasting_addon_status": status or txn.get("subscription_status") or "active",
+        "podcasting_addon_active": (status or "").strip().lower() in {"active", "trialing", "canceling"},
+        "podcasting_addon_interval": (txn.get("podcasting_interval") or txn.get("interval") or "monthly").strip().lower(),
+        "podcasting_addon_cancel_at_period_end": cancel_at_period_end,
+        "podcasting_addon_updated_at": now,
+        "podcasting_addon_last_stripe_event": normalized_event_type or None,
+        "podcasting_addon_last_stripe_event_at": now,
+    }
+    if subscription_id:
+        user_update["podcasting_addon_subscription_id"] = subscription_id
+    if session_id:
+        user_update["podcasting_addon_session_id"] = session_id
+    if current_period_end:
+        user_update["podcasting_addon_current_period_end"] = current_period_end.isoformat()
+    if status == "canceled":
+        user_update.update({
+            "podcasting_addon_active": False,
+            "podcasting_addon_canceled_at": now,
+            "podcasting_addon_current_period_end": None,
+        })
+
+    txn_update = {
+        "subscription_status": user_update["podcasting_addon_status"],
+        "subscription_cancel_at_period_end": cancel_at_period_end,
+        "subscription_current_period_end": user_update.get("podcasting_addon_current_period_end"),
+        "stripe_event_type": normalized_event_type or None,
+        "stripe_last_event_at": now,
+        "updated_at": now,
+    }
+    if payment_status:
+        txn_update["payment_status"] = payment_status
+    if subscription_id:
+        txn_update["subscription_id"] = subscription_id
+
+    await db.users.update_one({"_id": resolve_user_record_id(user_id)}, {"$set": user_update})
+    await db.payment_transactions.update_one({"id": txn["id"]}, {"$set": txn_update})
+    if user_update["podcasting_addon_active"]:
+        refreshed_user = await db.users.find_one({"_id": resolve_user_record_id(user_id)})
+        if refreshed_user:
+            await ensure_user_rss_com_podcast(refreshed_user, raise_on_error=False)
 
 
 def get_paid_plan_upgrade_rank(plan: Optional[str]) -> int:
@@ -14706,6 +15046,16 @@ class ChangeMySubscriptionPlanRequest(BaseModel):
     plan: str
 
 
+class PodcastEpisodeCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    description: Optional[str] = None
+    season_number: Optional[int] = None
+    episode_number: Optional[int] = None
+    episode_type: str = "full"
+    explicit: bool = False
+    publish: bool = False
+
+
 class AdminTrialOfferRequest(BaseModel):
     plan: str
     days: int = 7
@@ -16570,6 +16920,14 @@ async def get_me(request: Request):
         "active_paid_plan": user.get("active_paid_plan"),
         "has_paid_subscription": user.get("has_paid_subscription", False),
         "subscription_expires_at": user.get("subscription_expires_at"),
+        "podcasting_addon_active": user_has_podcasting_access(user),
+        "podcasting_addon_status": user.get("podcasting_addon_status"),
+        "podcasting_addon_interval": user.get("podcasting_addon_interval"),
+        "podcasting_addon_current_period_end": user.get("podcasting_addon_current_period_end"),
+        "rss_com_podcast_id": user.get("rss_com_podcast_id"),
+        "rss_com_feed_url": user.get("rss_com_feed_url"),
+        "rss_com_public_url": user.get("rss_com_public_url"),
+        "rss_com_podcast_status": user.get("rss_com_podcast_status"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -16923,8 +17281,94 @@ async def create_checkout(request: Request):
         "trial_offer_plan": plan if trial_offer_active else None,
         "created_at": datetime.now(timezone.utc).isoformat()
     })
-    
+
     return {"url": session.url, "session_id": session.id}
+
+
+@api_router.post("/payments/create-podcasting-checkout")
+async def create_podcasting_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    interval = (body.get("interval") or "monthly").strip().lower()
+
+    if user.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer accounts cannot manage podcasting")
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    config = get_podcasting_addon_config(interval)
+    if user_has_podcasting_access(user):
+        raise HTTPException(status_code=400, detail="Podcasting is already active for this account")
+
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=podcasting"
+    cancel_url = f"{origin_url}/billing"
+    metadata = {
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "podcasting_addon",
+        "podcasting_interval": interval,
+    }
+
+    if config.get("price_id"):
+        line_item = {
+            "price": config["price_id"],
+            "quantity": 1,
+        }
+    else:
+        line_item = {
+            "price_data": {
+                "currency": "usd",
+                "unit_amount": config["amount_cents"],
+                "product_data": {
+                    "name": config["display_name"],
+                    "description": "Podcast hosting and RSS.com publishing access.",
+                },
+                "recurring": {
+                    "interval": "month" if interval == "monthly" else "year",
+                },
+            },
+            "quantity": 1,
+        }
+
+    session_kwargs = {
+        "mode": "subscription",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [line_item],
+        "metadata": metadata,
+        "subscription_data": {
+            "metadata": metadata,
+        },
+    }
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe checkout session creation failed for podcasting add-on")
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "amount": config["amount_cents"] / 100,
+        "amount_total": None,
+        "currency": "usd",
+        "purpose": "podcasting_addon",
+        "podcasting_interval": interval,
+        "payment_status": "pending",
+        "status": "open",
+        "created_at": now,
+    })
+
+    return {"url": session.url, "session_id": session.id, "interval": interval}
 
 
 @api_router.post("/payments/create-video-checkout")
@@ -17777,6 +18221,31 @@ async def check_payment_status(session_id: str, request: Request):
                     currency=currency,
                     session_id=session_id,
                 )
+            elif purpose == "podcasting_addon":
+                activated_at = datetime.now(timezone.utc)
+                interval = (txn.get("podcasting_interval") or "monthly").strip().lower()
+                await db.users.update_one(
+                    {"_id": resolve_user_record_id(txn["user_id"])},
+                    {"$set": get_podcasting_addon_activation_update(
+                        interval=interval,
+                        subscription_status="active",
+                        subscription_id=subscription_id,
+                        session_id=session_id,
+                        current_period_end=None,
+                    )},
+                )
+                await db.payment_transactions.update_one(
+                    {"id": txn["id"]},
+                    {"$set": {
+                        "subscription_id": subscription_id,
+                        "subscription_status": "active",
+                        "podcasting_activated_at": activated_at.isoformat(),
+                        "updated_at": activated_at.isoformat(),
+                    }},
+                )
+                refreshed_user = await db.users.find_one({"_id": resolve_user_record_id(txn["user_id"])})
+                if refreshed_user:
+                    await ensure_user_rss_com_podcast(refreshed_user, raise_on_error=False)
             else:
                 # Upgrade user to label plan if paid (only once)
                 plan = (txn.get("plan") or "label").strip().lower()
@@ -18052,6 +18521,17 @@ async def get_billing_summary(request: Request):
         "subscription_status": subscription_status,
         "subscription_cancel_at_period_end": bool(billing_user.get("subscription_cancel_at_period_end")),
         "subscription_current_period_end": billing_user.get("subscription_current_period_end"),
+        "podcasting_addon": {
+            "has_access": user_has_podcasting_access(billing_user),
+            "status": (billing_user.get("podcasting_addon_status") or "inactive").strip().lower(),
+            "interval": (billing_user.get("podcasting_addon_interval") or "").strip().lower() or None,
+            "current_period_end": billing_user.get("podcasting_addon_current_period_end"),
+            "cancel_at_period_end": bool(billing_user.get("podcasting_addon_cancel_at_period_end")),
+            "rss_com_podcast_id": billing_user.get("rss_com_podcast_id"),
+            "rss_com_feed_url": billing_user.get("rss_com_feed_url"),
+            "rss_com_public_url": billing_user.get("rss_com_public_url"),
+            "rss_com_podcast_status": billing_user.get("rss_com_podcast_status"),
+        },
         "trial_offer": trial_offer,
         "subscription_last_stripe_event": billing_user.get("subscription_last_stripe_event"),
         "subscription_last_stripe_event_at": billing_user.get("subscription_last_stripe_event_at"),
@@ -18081,6 +18561,200 @@ async def get_billing_summary(request: Request):
             for item in paid_transactions
         ],
         "recommended_upgrades": recommended_upgrades,
+    }
+
+
+@api_router.get("/podcasting/access")
+async def get_podcasting_access(request: Request):
+    user = await get_current_user(request)
+    return {
+        "has_access": user_has_podcasting_access(user),
+        "status": (user.get("podcasting_addon_status") or "inactive").strip().lower(),
+        "interval": (user.get("podcasting_addon_interval") or "").strip().lower() or None,
+        "current_period_end": user.get("podcasting_addon_current_period_end"),
+        "rss_configured": bool(RSS_COM_API_KEY),
+        "rss_podcast_id": user.get("rss_com_podcast_id"),
+        "rss_feed_url": user.get("rss_com_feed_url"),
+        "rss_public_url": user.get("rss_com_public_url"),
+        "rss_podcast_status": user.get("rss_com_podcast_status"),
+        "rss_podcast_error": user.get("rss_com_podcast_error"),
+    }
+
+
+def _rss_com_headers() -> dict:
+    if not RSS_COM_API_KEY:
+        raise HTTPException(status_code=503, detail="RSS.com API key is not configured")
+    if RSS_COM_AUTH_HEADER.lower() == "authorization":
+        return {"Authorization": f"Bearer {RSS_COM_API_KEY}"}
+    return {RSS_COM_AUTH_HEADER: RSS_COM_API_KEY}
+
+
+def _rss_com_url(path: str) -> str:
+    normalized_path = (path or "").strip()
+    if not normalized_path.startswith("/"):
+        normalized_path = f"/{normalized_path}"
+    return f"{RSS_COM_API_BASE_URL}{normalized_path}"
+
+
+def _extract_rss_audio_upload_id(payload: dict) -> Optional[str]:
+    candidates = [
+        payload.get("id"),
+        payload.get("audio_upload_id"),
+        payload.get("audioUploadId"),
+        payload.get("upload_id"),
+        payload.get("uploadId"),
+        (payload.get("data") or {}).get("id") if isinstance(payload.get("data"), dict) else None,
+        (payload.get("data") or {}).get("audio_upload_id") if isinstance(payload.get("data"), dict) else None,
+        (payload.get("data") or {}).get("audioUploadId") if isinstance(payload.get("data"), dict) else None,
+    ]
+    return next((str(value).strip() for value in candidates if str(value or "").strip()), None)
+
+
+def _publish_episode_to_rss_com(
+    *,
+    podcast_id: str,
+    audio_bytes: bytes,
+    filename: str,
+    content_type: str,
+    episode: PodcastEpisodeCreate,
+) -> dict:
+    if not podcast_id:
+        raise HTTPException(status_code=503, detail="RSS.com podcast ID is not configured")
+
+    headers = _rss_com_headers()
+    upload_url = _rss_com_url(RSS_COM_AUDIO_UPLOAD_PATH)
+    try:
+        upload_response = requests.post(
+            upload_url,
+            headers=headers,
+            files={"file": (filename, audio_bytes, content_type or "audio/mpeg")},
+            timeout=120,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"RSS.com audio upload failed: {exc}") from exc
+
+    if upload_response.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"RSS.com audio upload failed with status {upload_response.status_code}")
+    try:
+        upload_payload = upload_response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="RSS.com audio upload returned invalid JSON") from exc
+
+    audio_upload_id = _extract_rss_audio_upload_id(upload_payload)
+    if not audio_upload_id:
+        raise HTTPException(status_code=502, detail="RSS.com audio upload did not return an upload ID")
+
+    episode_path = RSS_COM_EPISODES_PATH_TEMPLATE.format(podcast_id=quote_plus(podcast_id))
+    episode_url = _rss_com_url(episode_path)
+    episode_payload = {
+        "title": episode.title.strip(),
+        "description": (episode.description or "").strip(),
+        "audio_upload_id": audio_upload_id,
+        "episode_type": (episode.episode_type or "full").strip().lower(),
+        "explicit": bool(episode.explicit),
+        "publish": bool(episode.publish),
+    }
+    if episode.season_number is not None:
+        episode_payload["season_number"] = episode.season_number
+    if episode.episode_number is not None:
+        episode_payload["episode_number"] = episode.episode_number
+
+    try:
+        episode_response = requests.post(
+            episode_url,
+            headers={**headers, "Content-Type": "application/json"},
+            json=episode_payload,
+            timeout=60,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"RSS.com episode creation failed: {exc}") from exc
+
+    if episode_response.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"RSS.com episode creation failed with status {episode_response.status_code}")
+    try:
+        episode_result = episode_response.json()
+    except ValueError:
+        episode_result = {"status": "created"}
+
+    return {
+        "audio_upload": upload_payload,
+        "episode": episode_result,
+        "audio_upload_id": audio_upload_id,
+    }
+
+
+@api_router.post("/podcasts/episodes")
+async def create_podcast_episode(
+    request: Request,
+    audio: UploadFile = File(...),
+    title: str = Form(...),
+    description: Optional[str] = Form(None),
+    season_number: Optional[int] = Form(None),
+    episode_number: Optional[int] = Form(None),
+    episode_type: str = Form("full"),
+    explicit: bool = Form(False),
+    publish: bool = Form(False),
+):
+    user = await get_current_user(request)
+    if not user_has_podcasting_access(user):
+        raise HTTPException(status_code=403, detail="Podcasting requires the paid podcasting add-on")
+    podcast_details = await ensure_user_rss_com_podcast(user)
+    podcast_id = (podcast_details or {}).get("podcast_id") or RSS_COM_PODCAST_ID
+
+    episode = PodcastEpisodeCreate(
+        title=title,
+        description=description,
+        season_number=season_number,
+        episode_number=episode_number,
+        episode_type=episode_type,
+        explicit=explicit,
+        publish=publish,
+    )
+    filename = audio.filename or "episode.mp3"
+    content_type = audio.content_type or "audio/mpeg"
+    if not content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="Upload an audio file for the podcast episode")
+
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="The uploaded audio file is empty")
+
+    rss_result = await asyncio.to_thread(
+        _publish_episode_to_rss_com,
+        podcast_id=podcast_id,
+        audio_bytes=audio_bytes,
+        filename=filename,
+        content_type=content_type,
+        episode=episode,
+    )
+
+    now = datetime.now(timezone.utc).isoformat()
+    record = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(user["_id"]),
+        "user_email": user.get("email"),
+        "title": episode.title.strip(),
+        "description": (episode.description or "").strip(),
+        "filename": filename,
+        "content_type": content_type,
+        "rss_com_podcast_id": podcast_id,
+        "rss_audio_upload_id": rss_result.get("audio_upload_id"),
+        "rss_episode": rss_result.get("episode"),
+        "publish_requested": bool(episode.publish),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.podcast_episodes.insert_one(record)
+
+    return {
+        "message": "Podcast episode sent to RSS.com",
+        "episode": {
+            "id": record["id"],
+            "title": record["title"],
+            "rss_audio_upload_id": record["rss_audio_upload_id"],
+            "rss_episode": record["rss_episode"],
+            "publish_requested": record["publish_requested"],
+        },
     }
 
 
@@ -18363,6 +19037,22 @@ async def stripe_webhook(request: Request):
                                 "subscription_id": subscription_id,
                             }
                         )
+            elif purpose == "podcasting_addon":
+                if user_id:
+                    interval = (metadata.get("podcasting_interval") or "monthly").strip().lower()
+                    await db.users.update_one(
+                        {"_id": ObjectId(user_id)},
+                        {"$set": get_podcasting_addon_activation_update(
+                            interval=interval,
+                            subscription_status="active",
+                            subscription_id=subscription_id,
+                            session_id=webhook_response.session_id,
+                            current_period_end=None,
+                        )},
+                    )
+                    refreshed_user = await db.users.find_one({"_id": ObjectId(user_id)})
+                    if refreshed_user:
+                        await ensure_user_rss_com_podcast(refreshed_user, raise_on_error=False)
             else:
                 if plan not in SELF_SERVE_PAID_PLANS:
                     plan = "label"

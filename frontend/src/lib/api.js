@@ -263,7 +263,30 @@ export const paymentsAPI = {
     origin_url: originUrl,
     site_slug: siteSlug || undefined,
   }),
+  createPodcastingCheckout: (originUrl, interval = 'monthly') => api.post('/payments/create-podcasting-checkout', {
+    origin_url: originUrl,
+    interval,
+  }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
+};
+
+export const podcastingAPI = {
+  getAccess: () => api.get('/podcasting/access'),
+  createEpisode: (data, onProgress) => {
+    const formData = new FormData();
+    formData.append('audio', data.audio);
+    formData.append('title', data.title || '');
+    formData.append('description', data.description || '');
+    if (data.season_number) formData.append('season_number', data.season_number);
+    if (data.episode_number) formData.append('episode_number', data.episode_number);
+    formData.append('episode_type', data.episode_type || 'full');
+    formData.append('explicit', Boolean(data.explicit));
+    formData.append('publish', Boolean(data.publish));
+    return api.post('/podcasts/episodes', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
 };
 
 export const vevoAPI = {
