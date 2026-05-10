@@ -263,9 +263,10 @@ export const paymentsAPI = {
     origin_url: originUrl,
     site_slug: siteSlug || undefined,
   }),
-  createPodcastingCheckout: (originUrl, interval = 'monthly') => api.post('/payments/create-podcasting-checkout', {
+  createPodcastingCheckout: (originUrl, interval = 'monthly', promoCode = '') => api.post('/payments/create-podcasting-checkout', {
     origin_url: originUrl,
     interval,
+    promo_code: promoCode || undefined,
   }),
   checkStatus: (sessionId) => api.get(`/payments/status/${sessionId}`),
 };

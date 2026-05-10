@@ -40,6 +40,7 @@ export default function Billing() {
   const [loading, setLoading] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState('');
   const [podcastingCheckoutInterval, setPodcastingCheckoutInterval] = useState('');
+  const [podcastingPromoCode, setPodcastingPromoCode] = useState('');
   const [changingPlan, setChangingPlan] = useState('');
   const [cancelingSubscription, setCancelingSubscription] = useState(false);
   const [cancelConfirmationArmed, setCancelConfirmationArmed] = useState(false);
@@ -120,7 +121,7 @@ export default function Billing() {
     setBillingActionMessage(`Starting podcasting ${interval} checkout...`);
     setBillingActionError('');
     try {
-      const { data } = await paymentsAPI.createPodcastingCheckout(window.location.origin, interval);
+      const { data } = await paymentsAPI.createPodcastingCheckout(window.location.origin, interval, podcastingPromoCode.trim());
       if (!data?.url) {
         throw new Error('Stripe checkout did not return a redirect URL.');
       }
@@ -420,7 +421,7 @@ export default function Billing() {
                     <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Add-on</p>
                     <h2 className="mt-2 font-unbounded text-lg text-white">Podcasting</h2>
                     <p className="mt-2 text-sm text-gray-400">
-                      Upload podcast episodes to RSS.com. Access stays locked unless this add-on is active.
+                      Upload and publish podcast episodes. Access stays locked unless this add-on is active.
                     </p>
                     <p className="mt-3 text-sm text-white">
                       {podcastingAddon.has_access
@@ -434,6 +435,20 @@ export default function Billing() {
                     <p className="mt-2 font-unbounded text-xl text-white">$50</p>
                     <p className="text-xs text-gray-400">yearly</p>
                   </div>
+                </div>
+                <div className="mt-5">
+                  <label className="mb-2 block text-xs uppercase tracking-[0.18em] text-gray-500" htmlFor="podcasting-promo-code">
+                    Promo Code
+                  </label>
+                  <input
+                    id="podcasting-promo-code"
+                    value={podcastingPromoCode}
+                    onChange={(event) => setPodcastingPromoCode(event.target.value)}
+                    placeholder="Optional"
+                    className="w-full rounded-lg border border-white/10 bg-surface px-3 py-2 text-sm text-white placeholder:text-gray-600 focus:border-[#0070f3] focus:outline-none"
+                    disabled={podcastingAddon.has_access || hasBillingActionInFlight || Boolean(podcastingCheckoutInterval)}
+                  />
+                  <p className="mt-2 text-xs text-gray-500">You can also enter eligible promo codes in Stripe checkout.</p>
                 </div>
                 <div className="mt-5 flex flex-wrap gap-3">
                   <Button

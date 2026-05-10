@@ -229,7 +229,7 @@ export default function PaymentSuccess() {
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Podcasting Activated</h1>
                 <p className="text-gray-400 mb-8">
-                  Your podcasting add-on is confirmed. You can now upload episodes through RSS.com.
+                  Your podcasting add-on is confirmed. You can now upload and publish episodes.
                 </p>
                 <Link to="/podcasts">
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-podcasts">

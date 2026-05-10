@@ -17291,6 +17291,7 @@ async def create_podcasting_checkout(request: Request):
     body = await request.json()
     origin_url = body.get("origin_url", "")
     interval = (body.get("interval") or "monthly").strip().lower()
+    promo_code_input = (body.get("promo_code") or "").strip()
 
     if user.get("role") == "viewer":
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage podcasting")
@@ -17311,6 +17312,15 @@ async def create_podcasting_checkout(request: Request):
         "purpose": "podcasting_addon",
         "podcasting_interval": interval,
     }
+    discounts = None
+    if promo_code_input:
+        promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
+        if promo_code_id:
+            discounts = [{"promotion_code": promo_code_id}]
+            metadata["promo_code"] = promo_code_input
+        else:
+            metadata["promo_code"] = promo_code_input
+            metadata["promo_code_lookup"] = "not_found"
 
     if config.get("price_id"):
         line_item = {
@@ -17345,6 +17355,10 @@ async def create_podcasting_checkout(request: Request):
             "metadata": metadata,
         },
     }
+    if discounts:
+        session_kwargs["discounts"] = discounts
+    else:
+        session_kwargs["allow_promotion_codes"] = True
 
     try:
         session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
@@ -17363,6 +17377,8 @@ async def create_podcasting_checkout(request: Request):
         "currency": "usd",
         "purpose": "podcasting_addon",
         "podcasting_interval": interval,
+        "promo_code": metadata.get("promo_code"),
+        "promo_code_lookup": metadata.get("promo_code_lookup"),
         "payment_status": "pending",
         "status": "open",
         "created_at": now,

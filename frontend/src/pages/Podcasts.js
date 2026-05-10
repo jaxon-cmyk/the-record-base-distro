@@ -52,7 +52,7 @@ export default function Podcasts() {
         publish,
       }, setProgress);
       setLastEpisode(data?.episode || null);
-      toast.success(data?.message || 'Podcast episode sent to RSS.com.');
+      toast.success(data?.message || 'Podcast episode submitted.');
       setAudio(null);
       setTitle('');
       setDescription('');
@@ -63,7 +63,7 @@ export default function Podcasts() {
       const fileInput = document.getElementById('podcast-audio-upload');
       if (fileInput) fileInput.value = '';
     } catch (err) {
-      toast.error(err.response?.data?.detail || err.message || 'Could not send this episode to RSS.com.');
+      toast.error(err.response?.data?.detail || err.message || 'Could not submit this episode.');
     } finally {
       setSubmitting(false);
     }
@@ -78,7 +78,7 @@ export default function Podcasts() {
           </div>
           <div>
             <h1 className="font-unbounded text-2xl font-bold text-white sm:text-3xl">Podcasts</h1>
-            <p className="mt-1 text-sm text-gray-400">Upload audio and publish episodes through RSS.com.</p>
+            <p className="mt-1 text-sm text-gray-400">Upload audio and publish podcast episodes.</p>
           </div>
         </div>
 
@@ -86,7 +86,7 @@ export default function Podcasts() {
           <form onSubmit={submitEpisode} className="rounded-xl border border-white/10 bg-surface p-6">
             <div className="mb-6">
               <h2 className="font-unbounded text-lg text-white">New Episode</h2>
-              <p className="mt-1 text-sm text-gray-400">Paid podcasting add-on access is checked before anything is sent to RSS.com.</p>
+              <p className="mt-1 text-sm text-gray-400">Paid podcasting add-on access is checked before publishing.</p>
             </div>
 
             <div className="space-y-5">
@@ -164,13 +164,13 @@ export default function Podcasts() {
 
               {submitting && (
                 <div className="rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-4 py-3 text-sm text-blue-100">
-                  Uploading {progress ? `${progress}%` : 'to RSS.com'}...
+                  Uploading {progress ? `${progress}%` : 'episode'}...
                 </div>
               )}
 
               {lastEpisode && (
                 <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
-                  {lastEpisode.title} was sent to RSS.com.
+                  {lastEpisode.title} was submitted.
                 </div>
               )}
 
@@ -201,9 +201,9 @@ export default function Podcasts() {
                 <span className="capitalize text-white">{access?.interval || 'none'}</span>
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-gray-400">RSS.com</span>
+                <span className="text-gray-400">Publishing</span>
                 <span className={access?.rss_configured ? 'text-emerald-300' : 'text-amber-200'}>
-                  {access?.rss_configured ? 'Configured' : 'Needs setup'}
+                  {access?.rss_configured ? 'Ready' : 'Needs setup'}
                 </span>
               </div>
               <div className="flex justify-between gap-3 border-t border-white/10 pt-3">
@@ -214,7 +214,7 @@ export default function Podcasts() {
               </div>
               {access?.rss_feed_url && (
                 <a className="block truncate text-[#66a8ff] hover:text-white" href={access.rss_feed_url} target="_blank" rel="noreferrer">
-                  RSS feed
+                  Podcast feed
                 </a>
               )}
               {access?.rss_public_url && (
