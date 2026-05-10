@@ -27108,6 +27108,93 @@ async def get_all_users(request: Request):
     return users_list
 
 
+def serialize_admin_podcast_account(user: dict) -> dict:
+    return {
+        "id": str(user.get("_id")),
+        "name": user.get("name"),
+        "email": user.get("email"),
+        "artist_name": user.get("artist_name"),
+        "label_name": user.get("label_name"),
+        "podcasting_addon_active": user_has_podcasting_access(user),
+        "podcasting_addon_status": (user.get("podcasting_addon_status") or "inactive").strip().lower(),
+        "podcasting_addon_interval": user.get("podcasting_addon_interval"),
+        "podcasting_addon_current_period_end": user.get("podcasting_addon_current_period_end"),
+        "rss_com_podcast_id": user.get("rss_com_podcast_id"),
+        "rss_com_feed_url": user.get("rss_com_feed_url"),
+        "rss_com_public_url": user.get("rss_com_public_url"),
+        "rss_com_podcast_status": user.get("rss_com_podcast_status"),
+        "rss_com_podcast_error": user.get("rss_com_podcast_error"),
+        "rss_com_podcast_created_at": user.get("rss_com_podcast_created_at"),
+        "rss_com_podcast_last_attempt_at": user.get("rss_com_podcast_last_attempt_at"),
+        "rss_com_podcast_manually_assigned_at": user.get("rss_com_podcast_manually_assigned_at"),
+    }
+
+
+@api_router.get("/admin/podcasts")
+async def get_admin_podcasts(request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "billing")
+
+    records = await db.users.find(
+        {
+            "$or": [
+                {"podcasting_addon_active": True},
+                {"podcasting_addon_status": {"$exists": True}},
+                {"rss_com_podcast_id": {"$exists": True, "$ne": None}},
+                {"rss_com_podcast_status": {"$exists": True}},
+            ],
+        },
+        {"password_hash": 0},
+    ).sort("podcasting_addon_updated_at", -1).to_list(500)
+    return [serialize_admin_podcast_account(record) for record in records]
+
+
+@api_router.patch("/admin/podcasts/{user_id}")
+async def update_admin_podcast_assignment(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "billing")
+
+    try:
+        object_id = ObjectId(user_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": object_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    body = await request.json()
+    podcast_id = str(body.get("rss_com_podcast_id") or "").strip()
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "rss_com_podcast_id": podcast_id or None,
+        "rss_com_feed_url": str(body.get("rss_com_feed_url") or "").strip() or None,
+        "rss_com_public_url": str(body.get("rss_com_public_url") or "").strip() or None,
+        "rss_com_podcast_status": "created" if podcast_id else None,
+        "rss_com_podcast_error": None,
+        "rss_com_podcast_manually_assigned_at": now if podcast_id else None,
+        "rss_com_podcast_manually_assigned_by": str(admin.get("_id")) if podcast_id else None,
+        "podcasting_addon_updated_at": now,
+        "updated_at": now,
+    }
+    await db.users.update_one({"_id": object_id}, {"$set": update_fields})
+    await db.podcasts.update_one(
+        {"user_id": str(object_id)},
+        {"$set": {
+            "user_id": str(object_id),
+            "user_email": target.get("email"),
+            "rss_com_podcast_id": podcast_id or None,
+            "rss_com_feed_url": update_fields["rss_com_feed_url"],
+            "rss_com_public_url": update_fields["rss_com_public_url"],
+            "status": "created" if podcast_id else "unassigned",
+            "updated_at": now,
+        }, "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now}},
+        upsert=True,
+    )
+    updated = await db.users.find_one({"_id": object_id}, {"password_hash": 0})
+    return {"message": "Podcast assignment updated", "account": serialize_admin_podcast_account(updated)}
+
+
 @api_router.get("/admin/demo/accounts")
 @api_router.get("/admin/demo-accounts")
 async def get_demo_accounts(request: Request):
@@ -27839,6 +27926,17 @@ async def update_user(user_id: str, request: Request):
         update_fields["seat_status"] = normalize_seat_status(body["seat_status"])
     if "account_priority_level" in body:
         update_fields["account_priority_level"] = normalize_account_priority_level(body.get("account_priority_level"))
+    if "rss_com_podcast_id" in body:
+        podcast_id = str(body.get("rss_com_podcast_id") or "").strip()
+        update_fields["rss_com_podcast_id"] = podcast_id or None
+        update_fields["rss_com_podcast_status"] = "created" if podcast_id else None
+        update_fields["rss_com_podcast_error"] = None
+        update_fields["rss_com_podcast_manually_assigned_at"] = datetime.now(timezone.utc).isoformat() if podcast_id else None
+        update_fields["rss_com_podcast_manually_assigned_by"] = str(admin.get("_id")) if podcast_id else None
+    if "rss_com_feed_url" in body:
+        update_fields["rss_com_feed_url"] = str(body.get("rss_com_feed_url") or "").strip() or None
+    if "rss_com_public_url" in body:
+        update_fields["rss_com_public_url"] = str(body.get("rss_com_public_url") or "").strip() or None
     partner_fields = {
         "partner_review_lane_enabled",
         "partner_label_tools_enabled",

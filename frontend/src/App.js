@@ -92,6 +92,7 @@ import AdminRiskQueue from "./pages/admin/RiskQueue";
 import AdminReleases from "./pages/admin/Releases";
 import AdminBank from "./pages/admin/Bank";
 import AdminBilling from "./pages/admin/Billing";
+import AdminPodcasts from "./pages/admin/Podcasts";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
@@ -531,6 +532,11 @@ function App() {
           <Route path="/admin/billing" element={
             <AdminRoute requiredRoles={adminPanelRoles.billing}>
               <AdminBilling />
+            </AdminRoute>
+          } />
+          <Route path="/admin/podcasts" element={
+            <AdminRoute requiredRoles={adminPanelRoles.podcasts}>
+              <AdminPodcasts />
             </AdminRoute>
           } />
           <Route path="/admin/takedowns" element={

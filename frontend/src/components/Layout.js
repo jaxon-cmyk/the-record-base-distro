@@ -45,6 +45,7 @@ const adminNavItems = [
   { path: '/admin/releases?tool=catalog-import', label: 'Catalog Import', roles: adminPanelRoles.releaseManager, icon: FileSearch, group: 'Operations' },
   { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank, group: 'Operations' },
   { path: '/admin/billing', label: 'Billing', roles: adminPanelRoles.billing, icon: CreditCard, group: 'Finance' },
+  { path: '/admin/podcasts', label: 'Podcasts', roles: adminPanelRoles.podcasts, icon: Headphones, group: 'Finance' },
   { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns, group: 'Operations' },
   { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export, group: 'Operations' },
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess, group: 'Operations' },

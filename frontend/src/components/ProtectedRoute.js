@@ -100,6 +100,7 @@ export const adminPanelRoles = {
   releaseManager: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
   bank: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo'],
   billing: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
+  podcasts: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
   takedowns: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'qc_officer'],
   partners: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   tickets: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent'],
