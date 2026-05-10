@@ -171,6 +171,7 @@ RSS_COM_CREATE_PODCAST_PATH = (os.environ.get("RSS_COM_CREATE_PODCAST_PATH") or 
 RSS_COM_AUDIO_UPLOAD_PATH = (os.environ.get("RSS_COM_AUDIO_UPLOAD_PATH") or "/audio-uploads").strip() or "/audio-uploads"
 RSS_COM_EPISODES_PATH_TEMPLATE = (os.environ.get("RSS_COM_EPISODES_PATH_TEMPLATE") or "/podcasts/{podcast_id}/episodes").strip() or "/podcasts/{podcast_id}/episodes"
 RSS_COM_AUTH_HEADER = (os.environ.get("RSS_COM_AUTH_HEADER") or "Authorization").strip() or "Authorization"
+RSS_COM_AUTH_SCHEME = (os.environ.get("RSS_COM_AUTH_SCHEME") or "Bearer").strip()
 RSS_COM_DEFAULT_LANGUAGE = (os.environ.get("RSS_COM_DEFAULT_LANGUAGE") or "en").strip() or "en"
 RSS_COM_DEFAULT_CATEGORY = (os.environ.get("RSS_COM_DEFAULT_CATEGORY") or "Music").strip() or "Music"
 
@@ -12148,15 +12149,8 @@ def get_podcasting_addon_activation_update(
 
 
 def build_default_rss_podcast_payload(user: dict) -> dict:
-    title = (
-        (user.get("podcast_title") or "").strip()
-        or (user.get("label_name") or "").strip()
-        or (user.get("artist_name") or "").strip()
-        or (user.get("name") or "").strip()
-        or "The Record Base Podcast"
-    )
-    if not title.lower().endswith("podcast"):
-        title = f"{title} Podcast"
+    explicit_title = (user.get("podcast_title") or "").strip()
+    title = explicit_title or (user.get("name") or "").strip() or (user.get("artist_name") or "").strip() or "New Podcast"
     author = (
         (user.get("artist_name") or "").strip()
         or (user.get("label_name") or "").strip()
@@ -12167,7 +12161,7 @@ def build_default_rss_podcast_payload(user: dict) -> dict:
         (user.get("podcast_description") or "").strip()
         or f"Official podcast feed for {author}."
     )
-    slug_source = f"{author}-{str(user.get('_id') or '')[-6:]}"
+    slug_source = f"{title}-{str(user.get('_id') or '')[-6:]}"
     return {
         "title": title[:180],
         "description": description,
@@ -12247,7 +12241,14 @@ def _create_rss_com_podcast_for_user(user: dict) -> dict:
         raise HTTPException(status_code=502, detail=f"RSS.com podcast creation failed: {exc}") from exc
 
     if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"RSS.com podcast creation failed with status {response.status_code}")
+        response_detail = (response.text or "").strip()
+        if response.status_code == 401:
+            detail = "Podcast setup failed: provider authentication was rejected. Check RSS_COM_API_KEY, RSS_COM_AUTH_HEADER, and RSS_COM_AUTH_SCHEME."
+        else:
+            detail = f"Podcast setup failed with provider status {response.status_code}"
+        if response_detail:
+            detail = f"{detail} Response: {response_detail[:300]}"
+        raise HTTPException(status_code=502, detail=detail)
     try:
         result = response.json()
     except ValueError as exc:
@@ -18601,7 +18602,8 @@ def _rss_com_headers() -> dict:
     if not RSS_COM_API_KEY:
         raise HTTPException(status_code=503, detail="RSS.com API key is not configured")
     if RSS_COM_AUTH_HEADER.lower() == "authorization":
-        return {"Authorization": f"Bearer {RSS_COM_API_KEY}"}
+        auth_value = f"{RSS_COM_AUTH_SCHEME} {RSS_COM_API_KEY}".strip() if RSS_COM_AUTH_SCHEME else RSS_COM_API_KEY
+        return {"Authorization": auth_value}
     return {RSS_COM_AUTH_HEADER: RSS_COM_API_KEY}
 
 
@@ -27115,6 +27117,8 @@ def serialize_admin_podcast_account(user: dict) -> dict:
         "email": user.get("email"),
         "artist_name": user.get("artist_name"),
         "label_name": user.get("label_name"),
+        "podcast_title": user.get("podcast_title"),
+        "podcast_description": user.get("podcast_description"),
         "podcasting_addon_active": user_has_podcasting_access(user),
         "podcasting_addon_status": (user.get("podcasting_addon_status") or "inactive").strip().lower(),
         "podcasting_addon_interval": user.get("podcasting_addon_interval"),
@@ -27167,6 +27171,8 @@ async def update_admin_podcast_assignment(user_id: str, request: Request):
     podcast_id = str(body.get("rss_com_podcast_id") or "").strip()
     now = datetime.now(timezone.utc).isoformat()
     update_fields = {
+        "podcast_title": str(body.get("podcast_title") or "").strip() or None,
+        "podcast_description": str(body.get("podcast_description") or "").strip() or None,
         "rss_com_podcast_id": podcast_id or None,
         "rss_com_feed_url": str(body.get("rss_com_feed_url") or "").strip() or None,
         "rss_com_public_url": str(body.get("rss_com_public_url") or "").strip() or None,
@@ -27193,6 +27199,43 @@ async def update_admin_podcast_assignment(user_id: str, request: Request):
     )
     updated = await db.users.find_one({"_id": object_id}, {"password_hash": 0})
     return {"message": "Podcast assignment updated", "account": serialize_admin_podcast_account(updated)}
+
+
+@api_router.post("/admin/podcasts/{user_id}/provision")
+async def provision_admin_podcast(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "billing")
+
+    try:
+        object_id = ObjectId(user_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": object_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    body = await request.json()
+    now = datetime.now(timezone.utc).isoformat()
+    title = str(body.get("podcast_title") or target.get("podcast_title") or "").strip()
+    description = str(body.get("podcast_description") or target.get("podcast_description") or "").strip()
+    update_fields = {
+        "podcast_title": title or None,
+        "podcast_description": description or None,
+        "rss_com_podcast_error": None,
+        "rss_com_podcast_last_attempt_at": now,
+        "podcasting_addon_updated_at": now,
+        "updated_at": now,
+    }
+    await db.users.update_one({"_id": object_id}, {"$set": update_fields})
+    refreshed = await db.users.find_one({"_id": object_id})
+    details = await ensure_user_rss_com_podcast(refreshed, raise_on_error=True)
+    updated = await db.users.find_one({"_id": object_id}, {"password_hash": 0})
+    return {
+        "message": "Podcast setup completed",
+        "podcast": details,
+        "account": serialize_admin_podcast_account(updated),
+    }
 
 
 @api_router.get("/admin/demo/accounts")

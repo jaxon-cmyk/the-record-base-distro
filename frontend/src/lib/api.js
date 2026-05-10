@@ -612,6 +612,7 @@ export const adminAPI = {
   getUsers: () => api.get('/admin/users'),
   getPodcasts: () => api.get('/admin/podcasts'),
   updatePodcastAssignment: (id, data) => api.patch(`/admin/podcasts/${id}`, data),
+  provisionPodcast: (id, data = {}) => api.post(`/admin/podcasts/${id}/provision`, data),
   getDemoAccounts: () => api.get('/admin/demo/accounts'),
   createDemoAccount: (data) => api.post('/admin/demo/accounts', data),
   updateDemoAccount: (id, data) => api.patch(`/admin/demo/accounts/${id}`, data),

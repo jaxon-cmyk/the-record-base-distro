@@ -3,7 +3,7 @@ import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Headphones, Loader2, Search, Save } from 'lucide-react';
+import { Headphones, Loader2, RotateCcw, Search, Save } from 'lucide-react';
 
 const getAccountName = (item) => item.label_name || item.artist_name || item.name || item.email || 'Unnamed account';
 
@@ -13,6 +13,7 @@ export default function AdminPodcasts() {
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState({});
   const [savingId, setSavingId] = useState('');
+  const [provisioningId, setProvisioningId] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -24,6 +25,8 @@ export default function AdminPodcasts() {
       const nextEditing = {};
       (data || []).forEach((item) => {
         nextEditing[item.id] = {
+          podcast_title: item.podcast_title || '',
+          podcast_description: item.podcast_description || '',
           rss_com_podcast_id: item.rss_com_podcast_id || '',
           rss_com_feed_url: item.rss_com_feed_url || '',
           rss_com_public_url: item.rss_com_public_url || '',
@@ -47,6 +50,7 @@ export default function AdminPodcasts() {
     return items.filter((item) => [
       getAccountName(item),
       item.email,
+      item.podcast_title,
       item.rss_com_podcast_id,
       item.rss_com_podcast_status,
       item.podcasting_addon_status,
@@ -75,6 +79,32 @@ export default function AdminPodcasts() {
       setError(err.response?.data?.detail || 'Could not update podcast assignment.');
     } finally {
       setSavingId('');
+    }
+  };
+
+  const provisionPodcast = async (item) => {
+    setProvisioningId(item.id);
+    setMessage('');
+    setError('');
+    try {
+      const { data } = await adminAPI.provisionPodcast(item.id, editing[item.id] || {});
+      setItems((current) => current.map((entry) => entry.id === item.id ? data.account : entry));
+      setEditing((current) => ({
+        ...current,
+        [item.id]: {
+          ...(current[item.id] || {}),
+          podcast_title: data.account?.podcast_title || '',
+          podcast_description: data.account?.podcast_description || '',
+          rss_com_podcast_id: data.account?.rss_com_podcast_id || '',
+          rss_com_feed_url: data.account?.rss_com_feed_url || '',
+          rss_com_public_url: data.account?.rss_com_public_url || '',
+        },
+      }));
+      setMessage('Podcast setup completed.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not create podcast setup.');
+    } finally {
+      setProvisioningId('');
     }
   };
 
@@ -141,9 +171,10 @@ export default function AdminPodcasts() {
               const ready = Boolean(item.rss_com_podcast_id);
               return (
                 <div key={item.id} className="rounded-lg border border-white/10 bg-surface p-4">
-                  <div className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr_auto] lg:items-start">
+                  <div className="grid gap-4 lg:grid-cols-[0.75fr_1.25fr_auto] lg:items-start">
                     <div>
                       <p className="font-semibold text-white">{getAccountName(item)}</p>
+                      {item.podcast_title && <p className="text-sm text-gray-300">{item.podcast_title}</p>}
                       <p className="text-sm text-gray-500">{item.email}</p>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <span className={`rounded-full border px-2 py-0.5 text-xs ${item.podcasting_addon_active ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-white/5 text-gray-300'}`}>
@@ -165,7 +196,25 @@ export default function AdminPodcasts() {
                       )}
                     </div>
 
-                    <div className="grid gap-3 md:grid-cols-3">
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs text-gray-500">Show Title</label>
+                        <Input
+                          value={draft.podcast_title || ''}
+                          onChange={(event) => updateDraft(item.id, 'podcast_title', event.target.value)}
+                          placeholder="Actual podcast name"
+                          className="border-white/10 bg-surface-elevated text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-gray-500">Show Description</label>
+                        <Input
+                          value={draft.podcast_description || ''}
+                          onChange={(event) => updateDraft(item.id, 'podcast_description', event.target.value)}
+                          placeholder="Optional show description"
+                          className="border-white/10 bg-surface-elevated text-white"
+                        />
+                      </div>
                       <div>
                         <label className="mb-1 block text-xs text-gray-500">Podcast ID</label>
                         <Input
@@ -195,14 +244,24 @@ export default function AdminPodcasts() {
                       </div>
                     </div>
 
-                    <Button
-                      onClick={() => saveAssignment(item)}
-                      disabled={savingId === item.id}
-                      className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
-                    >
-                      {savingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                      Save
-                    </Button>
+                    <div className="flex flex-col gap-2">
+                      <Button
+                        onClick={() => saveAssignment(item)}
+                        disabled={savingId === item.id || provisioningId === item.id}
+                        className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                      >
+                        {savingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                        Save
+                      </Button>
+                      <Button
+                        onClick={() => provisionPodcast(item)}
+                        disabled={savingId === item.id || provisioningId === item.id || Boolean(item.rss_com_podcast_id)}
+                        className="border border-white/10 bg-white/5 text-white hover:bg-white/10"
+                      >
+                        {provisioningId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
+                        Create Setup
+                      </Button>
+                    </div>
                   </div>
                 </div>
               );
