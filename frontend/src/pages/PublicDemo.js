@@ -4,7 +4,6 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
-  ResponsiveContainer,
   Tooltip as ChartTooltip,
   XAxis,
   YAxis,
@@ -28,6 +27,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
+import { StableResponsiveContainer } from '../components/StableResponsiveContainer';
 import {
   Dialog,
   DialogContent,
@@ -302,7 +302,7 @@ export default function PublicDemo() {
               <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">Activity</p>
               <h2 className="mt-2 font-unbounded text-2xl text-white">Streams over time</h2>
               <div className="mt-6 h-72 min-w-0">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <StableResponsiveContainer>
                   <AreaChart data={demoStreamData}>
                     <defs>
                       <linearGradient id="demoStreams" x1="0" y1="0" x2="0" y2="1">
@@ -320,7 +320,7 @@ export default function PublicDemo() {
                     />
                     <Area type="monotone" dataKey="streams" stroke="#66a8ff" strokeWidth={2} fill="url(#demoStreams)" />
                   </AreaChart>
-                </ResponsiveContainer>
+                </StableResponsiveContainer>
               </div>
             </section>
           </div>
@@ -390,7 +390,7 @@ export default function PublicDemo() {
               <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">Royalty estimate</p>
               <h2 className="mt-2 font-unbounded text-2xl text-white">Streams and earnings together</h2>
               <div className="mt-6 h-80 min-w-0">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <StableResponsiveContainer>
                   <AreaChart data={demoStreamData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#242424" vertical={false} />
                     <XAxis dataKey="label" stroke="#6b7280" fontSize={12} tickLine={false} axisLine={false} />
@@ -398,7 +398,7 @@ export default function PublicDemo() {
                     <ChartTooltip contentStyle={{ backgroundColor: '#11131a', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12 }} />
                     <Area type="monotone" dataKey="earnings" stroke="#fbbf24" strokeWidth={2} fill="#fbbf2433" />
                   </AreaChart>
-                </ResponsiveContainer>
+                </StableResponsiveContainer>
               </div>
             </section>
           </div>

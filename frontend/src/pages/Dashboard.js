@@ -13,8 +13,9 @@ import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
+import { StableResponsiveContainer } from '../components/StableResponsiveContainer';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip, ResponsiveContainer
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip
 } from 'recharts';
 import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription } from '../lib/entitlements';
 
@@ -746,7 +747,7 @@ export default function Dashboard() {
                   </div>
                 ) : (
                   <div className="h-64 min-w-0">
-                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <StableResponsiveContainer>
                       <AreaChart data={streamActivityData}>
                         <defs>
                           <linearGradient id="streamActivityGradient" x1="0" y1="0" x2="0" y2="1">
@@ -790,7 +791,7 @@ export default function Dashboard() {
                           activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
                         />
                       </AreaChart>
-                    </ResponsiveContainer>
+                    </StableResponsiveContainer>
                   </div>
                 )}
               </motion.div>

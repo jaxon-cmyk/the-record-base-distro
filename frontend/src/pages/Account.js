@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
 import { authAPI, billingAPI, planInquiryAPI, releasesAPI } from '../lib/api';
-import { getEffectivePlan } from '../lib/entitlements';
+import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -14,6 +14,7 @@ const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
 
 export default function Account() {
   const { user, refreshUser } = useAuth();
+  const canManageLabelBranding = hasBrandingAccess(user);
   const [form, setForm] = useState({
     legal_name: '',
     artist_name: '',
@@ -85,7 +86,12 @@ export default function Account() {
     setMessage('');
     setError('');
     try {
-      await authAPI.updateProfile(form);
+      const payload = {
+        legal_name: form.legal_name,
+        artist_name: form.artist_name,
+        ...(canManageLabelBranding ? { label_name: form.label_name } : {}),
+      };
+      await authAPI.updateProfile(payload);
       await refreshUser();
       setMessage('Account settings updated.');
     } catch (err) {
@@ -205,8 +211,18 @@ export default function Account() {
 
               <div>
                 <Label htmlFor="label_name" className="text-gray-300">Label Name</Label>
-                <Input id="label_name" value={form.label_name} onChange={(e) => updateField('label_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" />
-                <p className="text-xs text-gray-500 mt-2">Label branding applies most strongly on Partner, Label, and Enterprise workflows.</p>
+                <Input
+                  id="label_name"
+                  value={form.label_name}
+                  onChange={(e) => updateField('label_name', e.target.value)}
+                  className="mt-1 bg-surface-elevated border-white/10 text-white"
+                  disabled={!canManageLabelBranding}
+                />
+                <p className="text-xs text-gray-500 mt-2">
+                  {canManageLabelBranding
+                    ? 'Label branding applies most strongly on Partner, Label, and Enterprise workflows.'
+                    : 'Custom label branding is available on Partner, Label, and Enterprise plans.'}
+                </p>
               </div>
 
               <Button type="submit" disabled={saving} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">

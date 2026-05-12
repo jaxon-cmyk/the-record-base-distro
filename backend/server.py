@@ -170,10 +170,11 @@ RSS_COM_PODCAST_ID = (os.environ.get("RSS_COM_PODCAST_ID") or "").strip()
 RSS_COM_CREATE_PODCAST_PATH = (os.environ.get("RSS_COM_CREATE_PODCAST_PATH") or "/podcasts").strip() or "/podcasts"
 RSS_COM_AUDIO_UPLOAD_PATH = (os.environ.get("RSS_COM_AUDIO_UPLOAD_PATH") or "/audio-uploads").strip() or "/audio-uploads"
 RSS_COM_EPISODES_PATH_TEMPLATE = (os.environ.get("RSS_COM_EPISODES_PATH_TEMPLATE") or "/podcasts/{podcast_id}/episodes").strip() or "/podcasts/{podcast_id}/episodes"
-RSS_COM_AUTH_HEADER = (os.environ.get("RSS_COM_AUTH_HEADER") or "Authorization").strip() or "Authorization"
-RSS_COM_AUTH_SCHEME = (os.environ.get("RSS_COM_AUTH_SCHEME") or "Bearer").strip()
+RSS_COM_AUTH_HEADER = (os.environ.get("RSS_COM_AUTH_HEADER") or "X-Api-Key").strip() or "X-Api-Key"
+RSS_COM_AUTH_SCHEME = (os.environ.get("RSS_COM_AUTH_SCHEME") or "").strip()
 RSS_COM_DEFAULT_LANGUAGE = (os.environ.get("RSS_COM_DEFAULT_LANGUAGE") or "en").strip() or "en"
 RSS_COM_DEFAULT_CATEGORY = (os.environ.get("RSS_COM_DEFAULT_CATEGORY") or "Music").strip() or "Music"
+RSS_COM_DEFAULT_CATEGORY_ID = max(1, int((os.environ.get("RSS_COM_DEFAULT_CATEGORY_ID") or "76").strip() or "76"))
 
 
 def get_paid_plan_config(plan: str) -> dict:
@@ -12165,10 +12166,13 @@ def build_default_rss_podcast_payload(user: dict) -> dict:
     return {
         "title": title[:180],
         "description": description,
-        "author": author[:180],
+        "author_name": author[:180],
+        "author_email": ((user.get("email") or "").strip() or None),
         "language": RSS_COM_DEFAULT_LANGUAGE,
-        "category": RSS_COM_DEFAULT_CATEGORY,
-        "explicit": False,
+        "itunes_type": "episodic",
+        "itunes_explicit": "no",
+        "podcast_locked": False,
+        "itunes_categories_ids": [RSS_COM_DEFAULT_CATEGORY_ID],
         "slug": slugify_text(slug_source)[:80],
     }
 
@@ -12227,23 +12231,24 @@ def _extract_rss_podcast_details(payload: dict) -> dict:
 
 
 def _create_rss_com_podcast_for_user(user: dict) -> dict:
-    headers = _rss_com_headers()
     podcast_payload = build_default_rss_podcast_payload(user)
     create_url = _rss_com_url(RSS_COM_CREATE_PODCAST_PATH)
-    try:
-        response = requests.post(
-            create_url,
-            headers={**headers, "Content-Type": "application/json"},
-            json=podcast_payload,
-            timeout=60,
-        )
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"RSS.com podcast creation failed: {exc}") from exc
+    response = _post_to_rss_com(
+        url=create_url,
+        extra_headers={"Content-Type": "application/json"},
+        json_body=podcast_payload,
+        timeout=60,
+        operation_name="Podcast setup",
+    )
 
     if response.status_code >= 400:
         response_detail = (response.text or "").strip()
         if response.status_code == 401:
-            detail = "Podcast setup failed: provider authentication was rejected. Check RSS_COM_API_KEY, RSS_COM_AUTH_HEADER, and RSS_COM_AUTH_SCHEME."
+            detail = (
+                "Podcast setup failed: provider authentication was rejected. "
+                "RSS.com currently expects the raw dashboard API key in X-Api-Key with no auth scheme. "
+                "Check RSS_COM_API_KEY, RSS_COM_AUTH_HEADER, and RSS_COM_AUTH_SCHEME."
+            )
         else:
             detail = f"Podcast setup failed with provider status {response.status_code}"
         if response_detail:
@@ -18614,12 +18619,126 @@ async def get_podcasting_access(request: Request):
 
 
 def _rss_com_headers() -> dict:
-    if not RSS_COM_API_KEY:
+    api_key = _rss_com_normalize_api_key(RSS_COM_API_KEY)
+    if not api_key:
         raise HTTPException(status_code=503, detail="RSS.com API key is not configured")
     if RSS_COM_AUTH_HEADER.lower() == "authorization":
-        auth_value = f"{RSS_COM_AUTH_SCHEME} {RSS_COM_API_KEY}".strip() if RSS_COM_AUTH_SCHEME else RSS_COM_API_KEY
+        auth_value = _rss_com_auth_value(api_key, RSS_COM_AUTH_SCHEME)
         return {"Authorization": auth_value}
-    return {RSS_COM_AUTH_HEADER: RSS_COM_API_KEY}
+    return {RSS_COM_AUTH_HEADER: api_key}
+
+
+def _rss_com_normalize_api_key(api_key: str) -> str:
+    normalized_key = (api_key or "").strip()
+    if not normalized_key:
+        return ""
+
+    header_match = re.match(r"^(authorization|x-api-key|api-key)\s*:\s*(.+)$", normalized_key, re.IGNORECASE)
+    if header_match:
+        normalized_key = header_match.group(2).strip()
+
+    for scheme in ("bearer", "token"):
+        prefix = f"{scheme} "
+        if normalized_key.lower().startswith(prefix):
+            candidate = normalized_key[len(prefix):].strip()
+            if candidate:
+                normalized_key = candidate
+            break
+
+    return normalized_key
+
+
+def _rss_com_auth_value(api_key: str, scheme: str) -> str:
+    normalized_key = _rss_com_normalize_api_key(api_key)
+    normalized_scheme = (scheme or "").strip()
+    if not normalized_scheme:
+        return normalized_key
+    if normalized_key.lower().startswith(f"{normalized_scheme.lower()} "):
+        return normalized_key
+    return f"{normalized_scheme} {normalized_key}".strip()
+
+
+def _rss_com_header_candidates() -> List[dict]:
+    if not RSS_COM_API_KEY:
+        raise HTTPException(status_code=503, detail="RSS.com API key is not configured")
+
+    api_key = _rss_com_normalize_api_key(RSS_COM_API_KEY)
+    configured_header = (RSS_COM_AUTH_HEADER or "Authorization").strip() or "Authorization"
+    candidates: List[dict] = []
+    seen = set()
+
+    def add_candidate(header_name: str, header_value: str) -> None:
+        normalized_name = (header_name or "").strip()
+        normalized_value = (header_value or "").strip()
+        if not normalized_name or not normalized_value:
+            return
+        marker = (normalized_name.lower(), normalized_value)
+        if marker in seen:
+            return
+        seen.add(marker)
+        candidates.append({normalized_name: normalized_value})
+
+    # RSS.com's current OpenAPI spec uses the raw dashboard API key in X-Api-Key.
+    add_candidate("X-Api-Key", api_key)
+
+    if configured_header.lower() == "authorization":
+        add_candidate("Authorization", _rss_com_auth_value(api_key, RSS_COM_AUTH_SCHEME))
+        add_candidate("Authorization", api_key)
+    else:
+        add_candidate(configured_header, api_key)
+
+    add_candidate("Authorization", _rss_com_auth_value(api_key, RSS_COM_AUTH_SCHEME or "Bearer"))
+    add_candidate("Authorization", api_key)
+    add_candidate("X-API-Key", api_key)
+    add_candidate("x-api-key", api_key)
+    add_candidate("Api-Key", api_key)
+
+    return candidates
+
+
+def _post_to_rss_com(
+    *,
+    url: str,
+    timeout: int,
+    operation_name: str,
+    extra_headers: Optional[dict] = None,
+    files: Optional[dict] = None,
+    json_body: Optional[dict] = None,
+) -> requests.Response:
+    attempted_headers: List[str] = []
+    last_response: Optional[requests.Response] = None
+    last_error: Optional[requests.RequestException] = None
+
+    for auth_headers in _rss_com_header_candidates():
+        headers = {**auth_headers, **(extra_headers or {})}
+        attempted_headers.append(next(iter(auth_headers.keys())))
+        try:
+            response = requests.post(
+                url,
+                headers=headers,
+                files=files,
+                json=json_body,
+                timeout=timeout,
+            )
+        except requests.RequestException as exc:
+            last_error = exc
+            continue
+        if response.status_code != 401:
+            return response
+        last_response = response
+
+    if last_error and last_response is None:
+        raise HTTPException(status_code=502, detail=f"{operation_name} failed: {last_error}") from last_error
+
+    detail = "provider authentication was rejected. RSS.com expects the raw dashboard API key in X-Api-Key with no auth scheme"
+    unique_headers = ", ".join(dict.fromkeys(attempted_headers))
+    if unique_headers:
+        detail = f"{detail}. Tried headers: {unique_headers}."
+    if last_response is not None:
+        response_detail = (last_response.text or "").strip()
+        if response_detail:
+            detail = f"{detail} Response: {response_detail[:300]}"
+    raise HTTPException(status_code=502, detail=f"{operation_name} failed: {detail}")
 
 
 def _rss_com_url(path: str) -> str:
@@ -18654,17 +18773,13 @@ def _publish_episode_to_rss_com(
     if not podcast_id:
         raise HTTPException(status_code=503, detail="RSS.com podcast ID is not configured")
 
-    headers = _rss_com_headers()
     upload_url = _rss_com_url(RSS_COM_AUDIO_UPLOAD_PATH)
-    try:
-        upload_response = requests.post(
-            upload_url,
-            headers=headers,
-            files={"file": (filename, audio_bytes, content_type or "audio/mpeg")},
-            timeout=120,
-        )
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"RSS.com audio upload failed: {exc}") from exc
+    upload_response = _post_to_rss_com(
+        url=upload_url,
+        files={"file": (filename, audio_bytes, content_type or "audio/mpeg")},
+        timeout=120,
+        operation_name="RSS.com audio upload",
+    )
 
     if upload_response.status_code >= 400:
         raise HTTPException(status_code=502, detail=f"RSS.com audio upload failed with status {upload_response.status_code}")
@@ -18692,15 +18807,13 @@ def _publish_episode_to_rss_com(
     if episode.episode_number is not None:
         episode_payload["episode_number"] = episode.episode_number
 
-    try:
-        episode_response = requests.post(
-            episode_url,
-            headers={**headers, "Content-Type": "application/json"},
-            json=episode_payload,
-            timeout=60,
-        )
-    except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f"RSS.com episode creation failed: {exc}") from exc
+    episode_response = _post_to_rss_com(
+        url=episode_url,
+        extra_headers={"Content-Type": "application/json"},
+        json_body=episode_payload,
+        timeout=60,
+        operation_name="RSS.com episode creation",
+    )
 
     if episode_response.status_code >= 400:
         raise HTTPException(status_code=502, detail=f"RSS.com episode creation failed with status {episode_response.status_code}")
@@ -19180,14 +19293,25 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
         update_data["label_name"] = profile_data.label_name.strip()
 
     update_data = {key: value for key, value in update_data.items() if value}
-    if not update_data:
-        raise HTTPException(status_code=400, detail="No profile fields provided")
+    can_manage_label_branding = has_branding_access(user)
+    restricted_label_change_requested = False
+    restricted_label_change_detail = "Only partner, label, and enterprise users can set a custom label name"
 
-    if "label_name" in update_data and not has_branding_access(user):
-        raise HTTPException(status_code=403, detail="Only partner, label, and enterprise users can set a custom label name")
+    if "label_name" in update_data and not can_manage_label_branding:
+        normalized_requested_label = update_data["label_name"].strip()
+        existing_label_name = (user.get("label_name") or "").strip()
+        restricted_label_change_requested = bool(
+            normalized_requested_label and normalized_requested_label != existing_label_name
+        )
+        update_data.pop("label_name", None)
 
-    if "artist_name" in update_data and not has_branding_access(user) and "label_name" not in update_data:
+    if "artist_name" in update_data and not can_manage_label_branding:
         update_data["label_name"] = update_data["artist_name"]
+
+    if not update_data:
+        if restricted_label_change_requested:
+            raise HTTPException(status_code=403, detail=restricted_label_change_detail)
+        raise HTTPException(status_code=400, detail="No profile fields provided")
 
     await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": update_data})
     updated_user = await db.users.find_one({"_id": ObjectId(user["_id"])})
@@ -31903,16 +32027,48 @@ async def root():
 
 @api_router.get("/public/site-status")
 async def get_public_site_status():
-    help_articles_count = await db.help_articles.count_documents({"published": True})
-    announcement = serialize_announcement_banner(
-        await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
-    )
+    help_articles_count = 0
+    announcement = serialize_announcement_banner(None)
+    status_warnings: List[str] = []
+    support_metadata_unavailable = False
+
+    try:
+        help_articles_count = await db.help_articles.count_documents({"published": True})
+    except Exception:
+        support_metadata_unavailable = True
+        status_warnings.append("Live support article counts could not be refreshed and may be temporarily stale.")
+        logger.exception("Failed to load public site status help article counts")
+
+    try:
+        announcement = serialize_announcement_banner(
+            await db.site_settings.find_one({"key": "global_announcement"}, {"_id": 0})
+        )
+    except Exception:
+        status_warnings.append("Live announcement data could not be refreshed and may be temporarily stale.")
+        logger.exception("Failed to load public site status announcement banner")
+
     overview = build_public_status_overview(
         maintenance_mode=MAINTENANCE_MODE,
         version=APP_VERSION,
         help_articles_count=help_articles_count,
         announcement=announcement,
     )
+    if status_warnings:
+        components = [dict(component) for component in overview.get("components") or []]
+        if support_metadata_unavailable:
+            for component in components:
+                if component.get("key") == "support":
+                    component["status"] = "degraded"
+                    component["description"] = "Public status is reachable, but live support metadata could not be refreshed just now."
+                    break
+        overview = {
+            **overview,
+            "headline": "Status page is using fallback data",
+            "summary": "Public status is still reachable, but some live metadata could not be refreshed right now.",
+            "watchouts": list(dict.fromkeys(status_warnings + list(overview.get("watchouts") or [])))[:4],
+            "tone": "warning",
+            "components": components,
+        }
     return {
         "maintenance_mode": MAINTENANCE_MODE,
         "message": MAINTENANCE_MESSAGE if MAINTENANCE_MODE else None,
@@ -31920,6 +32076,7 @@ async def get_public_site_status():
         "help_articles_count": help_articles_count,
         "announcement": announcement,
         "overview": overview,
+        "stale": bool(status_warnings),
     }
 
 # Include router

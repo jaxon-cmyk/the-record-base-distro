@@ -5,7 +5,6 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
-  ResponsiveContainer,
   Tooltip as ChartTooltip,
   XAxis,
   YAxis,
@@ -56,6 +55,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Textarea } from '../components/ui/textarea';
 import { useAuth } from '../contexts/AuthContext';
+import { StableResponsiveContainer } from '../components/StableResponsiveContainer';
 import TaxComplianceModule from '../components/TaxComplianceModule';
 import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
@@ -1052,7 +1052,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
           </div>
           <div className="h-[340px] min-w-0 px-4 py-6">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <StableResponsiveContainer>
               <AreaChart data={chartData}>
                 <defs>
                   <linearGradient id="portalRevenueGradient" x1="0" y1="0" x2="0" y2="1">
@@ -1084,7 +1084,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   activeDot={{ r: 6, fill: '#ffffff', stroke: '#c0c0c0', strokeWidth: 2 }}
                 />
               </AreaChart>
-            </ResponsiveContainer>
+            </StableResponsiveContainer>
           </div>
         </PortalPanel>
 
@@ -1478,7 +1478,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
           ) : (
             <div className="h-64 min-w-0">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <StableResponsiveContainer>
                 <AreaChart data={streamActivityData}>
                   <defs>
                     <linearGradient id="streamActivityGradient" x1="0" y1="0" x2="0" y2="1">
@@ -1510,7 +1510,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                     activeDot={{ r: 6, fill: '#0070f3', stroke: '#fff', strokeWidth: 2 }}
                   />
                 </AreaChart>
-              </ResponsiveContainer>
+              </StableResponsiveContainer>
             </div>
           )}
         </motion.div>
