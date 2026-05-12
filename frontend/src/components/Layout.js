@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './Prote
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
-  HelpCircle, Headphones, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -45,7 +45,6 @@ const adminNavItems = [
   { path: '/admin/releases?tool=catalog-import', label: 'Catalog Import', roles: adminPanelRoles.releaseManager, icon: FileSearch, group: 'Operations' },
   { path: '/admin/bank', label: 'Bank', roles: adminPanelRoles.bank, group: 'Operations' },
   { path: '/admin/billing', label: 'Billing', roles: adminPanelRoles.billing, icon: CreditCard, group: 'Finance' },
-  { path: '/admin/podcasts', label: 'Podcasts', roles: adminPanelRoles.podcasts, icon: Headphones, group: 'Finance' },
   { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns, group: 'Operations' },
   { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export, group: 'Operations' },
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess, group: 'Operations' },
@@ -354,7 +353,6 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/podcasts', label: 'Podcasts', icon: Headphones },
       { path: '/videos', label: 'VEVO Dashboard', icon: Video },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },

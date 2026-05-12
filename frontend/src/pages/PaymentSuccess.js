@@ -84,15 +84,6 @@ export default function PaymentSuccess() {
                 },
               });
             }, 1200);
-          } else if ((searchParams.get('flow') || '') === 'podcasting' || data.purpose === 'podcasting_addon') {
-            setTimeout(() => {
-              navigate('/podcasts', {
-                replace: true,
-                state: {
-                  successMessage: 'Podcasting add-on active.',
-                },
-              });
-            }, 1200);
           }
           return;
         }
@@ -222,18 +213,6 @@ export default function PaymentSuccess() {
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-release-addons">
                     Return to Releases
-                  </Button>
-                </Link>
-              </>
-            ) : flow === 'podcasting' ? (
-              <>
-                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Podcasting Activated</h1>
-                <p className="text-gray-400 mb-8">
-                  Your podcasting add-on is confirmed. You can now upload and publish episodes.
-                </p>
-                <Link to="/podcasts">
-                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-podcasts">
-                    Open Podcasts
                   </Button>
                 </Link>
               </>

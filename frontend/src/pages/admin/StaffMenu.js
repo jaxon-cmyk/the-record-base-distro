@@ -49,7 +49,6 @@ const sections = [
     items: [
       { label: 'Bank', href: '/admin/bank', icon: Banknote, tone: 'from-emerald-500/20 to-teal-400/10', roles: adminPanelRoles.bank },
       { label: 'Billing', href: '/admin/billing', icon: BarChart3, tone: 'from-cyan-500/20 to-blue-400/10', roles: adminPanelRoles.billing },
-      { label: 'Podcasts', href: '/admin/podcasts', icon: Headphones, tone: 'from-blue-500/20 to-cyan-400/10', roles: adminPanelRoles.podcasts },
       { label: 'Compliance', href: '/admin/compliance', icon: ShieldCheck, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.compliance },
       { label: 'Owner Vault', href: '/admin/owner-vault', icon: KeyRound, tone: 'from-stone-500/20 to-neutral-400/10', roles: adminPanelRoles.ownerVault },
     ],

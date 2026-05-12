@@ -5864,7 +5864,7 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
     context = _build_audio_source_scan_context(release, track_target)
     provider_errors: List[str] = []
     source_results: List[dict] = []
-    provider_names = ["internal approved catalog"]
+    provider_names = []
 
     async def _attempt(provider_name: str, coro):
         try:
@@ -5899,6 +5899,20 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
         "upc": context["release_upc"],
     }
 
+    if include_acrcloud:
+        provider_names.append("acrcloud")
+        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
+        if acrcloud_result:
+            source_results.append(acrcloud_result)
+            if acrcloud_result.get("status") == "matched":
+                return _finalize_audio_source_scan_result(
+                    source_results=source_results,
+                    provider_names=provider_names,
+                    provider_errors=provider_errors,
+                    query=query,
+                )
+
+    provider_names.append("internal approved catalog")
     internal_match = await _attempt("internal approved catalog", _find_internal_approved_catalog_match(release, track_target))
     if internal_match:
         candidate_title = internal_match.get("track_title") or context["track_title"]
@@ -5939,19 +5953,6 @@ async def run_audio_source_scan(release: dict, track_target: dict, *, include_ac
         "reason": "No internal approved catalog match detected.",
         "confidence": 0.6,
     })
-
-    if include_acrcloud:
-        provider_names.append("acrcloud")
-        acrcloud_result = await _attempt("acrcloud", acrcloud_identify_audio(track_target["audio_path"]))
-        if acrcloud_result:
-            source_results.append(acrcloud_result)
-            if acrcloud_result.get("status") == "matched":
-                return _finalize_audio_source_scan_result(
-                    source_results=source_results,
-                    provider_names=provider_names,
-                    provider_errors=provider_errors,
-                    query=query,
-                )
 
     if WEB_EVIDENCE_ENABLED:
         if context["track_title"]:
@@ -9585,66 +9586,29 @@ async def run_release_moderation_pipeline(release_id: str):
         first_audio_qc_result = None
 
         for target in audio_targets:
-            free_ai_result = run_free_ai_metadata_check(release, target)
-            first_free_ai_result = first_free_ai_result or free_ai_result
             # Hashing large audio files can take long enough to block the event loop,
             # so keep it off the main thread while moderation is running.
             audio_hash = await asyncio.to_thread(compute_audio_file_sha1, target["audio_path"])
-
-            if not free_ai_result["passed"]:
-                track_results.append({
-                    "track_number": target["track_number"],
-                    "title": target["title"],
-                    "audio_hash": audio_hash,
-                    "free_ai": free_ai_result,
-                    "audio_qc": None,
-                    "metadata_match": None,
-                    "acoustid": None,
-                    "chromaprint": None,
-                })
-                await set_release_moderation_state(
-                    release_id,
-                    "FLAGGED",
-                    f'{format_track_context(target)} failed free AI check: {free_ai_result["reason"]}.',
-                    {
-                        "levenshtein": levenshtein_result,
-                        "free_ai": first_free_ai_result,
-                        "audio_qc": first_audio_qc_result,
-                        "acoustid": first_acoustid_result,
-                        "tracks": track_results,
-                    },
-                )
-                return
-
-            audio_qc_task = asyncio.create_task(run_audio_qc_check(release, target))
-            metadata_match_task = asyncio.create_task(
-                run_metadata_match_check(release, target, include_acrcloud=False)
-            )
-            audio_qc_result, metadata_match_result = await asyncio.gather(
-                audio_qc_task,
-                metadata_match_task,
-            )
-
-            first_audio_qc_result = first_audio_qc_result or audio_qc_result
-            first_metadata_match_result = first_metadata_match_result or metadata_match_result
+            audio_source_scan_result = await run_audio_source_scan(release, target, include_acrcloud=True)
+            first_metadata_match_result = first_metadata_match_result or audio_source_scan_result
             chromaprint_result = {"passed": True, "available": True, "reason": "Chromaprint deferred."}
 
-            if metadata_match_result.get("passed") is False:
+            if audio_source_scan_result.get("passed") is False:
                 track_results.append({
                     "track_number": target["track_number"],
                     "title": target["title"],
                     "audio_hash": audio_hash,
-                    "free_ai": free_ai_result,
-                    "audio_qc": audio_qc_result,
-                    "metadata_match": metadata_match_result,
-                    "audio_source_scan": metadata_match_result,
+                    "free_ai": None,
+                    "audio_qc": None,
+                    "metadata_match": audio_source_scan_result,
+                    "audio_source_scan": audio_source_scan_result,
                     "acoustid": chromaprint_result,
                     "chromaprint": chromaprint_result,
                 })
                 await set_release_moderation_state(
                     release_id,
                     "FLAGGED",
-                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, metadata_match_result["reason"], metadata_match_result)}',
+                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, audio_source_scan_result["reason"], audio_source_scan_result)}',
                     {
                         "levenshtein": levenshtein_result,
                         "free_ai": first_free_ai_result,
@@ -9656,6 +9620,40 @@ async def run_release_moderation_pipeline(release_id: str):
                 )
                 return
 
+            free_ai_result = run_free_ai_metadata_check(release, target)
+            first_free_ai_result = first_free_ai_result or free_ai_result
+
+            if not free_ai_result["passed"]:
+                track_results.append({
+                    "track_number": target["track_number"],
+                    "title": target["title"],
+                    "audio_hash": audio_hash,
+                    "free_ai": free_ai_result,
+                    "audio_qc": None,
+                    "metadata_match": audio_source_scan_result,
+                    "audio_source_scan": audio_source_scan_result,
+                    "acoustid": chromaprint_result,
+                    "chromaprint": chromaprint_result,
+                })
+                await set_release_moderation_state(
+                    release_id,
+                    "FLAGGED",
+                    f'{format_track_context(target)} failed free AI check: {free_ai_result["reason"]}.',
+                    {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
+                        "metadata_match": first_metadata_match_result,
+                        "acoustid": first_acoustid_result,
+                        "tracks": track_results,
+                    },
+                )
+                return
+
+            audio_qc_result = await run_audio_qc_check(release, target)
+
+            first_audio_qc_result = first_audio_qc_result or audio_qc_result
+
             if not audio_qc_result["passed"]:
                 track_results.append({
                     "track_number": target["track_number"],
@@ -9663,8 +9661,8 @@ async def run_release_moderation_pipeline(release_id: str):
                     "audio_hash": audio_hash,
                     "free_ai": free_ai_result,
                     "audio_qc": audio_qc_result,
-                    "metadata_match": metadata_match_result,
-                    "audio_source_scan": metadata_match_result,
+                    "metadata_match": audio_source_scan_result,
+                    "audio_source_scan": audio_source_scan_result,
                     "acoustid": chromaprint_result,
                     "chromaprint": chromaprint_result,
                 })
@@ -9683,47 +9681,14 @@ async def run_release_moderation_pipeline(release_id: str):
                 )
                 return
 
-            final_audio_source_scan_result = await run_audio_source_scan(release, target, include_acrcloud=True)
-            if final_audio_source_scan_result.get("passed") is False:
-                first_metadata_match_result = (
-                    final_audio_source_scan_result
-                    if not first_metadata_match_result or first_metadata_match_result.get("passed") is not False
-                    else first_metadata_match_result
-                )
-                track_results.append({
-                    "track_number": target["track_number"],
-                    "title": target["title"],
-                    "audio_hash": audio_hash,
-                    "free_ai": free_ai_result,
-                    "audio_qc": audio_qc_result,
-                    "metadata_match": final_audio_source_scan_result,
-                    "audio_source_scan": final_audio_source_scan_result,
-                    "acoustid": chromaprint_result,
-                    "chromaprint": chromaprint_result,
-                })
-                await set_release_moderation_state(
-                    release_id,
-                    "FLAGGED",
-                    f'{format_track_context(target)} failed moderation: {format_moderation_failure_reason(release, final_audio_source_scan_result["reason"], final_audio_source_scan_result)}',
-                    {
-                        "levenshtein": levenshtein_result,
-                        "free_ai": first_free_ai_result,
-                        "audio_qc": first_audio_qc_result,
-                        "metadata_match": first_metadata_match_result,
-                        "acoustid": first_acoustid_result,
-                        "tracks": track_results,
-                    },
-                )
-                return
-
             track_results.append({
                 "track_number": target["track_number"],
                 "title": target["title"],
                 "audio_hash": audio_hash,
                 "free_ai": free_ai_result,
                 "audio_qc": audio_qc_result,
-                "metadata_match": metadata_match_result,
-                "audio_source_scan": final_audio_source_scan_result,
+                "metadata_match": audio_source_scan_result,
+                "audio_source_scan": audio_source_scan_result,
                 "acoustid": chromaprint_result,
                 "chromaprint": chromaprint_result,
             })
@@ -12028,14 +11993,14 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         payment_status = "failed"
 
     if (txn.get("purpose") or "").strip().lower() == "podcasting_addon":
-        await sync_podcasting_addon_from_stripe_event(
-            txn=txn,
-            event_type=event_type,
-            data_object=data_object,
-            payment_status=payment_status,
-            invoice_status=invoice_status,
-            subscription_id=subscription_id,
-            session_id=session_id,
+        await db.payment_transactions.update_one(
+            {"id": txn.get("id")},
+            {"$set": {
+                "payment_status": "ignored",
+                "status": "removed",
+                "subscription_status": "removed",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
         )
         return txn
 
@@ -16941,14 +16906,6 @@ async def get_me(request: Request):
         "active_paid_plan": user.get("active_paid_plan"),
         "has_paid_subscription": user.get("has_paid_subscription", False),
         "subscription_expires_at": user.get("subscription_expires_at"),
-        "podcasting_addon_active": user_has_podcasting_access(user),
-        "podcasting_addon_status": user.get("podcasting_addon_status"),
-        "podcasting_addon_interval": user.get("podcasting_addon_interval"),
-        "podcasting_addon_current_period_end": user.get("podcasting_addon_current_period_end"),
-        "rss_com_podcast_id": user.get("rss_com_podcast_id"),
-        "rss_com_feed_url": user.get("rss_com_feed_url"),
-        "rss_com_public_url": user.get("rss_com_public_url"),
-        "rss_com_podcast_status": user.get("rss_com_podcast_status"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -17308,104 +17265,7 @@ async def create_checkout(request: Request):
 
 @api_router.post("/payments/create-podcasting-checkout")
 async def create_podcasting_checkout(request: Request):
-    user = await get_current_user(request)
-    body = await request.json()
-    origin_url = body.get("origin_url", "")
-    interval = (body.get("interval") or "monthly").strip().lower()
-    promo_code_input = (body.get("promo_code") or "").strip()
-
-    if user.get("role") == "viewer":
-        raise HTTPException(status_code=403, detail="Viewer accounts cannot manage podcasting")
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
-    if not STRIPE_API_KEY:
-        raise HTTPException(status_code=500, detail="Stripe not configured")
-
-    config = get_podcasting_addon_config(interval)
-    if user_has_podcasting_access(user):
-        raise HTTPException(status_code=400, detail="Podcasting is already active for this account")
-
-    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=podcasting"
-    cancel_url = f"{origin_url}/billing"
-    metadata = {
-        "user_id": str(user["_id"]),
-        "user_email": user["email"],
-        "purpose": "podcasting_addon",
-        "podcasting_interval": interval,
-    }
-    discounts = None
-    if promo_code_input:
-        promo_code_id = await resolve_stripe_promotion_code_id(promo_code_input)
-        if promo_code_id:
-            discounts = [{"promotion_code": promo_code_id}]
-            metadata["promo_code"] = promo_code_input
-        else:
-            metadata["promo_code"] = promo_code_input
-            metadata["promo_code_lookup"] = "not_found"
-
-    if config.get("price_id"):
-        line_item = {
-            "price": config["price_id"],
-            "quantity": 1,
-        }
-    else:
-        line_item = {
-            "price_data": {
-                "currency": "usd",
-                "unit_amount": config["amount_cents"],
-                "product_data": {
-                    "name": config["display_name"],
-                    "description": "Podcast hosting and RSS.com publishing access.",
-                },
-                "recurring": {
-                    "interval": "month" if interval == "monthly" else "year",
-                },
-            },
-            "quantity": 1,
-        }
-
-    session_kwargs = {
-        "mode": "subscription",
-        "success_url": success_url,
-        "cancel_url": cancel_url,
-        "client_reference_id": str(user["_id"]),
-        "customer_email": user["email"],
-        "line_items": [line_item],
-        "metadata": metadata,
-        "subscription_data": {
-            "metadata": metadata,
-        },
-    }
-    if discounts:
-        session_kwargs["discounts"] = discounts
-    else:
-        session_kwargs["allow_promotion_codes"] = True
-
-    try:
-        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
-    except Exception as exc:
-        logger.exception("Stripe checkout session creation failed for podcasting add-on")
-        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
-
-    now = datetime.now(timezone.utc).isoformat()
-    await db.payment_transactions.insert_one({
-        "id": str(uuid.uuid4()),
-        "session_id": session.id,
-        "user_id": str(user["_id"]),
-        "user_email": user["email"],
-        "amount": config["amount_cents"] / 100,
-        "amount_total": None,
-        "currency": "usd",
-        "purpose": "podcasting_addon",
-        "podcasting_interval": interval,
-        "promo_code": metadata.get("promo_code"),
-        "promo_code_lookup": metadata.get("promo_code_lookup"),
-        "payment_status": "pending",
-        "status": "open",
-        "created_at": now,
-    })
-
-    return {"url": session.url, "session_id": session.id, "interval": interval}
+    raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
 @api_router.post("/payments/create-video-checkout")
@@ -18259,30 +18119,16 @@ async def check_payment_status(session_id: str, request: Request):
                     session_id=session_id,
                 )
             elif purpose == "podcasting_addon":
-                activated_at = datetime.now(timezone.utc)
-                interval = (txn.get("podcasting_interval") or "monthly").strip().lower()
-                await db.users.update_one(
-                    {"_id": resolve_user_record_id(txn["user_id"])},
-                    {"$set": get_podcasting_addon_activation_update(
-                        interval=interval,
-                        subscription_status="active",
-                        subscription_id=subscription_id,
-                        session_id=session_id,
-                        current_period_end=None,
-                    )},
-                )
                 await db.payment_transactions.update_one(
                     {"id": txn["id"]},
                     {"$set": {
                         "subscription_id": subscription_id,
-                        "subscription_status": "active",
-                        "podcasting_activated_at": activated_at.isoformat(),
-                        "updated_at": activated_at.isoformat(),
+                        "subscription_status": "removed",
+                        "payment_status": "ignored",
+                        "status": "removed",
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
                     }},
                 )
-                refreshed_user = await db.users.find_one({"_id": resolve_user_record_id(txn["user_id"])})
-                if refreshed_user:
-                    await ensure_user_rss_com_podcast(refreshed_user, raise_on_error=False)
             else:
                 # Upgrade user to label plan if paid (only once)
                 plan = (txn.get("plan") or "label").strip().lower()
@@ -18558,17 +18404,6 @@ async def get_billing_summary(request: Request):
         "subscription_status": subscription_status,
         "subscription_cancel_at_period_end": bool(billing_user.get("subscription_cancel_at_period_end")),
         "subscription_current_period_end": billing_user.get("subscription_current_period_end"),
-        "podcasting_addon": {
-            "has_access": user_has_podcasting_access(billing_user),
-            "status": (billing_user.get("podcasting_addon_status") or "inactive").strip().lower(),
-            "interval": (billing_user.get("podcasting_addon_interval") or "").strip().lower() or None,
-            "current_period_end": billing_user.get("podcasting_addon_current_period_end"),
-            "cancel_at_period_end": bool(billing_user.get("podcasting_addon_cancel_at_period_end")),
-            "rss_com_podcast_id": billing_user.get("rss_com_podcast_id"),
-            "rss_com_feed_url": billing_user.get("rss_com_feed_url"),
-            "rss_com_public_url": billing_user.get("rss_com_public_url"),
-            "rss_com_podcast_status": billing_user.get("rss_com_podcast_status"),
-        },
         "trial_offer": trial_offer,
         "subscription_last_stripe_event": billing_user.get("subscription_last_stripe_event"),
         "subscription_last_stripe_event_at": billing_user.get("subscription_last_stripe_event_at"),
@@ -18603,19 +18438,7 @@ async def get_billing_summary(request: Request):
 
 @api_router.get("/podcasting/access")
 async def get_podcasting_access(request: Request):
-    user = await get_current_user(request)
-    return {
-        "has_access": user_has_podcasting_access(user),
-        "status": (user.get("podcasting_addon_status") or "inactive").strip().lower(),
-        "interval": (user.get("podcasting_addon_interval") or "").strip().lower() or None,
-        "current_period_end": user.get("podcasting_addon_current_period_end"),
-        "rss_configured": bool(RSS_COM_API_KEY),
-        "rss_podcast_id": user.get("rss_com_podcast_id"),
-        "rss_feed_url": user.get("rss_com_feed_url"),
-        "rss_public_url": user.get("rss_com_public_url"),
-        "rss_podcast_status": user.get("rss_com_podcast_status"),
-        "podcast_ready": bool(user.get("rss_com_podcast_id")),
-    }
+    raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
 def _rss_com_headers() -> dict:
@@ -18841,68 +18664,7 @@ async def create_podcast_episode(
     explicit: bool = Form(False),
     publish: bool = Form(False),
 ):
-    user = await get_current_user(request)
-    if not user_has_podcasting_access(user):
-        raise HTTPException(status_code=403, detail="Podcasting requires the paid podcasting add-on")
-    podcast_id = (user.get("rss_com_podcast_id") or "").strip()
-    if not podcast_id:
-        raise HTTPException(status_code=409, detail="Your podcast is still being set up. Try again after setup is complete.")
-
-    episode = PodcastEpisodeCreate(
-        title=title,
-        description=description,
-        season_number=season_number,
-        episode_number=episode_number,
-        episode_type=episode_type,
-        explicit=explicit,
-        publish=publish,
-    )
-    filename = audio.filename or "episode.mp3"
-    content_type = audio.content_type or "audio/mpeg"
-    if not content_type.startswith("audio/"):
-        raise HTTPException(status_code=400, detail="Upload an audio file for the podcast episode")
-
-    audio_bytes = await audio.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="The uploaded audio file is empty")
-
-    rss_result = await asyncio.to_thread(
-        _publish_episode_to_rss_com,
-        podcast_id=podcast_id,
-        audio_bytes=audio_bytes,
-        filename=filename,
-        content_type=content_type,
-        episode=episode,
-    )
-
-    now = datetime.now(timezone.utc).isoformat()
-    record = {
-        "id": str(uuid.uuid4()),
-        "user_id": str(user["_id"]),
-        "user_email": user.get("email"),
-        "title": episode.title.strip(),
-        "description": (episode.description or "").strip(),
-        "filename": filename,
-        "content_type": content_type,
-        "rss_com_podcast_id": podcast_id,
-        "rss_audio_upload_id": rss_result.get("audio_upload_id"),
-        "rss_episode": rss_result.get("episode"),
-        "publish_requested": bool(episode.publish),
-        "created_at": now,
-        "updated_at": now,
-    }
-    await db.podcast_episodes.insert_one(record)
-
-    return {
-        "message": "Podcast episode sent to RSS.com",
-        "episode": {
-            "id": record["id"],
-            "title": record["title"],
-            "rss_audio_upload_id": record["rss_audio_upload_id"],
-            "rss_episode": record["rss_episode"],
-            "publish_requested": record["publish_requested"],
-        },
-    }
+    raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
 @api_router.post("/billing/cancel-my-subscription")
@@ -19185,21 +18947,16 @@ async def stripe_webhook(request: Request):
                             }
                         )
             elif purpose == "podcasting_addon":
-                if user_id:
-                    interval = (metadata.get("podcasting_interval") or "monthly").strip().lower()
-                    await db.users.update_one(
-                        {"_id": ObjectId(user_id)},
-                        {"$set": get_podcasting_addon_activation_update(
-                            interval=interval,
-                            subscription_status="active",
-                            subscription_id=subscription_id,
-                            session_id=webhook_response.session_id,
-                            current_period_end=None,
-                        )},
-                    )
-                    refreshed_user = await db.users.find_one({"_id": ObjectId(user_id)})
-                    if refreshed_user:
-                        await ensure_user_rss_com_podcast(refreshed_user, raise_on_error=False)
+                await db.payment_transactions.update_one(
+                    {"session_id": webhook_response.session_id},
+                    {"$set": {
+                        "subscription_id": subscription_id,
+                        "subscription_status": "removed",
+                        "payment_status": "ignored",
+                        "status": "removed",
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    }},
+                )
             else:
                 if plan not in SELF_SERVE_PAID_PLANS:
                     plan = "label"
@@ -26081,6 +25838,24 @@ async def get_admin_release_library(request: Request):
     return sections
 
 
+def get_release_acrcloud_queue_rank(release: dict) -> int:
+    moderation_status = (release.get("moderation_status") or "").strip().upper()
+    scan_decision = ((release.get("moderation_details") or {}).get("scan_decision") or {})
+    scan_status = (scan_decision.get("scan_status") or "").strip().lower()
+    sources_checked = {
+        str(source).strip().lower()
+        for source in (scan_decision.get("sources_checked") or [])
+        if str(source).strip()
+    }
+    if moderation_status in {"PENDING", "PROCESSING"} and not scan_status:
+        return 0
+    if "acrcloud" not in sources_checked:
+        return 1
+    if scan_status in {"provider_unavailable", "needs_review", "source_mismatch"}:
+        return 2
+    return 3
+
+
 @api_router.get("/admin/queue")
 async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Query(None)):
     user = await get_current_user(request)
@@ -26109,6 +25884,7 @@ async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Q
     priority_rank = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
     releases.sort(
         key=lambda release: (
+            get_release_acrcloud_queue_rank(release),
             get_account_priority_rank(owner_map.get(str(release.get("user_id") or ""))),
             priority_rank.get((release.get("admin_priority") or "normal").lower(), 2),
             owner_map.get(str(release.get("user_id") or ""), {}).get("plan_rank", ADMIN_PLAN_ORDER["artist"]),
@@ -27275,108 +27051,17 @@ def serialize_admin_podcast_account(user: dict) -> dict:
 
 @api_router.get("/admin/podcasts")
 async def get_admin_podcasts(request: Request):
-    admin = await get_current_user(request)
-    require_admin_panel_access(admin, "billing")
-
-    records = await db.users.find(
-        {
-            "$or": [
-                {"podcasting_addon_active": True},
-                {"podcasting_addon_status": {"$exists": True}},
-                {"rss_com_podcast_id": {"$exists": True, "$ne": None}},
-                {"rss_com_podcast_status": {"$exists": True}},
-            ],
-        },
-        {"password_hash": 0},
-    ).sort("podcasting_addon_updated_at", -1).to_list(500)
-    return [serialize_admin_podcast_account(record) for record in records]
+    raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
 @api_router.patch("/admin/podcasts/{user_id}")
 async def update_admin_podcast_assignment(user_id: str, request: Request):
-    admin = await get_current_user(request)
-    require_admin_panel_access(admin, "billing")
-
-    try:
-        object_id = ObjectId(user_id)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid user id")
-
-    target = await db.users.find_one({"_id": object_id})
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    body = await request.json()
-    podcast_id = str(body.get("rss_com_podcast_id") or "").strip()
-    now = datetime.now(timezone.utc).isoformat()
-    update_fields = {
-        "podcast_title": str(body.get("podcast_title") or "").strip() or None,
-        "podcast_description": str(body.get("podcast_description") or "").strip() or None,
-        "rss_com_podcast_id": podcast_id or None,
-        "rss_com_feed_url": str(body.get("rss_com_feed_url") or "").strip() or None,
-        "rss_com_public_url": str(body.get("rss_com_public_url") or "").strip() or None,
-        "rss_com_podcast_status": "created" if podcast_id else None,
-        "rss_com_podcast_error": None,
-        "rss_com_podcast_manually_assigned_at": now if podcast_id else None,
-        "rss_com_podcast_manually_assigned_by": str(admin.get("_id")) if podcast_id else None,
-        "podcasting_addon_updated_at": now,
-        "updated_at": now,
-    }
-    await db.users.update_one({"_id": object_id}, {"$set": update_fields})
-    await db.podcasts.update_one(
-        {"user_id": str(object_id)},
-        {"$set": {
-            "user_id": str(object_id),
-            "user_email": target.get("email"),
-            "rss_com_podcast_id": podcast_id or None,
-            "rss_com_feed_url": update_fields["rss_com_feed_url"],
-            "rss_com_public_url": update_fields["rss_com_public_url"],
-            "status": "created" if podcast_id else "unassigned",
-            "updated_at": now,
-        }, "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": now}},
-        upsert=True,
-    )
-    updated = await db.users.find_one({"_id": object_id}, {"password_hash": 0})
-    return {"message": "Podcast assignment updated", "account": serialize_admin_podcast_account(updated)}
+    raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
 @api_router.post("/admin/podcasts/{user_id}/provision")
 async def provision_admin_podcast(user_id: str, request: Request):
-    admin = await get_current_user(request)
-    require_admin_panel_access(admin, "billing")
-
-    try:
-        object_id = ObjectId(user_id)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid user id")
-
-    target = await db.users.find_one({"_id": object_id})
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    body = await request.json()
-    now = datetime.now(timezone.utc).isoformat()
-    title = str(body.get("podcast_title") or target.get("podcast_title") or "").strip()
-    description = str(body.get("podcast_description") or target.get("podcast_description") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="Enter the actual show title before creating podcast setup")
-    update_fields = {
-        "podcast_title": title or None,
-        "podcast_description": description or None,
-        "rss_com_podcast_error": None,
-        "rss_com_podcast_last_attempt_at": now,
-        "podcasting_addon_updated_at": now,
-        "updated_at": now,
-    }
-    await db.users.update_one({"_id": object_id}, {"$set": update_fields})
-    refreshed = await db.users.find_one({"_id": object_id})
-    details = await ensure_user_rss_com_podcast(refreshed, raise_on_error=True)
-    updated = await db.users.find_one({"_id": object_id}, {"password_hash": 0})
-    return {
-        "message": "Podcast setup completed",
-        "podcast": details,
-        "account": serialize_admin_podcast_account(updated),
-    }
+    raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
 @api_router.get("/admin/demo/accounts")

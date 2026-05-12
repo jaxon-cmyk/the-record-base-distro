@@ -95,13 +95,6 @@ export function hasVideoDistributionAccess(user) {
   return Boolean(user?.role) && user.role !== 'viewer';
 }
 
-export function hasPodcastingAccess(user) {
-  if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (!user?.podcasting_addon_active) return false;
-  const status = (user?.podcasting_addon_status || '').toString().trim().toLowerCase();
-  return ['active', 'trialing', 'canceling'].includes(status);
-}
-
 export function hasEnterprisePortalAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;

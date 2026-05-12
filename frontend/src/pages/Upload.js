@@ -43,7 +43,7 @@ const genres = [
   'Reggae', 'Dancehall', 'Ska', 'Latin', 'Regional Mexican', 'Salsa', 'Bachata',
   'Reggaeton', 'Indie', 'Alternative', 'Punk', 'Metal', 'Gospel', 'Christian',
   'Worship', 'Lo-Fi', 'Ambient', 'Experimental', 'World', 'K-Pop', 'J-Pop',
-  'Children\'s Music', 'Comedy', 'Spoken Word', 'Podcast', 'Instrumental', 'Other'
+  'Children\'s Music', 'Comedy', 'Spoken Word', 'Instrumental', 'Other'
 ];
 
 const languages = [

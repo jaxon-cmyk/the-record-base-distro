@@ -1,7 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
-import { hasArtistRosterAccess, hasEnterprisePortalAccess, hasPodcastingAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasEnterprisePortalAccess, hasTeamAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 
 const ADMIN_HOST_ROLES = new Set([
   'owner',
@@ -82,10 +82,6 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
     return <Navigate to="/dashboard" replace />;
   }
 
-  if (requiredAccess === 'podcasting' && !hasPodcastingAccess(user)) {
-    return <Navigate to="/billing" replace />;
-  }
-
   if (requiredAccess === 'enterprise_portal' && !hasEnterprisePortalAccess(user)) {
     return <Navigate to="/enterprise/access-denied" replace />;
   }
@@ -100,7 +96,6 @@ export const adminPanelRoles = {
   releaseManager: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
   bank: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo'],
   billing: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
-  podcasts: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
   takedowns: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'qc_officer'],
   partners: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   tickets: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent'],

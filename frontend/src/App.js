@@ -59,7 +59,6 @@ import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Music from "./pages/Music";
-import Podcasts from "./pages/Podcasts";
 import VevoDashboard from "./pages/Videos";
 import VevoChannelDashboard from "./pages/VevoChannelDashboard";
 import Bank from "./pages/Bank";
@@ -92,7 +91,6 @@ import AdminRiskQueue from "./pages/admin/RiskQueue";
 import AdminReleases from "./pages/admin/Releases";
 import AdminBank from "./pages/admin/Bank";
 import AdminBilling from "./pages/admin/Billing";
-import AdminPodcasts from "./pages/admin/Podcasts";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
@@ -353,11 +351,7 @@ function App() {
               <Music />
             </ProtectedRoute>
           } />
-          <Route path="/podcasts" element={
-            <ProtectedRoute requiredAccess="podcasting">
-              <Podcasts />
-            </ProtectedRoute>
-          } />
+          <Route path="/podcasts" element={<Navigate to="/music" replace />} />
           <Route path="/videos" element={
             <ProtectedRoute requiredAccess="video_distribution">
               <VevoDashboard />
@@ -534,11 +528,7 @@ function App() {
               <AdminBilling />
             </AdminRoute>
           } />
-          <Route path="/admin/podcasts" element={
-            <AdminRoute requiredRoles={adminPanelRoles.podcasts}>
-              <AdminPodcasts />
-            </AdminRoute>
-          } />
+          <Route path="/admin/podcasts" element={<Navigate to="/admin/queue" replace />} />
           <Route path="/admin/takedowns" element={
             <AdminRoute requiredRoles={adminPanelRoles.takedowns}>
               <AdminTakedowns />
