@@ -14162,7 +14162,7 @@ async def _preflight_sourceaudio_url(url: str, label: str) -> None:
         raise HTTPException(status_code=400, detail=f"{label} public URL returned {content_type}, not an audio file.")
 
 
-def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> dict:
+def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str, metadata_overrides: Optional[dict] = None) -> dict:
     release_date = str(release.get("release_date") or "").strip()
     if release_date:
         release_date = release_date[:10]
@@ -14183,9 +14183,10 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
         "Filename": _sourceaudio_display_filename(release, track),
     }
     meta.update(_sourceaudio_custom_metadata(release, track))
+    meta.update(_sourceaudio_metadata_overrides(metadata_overrides))
     meta["Label"] = "-"
     meta["Catalog"] = "-"
-    meta["Custom: Record Label"] = get_release_display_label(release)
+    meta["Custom: Record Label"] = meta.get("Custom: Record Label") or get_release_display_label(release)
     if featured:
         meta["Featuring"] = featured
     artwork_url = build_public_upload_url(release.get("artwork_path"))
@@ -14195,6 +14196,22 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
         if artwork_suffix in {"jpg", "jpeg", "gif", "png"}:
             meta["Album Artwork Type"] = "jpg" if artwork_suffix == "jpeg" else artwork_suffix
     return {key: value for key, value in meta.items() if value not in (None, "")}
+
+
+def _sourceaudio_metadata_overrides(overrides: Optional[dict]) -> dict:
+    if not isinstance(overrides, dict):
+        return {}
+    metadata = {}
+    for key, value in overrides.items():
+        clean_key = re.sub(r"\s+", " ", str(key or "").strip())
+        if not clean_key or clean_key.lower() in {"label", "catalog"}:
+            continue
+        if clean_key.lower() == "record label":
+            clean_key = "Custom: Record Label"
+        clean_value = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value or "").strip()
+        if clean_value:
+            metadata[clean_key] = clean_value
+    return metadata
 
 
 def _sourceaudio_custom_metadata(release: dict, track: dict) -> dict:
@@ -14285,7 +14302,7 @@ async def _finalize_sourceaudio_import_job(job_id: Any) -> dict:
     }
 
 
-async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: dict, job_id: Any) -> dict:
+async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: dict, job_id: Any, metadata_overrides: Optional[dict] = None) -> dict:
     selected_track = _content_id_track_for_release(release, case_doc.get("content_id_track_number"))
     tracks = [dict(selected_track)] if isinstance(selected_track, dict) else []
     content_id_audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
@@ -14337,7 +14354,7 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
             raise HTTPException(status_code=400, detail=f"Track {track.get('track_number') or ''} is missing an externally reachable audio URL.")
         _validate_sourceaudio_external_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
         await _preflight_sourceaudio_url(audio_url, f"Track {track.get('track_number') or ''} audio URL")
-        track_metadata = _sourceaudio_track_metadata(release, track, audio_url)
+        track_metadata = _sourceaudio_track_metadata(release, track, audio_url, metadata_overrides)
         upload_payload = {
             "url": audio_url,
             "job_id": job_id,
@@ -14401,7 +14418,7 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
     }
 
 
-def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_id: Optional[Any] = None) -> dict:
+def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_id: Optional[Any] = None, metadata_overrides: Optional[dict] = None) -> dict:
     selected_track = _content_id_track_for_release(release, case_doc.get("content_id_track_number"))
     tracks = [dict(selected_track)] if isinstance(selected_track, dict) else []
     content_id_audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
@@ -14427,7 +14444,7 @@ def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_i
         if not isinstance(track, dict):
             continue
         audio_url = _sourceaudio_track_audio_url(release, track)
-        track_metadata = _sourceaudio_track_metadata(release, track, audio_url)
+        track_metadata = _sourceaudio_track_metadata(release, track, audio_url, metadata_overrides)
         upload_payload = {
             "url": audio_url,
             "job_id": job_id or "<SourceAudio job id>",
@@ -14467,7 +14484,7 @@ def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_i
     }
 
 
-async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict) -> dict:
+async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict, metadata_overrides: Optional[dict] = None) -> dict:
     release_id = case_doc.get("release_id")
     if not release_id:
         raise HTTPException(status_code=400, detail="This application is not linked to a release.")
@@ -14519,7 +14536,7 @@ async def submit_content_id_case_to_sourceaudio(case_doc: dict, admin_user: dict
     if not job_id:
         raise HTTPException(status_code=400, detail="SourceAudio did not return an import job ID.")
 
-    upload_response = await _upload_content_id_case_to_sourceaudio_job(case_doc, release, job_id)
+    upload_response = await _upload_content_id_case_to_sourceaudio_job(case_doc, release, job_id, metadata_overrides)
 
     finalize_response = await _finalize_sourceaudio_import_job(job_id)
     list_error = upload_response.get("list_error") or finalize_response.get("list_error")
@@ -23912,6 +23929,7 @@ class YoutubeResolutionUpdateRequest(BaseModel):
     status: str
     notes: Optional[str] = None
     sourceaudio_track_id: Optional[str] = None
+    sourceaudio_metadata_overrides: Optional[dict] = None
 
 
 class ManualSourceAudioImportRequest(BaseModel):
@@ -25783,7 +25801,7 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
                 sourceaudio_import.update(retry_publish)
         else:
             try:
-                sourceaudio_import = await submit_content_id_case_to_sourceaudio(case_doc, user)
+                sourceaudio_import = await submit_content_id_case_to_sourceaudio(case_doc, user, data.sourceaudio_metadata_overrides)
             except HTTPException as exc:
                 await db.youtube_content_id_cases.update_one(
                     {"id": case_id},

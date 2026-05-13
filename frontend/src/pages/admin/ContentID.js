@@ -394,6 +394,8 @@ export default function AdminContentID() {
   const [notesById, setNotesById] = useState({});
   const [sourceAudioById, setSourceAudioById] = useState({});
   const [sourceAudioPreviewById, setSourceAudioPreviewById] = useState({});
+  const [sourceAudioMetaEditsById, setSourceAudioMetaEditsById] = useState({});
+  const [sourceAudioEditOpenById, setSourceAudioEditOpenById] = useState({});
   const [previewWorkingId, setPreviewWorkingId] = useState('');
   const [error, setError] = useState('');
   const [sourceAudioWorking, setSourceAudioWorking] = useState('');
@@ -511,10 +513,12 @@ export default function AdminContentID() {
   const updateApplication = async (item, status) => {
     setWorkingId(`${item.id}:${status}`);
     try {
+      const metadataOverrides = sourceAudioMetaEditsById[item.id];
       await adminAPI.resolveYoutubeResolutionCase(item.id, {
         status,
         notes: notesById[item.id] || undefined,
         sourceaudio_track_id: sourceAudioById[item.id] || item.sourceaudio_track_id || undefined,
+        sourceaudio_metadata_overrides: status === 'SOURCEAUDIO_SUBMITTED' && metadataOverrides ? metadataOverrides : undefined,
       });
       toast.success(
         status === 'SOURCEAUDIO_SUBMITTED'
@@ -574,12 +578,66 @@ export default function AdminContentID() {
     try {
       const { data } = await adminAPI.previewSourceAudioImport(item.id);
       setSourceAudioPreviewById((current) => ({ ...current, [item.id]: data }));
+      const meta = data?.uploads?.[0]?.payload?.meta || {};
+      setSourceAudioMetaEditsById((current) => ({ ...current, [item.id]: { ...meta } }));
       toast.success('SourceAudio payload preview loaded.');
     } catch (err) {
       toast.error(extractErrorDetail(err, 'Could not preview the SourceAudio payload.'));
     } finally {
       setPreviewWorkingId('');
     }
+  };
+
+  const updateSourceAudioMetaEdit = (itemId, key, value) => {
+    setSourceAudioMetaEditsById((current) => ({
+      ...current,
+      [itemId]: {
+        ...(current[itemId] || {}),
+        [key]: value,
+      },
+    }));
+  };
+
+  const renameSourceAudioMetaEdit = (itemId, oldKey, nextKey) => {
+    const cleanKey = nextKey.trim();
+    if (!cleanKey || cleanKey === oldKey) return;
+    setSourceAudioMetaEditsById((current) => {
+      const existing = current[itemId] || {};
+      const next = {};
+      Object.entries(existing).forEach(([key, value]) => {
+        next[key === oldKey ? cleanKey : key] = value;
+      });
+      return { ...current, [itemId]: next };
+    });
+  };
+
+  const removeSourceAudioMetaEdit = (itemId, key) => {
+    if (['Label', 'Catalog', 'Custom: Record Label'].includes(key)) return;
+    setSourceAudioMetaEditsById((current) => {
+      const next = { ...(current[itemId] || {}) };
+      delete next[key];
+      return { ...current, [itemId]: next };
+    });
+  };
+
+  const addSourceAudioCustomField = (itemId) => {
+    setSourceAudioMetaEditsById((current) => {
+      const existing = current[itemId] || {};
+      let index = 1;
+      let key = 'Custom: New Field';
+      while (Object.prototype.hasOwnProperty.call(existing, key)) {
+        index += 1;
+        key = `Custom: New Field ${index}`;
+      }
+      return {
+        ...current,
+        [itemId]: {
+          ...existing,
+          [key]: '',
+        },
+      };
+    });
+    setSourceAudioEditOpenById((current) => ({ ...current, [itemId]: true }));
   };
 
   const saveManualImport = async () => {
@@ -1235,9 +1293,78 @@ export default function AdminContentID() {
                         </Button>
                       </div>
                       {sourceAudioPreviewById[item.id] && (
-                        <pre className="mt-3 max-h-72 overflow-auto rounded-md border border-white/10 bg-surface-elevated p-3 text-xs leading-relaxed text-gray-200">
-                          {JSON.stringify(sourceAudioPreviewById[item.id], null, 2)}
-                        </pre>
+                        <div className="mt-3 space-y-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setSourceAudioEditOpenById((current) => ({ ...current, [item.id]: !current[item.id] }))}
+                              className="border-white/10 text-gray-200 hover:bg-white/10"
+                            >
+                              {sourceAudioEditOpenById[item.id] ? 'Close Edit' : 'Edit Metadata'}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => addSourceAudioCustomField(item.id)}
+                              className="border-white/10 text-gray-200 hover:bg-white/10"
+                            >
+                              Add Custom Field
+                            </Button>
+                          </div>
+                          {sourceAudioEditOpenById[item.id] && (
+                            <div className="space-y-2 rounded-md border border-white/10 bg-surface-elevated p-3">
+                              {Object.entries(sourceAudioMetaEditsById[item.id] || {}).map(([key, value]) => {
+                                const locked = key === 'Label' || key === 'Catalog';
+                                const protectedField = locked || key === 'Custom: Record Label';
+                                return (
+                                  <div key={key} className="grid gap-2 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)_auto]">
+                                    <Input
+                                      defaultValue={key}
+                                      disabled={protectedField}
+                                      onBlur={(event) => renameSourceAudioMetaEdit(item.id, key, event.target.value)}
+                                      className="bg-black/20 border-white/10 text-white disabled:opacity-70"
+                                    />
+                                    <Input
+                                      value={String(value || '')}
+                                      disabled={locked}
+                                      onChange={(event) => updateSourceAudioMetaEdit(item.id, key, event.target.value)}
+                                      className="bg-black/20 border-white/10 text-white disabled:opacity-70"
+                                    />
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={protectedField}
+                                      onClick={() => removeSourceAudioMetaEdit(item.id, key)}
+                                      className="border-white/10 text-gray-200 hover:bg-white/10 disabled:opacity-30"
+                                    >
+                                      Remove
+                                    </Button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <pre className="max-h-72 overflow-auto rounded-md border border-white/10 bg-surface-elevated p-3 text-xs leading-relaxed text-gray-200">
+                            {JSON.stringify({
+                              ...sourceAudioPreviewById[item.id],
+                              uploads: (sourceAudioPreviewById[item.id]?.uploads || []).map((upload, uploadIndex) => uploadIndex === 0 ? {
+                                ...upload,
+                                payload: {
+                                  ...(upload.payload || {}),
+                                  meta: sourceAudioMetaEditsById[item.id] || upload.payload?.meta || {},
+                                },
+                                metadata_payload: {
+                                  ...(upload.metadata_payload || {}),
+                                  meta: sourceAudioMetaEditsById[item.id] || upload.metadata_payload?.meta || {},
+                                },
+                              } : upload),
+                            }, null, 2)}
+                          </pre>
+                        </div>
                       )}
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
