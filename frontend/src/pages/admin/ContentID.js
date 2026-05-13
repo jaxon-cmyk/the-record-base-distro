@@ -396,6 +396,7 @@ export default function AdminContentID() {
   const [sourceAudioPreviewById, setSourceAudioPreviewById] = useState({});
   const [sourceAudioMetaEditsById, setSourceAudioMetaEditsById] = useState({});
   const [sourceAudioEditOpenById, setSourceAudioEditOpenById] = useState({});
+  const [sourceAudioDebugOpenById, setSourceAudioDebugOpenById] = useState({});
   const [previewWorkingId, setPreviewWorkingId] = useState('');
   const [error, setError] = useState('');
   const [sourceAudioWorking, setSourceAudioWorking] = useState('');
@@ -580,6 +581,7 @@ export default function AdminContentID() {
       setSourceAudioPreviewById((current) => ({ ...current, [item.id]: data }));
       const meta = data?.uploads?.[0]?.payload?.meta || {};
       setSourceAudioMetaEditsById((current) => ({ ...current, [item.id]: { ...meta } }));
+      setSourceAudioEditOpenById((current) => ({ ...current, [item.id]: true }));
       toast.success('SourceAudio payload preview loaded.');
     } catch (err) {
       toast.error(extractErrorDetail(err, 'Could not preview the SourceAudio payload.'));
@@ -1313,6 +1315,28 @@ export default function AdminContentID() {
                             >
                               Add Custom Field
                             </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setSourceAudioDebugOpenById((current) => ({ ...current, [item.id]: !current[item.id] }))}
+                              className="border-white/10 text-gray-400 hover:bg-white/10"
+                            >
+                              {sourceAudioDebugOpenById[item.id] ? 'Hide Debug' : 'Show Debug'}
+                            </Button>
+                          </div>
+                          <div className="rounded-md border border-white/10 bg-surface-elevated p-3 text-sm text-gray-300">
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <p><span className="text-gray-500">SourceAudio:</span> {sourceAudioPreviewById[item.id]?.sourceaudio_base_url || 'N/A'}</p>
+                              <p><span className="text-gray-500">Auto-publish:</span> {sourceAudioPreviewById[item.id]?.auto_publish ? 'On' : 'Off'}</p>
+                              <p><span className="text-gray-500">Job:</span> {sourceAudioPreviewById[item.id]?.create_job?.payload?.name || 'N/A'}</p>
+                              <p><span className="text-gray-500">Contact:</span> {sourceAudioPreviewById[item.id]?.create_job?.payload?.email || 'N/A'}</p>
+                              <p><span className="text-gray-500">Track:</span> {sourceAudioPreviewById[item.id]?.uploads?.[0]?.track_title || 'N/A'}</p>
+                              <p><span className="text-gray-500">Formats:</span> {sourceAudioPreviewById[item.id]?.uploads?.[0]?.payload?.formats || 'Default'}</p>
+                            </div>
+                            {sourceAudioPreviewById[item.id]?.uploads?.[0]?.audio_url && (
+                              <p className="mt-3 break-all"><span className="text-gray-500">Audio URL:</span> {sourceAudioPreviewById[item.id].uploads[0].audio_url}</p>
+                            )}
                           </div>
                           {sourceAudioEditOpenById[item.id] && (
                             <div className="space-y-2 rounded-md border border-white/10 bg-surface-elevated p-3">
@@ -1348,22 +1372,24 @@ export default function AdminContentID() {
                               })}
                             </div>
                           )}
-                          <pre className="max-h-72 overflow-auto rounded-md border border-white/10 bg-surface-elevated p-3 text-xs leading-relaxed text-gray-200">
-                            {JSON.stringify({
-                              ...sourceAudioPreviewById[item.id],
-                              uploads: (sourceAudioPreviewById[item.id]?.uploads || []).map((upload, uploadIndex) => uploadIndex === 0 ? {
-                                ...upload,
-                                payload: {
-                                  ...(upload.payload || {}),
-                                  meta: sourceAudioMetaEditsById[item.id] || upload.payload?.meta || {},
-                                },
-                                metadata_payload: {
-                                  ...(upload.metadata_payload || {}),
-                                  meta: sourceAudioMetaEditsById[item.id] || upload.metadata_payload?.meta || {},
-                                },
-                              } : upload),
-                            }, null, 2)}
-                          </pre>
+                          {sourceAudioDebugOpenById[item.id] && (
+                            <pre className="max-h-72 overflow-auto rounded-md border border-white/10 bg-surface-elevated p-3 text-xs leading-relaxed text-gray-200">
+                              {JSON.stringify({
+                                ...sourceAudioPreviewById[item.id],
+                                uploads: (sourceAudioPreviewById[item.id]?.uploads || []).map((upload, uploadIndex) => uploadIndex === 0 ? {
+                                  ...upload,
+                                  payload: {
+                                    ...(upload.payload || {}),
+                                    meta: sourceAudioMetaEditsById[item.id] || upload.payload?.meta || {},
+                                  },
+                                  metadata_payload: {
+                                    ...(upload.metadata_payload || {}),
+                                    meta: sourceAudioMetaEditsById[item.id] || upload.metadata_payload?.meta || {},
+                                  },
+                                } : upload),
+                              }, null, 2)}
+                            </pre>
+                          )}
                         </div>
                       )}
                     </div>
