@@ -13606,6 +13606,7 @@ SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.g
 SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claim").strip() or "/api/contentid/claim"
 SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3").strip()
 SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "jaxon@therecordbase.com").strip()
+SOURCEAUDIO_IMPORT_AUTO_PUBLISH = (os.environ.get("SOURCEAUDIO_IMPORT_AUTO_PUBLISH") or "false").strip().lower() in {"1", "true", "yes", "on"}
 SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (
     os.environ.get("SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL")
     or (FRONTEND_URL if urlparse(PUBLIC_API_BASE_URL).hostname == "api.therecordbase.com" else PUBLIC_API_BASE_URL)
@@ -14175,12 +14176,16 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
         "Artist": artist_name,
         "ISRC": sanitize_export_code(track.get("isrc") or release.get("isrc")),
         "Release Date": release_date,
-        "Label": get_release_display_label(release),
-        "Catalog": str(release.get("catalog") or release.get("catalog_name") or SOURCEAUDIO_CATALOG_NAME).strip(),
+        "Label": "-",
+        "Catalog": "-",
         "Cue Type": str(release.get("cue_type") or SOURCEAUDIO_DEFAULT_CUE_TYPE).strip(),
         "Track Number": str(track.get("track_number") or "1").strip(),
         "Filename": _sourceaudio_display_filename(release, track),
     }
+    meta.update(_sourceaudio_custom_metadata(release, track))
+    meta["Label"] = "-"
+    meta["Catalog"] = "-"
+    meta["Custom: Record Label"] = get_release_display_label(release)
     if featured:
         meta["Featuring"] = featured
     artwork_url = build_public_upload_url(release.get("artwork_path"))
@@ -14192,11 +14197,61 @@ def _sourceaudio_track_metadata(release: dict, track: dict, audio_url: str) -> d
     return {key: value for key, value in meta.items() if value not in (None, "")}
 
 
+def _sourceaudio_custom_metadata(release: dict, track: dict) -> dict:
+    protected_keys = {"label", "catalog", "record label"}
+    custom_meta = {}
+
+    def _clean_key(value: Any) -> str:
+        return re.sub(r"\s+", " ", str(value or "").strip())
+
+    def _clean_value(value: Any) -> str:
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, ensure_ascii=False)
+        return str(value or "").strip()
+
+    def _add(key: Any, value: Any) -> None:
+        clean_key = _clean_key(key)
+        clean_value = _clean_value(value)
+        if not clean_key or clean_key.lower() in protected_keys or not clean_value:
+            return
+        prefixed_key = clean_key if clean_key.lower().startswith("custom:") else f"Custom: {clean_key}"
+        custom_meta[prefixed_key] = clean_value
+
+    def _collect(source: Any) -> None:
+        if isinstance(source, dict):
+            for key, value in source.items():
+                _add(key, value)
+            return
+        if isinstance(source, list):
+            for item in source:
+                if isinstance(item, dict):
+                    key = item.get("name") or item.get("label") or item.get("key") or item.get("field")
+                    value = item.get("value") or item.get("text") or item.get("content")
+                    _add(key, value)
+
+    for source_doc in (release or {}, track or {}):
+        for field_name in ("sourceaudio_custom_fields", "custom_fields", "customFields", "custom_metadata", "customMetadata"):
+            _collect(source_doc.get(field_name))
+
+    return custom_meta
+
+
 async def _finalize_sourceaudio_import_job(job_id: Any) -> dict:
     list_error = None
     list_before_publish = await sourceaudio_import_request("/api/import/list", {"job_id": job_id}, allow_sourceaudio_error=True)
     if isinstance(list_before_publish, dict) and list_before_publish.get("_sourceaudio_error"):
         list_error = list_before_publish.get("_sourceaudio_error")
+
+    if not SOURCEAUDIO_IMPORT_AUTO_PUBLISH:
+        return {
+            "publish_job_id": job_id,
+            "list_before_publish": list_before_publish,
+            "list_after_publish": list_before_publish,
+            "list_error": list_error,
+            "publish_response": {"skipped": True, "reason": "SourceAudio auto-publish is disabled; approve the import inside SourceAudio."},
+            "publish_error": None,
+            "job_status_response": {"skipped": True, "reason": "SourceAudio auto-publish is disabled."},
+        }
 
     publish_payload = {"job_id": job_id}
     if SOURCEAUDIO_IMPORT_ONCOMPLETE:
@@ -14286,6 +14341,7 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
         upload_payload = {
             "url": audio_url,
             "job_id": job_id,
+            "autopublish": "0",
             "meta": track_metadata,
         }
         sourceaudio_formats = _sourceaudio_import_formats_for_audio(audio_url)
@@ -14311,6 +14367,7 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
             raise HTTPException(status_code=400, detail=upload_warning)
         metadata_response = None
         metadata_warning = None
+        metadata_payload = None
         if upload_id:
             metadata_payload = {
                 "upload_id": upload_id,
@@ -14327,6 +14384,8 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
             "album_title": track_metadata.get("Album"),
             "audio_url": audio_url,
             "converted_audio_path": converted_audio_path,
+            "sourceaudio_upload_payload": upload_payload,
+            "sourceaudio_metadata_payload": metadata_payload,
             "upload_id": upload_id,
             "upload_warning": upload_warning,
             "metadata_warning": metadata_warning,
@@ -14339,6 +14398,72 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
         "uploads": upload_results,
         "list_snapshots": list_snapshots,
         "list_error": list_error,
+    }
+
+
+def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_id: Optional[Any] = None) -> dict:
+    selected_track = _content_id_track_for_release(release, case_doc.get("content_id_track_number"))
+    tracks = [dict(selected_track)] if isinstance(selected_track, dict) else []
+    content_id_audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
+    if content_id_audio_path:
+        first_track = dict(tracks[0]) if tracks and isinstance(tracks[0], dict) else {
+            "track_number": 1,
+            "title": release.get("title") or "Untitled Track",
+            "isrc": release.get("isrc"),
+            "primary_artists": release.get("primary_artists"),
+        }
+        first_track["audio_path"] = content_id_audio_path
+        first_track["audio_url"] = build_sourceaudio_upload_url(content_id_audio_path)
+        tracks = [first_track]
+
+    owner_email = case_doc.get("rights_owner_email") or case_doc.get("label_email") or case_doc.get("created_by_email") or ""
+    job_name = f"Content ID - {release.get('title') or case_doc.get('release_id') or 'Release'} - preview"
+    create_job_payload = {"name": job_name}
+    if owner_email:
+        create_job_payload["email"] = owner_email
+
+    uploads = []
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        audio_url = _sourceaudio_track_audio_url(release, track)
+        track_metadata = _sourceaudio_track_metadata(release, track, audio_url)
+        upload_payload = {
+            "url": audio_url,
+            "job_id": job_id or "<SourceAudio job id>",
+            "autopublish": "0",
+            "meta": track_metadata,
+        }
+        sourceaudio_formats = _sourceaudio_import_formats_for_audio(audio_url)
+        if sourceaudio_formats:
+            upload_payload["formats"] = sourceaudio_formats
+        uploads.append({
+            "track_number": track.get("track_number"),
+            "track_title": track.get("title") or release.get("title"),
+            "audio_url": audio_url,
+            "endpoint": "/api/import/upload",
+            "payload": upload_payload,
+            "metadata_endpoint": "/api/import/setMetadata",
+            "metadata_payload": {
+                "upload_id": "<SourceAudio upload id>",
+                "meta": track_metadata,
+                **({"formats": sourceaudio_formats} if sourceaudio_formats else {}),
+            },
+        })
+
+    return {
+        "sourceaudio_base_url": SOURCEAUDIO_BASE_URL,
+        "auto_publish": SOURCEAUDIO_IMPORT_AUTO_PUBLISH,
+        "create_job": {
+            "endpoint": "/api/import/createJob",
+            "payload": create_job_payload,
+        },
+        "uploads": uploads,
+        "publish": {
+            "endpoint": "/api/import/publish",
+            "enabled": SOURCEAUDIO_IMPORT_AUTO_PUBLISH,
+            "payload": {"job_id": job_id or "<SourceAudio job id>", **({"oncomplete": SOURCEAUDIO_IMPORT_ONCOMPLETE} if SOURCEAUDIO_IMPORT_ONCOMPLETE else {})},
+        },
     }
 
 
@@ -25585,6 +25710,24 @@ async def generate_youtube_release_of_claim(case_id: str, request: Request):
         "message": "Release packet generated",
         "packet": packet,
     }
+
+
+@api_router.get("/admin/youtube-resolution/{case_id}/sourceaudio-preview")
+async def preview_sourceaudio_import(case_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_doc = await db.youtube_content_id_cases.find_one({"id": case_id, "type": "application"}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID application not found")
+    release_id = case_doc.get("release_id")
+    if not release_id:
+        raise HTTPException(status_code=400, detail="This application is not linked to a release.")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found.")
+
+    return _sourceaudio_import_preview_for_case(case_doc, release)
 
 
 @api_router.post("/admin/youtube-resolution/{case_id}/resolve")

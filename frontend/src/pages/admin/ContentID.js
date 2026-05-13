@@ -393,6 +393,8 @@ export default function AdminContentID() {
   const [logSearch, setLogSearch] = useState('');
   const [notesById, setNotesById] = useState({});
   const [sourceAudioById, setSourceAudioById] = useState({});
+  const [sourceAudioPreviewById, setSourceAudioPreviewById] = useState({});
+  const [previewWorkingId, setPreviewWorkingId] = useState('');
   const [error, setError] = useState('');
   const [sourceAudioWorking, setSourceAudioWorking] = useState('');
   const [whitelistChannelId, setWhitelistChannelId] = useState('');
@@ -516,7 +518,7 @@ export default function AdminContentID() {
       });
       toast.success(
         status === 'SOURCEAUDIO_SUBMITTED'
-          ? 'Accepted and submitted to The Record Base.'
+          ? 'Accepted and uploaded to SourceAudio for approval.'
           : status === 'CONTENT_ID_ACCEPTED'
             ? 'Application accepted.'
             : 'Application rejected.'
@@ -556,7 +558,7 @@ export default function AdminContentID() {
       if (failed > 0) {
         toast.error(`Bulk import finished with ${failed} failed application${failed === 1 ? '' : 's'}.`);
       } else {
-        toast.success(`Bulk import uploaded ${data?.success_count || bulkSelectedIds.length} application${bulkSelectedIds.length === 1 ? '' : 's'} in one SourceAudio job.`);
+        toast.success(`Bulk import queued ${data?.success_count || bulkSelectedIds.length} application${bulkSelectedIds.length === 1 ? '' : 's'} in SourceAudio for approval.`);
       }
       setBulkSelectedIds([]);
       await loadCenter();
@@ -564,6 +566,19 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not run the bulk SourceAudio import.'));
     } finally {
       setBulkWorking(false);
+    }
+  };
+
+  const previewSourceAudioImport = async (item) => {
+    setPreviewWorkingId(item.id);
+    try {
+      const { data } = await adminAPI.previewSourceAudioImport(item.id);
+      setSourceAudioPreviewById((current) => ({ ...current, [item.id]: data }));
+      toast.success('SourceAudio payload preview loaded.');
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not preview the SourceAudio payload.'));
+    } finally {
+      setPreviewWorkingId('');
     }
   };
 
@@ -1200,6 +1215,30 @@ export default function AdminContentID() {
                         placeholder="Optional SourceAudio track id"
                         className="mt-1 bg-surface-elevated border-white/10 text-white"
                       />
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Payload Preview</p>
+                          <p className="mt-1 text-xs text-gray-400">Auto-publish is off. Uploads stay queued for SourceAudio approval.</p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => previewSourceAudioImport(item)}
+                          disabled={previewWorkingId === item.id || Boolean(workingId) || bulkWorking}
+                          className="border-white/10 text-gray-200 hover:bg-white/10"
+                        >
+                          {previewWorkingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                          Preview
+                        </Button>
+                      </div>
+                      {sourceAudioPreviewById[item.id] && (
+                        <pre className="mt-3 max-h-72 overflow-auto rounded-md border border-white/10 bg-surface-elevated p-3 text-xs leading-relaxed text-gray-200">
+                          {JSON.stringify(sourceAudioPreviewById[item.id], null, 2)}
+                        </pre>
+                      )}
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
                       <Button
