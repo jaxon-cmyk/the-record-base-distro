@@ -14705,6 +14705,12 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
     }
 
 
+def cleanup_content_id_case_files(case_doc: dict) -> None:
+    audio_path = str(case_doc.get("content_id_audio_path") or "").strip()
+    if audio_path:
+        remove_file_if_exists(Path(audio_path))
+
+
 def render_youtube_release_packet(case_doc: dict) -> dict:
     release = case_doc.get("release") or {}
     release_title = (release.get("title") or case_doc.get("release_title") or "Untitled release").strip()
@@ -24508,6 +24514,37 @@ async def get_my_content_id_applications(request: Request):
     }
 
 
+@api_router.delete("/tools/content-id-applications/{application_id}")
+async def delete_my_content_id_application(application_id: str, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot manage Content ID applications")
+
+    application_id = (application_id or "").strip()
+    if not application_id:
+        raise HTTPException(status_code=400, detail="Content ID application is required.")
+    case_doc = await db.youtube_content_id_cases.find_one({"id": application_id, "type": "application"}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID application not found.")
+    owns_case = (
+        str(case_doc.get("created_by_user_id") or "") == str(user.get("_id") or "")
+        or (case_doc.get("created_by_email") and case_doc.get("created_by_email") == user.get("email"))
+    )
+    release = await db.releases.find_one({"id": case_doc.get("release_id")}, {"_id": 0}) if case_doc.get("release_id") else None
+    if not owns_case and (not release or not can_access_release(user, release)):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    cleanup_content_id_case_files(case_doc)
+    await db.youtube_content_id_cases.delete_one({"id": application_id, "type": "application"})
+    await log_audit_event(
+        actor_user=user,
+        action="DELETE_CONTENT_ID_APPLICATION",
+        subject=f"Deleted Content ID application for {case_doc.get('content_id_track_title') or case_doc.get('release_title') or 'track'}",
+        note="Deleted by user from Content ID dashboard.",
+        department="Content ID",
+    )
+    return {"message": "Content ID song deleted", "id": application_id}
+
+
 async def get_accessible_content_id_application(application_id: str, user: dict) -> dict:
     application_id = (application_id or "").strip()
     if not application_id:
@@ -25746,6 +25783,27 @@ async def preview_sourceaudio_import(case_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Release not found.")
 
     return _sourceaudio_import_preview_for_case(case_doc, release)
+
+
+@api_router.delete("/admin/youtube-resolution/{case_id}")
+async def delete_admin_youtube_resolution_case(case_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_doc = await db.youtube_content_id_cases.find_one({"id": case_id}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID case not found")
+
+    cleanup_content_id_case_files(case_doc)
+    await db.youtube_content_id_cases.delete_one({"id": case_id})
+    await log_audit_event(
+        actor_user=user,
+        action="ADMIN_DELETE_CONTENT_ID_CASE",
+        subject=f"Deleted Content ID {case_doc.get('type') or 'case'} for {case_doc.get('content_id_track_title') or case_doc.get('release_title') or case_doc.get('channel_url') or 'case'}",
+        note="Deleted from admin Content ID portal.",
+        department="Content ID",
+    )
+    return {"message": "Content ID case deleted", "id": case_id}
 
 
 @api_router.post("/admin/youtube-resolution/{case_id}/resolve")

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BadgeCheck, ExternalLink, Loader2, Search, ShieldCheck, UploadCloud, XCircle } from 'lucide-react';
+import { BadgeCheck, ExternalLink, Loader2, Search, ShieldCheck, Trash2, UploadCloud, XCircle } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { toast } from '../../components/ui/sonner';
@@ -389,6 +389,7 @@ export default function AdminContentID() {
   const [auditLog, setAuditLog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [workingId, setWorkingId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
   const [search, setSearch] = useState('');
   const [logSearch, setLogSearch] = useState('');
   const [notesById, setNotesById] = useState({});
@@ -534,6 +535,22 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not update the application.'));
     } finally {
       setWorkingId('');
+    }
+  };
+
+  const deleteContentIdCase = async (item) => {
+    const title = item.content_id_track_title || item.release_title || item.release?.title || item.channel_url || 'this Content ID case';
+    if (!window.confirm(`Delete "${title}" from the Content ID area? This removes the local record, but it does not remove anything already processed inside SourceAudio.`)) return;
+    setDeletingId(item.id);
+    try {
+      await adminAPI.deleteYoutubeResolutionCase(item.id);
+      toast.success('Content ID record deleted.');
+      setBulkSelectedIds((current) => current.filter((id) => id !== item.id));
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not delete the Content ID record.'));
+    } finally {
+      setDeletingId('');
     }
   };
 
@@ -1406,17 +1423,26 @@ export default function AdminContentID() {
                         {workingId === `${item.id}:SOURCEAUDIO_SUBMITTED` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
                         Accept & Upload
                       </Button>
-                      <Button
-                        onClick={() => updateApplication(item, 'REJECTED')}
-                        disabled={Boolean(workingId) || bulkWorking}
-                        variant="outline"
-                        className="border-red-500/30 text-red-300 hover:bg-red-500/10"
+	                      <Button
+	                        onClick={() => updateApplication(item, 'REJECTED')}
+	                        disabled={Boolean(workingId) || bulkWorking}
+	                        variant="outline"
+	                        className="border-red-500/30 text-red-300 hover:bg-red-500/10"
                       >
                         {workingId === `${item.id}:REJECTED` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <XCircle className="mr-2 h-4 w-4" />}
-                        Reject
-                      </Button>
-                    </div>
-                  </div>
+	                        Reject
+	                      </Button>
+	                      <Button
+	                        onClick={() => deleteContentIdCase(item)}
+	                        disabled={Boolean(workingId) || bulkWorking || deletingId === item.id}
+	                        variant="outline"
+	                        className="border-red-500/30 text-red-300 hover:bg-red-500/10"
+	                      >
+	                        {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+	                        Delete
+	                      </Button>
+	                    </div>
+	                  </div>
                 </div>
               </motion.div>
             ))}
@@ -1494,17 +1520,26 @@ export default function AdminContentID() {
                       SourceAudio publish status: {item.sourceaudio_import_publish_error}
                     </p>
                   )}
-                  {item.content_id_audio_url && (
-                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
-                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
-                      <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
-                        <a href={item.content_id_audio_url}>Open audio</a>
-                      </audio>
-                    </div>
-                  )}
-                  <AcrCloudSummary item={item} />
-                </div>
-              ))}
+	                  {item.content_id_audio_url && (
+	                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+	                      <p className="mb-2 text-xs uppercase tracking-[0.2em] text-gray-500">Audio Preview</p>
+	                      <audio controls preload="metadata" src={item.content_id_audio_url} className="w-full">
+	                        <a href={item.content_id_audio_url}>Open audio</a>
+	                      </audio>
+	                    </div>
+	                  )}
+	                  <AcrCloudSummary item={item} />
+	                  <Button
+	                    onClick={() => deleteContentIdCase(item)}
+	                    disabled={deletingId === item.id}
+	                    variant="outline"
+	                    className="mt-4 border-red-500/30 text-red-300 hover:bg-red-500/10"
+	                  >
+	                    {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+	                    Delete
+	                  </Button>
+	                </div>
+	              ))}
             </div>
           </div>
         )}

@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Checkbox } from '../components/ui/checkbox';
 import { useAuth } from '../contexts/AuthContext';
-import { CheckCircle2, ExternalLink, Loader2, Mail, Search, ShieldCheck, UploadCloud, Youtube } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, Mail, Search, ShieldCheck, Trash2, UploadCloud, Youtube } from 'lucide-react';
 
 const activeContentIdStatuses = ['CLEARING', 'CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
 const approvedContentIdStatuses = ['CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
@@ -245,6 +245,7 @@ export default function ContentIDDashboard() {
   const [releaseId, setReleaseId] = useState('');
   const [releaseResult, setReleaseResult] = useState(null);
   const [dashboardWorking, setDashboardWorking] = useState(false);
+  const [deletingId, setDeletingId] = useState('');
   const [form, setForm] = useState({
     artist_key: '',
     release_id: '',
@@ -490,6 +491,26 @@ export default function ContentIDDashboard() {
     }
   };
 
+  const deleteApplication = async (item) => {
+    const title = item.content_id_track_title || item.release_title || item.release?.title || 'this Content ID song';
+    if (!window.confirm(`Delete "${title}" from your Content ID dashboard? This removes the local Content ID record, but it does not remove anything already processed inside SourceAudio.`)) return;
+    setDeletingId(item.id);
+    setError('');
+    setSuccess('');
+    try {
+      await toolsAPI.deleteContentIdApplication(item.id);
+      setSuccess('Content ID song deleted.');
+      if (selectedApplicationId === item.id) {
+        setSelectedApplicationId('');
+      }
+      await loadContentId();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not delete the Content ID song.');
+    } finally {
+      setDeletingId('');
+    }
+  };
+
   if (isViewer) {
     return (
       <Layout>
@@ -579,9 +600,20 @@ export default function ContentIDDashboard() {
                         </p>
                       )}
                       <AcrCloudSummary item={item} />
-                      <p className="mt-1 text-xs text-gray-500">Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'recently'}</p>
-                    </div>
-                  ))}
+	                      <p className="mt-1 text-xs text-gray-500">Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'recently'}</p>
+	                      <Button
+	                        type="button"
+	                        size="sm"
+	                        variant="outline"
+	                        onClick={() => deleteApplication(item)}
+	                        disabled={deletingId === item.id}
+	                        className="mt-3 border-red-500/30 text-red-300 hover:bg-red-500/10"
+	                      >
+	                        {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+	                        Delete Song
+	                      </Button>
+	                    </div>
+	                  ))}
                 </div>
               </section>
             )}
@@ -598,11 +630,22 @@ export default function ContentIDDashboard() {
                         <ContentIdStages item={item} />
                         <AcrCloudSummary item={item} />
                       </div>
-                      <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
-                        {getContentIdStatusLabel(item.status)}
-                      </span>
-                    </div>
-                  ))}
+	                      <span className={`w-fit rounded-full border px-3 py-1 text-xs ${getContentIdStatusClass(item.status)}`}>
+	                        {getContentIdStatusLabel(item.status)}
+	                      </span>
+	                      <Button
+	                        type="button"
+	                        size="sm"
+	                        variant="outline"
+	                        onClick={() => deleteApplication(item)}
+	                        disabled={deletingId === item.id}
+	                        className="w-fit border-red-500/30 text-red-300 hover:bg-red-500/10"
+	                      >
+	                        {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+	                        Delete
+	                      </Button>
+	                    </div>
+	                  ))}
                 </div>
               </section>
             )}
