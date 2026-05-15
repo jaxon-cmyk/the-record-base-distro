@@ -38,6 +38,7 @@ import PublicDemo from "./pages/PublicDemo";
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
 import HowDistributionWorks from "./pages/HowDistributionWorks";
+import ContentIDInfo from "./pages/ContentIDInfo";
 import WhySwitch from "./pages/WhySwitch";
 import DistroKidAlternative from "./pages/DistroKidAlternative";
 import TuneCoreAlternative from "./pages/TuneCoreAlternative";
@@ -281,6 +282,8 @@ function App() {
           <Route path="/case-studies" element={<CaseStudies />} />
           <Route path="/book-demo" element={<BookDemo />} />
           <Route path="/how-distribution-works" element={<HowDistributionWorks />} />
+          <Route path="/contentid" element={<ContentIDInfo />} />
+          <Route path="/content-id-info" element={<Navigate to="/contentid" replace />} />
           <Route path="/why-switch" element={<WhySwitch />} />
           <Route path="/distrokid-alternative" element={<DistroKidAlternative />} />
           <Route path="/switch-from-distrokid" element={<Navigate to="/distrokid-alternative" replace />} />

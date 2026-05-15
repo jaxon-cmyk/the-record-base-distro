@@ -22,15 +22,23 @@ const agreementSections = [
     body: 'a. Originality: You warrant that you own 100% of the rights to the material. You cannot upload remixes, samples, or covers unless you have written permission or have opted into our mechanical licensing service.\n\nb. INDEMNIFICATION: YOU AGREE TO INDEMNIFY AND HOLD HARMLESS JW SYSTEMS LLC AND ITS OFFICERS FROM ANY CLAIMS, DAMAGES, OR LEGAL COSTS (INCLUDING ATTORNEY FEES) ARISING FROM YOUR CONTENT. IF WE ARE SUED BECAUSE YOUR MUSIC IS STOLEN, YOU ARE LEGALLY OBLIGATED TO PAY OUR DEFENSE COSTS.',
   },
   {
-    title: '5. ANTI-FRAUD AND BOT POLICY',
+    title: '5. AI-GENERATED AND AI-ASSISTED MUSIC',
+    body: 'You must disclose whether any submitted track was created, assisted, modified, or generated using artificial intelligence tools, including Suno, Udio, Boomy, AIVA, voice cloning tools, AI stem tools, AI lyric tools, or other generative audio platforms. You may only submit AI-generated or AI-assisted music if you have the full legal right to commercially use, distribute, monetize, and license the submitted work. Commercial use rights from an AI platform do not guarantee copyright registration, publishing ownership, YouTube Content ID eligibility, or acceptance by distributors, DSPs, collection societies, or monetization platforms.',
+  },
+  {
+    title: '6. YOUTUBE CONTENT ID',
+    body: 'YouTube Content ID is not automatic. To submit a track for Content ID, you must own or control 100% of the required master recording rights and, where applicable, publishing/composition rights. You must not submit tracks containing uncleared samples, loops, beats, vocals, stems, royalty-free material, leased beats, non-exclusive production elements, covers, remixes, mashups, sound-alike recordings, or AI-generated material without commercial rights. If accepted, you receive 70% of net Content ID earnings actually received by us for that track after platform, provider, processing, tax, refund, chargeback, and third-party deductions.',
+  },
+  {
+    title: '7. ANTI-FRAUD AND BOT POLICY',
     body: 'We monitor all streams. If we or a DSP detect "Artificial Streaming" (bots), we reserve the right to freeze all royalties, charge an administrative fee of $100 per takedown notice, and terminate your account without refund or payment.',
   },
   {
-    title: '6. TERM AND TERMINATION',
+    title: '8. TERM AND TERMINATION',
     body: 'a. This Agreement is effective until terminated by either party.\n\nb. You may delete your music at any time; however, metadata may remain in store caches for a period after removal.\n\nc. Upon termination for breach (e.g., copyright theft), we will notify all stores to remove your catalog immediately.',
   },
   {
-    title: '7. LIMITATION OF LIABILITY',
+    title: '9. LIMITATION OF LIABILITY',
     body: 'JW SYSTEMS LLC IS NOT LIABLE FOR ANY INDIRECT, INCIDENTAL, OR PUNITIVE DAMAGES. OUR TOTAL LIABILITY TO YOU IS LIMITED TO THE AMOUNT PAID BY YOU TO US IN THE 12 MONTHS PRIOR TO THE CLAIM.',
   },
 ];

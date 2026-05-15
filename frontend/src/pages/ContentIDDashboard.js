@@ -256,6 +256,15 @@ export default function ContentIDDashboard() {
     audio_source: 'existing',
     file: null,
     rights_attestation: false,
+    content_id_terms_accepted: false,
+    ai_usage: 'none',
+    ai_tool: '',
+    ai_plan: 'none',
+    ai_paid_plan_active_at_creation: false,
+    ai_generated_vocals: false,
+    ai_generated_instrumental: false,
+    lyrics_origin: 'unknown',
+    ai_rights_attestation: false,
   });
   const [submitting, setSubmitting] = useState(false);
 
@@ -388,6 +397,22 @@ export default function ContentIDDashboard() {
     [approvedApplications, selectedApplicationId],
   );
   const hasDashboardAccess = approvedApplications.length > 0;
+  const aiDisclosureComplete = form.ai_usage === 'none'
+    || (
+      form.ai_tool.trim()
+      && !['none', 'unknown', 'suno_free_basic', 'other_free'].includes(form.ai_plan)
+      && form.ai_paid_plan_active_at_creation
+      && form.ai_rights_attestation
+    );
+  const canSubmitApplication = Boolean(!submitting
+    && form.artist_key
+    && form.release_id
+    && filteredSongOptions.length > 0
+    && form.rights_owner_name.trim()
+    && form.rights_attestation
+    && form.content_id_terms_accepted
+    && aiDisclosureComplete
+    && (form.audio_source !== 'upload' || form.file));
 
   useEffect(() => {
     if (!approvedApplications.length) return;
@@ -397,8 +422,11 @@ export default function ContentIDDashboard() {
   }, [approvedApplications, selectedApplicationId]);
 
   const submitApplication = async () => {
-    if (!form.release_id || !form.rights_owner_name.trim() || !form.rights_attestation) return;
+    if (!form.release_id || !form.rights_owner_name.trim() || !form.rights_attestation || !form.content_id_terms_accepted) return;
     if (form.audio_source === 'upload' && !form.file) return;
+    if (form.ai_usage !== 'none') {
+      if (!form.ai_tool.trim() || ['none', 'unknown', 'suno_free_basic', 'other_free'].includes(form.ai_plan) || !form.ai_paid_plan_active_at_creation || !form.ai_rights_attestation) return;
+    }
     setSubmitting(true);
     setSuccess('');
     setError('');
@@ -410,6 +438,15 @@ export default function ContentIDDashboard() {
         payload.append('rights_owner_name', form.rights_owner_name.trim());
         payload.append('rights_owner_email', form.rights_owner_email.trim() || '');
         payload.append('rights_attestation', String(form.rights_attestation));
+        payload.append('content_id_terms_accepted', String(form.content_id_terms_accepted));
+        payload.append('ai_usage', form.ai_usage);
+        payload.append('ai_tool', form.ai_tool.trim());
+        payload.append('ai_plan', form.ai_plan);
+        payload.append('ai_paid_plan_active_at_creation', String(form.ai_paid_plan_active_at_creation));
+        payload.append('ai_generated_vocals', String(form.ai_generated_vocals));
+        payload.append('ai_generated_instrumental', String(form.ai_generated_instrumental));
+        payload.append('lyrics_origin', form.lyrics_origin);
+        payload.append('ai_rights_attestation', String(form.ai_rights_attestation));
         payload.append('notes', form.notes.trim() || '');
         payload.append('audio_source', 'upload');
         payload.append('file', form.file);
@@ -421,6 +458,15 @@ export default function ContentIDDashboard() {
           rights_owner_name: form.rights_owner_name.trim(),
           rights_owner_email: form.rights_owner_email.trim() || undefined,
           rights_attestation: form.rights_attestation,
+          content_id_terms_accepted: form.content_id_terms_accepted,
+          ai_usage: form.ai_usage,
+          ai_tool: form.ai_tool.trim() || undefined,
+          ai_plan: form.ai_plan,
+          ai_paid_plan_active_at_creation: form.ai_paid_plan_active_at_creation,
+          ai_generated_vocals: form.ai_generated_vocals,
+          ai_generated_instrumental: form.ai_generated_instrumental,
+          lyrics_origin: form.lyrics_origin,
+          ai_rights_attestation: form.ai_rights_attestation,
           notes: form.notes.trim() || undefined,
           audio_source: 'existing',
         });
@@ -435,6 +481,15 @@ export default function ContentIDDashboard() {
         audio_source: 'existing',
         file: null,
         rights_attestation: false,
+        content_id_terms_accepted: false,
+        ai_usage: 'none',
+        ai_tool: '',
+        ai_plan: 'none',
+        ai_paid_plan_active_at_creation: false,
+        ai_generated_vocals: false,
+        ai_generated_instrumental: false,
+        lyrics_origin: 'unknown',
+        ai_rights_attestation: false,
       }));
       await loadContentId();
     } catch (err) {
@@ -928,6 +983,124 @@ export default function ContentIDDashboard() {
                     />
                   </div>
 
+                  <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <Label className="text-gray-300">AI Disclosure</Label>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <Label className="text-xs text-gray-500">AI Use</Label>
+                        <Select
+                          value={form.ai_usage}
+                          onValueChange={(value) => setForm((current) => ({
+                            ...current,
+                            ai_usage: value,
+                            ai_tool: value === 'none' ? '' : current.ai_tool,
+                            ai_plan: value === 'none' ? 'none' : current.ai_plan,
+                            ai_paid_plan_active_at_creation: value === 'none' ? false : current.ai_paid_plan_active_at_creation,
+                            ai_generated_vocals: value === 'none' ? false : current.ai_generated_vocals,
+                            ai_generated_instrumental: value === 'none' ? false : current.ai_generated_instrumental,
+                            ai_rights_attestation: value === 'none' ? false : current.ai_rights_attestation,
+                          }))}
+                        >
+                          <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-surface border-white/10">
+                            <SelectItem value="none" className="text-white">No AI used</SelectItem>
+                            <SelectItem value="ai_assisted" className="text-white">AI-assisted</SelectItem>
+                            <SelectItem value="ai_generated" className="text-white">AI-generated music</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div>
+                        <Label className="text-xs text-gray-500">Lyrics</Label>
+                        <Select value={form.lyrics_origin} onValueChange={(value) => setForm((current) => ({ ...current, lyrics_origin: value }))}>
+                          <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-surface border-white/10">
+                            <SelectItem value="human" className="text-white">Human-written</SelectItem>
+                            <SelectItem value="human_ai_assisted" className="text-white">Human + AI-assisted</SelectItem>
+                            <SelectItem value="ai" className="text-white">AI-generated</SelectItem>
+                            <SelectItem value="instrumental" className="text-white">Instrumental</SelectItem>
+                            <SelectItem value="third_party" className="text-white">Third-party licensed</SelectItem>
+                            <SelectItem value="unknown" className="text-white">Unknown</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    {form.ai_usage !== 'none' && (
+                      <div className="mt-4 space-y-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <Label className="text-xs text-gray-500">AI Tool</Label>
+                            <Input
+                              value={form.ai_tool}
+                              onChange={(event) => setForm((current) => ({ ...current, ai_tool: event.target.value }))}
+                              placeholder="Suno, Udio, etc."
+                              className="mt-1 bg-surface border-white/10 text-white"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-xs text-gray-500">Plan / License</Label>
+                            <Select value={form.ai_plan} onValueChange={(value) => setForm((current) => ({ ...current, ai_plan: value }))}>
+                              <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="bg-surface border-white/10">
+                                <SelectItem value="suno_premier" className="text-white">Suno Premier</SelectItem>
+                                <SelectItem value="suno_pro" className="text-white">Suno Pro</SelectItem>
+                                <SelectItem value="other_paid" className="text-white">Other paid commercial plan</SelectItem>
+                                <SelectItem value="suno_free_basic" className="text-white">Suno Free/Basic</SelectItem>
+                                <SelectItem value="other_free" className="text-white">Other free/non-commercial</SelectItem>
+                                <SelectItem value="unknown" className="text-white">Unknown</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        {['suno_free_basic', 'other_free'].includes(form.ai_plan) && (
+                          <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+                            Free or non-commercial AI plans are not eligible for Content ID monetization.
+                          </p>
+                        )}
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                            <Checkbox
+                              checked={form.ai_generated_vocals}
+                              onCheckedChange={(checked) => setForm((current) => ({ ...current, ai_generated_vocals: Boolean(checked) }))}
+                              className="mt-0.5"
+                            />
+                            <span className="text-sm text-gray-300">AI generated vocals</span>
+                          </label>
+                          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                            <Checkbox
+                              checked={form.ai_generated_instrumental}
+                              onCheckedChange={(checked) => setForm((current) => ({ ...current, ai_generated_instrumental: Boolean(checked) }))}
+                              className="mt-0.5"
+                            />
+                            <span className="text-sm text-gray-300">AI generated beat or instrumental</span>
+                          </label>
+                        </div>
+                        <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                          <Checkbox
+                            checked={form.ai_paid_plan_active_at_creation}
+                            onCheckedChange={(checked) => setForm((current) => ({ ...current, ai_paid_plan_active_at_creation: Boolean(checked) }))}
+                            className="mt-0.5"
+                          />
+                          <span className="text-sm text-gray-300">The paid commercial-use plan was active when this song was created.</span>
+                        </label>
+                        <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                          <Checkbox
+                            checked={form.ai_rights_attestation}
+                            onCheckedChange={(checked) => setForm((current) => ({ ...current, ai_rights_attestation: Boolean(checked) }))}
+                            className="mt-0.5"
+                          />
+                          <span className="text-sm text-gray-300">I have commercial rights for the AI-generated or AI-assisted material and understand Content ID approval is not guaranteed.</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
                   <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface-elevated p-4">
                     <Checkbox
                       checked={form.rights_attestation}
@@ -939,9 +1112,20 @@ export default function ContentIDDashboard() {
                     </span>
                   </label>
 
+                  <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface-elevated p-4">
+                    <Checkbox
+                      checked={form.content_id_terms_accepted}
+                      onCheckedChange={(checked) => setForm((current) => ({ ...current, content_id_terms_accepted: Boolean(checked) }))}
+                      className="mt-1"
+                    />
+                    <span className="text-sm text-gray-300">
+                      I accept the YouTube Content ID terms. I understand I will receive 70% of net Content ID earnings actually received for this track after platform, provider, processing, tax, refund, chargeback, and third-party deductions, and that I am responsible for any rights issues, claims, disputes, or penalties caused by my submission.
+                    </span>
+                  </label>
+
                   <Button
                     onClick={submitApplication}
-                    disabled={submitting || !form.artist_key || !form.release_id || filteredSongOptions.length === 0 || !form.rights_owner_name.trim() || !form.rights_attestation || (form.audio_source === 'upload' && !form.file)}
+                    disabled={!canSubmitApplication}
                     className="bg-white text-black hover:bg-white/90"
                   >
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}

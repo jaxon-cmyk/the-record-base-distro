@@ -1949,6 +1949,18 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": "You warrant that you own 100% of the rights to the material. You cannot upload remixes, samples, or covers unless you have written permission or have opted into a mechanical licensing service. You agree to indemnify and hold harmless JW Systems LLC and its officers from any claims, damages, or legal costs arising from your content.",
             },
             {
+                "title": "AI-Generated and AI-Assisted Music",
+                "body": "You must disclose whether any submitted track was created, assisted, modified, or generated using artificial intelligence tools, including Suno, Udio, Boomy, AIVA, voice cloning tools, AI stem tools, AI lyric tools, or other generative audio platforms. You may only submit AI-generated or AI-assisted music if you have the full legal right to commercially use, distribute, monetize, and license the submitted work. For AI-generated music, the work must have been generated under a plan or license that allowed commercial use at the time the work was created. Commercial use rights from an AI platform do not guarantee copyright registration, publishing ownership, YouTube Content ID eligibility, or acceptance by distributors, DSPs, collection societies, or monetization platforms.",
+            },
+            {
+                "title": "Content ID Eligibility",
+                "body": "YouTube Content ID is not automatic. To submit a track for Content ID, you must own or control 100% of the required master recording rights and, where applicable, publishing/composition rights. You must not submit tracks containing uncleared samples, loops, beats, melodies, vocals, stems, public domain recordings, Creative Commons material, royalty-free material, leased beats, non-exclusive production elements, covers, remixes, mashups, sound-alike recordings, or AI-generated material without commercial rights. We may approve, reject, remove, suspend, or release claims for any track at our discretion or if required by YouTube, SourceAudio, a distributor, a rights holder, or any applicable platform.",
+            },
+            {
+                "title": "Content ID Revenue Share",
+                "body": "If your track is accepted for YouTube Content ID monetization, you will receive 70% of net Content ID earnings actually received by us for your submitted track, after platform fees, provider fees, processing fees, chargebacks, refunds, adjustments, taxes, third-party deductions, or other amounts withheld by YouTube, SourceAudio, payment processors, distributors, or collection partners. Payments are only made on revenue actually received and cleared by us. Content ID earnings may fluctuate and are not guaranteed.",
+            },
+            {
                 "title": "Anti-Fraud and Bot Policy",
                 "body": "We monitor all streams. If we or a DSP detect artificial streaming, we reserve the right to freeze all royalties, charge an administrative fee of $100 per takedown notice, and terminate your account without refund or payment.",
             },
@@ -14649,6 +14661,18 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "rights_owner_email": case_doc.get("rights_owner_email"),
         "rights_attestation": bool(case_doc.get("rights_attestation")),
         "rights_attested_at": case_doc.get("rights_attested_at"),
+        "content_id_terms_accepted": bool(case_doc.get("content_id_terms_accepted")),
+        "content_id_terms_accepted_at": case_doc.get("content_id_terms_accepted_at"),
+        "content_id_terms_version": case_doc.get("content_id_terms_version"),
+        "content_id_revenue_share_percent": case_doc.get("content_id_revenue_share_percent"),
+        "ai_usage": case_doc.get("ai_usage") or "none",
+        "ai_tool": case_doc.get("ai_tool"),
+        "ai_plan": case_doc.get("ai_plan"),
+        "ai_paid_plan_active_at_creation": case_doc.get("ai_paid_plan_active_at_creation"),
+        "ai_generated_vocals": bool(case_doc.get("ai_generated_vocals")),
+        "ai_generated_instrumental": bool(case_doc.get("ai_generated_instrumental")),
+        "lyrics_origin": case_doc.get("lyrics_origin"),
+        "ai_rights_attestation": bool(case_doc.get("ai_rights_attestation")),
         "content_id_audio_source": case_doc.get("content_id_audio_source") or "existing",
         "content_id_audio_url": case_doc.get("content_id_audio_url") or (build_public_upload_url(case_doc.get("content_id_audio_path")) if case_doc.get("content_id_audio_path") else None),
         "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
@@ -23921,14 +23945,89 @@ class YoutubeDisputeCreateRequest(BaseModel):
     label_email: Optional[EmailStr] = None
 
 
+CONTENT_ID_REVENUE_SHARE_PERCENT = 70
+CONTENT_ID_TERMS_VERSION = "content-id-2026-05-ai-v1"
+CONTENT_ID_AI_USAGE_VALUES = {"none", "ai_assisted", "ai_generated"}
+CONTENT_ID_AI_PLAN_VALUES = {"none", "suno_free_basic", "suno_pro", "suno_premier", "other_paid", "other_free", "unknown"}
+CONTENT_ID_LYRICS_ORIGIN_VALUES = {"human", "ai", "human_ai_assisted", "third_party", "instrumental", "unknown"}
+
+
 class ContentIdApplicationCreateRequest(BaseModel):
     release_id: str
     track_number: Optional[int] = None
     rights_owner_name: str
     rights_owner_email: Optional[EmailStr] = None
     rights_attestation: bool
+    content_id_terms_accepted: bool = False
+    ai_usage: Optional[str] = "none"
+    ai_tool: Optional[str] = None
+    ai_plan: Optional[str] = None
+    ai_paid_plan_active_at_creation: Optional[bool] = None
+    ai_generated_vocals: Optional[bool] = None
+    ai_generated_instrumental: Optional[bool] = None
+    lyrics_origin: Optional[str] = None
+    ai_rights_attestation: Optional[bool] = None
     notes: Optional[str] = None
     audio_source: Optional[str] = "existing"
+
+
+def normalize_content_id_ai_disclosure(
+    *,
+    ai_usage: Optional[str],
+    ai_tool: Optional[str],
+    ai_plan: Optional[str],
+    ai_paid_plan_active_at_creation: Optional[bool],
+    ai_generated_vocals: Optional[bool],
+    ai_generated_instrumental: Optional[bool],
+    lyrics_origin: Optional[str],
+    ai_rights_attestation: Optional[bool],
+) -> dict:
+    normalized_usage = (ai_usage or "none").strip().lower()
+    if normalized_usage not in CONTENT_ID_AI_USAGE_VALUES:
+        raise HTTPException(status_code=400, detail="AI usage must be none, ai_assisted, or ai_generated.")
+
+    normalized_plan = (ai_plan or "none").strip().lower()
+    if normalized_plan not in CONTENT_ID_AI_PLAN_VALUES:
+        raise HTTPException(status_code=400, detail="Choose a valid AI plan/license option.")
+
+    normalized_lyrics_origin = (lyrics_origin or "unknown").strip().lower()
+    if normalized_lyrics_origin not in CONTENT_ID_LYRICS_ORIGIN_VALUES:
+        raise HTTPException(status_code=400, detail="Choose a valid lyrics origin option.")
+
+    clean_tool = re.sub(r"\s+", " ", str(ai_tool or "").strip())[:120] or None
+    if normalized_usage == "none":
+        return {
+            "ai_usage": "none",
+            "ai_tool": None,
+            "ai_plan": "none",
+            "ai_paid_plan_active_at_creation": None,
+            "ai_generated_vocals": False,
+            "ai_generated_instrumental": False,
+            "lyrics_origin": normalized_lyrics_origin if normalized_lyrics_origin != "unknown" else None,
+            "ai_rights_attestation": False,
+        }
+
+    if not clean_tool:
+        raise HTTPException(status_code=400, detail="Tell us which AI tool was used.")
+    if normalized_plan in {"none", "unknown"}:
+        raise HTTPException(status_code=400, detail="Choose the AI plan/license used when the song was created.")
+    if normalized_plan in {"suno_free_basic", "other_free"}:
+        raise HTTPException(status_code=400, detail="Free/basic AI-generated songs are not eligible for Content ID monetization.")
+    if ai_paid_plan_active_at_creation is not True:
+        raise HTTPException(status_code=400, detail="Confirm the paid AI plan was active when the song was created.")
+    if ai_rights_attestation is not True:
+        raise HTTPException(status_code=400, detail="Confirm you have commercial rights for the AI-generated or AI-assisted material.")
+
+    return {
+        "ai_usage": normalized_usage,
+        "ai_tool": clean_tool,
+        "ai_plan": normalized_plan,
+        "ai_paid_plan_active_at_creation": True,
+        "ai_generated_vocals": bool(ai_generated_vocals),
+        "ai_generated_instrumental": bool(ai_generated_instrumental),
+        "lyrics_origin": normalized_lyrics_origin,
+        "ai_rights_attestation": True,
+    }
 
 
 class YoutubeResolutionUpdateRequest(BaseModel):
@@ -24145,10 +24244,22 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         raise HTTPException(status_code=400, detail="Release is required.")
     if not data.rights_attestation:
         raise HTTPException(status_code=400, detail="You must confirm that you own 100% of the rights.")
+    if not data.content_id_terms_accepted:
+        raise HTTPException(status_code=400, detail="You must accept the Content ID terms and 70% net earnings share.")
 
     rights_owner_name = (data.rights_owner_name or "").strip()
     if not rights_owner_name:
         raise HTTPException(status_code=400, detail="Rights owner name is required.")
+    ai_disclosure = normalize_content_id_ai_disclosure(
+        ai_usage=data.ai_usage,
+        ai_tool=data.ai_tool,
+        ai_plan=data.ai_plan,
+        ai_paid_plan_active_at_creation=data.ai_paid_plan_active_at_creation,
+        ai_generated_vocals=data.ai_generated_vocals,
+        ai_generated_instrumental=data.ai_generated_instrumental,
+        lyrics_origin=data.lyrics_origin,
+        ai_rights_attestation=data.ai_rights_attestation,
+    )
 
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
@@ -24204,6 +24315,11 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         "rights_owner_email": (data.rights_owner_email or user.get("email") or "").strip() or None,
         "rights_attestation": True,
         "rights_attested_at": now,
+        "content_id_terms_accepted": True,
+        "content_id_terms_accepted_at": now,
+        "content_id_terms_version": CONTENT_ID_TERMS_VERSION,
+        "content_id_revenue_share_percent": CONTENT_ID_REVENUE_SHARE_PERCENT,
+        **ai_disclosure,
         "notes": (data.notes or "").strip() or None,
         "processing_target": "sourceaudio",
         "content_id_audio_source": "existing",
@@ -24233,7 +24349,7 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
         actor_user=user,
         action="CREATE_CONTENT_ID_APPLICATION",
         subject=f"Content ID application for {release.get('title')}",
-        note="Artist confirmed 100% rights ownership.",
+        note=f"Artist confirmed 100% rights ownership and Content ID terms. AI usage: {ai_disclosure.get('ai_usage')}.",
         department="Content ID",
     )
     await send_admin_alert_email(
@@ -24248,7 +24364,9 @@ async def create_tools_content_id_application(data: ContentIdApplicationCreateRe
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(release.get('title') or 'Untitled Release')}</p>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Rights Owner</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(rights_owner_name)}</p>
-                <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights for this song.</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">AI Disclosure</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(ai_disclosure.get('ai_usage') or 'none')}{escape(f" · {ai_disclosure.get('ai_tool')}" if ai_disclosure.get('ai_tool') else '')}</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights, accepted the Content ID terms, and agreed to the {CONTENT_ID_REVENUE_SHARE_PERCENT}% net earnings share.</p>
             </div>
         </div>
         """,
@@ -24277,6 +24395,15 @@ async def create_tools_content_id_application_with_audio(
     rights_owner_name: str = Form(...),
     rights_owner_email: Optional[str] = Form(None),
     rights_attestation: bool = Form(...),
+    content_id_terms_accepted: bool = Form(False),
+    ai_usage: Optional[str] = Form("none"),
+    ai_tool: Optional[str] = Form(None),
+    ai_plan: Optional[str] = Form(None),
+    ai_paid_plan_active_at_creation: Optional[bool] = Form(None),
+    ai_generated_vocals: Optional[bool] = Form(None),
+    ai_generated_instrumental: Optional[bool] = Form(None),
+    lyrics_origin: Optional[str] = Form(None),
+    ai_rights_attestation: Optional[bool] = Form(None),
     notes: Optional[str] = Form(None),
     audio_source: str = Form("existing"),
     file: Optional[UploadFile] = File(None),
@@ -24289,9 +24416,21 @@ async def create_tools_content_id_application_with_audio(
         raise HTTPException(status_code=400, detail="Release is required.")
     if not rights_attestation:
         raise HTTPException(status_code=400, detail="You must confirm that you own 100% of the rights.")
+    if not content_id_terms_accepted:
+        raise HTTPException(status_code=400, detail="You must accept the Content ID terms and 70% net earnings share.")
     rights_owner_name = (rights_owner_name or "").strip()
     if not rights_owner_name:
         raise HTTPException(status_code=400, detail="Rights owner name is required.")
+    ai_disclosure = normalize_content_id_ai_disclosure(
+        ai_usage=ai_usage,
+        ai_tool=ai_tool,
+        ai_plan=ai_plan,
+        ai_paid_plan_active_at_creation=ai_paid_plan_active_at_creation,
+        ai_generated_vocals=ai_generated_vocals,
+        ai_generated_instrumental=ai_generated_instrumental,
+        lyrics_origin=lyrics_origin,
+        ai_rights_attestation=ai_rights_attestation,
+    )
 
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
@@ -24382,6 +24521,11 @@ async def create_tools_content_id_application_with_audio(
         "rights_owner_email": (rights_owner_email or user.get("email") or "").strip() or None,
         "rights_attestation": True,
         "rights_attested_at": now,
+        "content_id_terms_accepted": True,
+        "content_id_terms_accepted_at": now,
+        "content_id_terms_version": CONTENT_ID_TERMS_VERSION,
+        "content_id_revenue_share_percent": CONTENT_ID_REVENUE_SHARE_PERCENT,
+        **ai_disclosure,
         "notes": (notes or "").strip() or None,
         "processing_target": "sourceaudio",
         "content_id_audio_source": normalized_audio_source,
@@ -24414,7 +24558,7 @@ async def create_tools_content_id_application_with_audio(
         actor_user=user,
         action="CREATE_CONTENT_ID_APPLICATION",
         subject=f"Content ID application for {release.get('title')}",
-        note=f"Artist confirmed 100% rights ownership. Audio source: {normalized_audio_source}.",
+        note=f"Artist confirmed 100% rights ownership and Content ID terms. Audio source: {normalized_audio_source}. AI usage: {ai_disclosure.get('ai_usage')}.",
         department="Content ID",
     )
     await send_admin_alert_email(
@@ -24431,7 +24575,9 @@ async def create_tools_content_id_application_with_audio(
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(normalized_audio_source.title())}</p>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Rights Owner</p>
                 <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(rights_owner_name)}</p>
-                <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights for this song.</p>
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">AI Disclosure</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0 0 12px 0;">{escape(ai_disclosure.get('ai_usage') or 'none')}{escape(f" · {ai_disclosure.get('ai_tool')}" if ai_disclosure.get('ai_tool') else '')}</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">The applicant confirmed they own 100% of rights, accepted the Content ID terms, and agreed to the {CONTENT_ID_REVENUE_SHARE_PERCENT}% net earnings share.</p>
             </div>
         </div>
         """,
