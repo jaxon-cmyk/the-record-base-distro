@@ -13606,7 +13606,7 @@ SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.g
 SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claim").strip() or "/api/contentid/claim"
 SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3").strip()
 SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "jaxon@therecordbase.com").strip()
-SOURCEAUDIO_IMPORT_AUTO_PUBLISH = (os.environ.get("SOURCEAUDIO_IMPORT_AUTO_PUBLISH") or "false").strip().lower() in {"1", "true", "yes", "on"}
+SOURCEAUDIO_IMPORT_AUTO_PUBLISH = (os.environ.get("SOURCEAUDIO_IMPORT_AUTO_PUBLISH") or "true").strip().lower() in {"1", "true", "yes", "on"}
 SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL = (
     os.environ.get("SOURCEAUDIO_PUBLIC_UPLOAD_BASE_URL")
     or (FRONTEND_URL if urlparse(PUBLIC_API_BASE_URL).hostname == "api.therecordbase.com" else PUBLIC_API_BASE_URL)
@@ -14358,7 +14358,7 @@ async def _upload_content_id_case_to_sourceaudio_job(case_doc: dict, release: di
         upload_payload = {
             "url": audio_url,
             "job_id": job_id,
-            "autopublish": "0",
+            "autopublish": "1" if SOURCEAUDIO_IMPORT_AUTO_PUBLISH else "0",
             "meta": track_metadata,
         }
         sourceaudio_formats = _sourceaudio_import_formats_for_audio(audio_url)
@@ -14448,7 +14448,7 @@ def _sourceaudio_import_preview_for_case(case_doc: dict, release: dict, *, job_i
         upload_payload = {
             "url": audio_url,
             "job_id": job_id or "<SourceAudio job id>",
-            "autopublish": "0",
+            "autopublish": "1" if SOURCEAUDIO_IMPORT_AUTO_PUBLISH else "0",
             "meta": track_metadata,
         }
         sourceaudio_formats = _sourceaudio_import_formats_for_audio(audio_url)

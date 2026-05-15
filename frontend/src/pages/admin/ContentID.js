@@ -523,7 +523,7 @@ export default function AdminContentID() {
       });
       toast.success(
         status === 'SOURCEAUDIO_SUBMITTED'
-          ? 'Accepted and uploaded to SourceAudio for approval.'
+          ? 'Accepted and sent to SourceAudio.'
           : status === 'CONTENT_ID_ACCEPTED'
             ? 'Application accepted.'
             : 'Application rejected.'
@@ -563,7 +563,7 @@ export default function AdminContentID() {
       if (failed > 0) {
         toast.error(`Bulk import finished with ${failed} failed application${failed === 1 ? '' : 's'}.`);
       } else {
-        toast.success(`Bulk import queued ${data?.success_count || bulkSelectedIds.length} application${bulkSelectedIds.length === 1 ? '' : 's'} in SourceAudio for approval.`);
+        toast.success(`Bulk import sent ${data?.success_count || bulkSelectedIds.length} application${bulkSelectedIds.length === 1 ? '' : 's'} to SourceAudio.`);
       }
       setBulkSelectedIds([]);
       await loadCenter();
@@ -1280,7 +1280,11 @@ export default function AdminContentID() {
                       <div className="flex items-center justify-between gap-3">
                         <div>
                           <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Payload Preview</p>
-                          <p className="mt-1 text-xs text-gray-400">Auto-publish is off. Uploads stay queued for SourceAudio approval.</p>
+                          <p className="mt-1 text-xs text-gray-400">
+                            {sourceAudioPreviewById[item.id]?.auto_publish
+                              ? 'Auto-publish is on. Uploads will be published by SourceAudio.'
+                              : 'Auto-publish is off. Uploads stay queued for SourceAudio approval.'}
+                          </p>
                         </div>
                         <Button
                           type="button"
