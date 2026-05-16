@@ -96,6 +96,25 @@ function getReleaseArtistName(release) {
   return 'Unknown Artist';
 }
 
+function getReleaseArtistNames(release) {
+  const assignedName = String(release?.assigned_artist_name || release?.artist_name || '').trim();
+  if (assignedName) return [assignedName];
+
+  const artistFields = [release?.primary_artists_full, release?.primary_artists, release?.artists_full, release?.artists];
+  const names = [];
+  artistFields.forEach((field) => {
+    if (!Array.isArray(field)) return;
+    field.forEach((artist) => {
+      const name = String((typeof artist === 'string' ? artist : artist?.name) || '').trim();
+      if (name && !names.some((existing) => normalizeArtistKey(existing) === normalizeArtistKey(name))) {
+        names.push(name);
+      }
+    });
+  });
+
+  return names.length ? names : [getReleaseArtistName(release)];
+}
+
 function youtubeVideoUrl(videoId) {
   const id = String(videoId || '').trim();
   return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : '';
@@ -273,7 +292,7 @@ export default function ContentIDDashboard() {
     setError('');
     try {
       const [{ data: releaseData }, { data: contentIdData }] = await Promise.all([
-        releasesAPI.getAll(undefined, true),
+        releasesAPI.getAll(undefined, true, 5000),
         toolsAPI.getContentIdApplications(),
       ]);
       setReleases(Array.isArray(releaseData) ? releaseData : []);
@@ -341,13 +360,13 @@ export default function ContentIDDashboard() {
   );
   const songOptions = useMemo(
     () => releaseOptions.flatMap((release) => {
-      const artistName = getReleaseArtistName(release);
-      const artistKey = normalizeArtistKey(artistName);
+      const artistNames = getReleaseArtistNames(release);
       const tracks = Array.isArray(release.tracks) && release.tracks.length
         ? release.tracks
         : [{ track_number: 1, title: release.title, isrc: release.isrc }];
-      return tracks
-        .map((track) => {
+      return artistNames.flatMap((artistName) => {
+        const artistKey = normalizeArtistKey(artistName);
+        return tracks.map((track) => {
           const trackNumber = track.track_number || 1;
           const isrc = String(track.isrc || release.isrc || '').trim().toUpperCase();
           const title = track.title || release.title || 'Untitled Track';
@@ -362,7 +381,8 @@ export default function ContentIDDashboard() {
             isrc,
             value: `${release.id}:${trackNumber}`,
           };
-        })
+        });
+      })
         .filter((track) => !activeTrackKeys.has(`${track.release_id}:${track.track_number}`))
         .filter((track) => !track.isrc || !activeIsrcs.has(track.isrc))
         .filter((track) => !track.normalized_title || !activeTrackTitles.has(track.normalized_title));

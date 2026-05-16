@@ -370,11 +370,12 @@ function App() {
               <EnterpriseDashboard section="catalog" />
             </ProtectedRoute>
           } />
-          <Route path="/vevo" element={
+          <Route path="/video-network" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
               <EnterpriseDashboard section="vevo" />
             </ProtectedRoute>
           } />
+          <Route path="/vevo" element={<Navigate to="/video-network" replace />} />
           <Route path="/finance" element={
             <ProtectedRoute requiredAccess="enterprise_portal">
               <EnterpriseDashboard section="finance" />
@@ -385,11 +386,12 @@ function App() {
               <EnterpriseDashboard section="oac-request" />
             </ProtectedRoute>
           } />
-          <Route path="/vevo/create" element={
+          <Route path="/videos/channel/create" element={
             <ProtectedRoute requiredAccess="video_distribution">
               <VevoChannelDashboard />
             </ProtectedRoute>
           } />
+          <Route path="/vevo/create" element={<Navigate to="/videos/channel/create" replace />} />
           <Route path="/bank" element={
             <ProtectedRoute>
               <Bank />
@@ -448,7 +450,7 @@ function App() {
             <Navigate to="/catalog" replace />
           } />
           <Route path="/enterprise/dashboard/vevo" element={
-            <Navigate to="/vevo" replace />
+            <Navigate to="/video-network" replace />
           } />
           <Route path="/enterprise/dashboard/finance" element={
             <Navigate to="/finance" replace />

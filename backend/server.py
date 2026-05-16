@@ -135,14 +135,16 @@ PAID_PLAN_CONFIG = {
 }
 
 VIDEO_DISTRIBUTION_CONFIG = {
-    "price_id": os.environ.get("STRIPE_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_VIDEO") or "price_1TOoVTFsKFZProJ19zIqDvmH",
-    "display_name": "Video Distribution",
+    "price_id": os.environ.get("STRIPE_TRB_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_VIDEO"),
+    "amount_cents": max(100, int(os.environ.get("STRIPE_TRB_VIDEO_AMOUNT_CENTS", "500") or 500)),
+    "display_name": "TRB Video Submission",
 }
 
 VEVO_CHANNEL_CREATION_CONFIG = {
-    "price_id": os.environ.get("STRIPE_VEVO_CHANNEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_VEVO_CHANNEL") or "price_1TOoYxFsKFZProJ1FhH4ktH8",
-    "product_id": os.environ.get("STRIPE_VEVO_CHANNEL_PRODUCT_ID") or "prod_UNZimbCnQQ61hu",
-    "display_name": "Vevo Channel Creation",
+    "price_id": os.environ.get("STRIPE_TRB_CHANNEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_CHANNEL"),
+    "product_id": os.environ.get("STRIPE_TRB_CHANNEL_PRODUCT_ID"),
+    "amount_cents": max(100, int(os.environ.get("STRIPE_TRB_CHANNEL_AMOUNT_CENTS", "3000") or 3000)),
+    "display_name": "TRB Managed Channel Creation",
 }
 
 PRIORITY_RELEASE_CONFIG = {
@@ -187,15 +189,29 @@ def get_paid_plan_config(plan: str) -> dict:
 
 
 def get_video_distribution_config() -> dict:
-    if not VIDEO_DISTRIBUTION_CONFIG.get("price_id"):
-        raise HTTPException(status_code=500, detail="Stripe price is not configured for video distribution")
     return VIDEO_DISTRIBUTION_CONFIG
 
 
 def get_vevo_channel_creation_config() -> dict:
-    if not VEVO_CHANNEL_CREATION_CONFIG.get("price_id"):
-        raise HTTPException(status_code=500, detail="Stripe price is not configured for Vevo channel creation")
     return VEVO_CHANNEL_CREATION_CONFIG
+
+
+def build_one_time_checkout_line_item(config: dict) -> dict:
+    if config.get("price_id"):
+        return {
+            "price": config["price_id"],
+            "quantity": 1,
+        }
+    return {
+        "price_data": {
+            "currency": "usd",
+            "unit_amount": config["amount_cents"],
+            "product_data": {
+                "name": config["display_name"],
+            },
+        },
+        "quantity": 1,
+    }
 
 
 def get_priority_release_config() -> dict:
@@ -1367,7 +1383,7 @@ def normalize_vevo_channel_review_status(value: Optional[str]) -> Optional[str]:
     normalized = (value or "").strip().lower() or None
     if normalized in {None, "pending", "approved", "rejected"}:
         return normalized
-    raise HTTPException(status_code=400, detail="Invalid VEVO channel review status")
+    raise HTTPException(status_code=400, detail="Invalid TRB channel review status")
 
 
 def get_audio_file_path(release_id: str, extension: str = "wav") -> Path:
@@ -3999,8 +4015,8 @@ RELEASE_EDIT_FIELD_LABELS = {
     "p_line": "P-line",
     "c_line": "C-line",
     "assigned_artist_name": "Assigned artist",
-    "vevo_channel_action": "Vevo channel action",
-    "vevo_channel_reference": "Vevo channel reference",
+    "vevo_channel_action": "TRB channel action",
+    "vevo_channel_reference": "TRB channel reference",
 }
 
 RELEASE_EDIT_SUMMARY_FIELDS = tuple(RELEASE_EDIT_FIELD_LABELS.keys())
@@ -16885,6 +16901,7 @@ async def robots_txt():
         "Disallow: /videos",
         "Disallow: /overview",
         "Disallow: /catalog",
+        "Disallow: /video-network",
         "Disallow: /vevo",
         "Disallow: /finance",
         "Disallow: /oac-request",
@@ -17576,7 +17593,7 @@ async def create_video_checkout(request: Request):
     if (release.get("distribution_mode") or "music").strip().lower() != "video":
         raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
     if not await is_vevo_channel_ready(release):
-        raise HTTPException(status_code=400, detail="Set up a Vevo channel in the dashboard before starting video payment")
+        raise HTTPException(status_code=400, detail="Set up a TRB Managed Channel in the dashboard before starting video payment")
 
     release_marked_paid = is_release_marked_video_paid(release)
     paid_transaction_exists = await has_paid_video_distribution_transaction(release_id)
@@ -17608,7 +17625,7 @@ async def create_video_checkout(request: Request):
         "user_email": user["email"],
         "purpose": "video_distribution",
         "release_id": release_id,
-        "price_id": video_config["price_id"],
+        "price_id": video_config.get("price_id") or "",
     }
 
     discounts = None
@@ -17627,12 +17644,7 @@ async def create_video_checkout(request: Request):
         "cancel_url": cancel_url,
         "client_reference_id": str(user["_id"]),
         "customer_email": user["email"],
-        "line_items": [
-            {
-                "price": video_config["price_id"],
-                "quantity": 1,
-            }
-        ],
+        "line_items": [build_one_time_checkout_line_item(video_config)],
         "metadata": metadata,
     }
     if discounts:
@@ -17656,7 +17668,8 @@ async def create_video_checkout(request: Request):
         "currency": "usd",
         "purpose": "video_distribution",
         "release_id": release_id,
-        "price_id": video_config["price_id"],
+        "price_id": video_config.get("price_id"),
+        "amount_total": video_config.get("amount_cents"),
         "payment_status": "pending",
         "status": "open",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -17667,7 +17680,7 @@ async def create_video_checkout(request: Request):
         {"$set": {
             "video_distribution_payment_status": "pending",
             "video_distribution_checkout_session_id": session.id,
-            "video_distribution_price_id": video_config["price_id"],
+            "video_distribution_price_id": video_config.get("price_id"),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }}
     )
@@ -17696,17 +17709,17 @@ async def create_vevo_channel_checkout(request: Request):
         if (release.get("distribution_mode") or "music").strip().lower() != "video":
             raise HTTPException(status_code=400, detail="This checkout is only for video distribution releases")
         if (release.get("vevo_channel_action") or "").strip().lower() != "create":
-            raise HTTPException(status_code=400, detail="This release is not requesting a new Vevo channel")
+            raise HTTPException(status_code=400, detail="This release is not requesting a new TRB Managed Channel")
         if (release.get("vevo_channel_review_status") or "").strip().lower() != "approved":
-            raise HTTPException(status_code=400, detail="This Vevo channel request must be approved before payment can start")
+            raise HTTPException(status_code=400, detail="This TRB Managed Channel request must be approved before payment can start")
 
         release_marked_paid = (release.get("vevo_channel_payment_status") or "").strip().lower() == "paid" or bool(release.get("vevo_channel_paid_at"))
         paid_transaction_exists = await has_paid_vevo_channel_transaction(release_id)
         if release_marked_paid and paid_transaction_exists:
-            raise HTTPException(status_code=400, detail="This Vevo channel request is already paid for")
+            raise HTTPException(status_code=400, detail="This TRB Managed Channel request is already paid for")
         if release_marked_paid and not paid_transaction_exists:
             logger.warning(
-                "Clearing stale Vevo payment state for release %s before creating checkout",
+                "Clearing stale TRB channel payment state for release %s before creating checkout",
                 release_id,
             )
             await db.releases.update_one(
@@ -17729,7 +17742,7 @@ async def create_vevo_channel_checkout(request: Request):
     cancel_url = (
         f"{origin_url}/music?type=video&tab=vevo&releaseId={release_id}"
         if is_release_flow
-        else f"{origin_url}/vevo/create"
+        else f"{origin_url}/videos/channel/create"
     )
 
     metadata = {
@@ -17737,8 +17750,8 @@ async def create_vevo_channel_checkout(request: Request):
         "user_email": user["email"],
         "purpose": "vevo_channel_creation",
         "release_id": release_id,
-        "price_id": vevo_config["price_id"],
-        "product_id": vevo_config["product_id"],
+        "price_id": vevo_config.get("price_id") or "",
+        "product_id": vevo_config.get("product_id") or "",
     }
 
     discounts = None
@@ -17757,12 +17770,7 @@ async def create_vevo_channel_checkout(request: Request):
         "cancel_url": cancel_url,
         "client_reference_id": str(user["_id"]),
         "customer_email": user["email"],
-        "line_items": [
-            {
-                "price": vevo_config["price_id"],
-                "quantity": 1,
-            }
-        ],
+        "line_items": [build_one_time_checkout_line_item(vevo_config)],
         "metadata": metadata,
     }
     if discounts:
@@ -17773,7 +17781,7 @@ async def create_vevo_channel_checkout(request: Request):
     try:
         session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
     except Exception as exc:
-        logger.exception("Stripe checkout session creation failed for Vevo channel release %s", release_id)
+        logger.exception("Stripe checkout session creation failed for TRB channel release %s", release_id)
         raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
 
     await db.payment_transactions.insert_one({
@@ -17786,8 +17794,9 @@ async def create_vevo_channel_checkout(request: Request):
         "currency": "usd",
         "purpose": "vevo_channel_creation" if is_release_flow else "vevo_channel_signup",
         "release_id": release_id or None,
-        "price_id": vevo_config["price_id"],
-        "product_id": vevo_config["product_id"],
+        "price_id": vevo_config.get("price_id") or "",
+        "product_id": vevo_config.get("product_id") or "",
+        "amount_total": vevo_config.get("amount_cents"),
         "payment_status": "pending",
         "status": "open",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -17799,8 +17808,8 @@ async def create_vevo_channel_checkout(request: Request):
             {"$set": {
                 "vevo_channel_payment_status": "pending",
                 "vevo_channel_checkout_session_id": session.id,
-                "vevo_channel_price_id": vevo_config["price_id"],
-                "vevo_channel_product_id": vevo_config["product_id"],
+                "vevo_channel_price_id": vevo_config.get("price_id"),
+                "vevo_channel_product_id": vevo_config.get("product_id"),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }}
         )
@@ -17839,8 +17848,8 @@ async def create_vevo_channel_signup_checkout(request: Request):
         "reviewed_at": None,
         "reviewed_by": None,
         "checkout_session_id": None,
-        "price_id": vevo_config["price_id"],
-        "product_id": vevo_config["product_id"],
+        "price_id": vevo_config.get("price_id") or "",
+        "product_id": vevo_config.get("product_id") or "",
         "paid_at": None,
         "submitted_at": None,
         "created_at": now,
@@ -17849,14 +17858,14 @@ async def create_vevo_channel_signup_checkout(request: Request):
     await db.vevo_channel_signups.insert_one(signup_doc)
 
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=vevo_channel_signup"
-    cancel_url = f"{origin_url}/vevo/create"
+    cancel_url = f"{origin_url}/videos/channel/create"
     metadata = {
         "user_id": str(user["_id"]),
         "user_email": user["email"],
         "purpose": "vevo_channel_signup",
         "signup_id": signup_id,
-        "price_id": vevo_config["price_id"],
-        "product_id": vevo_config["product_id"],
+        "price_id": vevo_config.get("price_id"),
+        "product_id": vevo_config.get("product_id"),
     }
 
     discounts = None
@@ -17875,12 +17884,7 @@ async def create_vevo_channel_signup_checkout(request: Request):
         "cancel_url": cancel_url,
         "client_reference_id": str(user["_id"]),
         "customer_email": user["email"],
-        "line_items": [
-            {
-                "price": vevo_config["price_id"],
-                "quantity": 1,
-            }
-        ],
+        "line_items": [build_one_time_checkout_line_item(vevo_config)],
         "metadata": metadata,
     }
     if discounts:
@@ -17891,7 +17895,7 @@ async def create_vevo_channel_signup_checkout(request: Request):
     try:
         session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
     except Exception as exc:
-        logger.exception("Stripe checkout session creation failed for VEVO signup")
+        logger.exception("Stripe checkout session creation failed for TRB channel signup")
         raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
 
     await db.payment_transactions.insert_one({
@@ -17905,8 +17909,9 @@ async def create_vevo_channel_signup_checkout(request: Request):
         "purpose": "vevo_channel_signup",
         "signup_id": signup_id,
         "release_id": None,
-        "price_id": vevo_config["price_id"],
-        "product_id": vevo_config["product_id"],
+        "price_id": vevo_config.get("price_id"),
+        "product_id": vevo_config.get("product_id"),
+        "amount_total": vevo_config.get("amount_cents"),
         "payment_status": "pending",
         "status": "open",
         "created_at": now,
@@ -18547,16 +18552,16 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
     if not payload.artist_name.strip():
         raise HTTPException(status_code=400, detail="Artist name is required")
     if not payload.vevo_channel_name.strip():
-        raise HTTPException(status_code=400, detail="VEVO channel name is required")
+        raise HTTPException(status_code=400, detail="TRB channel name is required")
     if len(payload.vevo_channel_name.strip()) > 20:
-        raise HTTPException(status_code=400, detail="VEVO channel name must be 20 characters or fewer")
+        raise HTTPException(status_code=400, detail="TRB channel name must be 20 characters or fewer")
 
     eligible_artists = await get_vevo_eligible_artist_options(user)
     eligible_names = {item["name"].strip().lower() for item in eligible_artists if item.get("name")}
     if not eligible_names:
-        raise HTTPException(status_code=400, detail="No VEVO-eligible artists are available yet")
+        raise HTTPException(status_code=400, detail="No TRB Channel-eligible artists are available yet")
     if payload.artist_name.strip().lower() not in eligible_names:
-        raise HTTPException(status_code=400, detail="Choose a VEVO-eligible artist from the dropdown")
+        raise HTTPException(status_code=400, detail="Choose a TRB Channel-eligible artist from the dropdown")
 
     signup = await db.vevo_channel_signups.find_one(
         {
@@ -18567,7 +18572,7 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
         sort=[("updated_at", -1)],
     )
     if not signup:
-        raise HTTPException(status_code=400, detail="Pay the setup fee before submitting the VEVO signup")
+        raise HTTPException(status_code=400, detail="Pay the setup fee before submitting the TRB channel request")
 
     now = datetime.now(timezone.utc).isoformat()
     update_doc = {
@@ -18584,7 +18589,7 @@ async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: 
         "updated_at": now,
     }
     await db.vevo_channel_signups.update_one({"id": signup["id"]}, {"$set": update_doc})
-    return {"message": "Vevo signup submitted", "signup_id": signup["id"], "review_status": "pending"}
+    return {"message": "TRB Managed Channel request submitted", "signup_id": signup["id"], "review_status": "pending"}
 
 
 @api_router.get("/billing/summary")
@@ -19753,13 +19758,13 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         if not release_data.video_beta_acknowledged:
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
-            raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
+            raise HTTPException(status_code=400, detail="Invalid TRB channel action")
         if not vevo_channel_action:
-            raise HTTPException(status_code=400, detail="Choose an existing Vevo channel or request a new one in the dashboard")
+            raise HTTPException(status_code=400, detail="Choose an existing YouTube/OAC channel or request a new TRB Managed Channel in the dashboard")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
-            raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
+            raise HTTPException(status_code=400, detail="An existing YouTube/OAC channel ID or URL is required")
         if vevo_channel_action == "create" and vevo_channel_review_status not in {None, "pending"}:
-            raise HTTPException(status_code=400, detail="New Vevo channel requests start as pending")
+            raise HTTPException(status_code=400, detail="New TRB Managed Channel requests start as pending")
     parent_label_name = get_release_brand_name(user)
     sublabel_name = (release_data.sublabel_name or "").strip() or None
     brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
@@ -19934,7 +19939,12 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": release_doc["isrc"]}
 
 @api_router.get("/releases")
-async def get_releases(request: Request, status: Optional[str] = None, owned_only: bool = Query(True)):
+async def get_releases(
+    request: Request,
+    status: Optional[str] = None,
+    owned_only: bool = Query(True),
+    limit: int = Query(100, ge=1, le=5000),
+):
     user = await get_current_user(request)
     query = {}
     
@@ -19948,7 +19958,7 @@ async def get_releases(request: Request, status: Optional[str] = None, owned_onl
         if status:
             query["status"] = status
     
-    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
     return [serialize_release(release) for release in releases]
 
 @api_router.get("/releases/{release_id}")
@@ -21430,11 +21440,11 @@ async def update_release(
         if not (update_dict.get("video_beta_acknowledged") if "video_beta_acknowledged" in update_dict else release.get("video_beta_acknowledged")):
             raise HTTPException(status_code=400, detail="Please acknowledge the video distribution checklist")
         if vevo_channel_action not in {None, "existing", "create"}:
-            raise HTTPException(status_code=400, detail="Invalid Vevo channel action")
+            raise HTTPException(status_code=400, detail="Invalid TRB channel action")
         if not vevo_channel_action:
-            raise HTTPException(status_code=400, detail="Choose an existing Vevo channel or request a new one in the dashboard")
+            raise HTTPException(status_code=400, detail="Choose an existing YouTube/OAC channel or request a new TRB Managed Channel in the dashboard")
         if vevo_channel_action == "existing" and not vevo_channel_reference:
-            raise HTTPException(status_code=400, detail="An existing Vevo channel ID or URL is required")
+            raise HTTPException(status_code=400, detail="An existing YouTube/OAC channel ID or URL is required")
         if vevo_channel_action == "create" and vevo_channel_review_status is None:
             vevo_channel_review_status = "pending"
         if (release.get("video_distribution_payment_status") or "").strip().lower() != "paid":
@@ -21674,7 +21684,7 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Viewer accounts cannot submit video releases")
         if not await is_vevo_channel_ready(release):
-            raise HTTPException(status_code=400, detail="A Vevo channel must be set up before submitting this video release")
+            raise HTTPException(status_code=400, detail="A TRB Managed Channel must be set up before submitting this video release")
         if not release.get("video_path"):
             raise HTTPException(status_code=400, detail="A video file must be uploaded before submission")
     else:
@@ -21885,7 +21895,7 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
         if not has_video_distribution_access(user):
             raise HTTPException(status_code=403, detail="Enterprise plan access is required to upload video")
         if not await is_vevo_channel_ready(release):
-            raise HTTPException(status_code=402, detail="A Vevo channel must be set up in the dashboard before uploading the video")
+            raise HTTPException(status_code=402, detail="A TRB Managed Channel must be set up in the dashboard before uploading the video")
         payment_status = (release.get("video_distribution_payment_status") or "").strip().lower()
         if get_user_plan(user) == "enterprise" and not payment_status:
             payment_status = "included"
@@ -26618,11 +26628,11 @@ async def update_admin_vevo_channel(release_id: str, payload: AdminVevoChannelUp
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     if (release.get("distribution_mode") or "").strip().lower() != "video" or (release.get("vevo_channel_action") or "").strip().lower() != "create":
-        raise HTTPException(status_code=400, detail="This release does not have a Vevo channel request")
+        raise HTTPException(status_code=400, detail="This release does not have a TRB Managed Channel request")
 
     status_value = normalize_vevo_channel_review_status(payload.status)
     if status_value not in {"pending", "approved", "rejected"}:
-        raise HTTPException(status_code=400, detail="Invalid VEVO channel review status")
+        raise HTTPException(status_code=400, detail="Invalid TRB channel review status")
 
     now = datetime.now(timezone.utc).isoformat()
     update_doc = {
@@ -26636,7 +26646,7 @@ async def update_admin_vevo_channel(release_id: str, payload: AdminVevoChannelUp
         update_doc["vevo_channel_reviewed_by"] = None
         update_doc["vevo_channel_reviewed_at"] = None
     await db.releases.update_one({"id": release_id}, {"$set": update_doc})
-    return {"message": "Vevo channel review updated", "status": status_value}
+    return {"message": "TRB channel review updated", "status": status_value}
 
 
 class AdminVevoSignupUpdateRequest(BaseModel):
@@ -26651,11 +26661,11 @@ async def update_admin_vevo_signup(signup_id: str, payload: AdminVevoSignupUpdat
 
     signup = await db.vevo_channel_signups.find_one({"id": signup_id})
     if not signup:
-        raise HTTPException(status_code=404, detail="VEVO signup not found")
+        raise HTTPException(status_code=404, detail="TRB channel request not found")
 
     status_value = normalize_vevo_channel_review_status(payload.status)
     if status_value not in {"pending", "approved", "rejected"}:
-        raise HTTPException(status_code=400, detail="Invalid VEVO signup review status")
+        raise HTTPException(status_code=400, detail="Invalid TRB channel review status")
 
     now = datetime.now(timezone.utc).isoformat()
     update_doc = {
@@ -26703,7 +26713,7 @@ async def update_admin_vevo_signup(signup_id: str, payload: AdminVevoSignupUpdat
             }},
         )
 
-    return {"message": "Vevo signup updated", "status": status_value}
+    return {"message": "TRB channel request updated", "status": status_value}
 
 
 class AdminReleaseAiSummaryRequest(BaseModel):

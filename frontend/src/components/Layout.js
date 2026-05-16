@@ -354,7 +354,7 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/videos', label: 'VEVO Dashboard', icon: Video },
+      { path: '/videos', label: 'TRB Video Dashboard', icon: Video },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/fans', label: 'Fans', icon: Radio },

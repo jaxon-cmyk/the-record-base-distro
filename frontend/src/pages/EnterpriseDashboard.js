@@ -75,8 +75,8 @@ const sectionMeta = {
   },
   vevo: {
     eyebrow: 'Video',
-    title: 'Vevo & Video Suite',
-    subtitle: 'Submission intake for 4K video delivery, thumbnail review, and paid processing.',
+    title: 'TRB Video Network',
+    subtitle: 'Submission intake for TRB-managed channels, 4K video delivery, thumbnail review, and paid processing.',
   },
   finance: {
     eyebrow: 'Finance',
@@ -301,10 +301,10 @@ function VevoSubmissionModal({
           <DialogHeader className="space-y-3 text-left">
             <div>
               <p className="text-[11px] uppercase tracking-[0.36em] text-[#bdbdbd]">New Submission</p>
-              <DialogTitle className="mt-2 font-unbounded text-2xl text-white">Vevo & Video Intake</DialogTitle>
+              <DialogTitle className="mt-2 font-unbounded text-2xl text-white">TRB Video Intake</DialogTitle>
             </div>
             <p className="max-w-3xl text-sm leading-6 text-white/60">
-              Walk through the same professional submission path every other upload uses, but with a video-first review layer for Vevo and CAO processing.
+              Walk through the same professional submission path every other upload uses, but with a video-first review layer for TRB channel processing.
             </p>
           </DialogHeader>
         </div>
@@ -387,7 +387,7 @@ function VevoSubmissionModal({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <Label className="text-xs uppercase tracking-[0.25em] text-white/55">Vevo Channel Reference</Label>
+                  <Label className="text-xs uppercase tracking-[0.25em] text-white/55">TRB or YouTube Channel Reference</Label>
                   <Input
                     value={form.channelReference}
                     onChange={updateField('channelReference')}
@@ -450,7 +450,7 @@ function VevoSubmissionModal({
                   <div className="rounded-3xl border border-white/10 bg-black/60 p-5">
                     <p className="text-xs uppercase tracking-[0.25em] text-white/55">Requirement</p>
                     <p className="mt-3 text-sm leading-6 text-white/65">
-                      2400px is the cleanest target for Vevo and PR reuse, especially if the image might later be reused across partners.
+                      2400px is the cleanest target for TRB channel and PR reuse, especially if the image might later be reused across partners.
                     </p>
                   </div>
                   <div className="rounded-3xl border border-white/10 bg-black/60 p-5">
@@ -704,8 +704,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const totalVideos = releases.filter((release) => (release.distribution_mode || '').toLowerCase() === 'video' || release.video_path).length;
   const liveAssets = totalTracks + totalVideos;
   const verifiedBadge = user?.vevo_verified || stats?.video_distribution_enabled || stats?.vevo_verified
-    ? 'Vevo Certified'
-    : 'Vevo Pending';
+    ? 'TRB Video Certified'
+    : 'TRB Video Pending';
 
   const releaseQueueCount = recentSubmissions.length;
   const activeMembers = Array.isArray(teamData.members) ? teamData.members.length : 0;
@@ -1032,10 +1032,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           <CardContent className="flex items-end justify-between gap-4">
             <div>
               <div className="text-3xl font-semibold text-white">{verifiedBadge}</div>
-              <p className="mt-2 text-sm leading-6 text-white/55">Vevo and platform verification posture.</p>
+              <p className="mt-2 text-sm leading-6 text-white/55">TRB video and platform verification posture.</p>
             </div>
-            <Badge className={verifiedBadge === 'Vevo Certified' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}>
-              {verifiedBadge === 'Vevo Certified' ? 'Live' : 'Pending'}
+            <Badge className={verifiedBadge === 'TRB Video Certified' ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300' : 'border-amber-400/30 bg-amber-400/10 text-amber-200'}>
+              {verifiedBadge === 'TRB Video Certified' ? 'Live' : 'Pending'}
             </Badge>
           </CardContent>
         </Card>
@@ -1575,10 +1575,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               Catalog
             </Button>
           </Link>
-          <Link to="/vevo">
+          <Link to="/video-network">
             <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
               <Video className="mr-2 h-4 w-4 text-amber-300" />
-              VEVO
+              TRB Video
             </Button>
           </Link>
           <Link to="/tools">
@@ -1657,7 +1657,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard label="All Releases" value={String(releases.length)} helper="Total items in the portal catalog." icon={Music2} tone="text-[#c0c0c0]" />
         <MetricCard label="Audio Tracks" value={String(totalTracks)} helper="Tracks represented across the catalog." icon={Music2} tone="text-[#c0c0c0]" />
-        <MetricCard label="Video Items" value={String(totalVideos)} helper="Music videos and VEVO-ready assets." icon={FileVideo} tone="text-[#c0c0c0]" />
+        <MetricCard label="Video Items" value={String(totalVideos)} helper="Music videos and TRB-ready assets." icon={FileVideo} tone="text-[#c0c0c0]" />
         <MetricCard label="Roster Artists" value={String(groupedCatalogArtists.length)} helper="Artists represented across the enterprise catalog." icon={Users} tone="text-[#c0c0c0]" />
       </div>
 
@@ -1778,7 +1778,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         <MetricCard label="Video Queue" value={String(videoReleases.length)} helper="Current video-focused releases in play." icon={FileVideo} tone="text-[#c0c0c0]" />
         <MetricCard label="Ready for Review" value={String(videoReleases.filter((release) => deriveQueueStatus(release) === 'Processing').length)} helper="Items waiting on assets or approval." icon={Clock3} tone="text-amber-300" />
         <MetricCard label="Action Required" value={String(videoReleases.filter((release) => deriveQueueStatus(release) === 'Action Required').length)} helper="Needs attention before delivery." icon={AlertTriangle} tone="text-red-300" />
-        <MetricCard label="Verified Status" value={verifiedBadge} helper="Your current Vevo posture in the portal." icon={BadgeCheck} tone="text-emerald-300" />
+        <MetricCard label="Verified Status" value={verifiedBadge} helper="Your current TRB video posture in the portal." icon={BadgeCheck} tone="text-emerald-300" />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">

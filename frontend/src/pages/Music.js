@@ -92,21 +92,21 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     ? queryCatalogType
     : defaultCatalogType;
   const isVideoCatalog = catalogType === 'video';
-  const catalogTitle = isVideoCatalog ? 'VEVO Dashboard' : 'Music Catalog';
+  const catalogTitle = isVideoCatalog ? 'TRB Video Dashboard' : 'Music Catalog';
   const catalogSubtitle = isVideoCatalog
-    ? 'Manage VEVO channel requests, video payments, and upload handoff.'
+    ? 'Manage TRB Managed Channel requests, video payments, and upload handoff.'
     : 'Manage your releases and track their status.';
-  const catalogEmptyTitle = isVideoCatalog ? 'No VEVO releases yet' : 'No releases yet';
+  const catalogEmptyTitle = isVideoCatalog ? 'No TRB video releases yet' : 'No releases yet';
   const catalogEmptyDescription = isVideoCatalog
     ? 'Start your first video release and it will appear here as soon as the draft is created.'
     : 'Start distributing your music to 450+ platforms';
-  const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First VEVO Release' : 'Create Your First Release';
+  const catalogEmptyActionLabel = isVideoCatalog ? 'Create Your First TRB Video Release' : 'Create Your First Release';
   const catalogEmptyActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
-  const primaryActionLabel = isVideoCatalog ? 'New VEVO Release' : 'New Release';
+  const primaryActionLabel = isVideoCatalog ? 'New TRB Video Release' : 'New Release';
   const primaryActionLink = isVideoCatalog ? '/upload?mode=video' : '/upload';
   const bulkActionVisible = !isVideoCatalog;
   const isVevoDashboard = isVideoCatalog && searchParams.get('tab') === 'vevo';
-  const createVevoChannelLink = '/vevo/create';
+  const createVevoChannelLink = '/videos/channel/create';
   const getVevoChannelReady = (release) => {
     const action = (release?.vevo_channel_action || '').toString().trim().toLowerCase();
     if (action === 'existing') {
@@ -188,7 +188,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
       const { data } = await vevoAPI.getCurrentSignup();
       setVevoSignup(data?.signup || null);
     } catch (err) {
-      console.error('Failed to load VEVO signup:', err);
+      console.error('Failed to load TRB channel request:', err);
       setVevoSignup(null);
     }
   }, [isVideoCatalog]);
@@ -380,7 +380,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               className={isVideoCatalog ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
             >
               <Video className="w-4 h-4 mr-2" />
-              VEVO
+              TRB Video
             </Button>
           )}
         </div>
@@ -394,12 +394,12 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
           >
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="max-w-2xl">
-                <p className="text-xs uppercase tracking-[0.22em] text-amber-300">VEVO Operations</p>
+                <p className="text-xs uppercase tracking-[0.22em] text-amber-300">TRB Video Network</p>
                 <h2 className="font-unbounded text-2xl sm:text-3xl font-bold text-white mt-2">
                   Payments, channel requests, and upload handoff in one place.
                 </h2>
                 <p className="mt-3 text-sm sm:text-base text-gray-300 leading-7">
-                  Use this board to clear the $40 video fee for each upload, pay the $100 new-channel fee when needed, and jump back into the upload flow once the release is unlocked.
+                  Use this board to clear the $5 video submission fee for each upload, pay the $30 TRB Managed Channel fee when needed, and jump back into the upload flow once the release is unlocked.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -409,7 +409,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                   onClick={() => navigate(createVevoChannelLink)}
                   className="border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/20"
                 >
-                  Create VEVO Channel
+                  Create TRB Managed Channel
                 </Button>
                 <Button
                   type="button"
@@ -425,7 +425,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                   onClick={() => updateVideoTab('vevo')}
                   className={isVevoDashboard ? 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/20' : 'border-white/10 text-gray-300 hover:bg-white/5'}
                 >
-                  VEVO Dashboard
+                  TRB Video Dashboard
                 </Button>
               </div>
             </div>
@@ -434,17 +434,17 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Signup reviews</p>
                 <p className="mt-2 text-2xl font-semibold text-white">{pendingVevoChannelReviews.length}</p>
-                <p className="mt-1 text-sm text-gray-400">New VEVO signup requests waiting for admin approval.</p>
+                <p className="mt-1 text-sm text-gray-400">New TRB Managed Channel requests waiting for admin approval.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Paid signups</p>
                 <p className="mt-2 text-2xl font-semibold text-white">{approvedVevoChannelPayments.length}</p>
-                <p className="mt-1 text-sm text-gray-400">Paid VEVO signups ready for admin review.</p>
+                <p className="mt-1 text-sm text-gray-400">Paid TRB channel requests ready for admin review.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                 <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Video fees</p>
                 <p className="mt-2 text-2xl font-semibold text-white">{pendingVideoPayments.length}</p>
-                <p className="mt-1 text-sm text-gray-400">Approved releases waiting on the $40 checkout.</p>
+                <p className="mt-1 text-sm text-gray-400">Approved releases waiting on the $5 checkout.</p>
               </div>
             </div>
 
@@ -453,13 +453,13 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                 <div className="flex items-center justify-between gap-3 mb-4">
                   <div>
                     <p className="text-xs uppercase tracking-[0.18em] text-amber-300">Channel setup queue</p>
-                    <h3 className="text-lg font-semibold text-white">Create new VEVO channel</h3>
+                    <h3 className="text-lg font-semibold text-white">Create new TRB Managed Channel</h3>
                   </div>
                   <span className="text-xs text-gray-500">{pendingVevoChannelReviews.length} review{pendingVevoChannelReviews.length === 1 ? '' : 's'}</span>
                 </div>
                 <div className="space-y-3 max-h-[340px] overflow-auto pr-1">
                   {pendingVevoChannelReviews.length === 0 ? (
-                    <p className="text-sm text-gray-400">No VEVO signup requests are waiting for admin review.</p>
+                    <p className="text-sm text-gray-400">No TRB Managed Channel requests are waiting for admin review.</p>
                   ) : pendingVevoChannelReviews.slice(0, 5).map((signup) => (
                     <div key={signup.id} className="rounded-lg border border-white/10 bg-surface p-4">
                       <div className="flex items-start justify-between gap-3">
@@ -484,7 +484,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                 </div>
                 <div className="space-y-3 max-h-[340px] overflow-auto pr-1">
                   {approvedVevoChannelPayments.length === 0 ? (
-                    <p className="text-sm text-gray-400">No VEVO signups are waiting on payment.</p>
+                    <p className="text-sm text-gray-400">No TRB channel requests are waiting on payment.</p>
                   ) : approvedVevoChannelPayments.slice(0, 5).map((signup) => {
                     return (
                       <div key={signup.id} className="rounded-lg border border-white/10 bg-surface p-4">
@@ -497,7 +497,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           <div className="flex flex-col gap-2 items-end">
                             <Button
                               size="sm"
-                              onClick={() => navigate('/vevo/create')}
+                              onClick={() => navigate('/videos/channel/create')}
                               className="bg-amber-500 hover:bg-amber-400 text-black"
                             >
                               Open Signup
@@ -513,7 +513,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                   <div className="flex items-center justify-between gap-3 mb-4">
                     <div>
                       <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">Video fee queue</p>
-                      <h3 className="text-lg font-semibold text-white">Pay the $40 upload fee</h3>
+                      <h3 className="text-lg font-semibold text-white">Pay the $5 video fee</h3>
                     </div>
                     <span className="text-xs text-gray-500">{pendingVideoPayments.length} item{pendingVideoPayments.length === 1 ? '' : 's'}</span>
                   </div>

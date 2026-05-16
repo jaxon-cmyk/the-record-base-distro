@@ -293,7 +293,7 @@ export const notificationsAPI = {
 export const releasesAPI = {
   getMyCollaboratorSplits: (status) => api.get('/collaborator-splits/mine', { params: { status } }),
   create: (data) => api.post('/releases', data),
-  getAll: (status, ownedOnly = true) => api.get('/releases', { params: { status, owned_only: ownedOnly } }),
+  getAll: (status, ownedOnly = true, limit) => api.get('/releases', { params: { status, owned_only: ownedOnly, limit } }),
   getOne: (id) => api.get(`/releases/${id}`),
   getPublicOne: (id) => api.get(`/public/releases/${id}`),
   getArtistLibrary: () => api.get('/artists/library'),

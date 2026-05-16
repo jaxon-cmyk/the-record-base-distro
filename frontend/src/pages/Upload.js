@@ -80,8 +80,8 @@ const videoNoGoList = [
 
 const videoAssetChecklist = [
   'Video thumbnail: 1920x1080 still frame taken directly from the video.',
-  'Vevo artist profile photo: 2400x2400 square high-resolution press photo.',
-  'Vevo channel banner: 2560x1440 with the artist name centered safely for mobile.',
+  'TRB artist profile photo: 2400x2400 square high-resolution press photo.',
+  'TRB channel banner: 2560x1440 with the artist name centered safely for mobile.',
 ];
 
 const aiPlanOptions = [
@@ -444,7 +444,7 @@ const buildReadinessScore = ({
       { label: 'Title, genre, and release date are set', pass: Boolean(title.trim() && genre && releaseDate) },
       { label: 'Primary artist mapping is complete', pass: primaryArtists.filter((artist) => artist.name.trim()).length > 0 && primaryArtists.every((artist) => !artist.name.trim() || artist.isNewArtist || artist.spotifyUri || artist.appleId) },
       { label: 'Video file is uploaded', pass: videoReady },
-      { label: 'Vevo channel action is selected', pass: Boolean(vevoChannelAction) },
+      { label: 'TRB channel action is selected', pass: Boolean(vevoChannelAction) },
       { label: 'Checklist acknowledgement is complete', pass: Boolean(videoBetaAcknowledged) },
       { label: 'Payment is complete', pass: Boolean(videoDistributionPaid) },
       { label: 'Rights certification is complete', pass: rightsCertified },
@@ -536,10 +536,10 @@ export default function Upload({ enterpriseMode = false }) {
     : (isEditMode
       ? 'Update release metadata, assets, and promo details'
       : isVideoDistribution
-        ? 'Prepare a Vevo and Apple Music video delivery request'
+        ? 'Prepare a TRB video delivery request'
         : 'Distribute your music to 450+ platforms');
   const modeMusicLabel = isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
-  const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload VEVO';
+  const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload TRB Video';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
 
   // Step 1: Metadata
@@ -639,12 +639,12 @@ export default function Upload({ enterpriseMode = false }) {
   const videoUploadLockedMessage = !vevoChannelReady
     ? currentVevoChannelAction === 'create'
       ? currentVevoChannelReviewStatus === 'rejected'
-        ? 'This VEVO channel request was rejected. Open the VEVO dashboard to revise the request or create a new one.'
+        ? 'This TRB Managed Channel request was rejected. Open the TRB Video dashboard to revise the request or create a new one.'
         : currentVevoChannelReviewStatus === 'pending'
-          ? 'Your VEVO channel request is waiting on admin approval. Once it is approved, pay the $40 video fee before uploading.'
-          : 'Create the VEVO channel in the dashboard first, then pay the $40 video fee before uploading.'
-      : 'Set up a Vevo channel in the dashboard first, then pay the $40 video fee before uploading.'
-    : 'Each video upload unlocks after the $40 checkout is complete. Finish the draft, then return from the VEVO dashboard to attach the master file.';
+          ? 'Your TRB Managed Channel request is waiting on admin approval. Once it is approved, pay the $5 video fee before uploading.'
+          : 'Create the TRB Managed Channel in the dashboard first, then pay the $5 video fee before uploading.'
+      : 'Set up a TRB Managed Channel in the dashboard first, then pay the $5 video fee before uploading.'
+    : 'Each video upload unlocks after the $5 checkout is complete. Finish the draft, then return from the TRB Video dashboard to attach the master file.';
   const [videoFile, setVideoFile] = useState(null);
   const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });
 
@@ -671,10 +671,10 @@ export default function Upload({ enterpriseMode = false }) {
   const flowSteps = useMemo(() => steps.map((step) => {
     if (!isVideoDistribution) return step;
     if (step.id === 1) {
-      return { ...step, description: 'Basic release info + Vevo channel setup' };
+      return { ...step, description: 'Basic release info + TRB channel setup' };
     }
     if (step.id === 5) {
-      return { ...step, name: 'Delivery', description: 'Vevo specs, assets, and delivery checklist' };
+      return { ...step, name: 'Delivery', description: 'TRB video specs, assets, and delivery checklist' };
     }
     if (step.id === 6) {
       return { ...step, description: 'Video delivery confirmation' };
@@ -1386,17 +1386,17 @@ export default function Upload({ enterpriseMode = false }) {
         }
         if (isVideoDistribution) {
           if (!vevoChannelAction) {
-            setError('Choose whether you already have a Vevo channel or need us to create one.');
+            setError('Choose whether you already have a YouTube/OAC channel or need TRB to create one.');
             return false;
           }
           if (vevoChannelAction === 'existing' && !vevoChannelReference.trim()) {
-            setError('Please add your existing Vevo channel ID or URL.');
+            setError('Please add your existing YouTube/OAC channel ID or URL.');
             return false;
           }
           if (vevoChannelAction === 'create' && releaseDate) {
             const releaseDays = Math.floor((new Date(releaseDate).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
             if (releaseDays < 21) {
-              setError('New Vevo channels must be submitted at least 21 days before the release date.');
+              setError('TRB Managed Channels must be submitted at least 21 days before the release date.');
               return false;
             }
           }
@@ -1441,7 +1441,7 @@ export default function Upload({ enterpriseMode = false }) {
       case 5:
         if (isVideoDistribution) {
           if (!vevoChannelReady) {
-            setError('Set up a Vevo channel in the dashboard before you upload the video.');
+            setError('Set up a TRB Managed Channel in the dashboard before you upload the video.');
             return false;
           }
           if (videoUploadUnlocked) {
@@ -1672,7 +1672,7 @@ export default function Upload({ enterpriseMode = false }) {
 
       if (isVideoDistribution && videoFile) {
         if (!vevoChannelReady) {
-          throw new Error('Set up a Vevo channel in the dashboard before uploading the video.');
+          throw new Error('Set up a TRB Managed Channel in the dashboard before uploading the video.');
         }
         if (!videoDistributionPaid) {
           throw new Error('Video payment must be complete before the file can be uploaded.');
@@ -1936,14 +1936,14 @@ export default function Upload({ enterpriseMode = false }) {
                   <div>
                     <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Video distribution</p>
                     <p className="text-sm text-gray-400 mt-1">
-                      Set your Vevo channel details here, then continue to payment.
+                      Set your TRB Managed Channel details here, then continue to payment.
                     </p>
                   </div>
                   {vevoChannelPaid && (
                     <div className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200">
                       {currentVevoChannelReviewStatus === 'approved' || currentUserVevoChannelReady
-                        ? 'VEVO channel paid and approved'
-                        : 'VEVO setup fee paid'}
+                        ? 'TRB channel paid and approved'
+                        : 'TRB setup fee paid'}
                     </div>
                   )}
                 </div>
@@ -1956,33 +1956,33 @@ export default function Upload({ enterpriseMode = false }) {
                   <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-3">
                     <RadioGroupItem value="existing" id="vevo-existing" className="mt-1" />
                     <label htmlFor="vevo-existing" className="cursor-pointer">
-                      <p className="text-sm text-white font-medium">I already have a Vevo channel</p>
+                      <p className="text-sm text-white font-medium">I already have a YouTube/OAC channel</p>
                       <p className="text-xs text-gray-500 mt-1">Use this if the channel is already set up.</p>
                     </label>
                   </div>
                   <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-surface p-3">
                     <RadioGroupItem value="create" id="vevo-create" className="mt-1" />
                     <label htmlFor="vevo-create" className="cursor-pointer">
-                      <p className="text-sm text-white font-medium">Create a new Vevo channel</p>
-                      <p className="text-xs text-gray-500 mt-1">Pick this if you do not have a channel yet.</p>
+                      <p className="text-sm text-white font-medium">Create a TRB Managed Channel</p>
+                      <p className="text-xs text-gray-500 mt-1">Pick this if TRB should create and manage the channel.</p>
                     </label>
                   </div>
                 </RadioGroup>
 
                 {vevoChannelAction === 'existing' ? (
                   <div>
-                    <Label htmlFor="vevoChannelReference" className="text-gray-300">Vevo channel ID or URL</Label>
+                    <Label htmlFor="vevoChannelReference" className="text-gray-300">YouTube/OAC channel ID or URL</Label>
                     <Input
                       id="vevoChannelReference"
                       value={vevoChannelReference}
                       onChange={(e) => setVevoChannelReference(e.target.value)}
-                      placeholder="Paste your existing Vevo channel reference"
+                      placeholder="Paste your existing YouTube or OAC channel reference"
                       className="mt-1 bg-surface border-white/10 text-white"
                       data-testid="vevo-channel-reference"
                     />
                     {vevoChannelPaid && (
                       <p className="mt-2 text-xs text-emerald-300">
-                        This release already has a paid VEVO setup on file.
+                        This release already has a paid TRB channel setup on file.
                       </p>
                     )}
                   </div>
@@ -1990,11 +1990,11 @@ export default function Upload({ enterpriseMode = false }) {
                   <div className="rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
                     <p className="font-semibold text-white">New channel timing</p>
                     <p className="mt-1">
-                      New Vevo channels must be submitted at least 21 days before your release date. Existing channels need at least 10 business days.
+                      TRB Managed Channels must be submitted at least 21 days before your release date. Existing YouTube/OAC channels need at least 10 business days.
                     </p>
                     {vevoChannelPaid && (
                       <p className="mt-3 text-xs text-emerald-300">
-                        Your VEVO channel setup fee is already paid, so this release is linked to an approved setup request.
+                        Your TRB channel setup fee is already paid, so this release is linked to an approved setup request.
                       </p>
                     )}
                   </div>
@@ -2750,14 +2750,14 @@ export default function Upload({ enterpriseMode = false }) {
                       We consume that checkout when the file is attached, so any replacement video needs a fresh payment.
                     </p>
                     {editingReleaseId ? (
-                      <a href="/vevo/create">
+                      <a href="/videos/channel/create">
                         <Button type="button" className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                          Open VEVO Channel Dashboard
+                          Open TRB Channel Dashboard
                         </Button>
                       </a>
                     ) : (
                       <p className="text-amber-50/80">
-                        Save the release first, then open the VEVO channel dashboard to set up the channel and pay before continuing.
+                        Save the release first, then open the TRB Channel dashboard to set up the channel and pay before continuing.
                       </p>
                     )}
                   </div>
@@ -2809,11 +2809,11 @@ export default function Upload({ enterpriseMode = false }) {
                     <ul className="mt-3 space-y-2 text-sm text-gray-300">
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>Video delivery is processed after the $40 checkout for this release is complete.</span>
+                        <span>Video delivery is processed after the $5 checkout for this release is complete.</span>
                       </li>
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>Existing Vevo channels need 10 business days before release.</span>
+                        <span>Existing YouTube/OAC channels need 10 business days before release.</span>
                       </li>
                       <li className="flex gap-2">
                         <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -2826,7 +2826,7 @@ export default function Upload({ enterpriseMode = false }) {
                 <div className="mt-5 rounded-lg border border-white/10 bg-surface p-4 text-sm text-gray-300">
                   <p className="font-semibold text-white">Channel choice</p>
                   <p className="mt-1 text-gray-400">
-                    Your selected channel setup was captured in Step 1. If you need to change it, go back and adjust the Vevo section.
+                    Your selected channel setup was captured in Step 1. If you need to change it, go back and adjust the TRB video section.
                   </p>
                 </div>
               </div>
@@ -3471,7 +3471,7 @@ export default function Upload({ enterpriseMode = false }) {
                     <p className="text-sm text-gray-400">This request is queued for the delivery team once you submit it.</p>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
-                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Vevo channel</p>
+                    <p className="text-xs uppercase tracking-[0.18em] text-gray-500">TRB video channel</p>
                     <p className="mt-1 text-white">{vevoChannelAction === 'create' ? 'Create a new channel' : 'Use existing channel'}</p>
                   </div>
                 </div>
@@ -3532,12 +3532,12 @@ export default function Upload({ enterpriseMode = false }) {
 
                 <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
                   <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Channel notes</p>
-                  <p className="text-white">{vevoChannelAction === 'create' ? 'New Vevo channel request included.' : 'Existing Vevo channel reference attached.'}</p>
+                  <p className="text-white">{vevoChannelAction === 'create' ? 'New TRB Managed Channel request included.' : 'Existing YouTube/OAC channel reference attached.'}</p>
                   {vevoChannelAction === 'existing' && vevoChannelReference.trim() && (
                     <p className="mt-1 text-gray-400 font-mono break-all">{vevoChannelReference.trim()}</p>
                   )}
                   <p className="mt-2 text-gray-400">
-                    New channels need 21 days before release. Existing channels need 10 business days. New channel creation now routes through the VEVO dashboard checkout.
+                    TRB Managed Channels need 21 days before release. Existing YouTube/OAC channels need 10 business days. New channel creation now routes through the TRB Channel dashboard checkout.
                   </p>
                 </div>
               </div>

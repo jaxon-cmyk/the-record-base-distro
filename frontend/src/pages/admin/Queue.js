@@ -272,7 +272,7 @@ export default function AdminQueue() {
         const { data } = await adminAPI.getVevoSignups();
         setVevoSignups(data || []);
       } catch (err) {
-        console.error('Failed to load VEVO signups:', err);
+        console.error('Failed to load TRB channel requests:', err);
       } finally {
         setVevoLoading(false);
       }
@@ -358,7 +358,7 @@ export default function AdminQueue() {
       setVevoSignups(data || []);
       loadQueue();
     } catch (err) {
-      console.error('Failed to update VEVO signup review:', err);
+      console.error('Failed to update TRB channel review:', err);
     } finally {
       setVevoActionLoading('');
     }
@@ -831,7 +831,7 @@ export default function AdminQueue() {
             </p>
             {release.vevo_channel_name && (
               <p className="text-xs text-gray-400 mt-2 break-all">
-                Channel name: {release.vevo_channel_name}
+                TRB channel name: {release.vevo_channel_name}
               </p>
             )}
             <p className="text-xs text-gray-500 mt-2">
@@ -883,11 +883,11 @@ export default function AdminQueue() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-queue-title">
-                {isVideoQueue ? 'VEVO Queue' : 'Release Queue'}
+                {isVideoQueue ? 'TRB Video Queue' : 'Release Queue'}
               </h1>
               <p className="text-gray-400 text-sm">
                 {isVideoQueue
-                  ? 'Review pending VEVO releases, preview the master, and clear the queue.'
+                  ? 'Review pending TRB video releases, preview the master, and clear the queue.'
                   : 'Review and approve pending releases'}
               </p>
             </div>
@@ -909,7 +909,7 @@ export default function AdminQueue() {
             onClick={() => setQueueType('video')}
             className={isVideoQueue ? 'bg-amber-500 text-black hover:bg-amber-400' : 'text-gray-400 hover:text-white'}
           >
-            VEVO
+            TRB Video
           </Button>
         </div>
 
@@ -917,7 +917,7 @@ export default function AdminQueue() {
           <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5">
             <div className="flex items-center justify-between gap-3 mb-4">
               <div>
-                <p className="text-xs uppercase tracking-[0.2em] text-amber-300">VEVO Review</p>
+                <p className="text-xs uppercase tracking-[0.2em] text-amber-300">TRB Channel Review</p>
                 <h3 className="text-xl font-semibold text-white">Approve, reject, or return to pending</h3>
               </div>
               <span className="text-sm text-gray-400">{vevoSignups.length} request{vevoSignups.length === 1 ? '' : 's'}</span>
@@ -927,7 +927,7 @@ export default function AdminQueue() {
                 <Loader2 className="w-7 h-7 animate-spin text-amber-300" />
               </div>
             ) : vevoSignups.length === 0 ? (
-              <p className="text-sm text-gray-400">No VEVO signup requests found.</p>
+              <p className="text-sm text-gray-400">No TRB Managed Channel requests found.</p>
             ) : (
               <div className="space-y-3">
                 {vevoSignups.map((release) => renderVevoChannelReview(release))}

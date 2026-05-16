@@ -57,10 +57,10 @@ export default function PaymentSuccess() {
             }, 1200);
           } else if ((searchParams.get('flow') || '') === 'vevo_channel_signup' || (searchParams.get('flow') || '') === 'vevo_channel') {
             setTimeout(() => {
-              navigate(`/vevo/create?session_id=${encodeURIComponent(sessionId || '')}`, {
+              navigate(`/videos/channel/create?session_id=${encodeURIComponent(sessionId || '')}`, {
                 replace: true,
                 state: {
-                  successMessage: 'Vevo channel setup payment is complete. Finish the signup form below.',
+                  successMessage: 'TRB Managed Channel setup payment is complete. Finish the request form below.',
                 },
               });
             }, 1200);
@@ -150,18 +150,18 @@ export default function PaymentSuccess() {
               </>
             ) : flow === 'vevo_channel_signup' || flow === 'vevo_channel' ? (
               <>
-                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Vevo Channel Payment Complete</h1>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">TRB Channel Payment Complete</h1>
                 <p className="text-gray-400 mb-8">
-                  Your $100 Vevo channel setup checkout is confirmed. We’re sending you back to the VEVO signup dashboard so you can finish the request.
+                  Your $30 TRB Managed Channel setup checkout is confirmed. We’re sending you back to the channel dashboard so you can finish the request.
                 </p>
                 <Link
-                  to={sessionId ? `/vevo/create?session_id=${encodeURIComponent(sessionId)}` : '/vevo/create'}
+                  to={sessionId ? `/videos/channel/create?session_id=${encodeURIComponent(sessionId)}` : '/videos/channel/create'}
                   state={{
-                    successMessage: 'Vevo channel setup payment complete.',
+                    successMessage: 'TRB Managed Channel setup payment complete.',
                   }}
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-vevo-dashboard">
-                    Open VEVO Dashboard
+                    Open TRB Channel Dashboard
                   </Button>
                 </Link>
               </>

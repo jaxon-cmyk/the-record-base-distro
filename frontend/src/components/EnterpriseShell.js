@@ -9,7 +9,7 @@ const enterpriseNavItems = [
   { href: '/overview', label: 'Dashboard', icon: Building2, exact: true },
   { href: '/enterprise/upload', label: 'Upload', icon: UploadCloud },
   { href: '/catalog', label: 'Catalog', icon: Music2 },
-  { href: '/vevo', label: 'VEVO', icon: FileVideo },
+  { href: '/video-network', label: 'TRB Video', icon: FileVideo },
   { href: '/enterprise/artists', label: 'Artists', icon: Users },
   { href: '/enterprise/dashboard/team', label: 'Team', icon: Users },
   { href: '/website', label: 'Website', icon: Globe },

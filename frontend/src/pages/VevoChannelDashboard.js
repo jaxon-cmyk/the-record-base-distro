@@ -65,8 +65,8 @@ export default function VevoChannelDashboard() {
         }));
       }
     } catch (err) {
-      console.error('Failed to load VEVO signup:', err);
-      setError('Unable to load the VEVO signup dashboard right now.');
+      console.error('Failed to load TRB channel request:', err);
+      setError('Unable to load the TRB Managed Channel dashboard right now.');
     } finally {
       setLoading(false);
     }
@@ -83,11 +83,11 @@ export default function VevoChannelDashboard() {
         const { data } = await paymentsAPI.checkStatus(sessionId);
         if (data?.payment_status === 'paid' && (data?.purpose || '').toLowerCase() === 'vevo_channel_signup') {
           setPaymentVerified(true);
-          setMessage('Payment confirmed. Finish the VEVO signup below.');
+          setMessage('Payment confirmed. Finish the TRB Managed Channel request below.');
           await loadCurrentSignup();
         }
       } catch (err) {
-        console.error('Failed to verify VEVO signup payment:', err);
+        console.error('Failed to verify TRB channel payment:', err);
       }
     };
     verifyPayment();
@@ -120,8 +120,8 @@ export default function VevoChannelDashboard() {
         window.location.href = data.url;
       }
     } catch (err) {
-      console.error('Failed to start VEVO signup checkout:', err);
-      setError(err.response?.data?.detail || 'Unable to start the VEVO setup payment right now.');
+      console.error('Failed to start TRB channel checkout:', err);
+      setError(err.response?.data?.detail || 'Unable to start the TRB channel setup payment right now.');
     } finally {
       setCheckoutLoading(false);
     }
@@ -137,30 +137,30 @@ export default function VevoChannelDashboard() {
     setError('');
     setMessage('');
     if ((paymentStatus || '').toLowerCase() !== 'paid') {
-      setError('Please complete the $100 payment before submitting the signup.');
+      setError('Please complete the $30 payment before submitting the channel request.');
       return;
     }
     if (!form.artist_name.trim() || !form.vevo_channel_name.trim()) {
-      setError('Artist name and VEVO channel name are required.');
+      setError('Artist name and TRB channel name are required.');
       return;
     }
     if (!canSubmitSignup) {
-      setError('Choose a VEVO-eligible artist from the dropdown before submitting.');
+      setError('Choose a TRB Channel-eligible artist from the dropdown before submitting.');
       return;
     }
     if (form.vevo_channel_name.trim().length > 20) {
-      setError('The VEVO channel name must be 20 characters or fewer.');
+      setError('The TRB channel name must be 20 characters or fewer.');
       return;
     }
 
     setSubmitLoading(true);
     try {
       const { data } = await vevoAPI.submitSignup(form);
-      setMessage(data?.message || 'VEVO signup submitted for review.');
+      setMessage(data?.message || 'TRB Managed Channel request submitted for review.');
       await loadCurrentSignup();
     } catch (err) {
-      console.error('Failed to submit VEVO signup:', err);
-      setError(err.response?.data?.detail || 'Unable to submit the VEVO signup right now.');
+      console.error('Failed to submit TRB channel request:', err);
+      setError(err.response?.data?.detail || 'Unable to submit the TRB channel request right now.');
     } finally {
       setSubmitLoading(false);
     }
@@ -190,18 +190,18 @@ export default function VevoChannelDashboard() {
         <div className="rounded-3xl border border-amber-500/20 bg-[radial-gradient(circle_at_top_left,rgba(245,158,11,0.18),rgba(10,10,10,0.97)_56%)] p-6 sm:p-8">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
             <div className="max-w-3xl">
-              <p className="text-xs uppercase tracking-[0.24em] text-amber-300">VEVO Channel Signup</p>
+              <p className="text-xs uppercase tracking-[0.24em] text-amber-300">TRB Managed Channel</p>
               <h1 className="mt-2 font-unbounded text-3xl sm:text-4xl font-bold text-white">
-                Pay first, then finish the VEVO signup.
+                Create a TRB-managed video channel.
               </h1>
               <p className="mt-4 text-sm sm:text-base text-gray-300 leading-7">
-                Start the $100 VEVO channel setup payment here. Once checkout is complete, fill out the signup details and send the channel request to admin for review.
+                Start the $30 TRB channel setup here. Once checkout is complete, send us the artist details so TRB can create and manage the channel, then grant the artist viewer access after approval.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Link to="/videos?tab=vevo">
                 <Button variant="outline" className="border-white/10 text-gray-200 hover:bg-white/5">
-                  Back to VEVO Dashboard
+                  Back to TRB Video Dashboard
                 </Button>
               </Link>
             </div>
@@ -212,17 +212,17 @@ export default function VevoChannelDashboard() {
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
             <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Step 1</p>
             <p className="mt-2 text-xl font-semibold text-white">Pay the setup fee</p>
-            <p className="mt-1 text-sm text-gray-400">$100 starts the VEVO channel signup flow.</p>
+            <p className="mt-1 text-sm text-gray-400">$30 starts the TRB Managed Channel flow.</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
             <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Step 2</p>
-            <p className="mt-2 text-xl font-semibold text-white">Complete signup</p>
-            <p className="mt-1 text-sm text-gray-400">Artist name, PR photo, and OAC link.</p>
+            <p className="mt-2 text-xl font-semibold text-white">Complete channel request</p>
+            <p className="mt-1 text-sm text-gray-400">Artist name, desired TRB channel name, assets, and viewer-access email.</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
             <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Status</p>
             <p className="mt-2 text-xl font-semibold text-white">{statusLabel}</p>
-            <p className="mt-1 text-sm text-gray-400">Admin approval is required before the channel is ready.</p>
+            <p className="mt-1 text-sm text-gray-400">Admin approval is required before TRB creates and shares the channel.</p>
           </div>
         </div>
 
@@ -231,7 +231,7 @@ export default function VevoChannelDashboard() {
             <div className="flex items-center justify-between gap-3 mb-4">
               <div>
                 <p className="text-xs uppercase tracking-[0.18em] text-amber-300">Signup Flow</p>
-                <h2 className="text-2xl font-semibold text-white">Create the VEVO channel</h2>
+                <h2 className="text-2xl font-semibold text-white">Create the TRB Managed Channel</h2>
               </div>
               <span className={`px-3 py-1 rounded-full text-xs font-medium ${statusStyles[reviewStatus] || statusStyles.draft}`}>
                 {reviewStatus}
@@ -245,9 +245,9 @@ export default function VevoChannelDashboard() {
             ) : paymentStatus !== 'paid' ? (
               <div className="rounded-xl border border-dashed border-white/10 bg-surface p-8 text-center">
                 <CreditCard className="w-10 h-10 mx-auto text-gray-500" />
-                <p className="mt-3 text-white font-medium">Start with the $100 checkout</p>
+                <p className="mt-3 text-white font-medium">Start with the $30 checkout</p>
                 <p className="mt-1 text-sm text-gray-400">
-                  After payment, we’ll unlock the signup form here so you can finish the VEVO channel request.
+                  After payment, we’ll unlock the request form here so you can finish the TRB Managed Channel setup.
                 </p>
                 <Button
                   type="button"
@@ -255,7 +255,7 @@ export default function VevoChannelDashboard() {
                   disabled={checkoutLoading}
                   className="mt-5 bg-amber-500 hover:bg-amber-400 text-black"
                 >
-                  {checkoutLoading ? 'Starting...' : 'Pay $100 to Continue'}
+                  {checkoutLoading ? 'Starting...' : 'Pay $30 to Continue'}
                 </Button>
               </div>
             ) : channelReady ? (
@@ -263,16 +263,16 @@ export default function VevoChannelDashboard() {
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
                   <div>
-                    <p className="font-medium">Your VEVO channel is approved.</p>
+                    <p className="font-medium">Your TRB Managed Channel is approved.</p>
                     <p className="mt-1 text-emerald-50/80">
-                      You can move back to the VEVO dashboard or continue uploading video releases.
+                      TRB can create/manage the channel and grant viewer access to the artist. You can move back to the video dashboard or continue uploading releases.
                     </p>
                   </div>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link to="/videos?tab=vevo">
                     <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                      Open VEVO Dashboard
+                      Open TRB Video Dashboard
                     </Button>
                   </Link>
                 </div>
@@ -281,7 +281,7 @@ export default function VevoChannelDashboard() {
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="rounded-xl border border-white/10 bg-surface p-4">
                   <p className="text-sm text-gray-200">
-                    Payment confirmed. Finish the signup below so our team can review the channel request.
+                    Payment confirmed. Finish the request below so our team can create the TRB-managed channel and add viewer access.
                   </p>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -289,7 +289,7 @@ export default function VevoChannelDashboard() {
                     <label className="block text-sm font-medium text-gray-200 mb-1">Artist name</label>
                     <Select value={form.artist_name} onValueChange={(value) => setForm((current) => ({ ...current, artist_name: value }))} disabled={!artistOptions.length}>
                       <SelectTrigger className="bg-surface border-white/10 text-white">
-                        <SelectValue placeholder={artistOptions.length ? 'Choose a VEVO-eligible artist' : 'No VEVO-eligible artists available'} />
+                        <SelectValue placeholder={artistOptions.length ? 'Choose a TRB Channel-eligible artist' : 'No TRB Channel-eligible artists available'} />
                       </SelectTrigger>
                       <SelectContent className="bg-surface border-white/10">
                         {artistOptions.map((artist) => (
@@ -301,21 +301,21 @@ export default function VevoChannelDashboard() {
                     </Select>
                     <p className="mt-1 text-xs text-gray-500">
                       {artistOptions.length
-                        ? 'Only artists tied to your VEVO-paid access appear here.'
-                        : 'No VEVO-eligible artists are available yet.'}
+                        ? 'Only artists tied to your TRB channel access appear here.'
+                        : 'No TRB Channel-eligible artists are available yet.'}
                     </p>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-200 mb-1">VEVO channel name</label>
-                    <Input value={form.vevo_channel_name} onChange={handleChange('vevo_channel_name')} placeholder="Artist VEVO" className="bg-surface border-white/10 text-white" />
+                    <label className="block text-sm font-medium text-gray-200 mb-1">TRB channel name</label>
+                    <Input value={form.vevo_channel_name} onChange={handleChange('vevo_channel_name')} placeholder="ArtistNameTRB" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">PR photo URL</label>
                     <Input value={form.pr_photo_url} onChange={handleChange('pr_photo_url')} placeholder="https://..." className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-200 mb-1">YouTube OAC link</label>
-                    <Input value={form.youtube_oac_link} onChange={handleChange('youtube_oac_link')} placeholder="YouTube Official Artist Channel" className="bg-surface border-white/10 text-white" />
+                    <label className="block text-sm font-medium text-gray-200 mb-1">YouTube/OAC link</label>
+                    <Input value={form.youtube_oac_link} onChange={handleChange('youtube_oac_link')} placeholder="Existing YouTube or OAC link, if any" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Label name</label>
@@ -339,7 +339,7 @@ export default function VevoChannelDashboard() {
                   disabled={submitLoading}
                   className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 >
-                  {submitLoading ? 'Submitting...' : 'Submit VEVO Signup'}
+                  {submitLoading ? 'Submitting...' : 'Submit TRB Channel Request'}
                 </Button>
               </form>
             )}
@@ -356,7 +356,7 @@ export default function VevoChannelDashboard() {
                   </div>
                   <div>
                     <p className="text-white font-medium">Payment first</p>
-                    <p className="text-sm text-gray-400">The $100 checkout starts the signup process.</p>
+                    <p className="text-sm text-gray-400">The $30 checkout starts the TRB Managed Channel process.</p>
                   </div>
                 </div>
               </div>
@@ -366,8 +366,8 @@ export default function VevoChannelDashboard() {
                     <Music4 className="h-4 w-4 text-[#66a8ff]" />
                   </div>
                   <div>
-                    <p className="text-white font-medium">Signup details</p>
-                    <p className="text-sm text-gray-400">Fill in the VEVO name, photo, and OAC link after checkout.</p>
+                    <p className="text-white font-medium">Channel details</p>
+                    <p className="text-sm text-gray-400">Fill in the TRB channel name, assets, YouTube reference, and viewer-access contact after checkout.</p>
                   </div>
                 </div>
               </div>
@@ -378,7 +378,7 @@ export default function VevoChannelDashboard() {
                   </div>
                   <div>
                     <p className="text-white font-medium">Admin review</p>
-                    <p className="text-sm text-gray-400">Your VEVO request goes into the admin queue for approval, rejection, or pending status.</p>
+                    <p className="text-sm text-gray-400">Your TRB Managed Channel request goes into the admin queue for approval, rejection, or pending status.</p>
                   </div>
                 </div>
               </div>

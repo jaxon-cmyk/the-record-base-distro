@@ -309,7 +309,7 @@ export default function Dashboard() {
                 data-testid="dashboard-upload-video-btn"
               >
                 <Video className="w-4 h-4 mr-2" />
-                Open VEVO Dashboard
+                Open TRB Video Dashboard
               </Button>
             </Link>
           </div>
@@ -895,7 +895,7 @@ export default function Dashboard() {
             <Link to="/videos">
               <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
                 <Video className="w-4 h-4 mr-2 text-amber-300" />
-                My VEVO Dashboard
+                My TRB Video Dashboard
               </Button>
             </Link>
             <Link to="/tools">
