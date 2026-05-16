@@ -51,7 +51,7 @@ export default function Contact() {
                 Best for account help, release questions, product support, and ticket tracking.
               </p>
               <a href={SUPPORT_CENTER_URL} className="mt-4 inline-flex text-sm font-medium text-white hover:text-[#66a8ff]">
-                Open support.therecordbase.com
+                Open supports.therecordbase.com
               </a>
             </div>
 
