@@ -1062,7 +1062,7 @@ export default function AdminExport() {
                     {actionLoading === selectedRelease.id ? (
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                     ) : null}
-                    Reject Release
+                    Needs Fixes
                   </Button>
                   <Button
                     type="button"
@@ -1115,9 +1115,9 @@ export default function AdminExport() {
         >
           <DialogContent className="bg-[#111111] border-white/10 text-white max-w-xl">
             <DialogHeader>
-              <DialogTitle className="font-unbounded text-lg">Reject Release</DialogTitle>
+              <DialogTitle className="font-unbounded text-lg">Needs Fixes</DialogTitle>
               <DialogDescription className="text-gray-400">
-                Explain why this release is being rejected. The owner will receive an email with your note.
+                Explain what needs to be fixed. The owner will receive an email with your note.
               </DialogDescription>
             </DialogHeader>
 
@@ -1152,7 +1152,7 @@ export default function AdminExport() {
                 {actionLoading === rejectDialogRelease?.id ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 ) : null}
-                Send Rejection
+                Send Needs Fixes
               </Button>
             </DialogFooter>
           </DialogContent>

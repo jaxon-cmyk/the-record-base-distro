@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import { releasesAPI } from '../lib/api';
+import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -106,6 +108,7 @@ export default function ReleaseCommandCenter() {
   const campaignKit = data?.campaign_kit;
   const activity = data?.activity || [];
   const collaboration = data?.collaboration || {};
+  const timelineSummary = release ? getReleaseTimelineSummary(release) : null;
 
   const readinessTone = useMemo(() => {
     const score = readiness?.score || 0;
@@ -225,7 +228,7 @@ export default function ReleaseCommandCenter() {
               <div>
                 <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Release Command Center</p>
                 <h1 className="font-unbounded text-2xl sm:text-4xl text-white">{release.title}</h1>
-                <p className="text-gray-400 mt-2">{release.primary_artists?.join(', ')} • {release.status?.replace(/_/g, ' ')}</p>
+                <p className="text-gray-400 mt-2">{release.primary_artists?.join(', ')} • {timelineSummary?.label || release.status?.replace(/_/g, ' ')}</p>
               </div>
               <div className="flex flex-wrap gap-3">
                 <Link to="/music">
@@ -243,6 +246,10 @@ export default function ReleaseCommandCenter() {
                 {error || feedback}
               </div>
             )}
+
+            <section className="mb-6 rounded-2xl border border-white/10 bg-surface p-6">
+              <ReleaseTimelineTracker release={release} />
+            </section>
 
             <div className="grid lg:grid-cols-[0.92fr_1.08fr] gap-6 mb-6">
               <section className="rounded-2xl border border-white/10 bg-surface p-6">

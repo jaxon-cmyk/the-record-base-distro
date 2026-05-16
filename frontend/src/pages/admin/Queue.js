@@ -1349,7 +1349,7 @@ export default function AdminQueue() {
                           data-testid={`reject-${release.id}`}
                         >
                           <XCircle className="w-4 h-4 mr-2" />
-                          Reject
+                          Needs Fixes
                         </Button>
                         {['requested', 'responded'].includes(release.verification_status) ? (
                           <Button
@@ -1384,7 +1384,7 @@ export default function AdminQueue() {
                         data-testid={`reject-${release.id}`}
                       >
                         <XCircle className="w-4 h-4 mr-2" />
-                        Reject
+                        Needs Fixes
                       </Button>
                     )}
                     <Button
@@ -1405,7 +1405,7 @@ export default function AdminQueue() {
           </div>
         )}
 
-        {/* Reject Dialog */}
+        {/* Needs Fixes Dialog */}
         <Dialog
           open={!!selectedRelease}
           onOpenChange={(open) => {
@@ -1418,11 +1418,11 @@ export default function AdminQueue() {
         >
           <DialogContent className="bg-surface border-white/10">
             <DialogHeader>
-              <DialogTitle className="text-white">Reject Release</DialogTitle>
+              <DialogTitle className="text-white">Needs Fixes</DialogTitle>
             </DialogHeader>
             <div className="mt-4">
               <p className="text-gray-400 mb-4">
-                Provide a reason for rejecting "{selectedRelease?.title}"
+                Tell the artist what needs to be fixed before "{selectedRelease?.title}" can move forward.
               </p>
               <div className="mb-3 rounded-lg border border-white/10 bg-black/20 p-3">
                 <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">AI-assisted presets</p>
@@ -1467,7 +1467,7 @@ export default function AdminQueue() {
               <Textarea
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="Rejection reason..."
+                placeholder="What needs to be fixed?"
                 className="bg-surface-elevated border-white/10 text-white min-h-28"
                 data-testid="reject-reason"
               />
@@ -1492,7 +1492,7 @@ export default function AdminQueue() {
                   {actionLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    'Reject Release'
+                    'Send Needs Fixes'
                   )}
                 </Button>
               </div>

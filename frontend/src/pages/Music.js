@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
+import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess, hasVideoDistributionAccess } from '../lib/entitlements';
+import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import TrackList from '../components/TrackList';
@@ -22,10 +24,10 @@ const statusConfig = {
   owner_review: { label: 'Owner Review', color: 'badge-pending', icon: Clock },
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
-  pending_distribution: { label: 'Pending Distribution', color: 'badge-pending', icon: Clock },
-  distributed: { label: 'Distributed', color: 'badge-approved', icon: CheckCircle2 },
+  pending_distribution: { label: 'Delivered', color: 'badge-pending', icon: Clock },
+  distributed: { label: 'Delivered', color: 'badge-approved', icon: CheckCircle2 },
   store_rejected: { label: 'Rejected by Stores', color: 'badge-rejected', icon: XCircle },
-  rejected: { label: 'Rejected', color: 'badge-rejected', icon: XCircle },
+  rejected: { label: 'Needs Fixes', color: 'badge-rejected', icon: XCircle },
   takedown_requested: { label: 'Takedown Pending', color: 'badge-pending', icon: Clock },
   takedown_completed: { label: 'Taken Down', color: 'badge-rejected', icon: XCircle },
   deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
@@ -38,7 +40,7 @@ const getReleaseArtistFilterMeta = (release) => {
   const assignedKey = String(release?.assigned_artist_key || '').trim();
   if (assignedName || assignedKey) {
     return {
-      key: assignedKey || normalizeArtistFilterKey(assignedName),
+      key: normalizeArtistFilterKey(assignedName || assignedKey),
       name: assignedName || assignedKey,
     };
   }
@@ -670,10 +672,10 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               <SelectItem value="owner_review" className="text-white">Owner Review</SelectItem>
               <SelectItem value="pending" className="text-white">Pending</SelectItem>
               <SelectItem value="approved" className="text-white">Approved</SelectItem>
-              <SelectItem value="pending_distribution" className="text-white">Pending Distribution</SelectItem>
-              <SelectItem value="distributed" className="text-white">Distributed</SelectItem>
+              <SelectItem value="pending_distribution" className="text-white">Delivered</SelectItem>
+              <SelectItem value="distributed" className="text-white">Delivered / Live</SelectItem>
               <SelectItem value="store_rejected" className="text-white">Rejected by Stores</SelectItem>
-              <SelectItem value="rejected" className="text-white">Rejected</SelectItem>
+              <SelectItem value="rejected" className="text-white">Needs Fixes</SelectItem>
               <SelectItem value="takedown_requested" className="text-white">Takedown Pending</SelectItem>
               <SelectItem value="takedown_completed" className="text-white">Taken Down</SelectItem>
             </SelectContent>
@@ -723,6 +725,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                   {monthReleases.map((release) => {
                     const status = statusConfig[release.status] || statusConfig.draft;
                     const StatusIcon = status.icon;
+                    const timelineSummary = getReleaseTimelineSummary(release);
                     return (
                       <div key={release.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                         <p className="text-xs text-gray-500 mb-2">{release.release_date || 'No date set'}</p>
@@ -730,8 +733,11 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         <p className="text-sm text-gray-400 mb-3">{release.primary_artists?.join(', ')}</p>
                         <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium ${status.color}`}>
                           <StatusIcon className="w-3 h-3" />
-                          {status.label}
+                          {timelineSummary.label}
                         </span>
+                        <div className="mt-4">
+                          <ReleaseTimelineTracker release={release} compact showHeader={false} />
+                        </div>
                         <div className="mt-3">
                           <Link to={`/music/${release.id}/command-center`} className="text-sm text-[#66a8ff] hover:text-white">
                             Open Command Center
@@ -749,6 +755,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
             {filteredReleases.map((release, i) => {
               const status = statusConfig[release.status] || statusConfig.draft;
               const StatusIcon = status.icon;
+              const timelineSummary = getReleaseTimelineSummary(release);
               const canOwnerApprove = release.status === 'owner_review'
                 && (['label_owner', 'label_manager'].includes(user?.role) || ['owner', 'admin', 'qc_officer'].includes(user?.role));
 
@@ -795,7 +802,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                     <div className="flex items-center gap-3">
                       <span className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${status.color}`}>
                         <StatusIcon className="w-3 h-3" />
-                        {status.label}
+                        {timelineSummary.label}
                       </span>
                       {release.imported_from_catalog && (
                         <span className="px-3 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300">
@@ -848,7 +855,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                           className="border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/10 hover:text-amber-200"
                         >
                           <Clock className="w-4 h-4 mr-2" />
-                          Pending Distribution
+                          Delivered
                         </Button>
                       )}
 
@@ -936,6 +943,10 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                     </div>
                   </div>
 
+                  <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+                    <ReleaseTimelineTracker release={release} compact />
+                  </div>
+
                   {release.tracks?.length > 0 && (
                     <div className="mt-4 border-t border-white/10 pt-4">
                       <TrackList tracks={release.tracks} />
@@ -984,7 +995,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                   {release.status === 'store_rejected' && (
                     <div className="mt-3 p-3 rounded bg-red-500/10 border border-red-500/30">
                       <p className="text-sm text-red-400">
-                        <strong>Rejected by stores:</strong> {release.store_rejection_reason || 'This release was rejected by one or more stores.'}
+                        <strong>Needs fixes from stores:</strong> {release.store_rejection_reason || 'This release was rejected by one or more stores.'}
                       </p>
                     </div>
                   )}

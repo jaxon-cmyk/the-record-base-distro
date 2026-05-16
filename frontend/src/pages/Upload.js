@@ -118,6 +118,31 @@ const steps = [
   { id: 6, name: 'Review', description: 'Final details' }
 ];
 
+const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease) => {
+  const accountLevel = (accountPriorityLevel || 'default').trim().toLowerCase();
+  if (accountLevel === 'vip') {
+    return {
+      estimate: '1-2 Days',
+      status: 'VIP Review',
+      description: 'Your VIP account is routed to the fastest review lane once submitted.',
+    };
+  }
+  if (accountLevel === 'priority' || hasPriorityRelease) {
+    return {
+      estimate: '1-3 Days',
+      status: 'Priority Review',
+      description: hasPriorityRelease
+        ? 'This release is flagged for priority handling once checkout clears.'
+        : 'Your Priority account is routed ahead of the standard review lane.',
+    };
+  }
+  return {
+    estimate: '1-7 Days',
+    status: 'Standard Review',
+    description: 'We will email you if anything needs to be corrected before delivery.',
+  };
+};
+
 const createEmptyTrack = (trackNumber = 1) => ({
   existingTrackId: null,
   title: '',
@@ -608,6 +633,7 @@ export default function Upload({ enterpriseMode = false }) {
   const priorityReleaseActive = (existingRelease?.admin_priority || '').trim().toLowerCase() === 'urgent'
     || (existingRelease?.priority_release_payment_status || '').trim().toLowerCase() === 'paid';
   const priorityReleaseSelected = priorityReleaseActive || priorityReleaseRequested;
+  const reviewQueueDetails = getReviewQueueDetails(user?.account_priority_level, priorityReleaseSelected);
   const coverSongLicenseActive = (existingRelease?.cover_song_license_payment_status || '').trim().toLowerCase() === 'paid';
   const coverSongLicenseSelected = coverSongLicenseActive || coverSongLicenseRequested;
   const videoUploadLockedMessage = !vevoChannelReady
@@ -4022,7 +4048,7 @@ export default function Upload({ enterpriseMode = false }) {
           <DialogHeader className="space-y-3">
             <DialogTitle className="font-unbounded text-2xl">Publish Release</DialogTitle>
             <DialogDescription className="text-sm leading-7 text-gray-300">
-              Double-check your spelling, cover artwork, credits, and audio files before publishing. Once submitted, your release enters our review queue for quality control, rights checks, and store-readiness review. Most reviews are completed within 1-7 days depending on release complexity and any issues we need you to fix.
+              Double-check your spelling, cover artwork, credits, and audio files before publishing. Once submitted, your release enters our review queue for quality control, rights checks, and store-readiness review. Most reviews are completed within {reviewQueueDetails.estimate.toLowerCase()} depending on release complexity and any issues we need you to fix.
             </DialogDescription>
           </DialogHeader>
 
@@ -4044,16 +4070,14 @@ export default function Upload({ enterpriseMode = false }) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Estimated Review Time</p>
-                <p className="mt-2 font-unbounded text-xl text-white">1-7 Days</p>
+                <p className="mt-2 font-unbounded text-xl text-white">{reviewQueueDetails.estimate}</p>
                 <p className="mt-2 text-sm text-gray-400">Faster when files, rights, and credits are complete on first submission.</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Queue Status</p>
-                <p className="mt-2 font-unbounded text-xl text-white">{priorityReleaseSelected || priorityReleaseActive ? 'Priority Review' : 'Standard Review'}</p>
+                <p className="mt-2 font-unbounded text-xl text-white">{reviewQueueDetails.status}</p>
                 <p className="mt-2 text-sm text-gray-400">
-                  {priorityReleaseSelected || priorityReleaseActive
-                    ? 'This release is flagged for priority handling once checkout clears.'
-                    : 'We will email you if anything needs to be corrected before delivery.'}
+                  {reviewQueueDetails.description}
                 </p>
               </div>
             </div>
