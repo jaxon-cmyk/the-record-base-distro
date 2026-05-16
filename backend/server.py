@@ -135,13 +135,13 @@ PAID_PLAN_CONFIG = {
 }
 
 VIDEO_DISTRIBUTION_CONFIG = {
-    "price_id": os.environ.get("STRIPE_TRB_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_VIDEO"),
+    "price_id": os.environ.get("STRIPE_TRB_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_VIDEO") or "price_1TXrmoFsKFZProJ1LhFORJaY",
     "amount_cents": max(100, int(os.environ.get("STRIPE_TRB_VIDEO_AMOUNT_CENTS", "500") or 500)),
     "display_name": "TRB Video Submission",
 }
 
 VEVO_CHANNEL_CREATION_CONFIG = {
-    "price_id": os.environ.get("STRIPE_TRB_CHANNEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_CHANNEL"),
+    "price_id": os.environ.get("STRIPE_TRB_CHANNEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_CHANNEL") or "price_1TXrmcFsKFZProJ1hALG3Kq8",
     "product_id": os.environ.get("STRIPE_TRB_CHANNEL_PRODUCT_ID"),
     "amount_cents": max(100, int(os.environ.get("STRIPE_TRB_CHANNEL_AMOUNT_CENTS", "3000") or 3000)),
     "display_name": "TRB Managed Channel Creation",
@@ -211,6 +211,13 @@ def build_one_time_checkout_line_item(config: dict) -> dict:
             },
         },
         "quantity": 1,
+    }
+
+
+def build_stripe_metadata(data: dict) -> dict:
+    return {
+        key: "" if value is None else str(value)
+        for key, value in data.items()
     }
 
 
@@ -17620,13 +17627,13 @@ async def create_video_checkout(request: Request):
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=video"
     cancel_url = f"{origin_url}/upload?mode=video&releaseId={release_id}"
 
-    metadata = {
+    metadata = build_stripe_metadata({
         "user_id": str(user["_id"]),
         "user_email": user["email"],
         "purpose": "video_distribution",
         "release_id": release_id,
         "price_id": video_config.get("price_id") or "",
-    }
+    })
 
     discounts = None
     if promo_code_input:
@@ -17664,7 +17671,6 @@ async def create_video_checkout(request: Request):
         "user_id": user["_id"],
         "user_email": user["email"],
         "amount": None,
-        "amount_total": None,
         "currency": "usd",
         "purpose": "video_distribution",
         "release_id": release_id,
@@ -17745,14 +17751,14 @@ async def create_vevo_channel_checkout(request: Request):
         else f"{origin_url}/videos/channel/create"
     )
 
-    metadata = {
+    metadata = build_stripe_metadata({
         "user_id": str(user["_id"]),
         "user_email": user["email"],
         "purpose": "vevo_channel_creation",
         "release_id": release_id,
         "price_id": vevo_config.get("price_id") or "",
         "product_id": vevo_config.get("product_id") or "",
-    }
+    })
 
     discounts = None
     if promo_code_input:
@@ -17790,7 +17796,6 @@ async def create_vevo_channel_checkout(request: Request):
         "user_id": user["_id"],
         "user_email": user["email"],
         "amount": None,
-        "amount_total": None,
         "currency": "usd",
         "purpose": "vevo_channel_creation" if is_release_flow else "vevo_channel_signup",
         "release_id": release_id or None,
@@ -17859,14 +17864,14 @@ async def create_vevo_channel_signup_checkout(request: Request):
 
     success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=vevo_channel_signup"
     cancel_url = f"{origin_url}/videos/channel/create"
-    metadata = {
+    metadata = build_stripe_metadata({
         "user_id": str(user["_id"]),
         "user_email": user["email"],
         "purpose": "vevo_channel_signup",
         "signup_id": signup_id,
-        "price_id": vevo_config.get("price_id"),
-        "product_id": vevo_config.get("product_id"),
-    }
+        "price_id": vevo_config.get("price_id") or "",
+        "product_id": vevo_config.get("product_id") or "",
+    })
 
     discounts = None
     if promo_code_input:
@@ -17904,7 +17909,6 @@ async def create_vevo_channel_signup_checkout(request: Request):
         "user_id": user["_id"],
         "user_email": user["email"],
         "amount": None,
-        "amount_total": None,
         "currency": "usd",
         "purpose": "vevo_channel_signup",
         "signup_id": signup_id,
