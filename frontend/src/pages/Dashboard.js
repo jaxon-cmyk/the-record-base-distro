@@ -18,6 +18,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip
 } from 'recharts';
 import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription } from '../lib/entitlements';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 function AccountPriorityBadge({ level }) {
   const normalized = (level || 'default').toLowerCase();
@@ -903,12 +904,12 @@ export default function Dashboard() {
                 Tools
               </Button>
                 </Link>
-                <Link to="/support">
+                <a href={SUPPORT_CENTER_URL}>
                   <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
                     <Clock className="w-4 h-4 mr-2 text-[#0070f3]" />
                     Support
                   </Button>
-                </Link>
+                </a>
               </div>
             </motion.div>
           </>

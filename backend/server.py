@@ -3807,6 +3807,7 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
                 for artist in normalize_featured_artist_entries(track.get("featured_artists") or [])
                 if artist.get("name", "").strip()
             ],
+            **normalize_release_ai_disclosure(track, index),
             "genre": track.get("genre") or genre,
             "language": track.get("language") or language,
         })
@@ -3831,11 +3832,84 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
                 for artist in normalize_featured_artist_entries(release_data.featured_artists or [])
                 if artist.get("name", "").strip()
             ],
+            "ai_usage": "none",
+            "ai_tool": None,
+            "ai_plan": "none",
+            "ai_paid_plan_active_at_creation": None,
+            "ai_generated_vocals": False,
+            "ai_generated_instrumental": False,
+            "lyrics_origin": None,
+            "ai_rights_confirmed": False,
             "genre": genre,
             "language": language,
         })
 
     return normalized_tracks
+
+
+def normalize_release_ai_disclosure(track: dict, index: int) -> dict:
+    ai_usage = str(track.get("ai_usage") or "none").strip().lower()
+    if ai_usage not in {"none", "ai_assisted", "ai_generated"}:
+        raise HTTPException(status_code=400, detail=f"Track {index + 1} AI usage must be none, ai_assisted, or ai_generated")
+
+    lyrics_origin = str(track.get("lyrics_origin") or "unknown").strip().lower()
+    if lyrics_origin not in {"human", "ai", "human_ai_assisted", "third_party", "instrumental", "unknown"}:
+        raise HTTPException(status_code=400, detail=f"Track {index + 1} lyrics origin is invalid")
+
+    if ai_usage == "none":
+        return {
+            "ai_usage": "none",
+            "ai_tool": None,
+            "ai_plan": "none",
+            "ai_paid_plan_active_at_creation": None,
+            "ai_generated_vocals": False,
+            "ai_generated_instrumental": False,
+            "lyrics_origin": lyrics_origin if lyrics_origin != "unknown" else None,
+            "ai_rights_confirmed": False,
+        }
+
+    ai_tool = re.sub(r"\s+", " ", str(track.get("ai_tool") or "").strip())[:120]
+    ai_plan = str(track.get("ai_plan") or "unknown").strip().lower()
+    if not ai_tool:
+        raise HTTPException(status_code=400, detail=f"Track {index + 1} is missing the AI tool used")
+    if ai_plan not in {"suno_pro", "suno_premier", "other_paid"}:
+        raise HTTPException(status_code=400, detail=f"Track {index + 1} must use a paid commercial AI plan or license")
+    if track.get("ai_paid_plan_active_at_creation") is not True:
+        raise HTTPException(status_code=400, detail=f"Track {index + 1} must confirm the paid AI plan was active when created")
+    if track.get("ai_rights_confirmed") is not True:
+        raise HTTPException(status_code=400, detail=f"Track {index + 1} must confirm commercial rights for AI-generated or AI-assisted material")
+
+    return {
+        "ai_usage": ai_usage,
+        "ai_tool": ai_tool,
+        "ai_plan": ai_plan,
+        "ai_paid_plan_active_at_creation": True,
+        "ai_generated_vocals": bool(track.get("ai_generated_vocals")),
+        "ai_generated_instrumental": bool(track.get("ai_generated_instrumental")),
+        "lyrics_origin": lyrics_origin,
+        "ai_rights_confirmed": True,
+    }
+
+
+def summarize_release_ai_disclosure_from_tracks(tracks: List[dict]) -> dict:
+    ai_tracks = [track for track in tracks if track.get("ai_usage") != "none"]
+    if not ai_tracks:
+        return {
+            "ai_usage": "none",
+            "ai_tools": [],
+            "ai_plans": [],
+            "ai_generated_vocals": False,
+            "ai_generated_instrumental": False,
+            "ai_track_count": 0,
+        }
+    return {
+        "ai_usage": "ai_generated" if any(track.get("ai_usage") == "ai_generated" for track in ai_tracks) else "ai_assisted",
+        "ai_tools": sorted({track.get("ai_tool") for track in ai_tracks if track.get("ai_tool")}),
+        "ai_plans": sorted({track.get("ai_plan") for track in ai_tracks if track.get("ai_plan")}),
+        "ai_generated_vocals": any(bool(track.get("ai_generated_vocals")) for track in ai_tracks),
+        "ai_generated_instrumental": any(bool(track.get("ai_generated_instrumental")) for track in ai_tracks),
+        "ai_track_count": len(ai_tracks),
+    }
 
 
 def preserve_existing_track_audio_metadata(
@@ -9852,7 +9926,7 @@ async def run_video_distribution_moderation_pipeline(release_id: str):
 
 # Email helper
 def render_email_footer() -> str:
-    support_email = os.environ.get("SUPPORT_EMAIL", "support@therecordbase.com").strip() or "support@therecordbase.com"
+    support_email = os.environ.get("SUPPORT_EMAIL", "support@therecordbase.zohodesk.com").strip() or "support@therecordbase.zohodesk.com"
     return f"""
     <div style="max-width: 640px; margin: 20px auto 0 auto; padding: 0 32px 24px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
         <div style="border-top: 1px solid #222222; padding-top: 18px; color: #6b7280; font-size: 12px; line-height: 1.6;">
@@ -10751,9 +10825,35 @@ async def send_marketing_broadcast(*, subject: str, body: str, recipient_scope: 
         raise HTTPException(status_code=400, detail="No eligible recipients found")
 
     html = render_marketing_broadcast_html(subject, body)
-    send_results = await asyncio.gather(*(send_notification_email(email, subject, html) for email in recipients))
-    sent_count = sum(1 for result in send_results if result)
-    failed_recipients = [email for email, result in zip(recipients, send_results) if not result]
+    max_attempts = max(1, int(os.environ.get("MARKETING_BROADCAST_SEND_ATTEMPTS", "3") or "3"))
+    send_delay_seconds = max(0.0, float(os.environ.get("MARKETING_BROADCAST_SEND_DELAY_SECONDS", "0.25") or "0.25"))
+    send_results = []
+
+    for email in recipients:
+        last_error = None
+        result = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                result = await send_notification_email(email, subject, html)
+            except Exception as exc:
+                last_error = str(exc)
+                logger.exception("Marketing broadcast send attempt %s failed for %s", attempt, email)
+                result = None
+            if result:
+                break
+            if attempt < max_attempts:
+                await asyncio.sleep(min(2.0, send_delay_seconds * attempt))
+        send_results.append({
+            "email": email,
+            "sent": bool(result),
+            "attempts": attempt,
+            "error": last_error,
+        })
+        if send_delay_seconds:
+            await asyncio.sleep(send_delay_seconds)
+
+    sent_count = sum(1 for result in send_results if result["sent"])
+    failed_recipients = [result["email"] for result in send_results if not result["sent"]]
 
     return {
         "subject": subject,
@@ -10762,6 +10862,7 @@ async def send_marketing_broadcast(*, subject: str, body: str, recipient_scope: 
         "sent_count": sent_count,
         "failed_count": len(failed_recipients),
         "failed_recipients": failed_recipients[:20],
+        "attempts_per_recipient": max_attempts,
     }
 
 
@@ -14996,6 +15097,12 @@ class ReleaseCreate(BaseModel):
     is_cover_song: Optional[bool] = False
     cover_song_license_requested: Optional[bool] = False
     rights_certified: bool = True
+    ai_usage: Optional[str] = "none"
+    ai_tools: Optional[List[str]] = []
+    ai_plans: Optional[List[str]] = []
+    ai_generated_vocals: Optional[bool] = False
+    ai_generated_instrumental: Optional[bool] = False
+    ai_track_count: Optional[int] = 0
     social_media_sound_pack: bool = False
     social_media_sound_pack_rights_confirmed: bool = False
     assigned_artist_key: Optional[str] = None
@@ -15034,6 +15141,12 @@ class ReleaseUpdate(BaseModel):
     is_explicit: Optional[bool] = Field(default=None, alias="is_explicit")
     is_cover_song: Optional[bool] = None
     cover_song_license_requested: Optional[bool] = None
+    ai_usage: Optional[str] = None
+    ai_tools: Optional[List[str]] = None
+    ai_plans: Optional[List[str]] = None
+    ai_generated_vocals: Optional[bool] = None
+    ai_generated_instrumental: Optional[bool] = None
+    ai_track_count: Optional[int] = None
     social_media_sound_pack: Optional[bool] = None
     social_media_sound_pack_rights_confirmed: Optional[bool] = None
     assigned_artist_key: Optional[str] = None
@@ -19679,6 +19792,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
             primary_artists.append({"name": str(a), "isNewArtist": False})
     
     tracks = normalize_release_tracks(release_data, genre=release_data.genre, language=release_data.language, primary_artists=primary_artists)
+    ai_disclosure_summary = summarize_release_ai_disclosure_from_tracks(tracks)
     primary_track = tracks[0]
     featured_artists = normalize_featured_artist_entries(release_data.featured_artists or [])
     for track in tracks:
@@ -19744,6 +19858,7 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "cover_song_license_amount_total": None,
         "cover_song_license_currency": None,
         "rights_certified": True,
+        **ai_disclosure_summary,
         "social_media_sound_pack": bool(release_data.social_media_sound_pack),
         "social_media_sound_pack_rights_confirmed": bool(release_data.social_media_sound_pack_rights_confirmed),
         "assigned_artist_key": (release_data.assigned_artist_key or "").strip() or None,
@@ -21376,6 +21491,7 @@ async def update_release(
             release.get("tracks"),
             release_audio_path=release.get("audio_path"),
         )
+        update_dict.update(summarize_release_ai_disclosure_from_tracks(update_dict["tracks"]))
         first_track_audio_path = update_dict["tracks"][0].get("audio_path") if update_dict["tracks"] else None
         update_dict["audio_path"] = first_track_audio_path or None
         if update_dict["tracks"]:

@@ -84,6 +84,31 @@ const videoAssetChecklist = [
   'Vevo channel banner: 2560x1440 with the artist name centered safely for mobile.',
 ];
 
+const aiPlanOptions = [
+  { value: 'none', label: 'No AI plan' },
+  { value: 'suno_premier', label: 'Suno Premier' },
+  { value: 'suno_pro', label: 'Suno Pro' },
+  { value: 'suno_free_basic', label: 'Suno Free/Basic' },
+  { value: 'other_paid', label: 'Other paid commercial plan' },
+  { value: 'other_free', label: 'Other free/non-commercial plan' },
+  { value: 'unknown', label: 'Unknown' },
+];
+
+const aiUsageLabels = {
+  none: 'No AI used',
+  ai_assisted: 'AI-assisted',
+  ai_generated: 'AI-generated music',
+};
+
+const lyricsOriginLabels = {
+  human: 'Human-written',
+  human_ai_assisted: 'Human + AI-assisted',
+  ai: 'AI-generated',
+  instrumental: 'Instrumental',
+  third_party: 'Third-party licensed',
+  unknown: 'Unknown',
+};
+
 const steps = [
   { id: 1, name: 'Metadata', description: 'Basic release info' },
   { id: 2, name: 'Artists', description: 'Credits & store profiles' },
@@ -98,6 +123,14 @@ const createEmptyTrack = (trackNumber = 1) => ({
   title: '',
   isrc: '',
   audioFile: null,
+  aiUsage: 'none',
+  aiTool: '',
+  aiPlan: 'none',
+  aiPaidPlanActiveAtCreation: false,
+  aiGeneratedVocals: false,
+  aiGeneratedInstrumental: false,
+  lyricsOrigin: 'unknown',
+  aiRightsConfirmed: false,
   credits: [],
   songwriterNames: [],
   guestContributors: [],
@@ -254,6 +287,54 @@ const normalizeContributorEntry = (artist) => {
   return createContributorEntry(artist || {});
 };
 
+const normalizeAiTrackState = (track = {}) => {
+  const aiUsage = track.aiUsage || track.ai_usage || 'none';
+  return {
+    aiUsage,
+    aiTool: track.aiTool || track.ai_tool || '',
+    aiPlan: track.aiPlan || track.ai_plan || (aiUsage === 'none' ? 'none' : 'unknown'),
+    aiPaidPlanActiveAtCreation: Boolean(track.aiPaidPlanActiveAtCreation ?? track.ai_paid_plan_active_at_creation),
+    aiGeneratedVocals: Boolean(track.aiGeneratedVocals ?? track.ai_generated_vocals),
+    aiGeneratedInstrumental: Boolean(track.aiGeneratedInstrumental ?? track.ai_generated_instrumental),
+    lyricsOrigin: track.lyricsOrigin || track.lyrics_origin || 'unknown',
+    aiRightsConfirmed: Boolean(track.aiRightsConfirmed ?? track.ai_rights_confirmed ?? track.ai_rights_attestation),
+  };
+};
+
+const isAiTrackDisclosureComplete = (track = {}) => {
+  const aiState = normalizeAiTrackState(track);
+  if (aiState.aiUsage === 'none') return true;
+  return Boolean(
+    aiState.aiTool.trim()
+    && !['none', 'unknown', 'suno_free_basic', 'other_free'].includes(aiState.aiPlan)
+    && aiState.aiPaidPlanActiveAtCreation
+    && aiState.aiRightsConfirmed
+  );
+};
+
+const summarizeReleaseAiDisclosure = (tracks = []) => {
+  const normalizedTracks = tracks.map(normalizeAiTrackState);
+  const aiTracks = normalizedTracks.filter((track) => track.aiUsage !== 'none');
+  if (aiTracks.length === 0) {
+    return {
+      ai_usage: 'none',
+      ai_tools: [],
+      ai_plans: [],
+      ai_generated_vocals: false,
+      ai_generated_instrumental: false,
+      ai_track_count: 0,
+    };
+  }
+  return {
+    ai_usage: aiTracks.some((track) => track.aiUsage === 'ai_generated') ? 'ai_generated' : 'ai_assisted',
+    ai_tools: Array.from(new Set(aiTracks.map((track) => track.aiTool.trim()).filter(Boolean))),
+    ai_plans: Array.from(new Set(aiTracks.map((track) => track.aiPlan).filter(Boolean))),
+    ai_generated_vocals: aiTracks.some((track) => track.aiGeneratedVocals),
+    ai_generated_instrumental: aiTracks.some((track) => track.aiGeneratedInstrumental),
+    ai_track_count: aiTracks.length,
+  };
+};
+
 const matchAudioFilesToTracks = (files, currentTracks) => {
   const assignments = [];
   const unmatched = [];
@@ -326,6 +407,7 @@ const buildReadinessScore = ({
   artworkReady,
   tracks,
   rightsCertified,
+  aiDisclosureReady,
   distributionMode,
   vevoChannelAction,
   videoBetaAcknowledged,
@@ -355,6 +437,7 @@ const buildReadinessScore = ({
     { label: 'Tracks have titles and audio', pass: tracks.length > 0 && tracks.every((track) => track.title.trim() && (track.audioFile || track.existingAudioUrl)) },
     { label: 'Credits or songwriters are added', pass: tracks.some((track) => (track.credits || []).length > 0 || (track.songwriterNames || []).length > 0) },
     { label: 'Split math is valid', pass: collaboratorTotal <= 100 },
+    { label: 'AI disclosure is complete', pass: aiDisclosureReady },
     { label: 'Rights certification is complete', pass: rightsCertified },
   ];
   const completed = checks.filter((check) => check.pass).length;
@@ -557,6 +640,8 @@ export default function Upload({ enterpriseMode = false }) {
   const reviewTitleLabel = isSingleRelease ? 'Single Title' : 'Album Release Title';
   const releaseModeTitleLabel = isVideoDistribution ? 'Video Title *' : releaseTitleLabel;
   const releaseModePlaceholder = isVideoDistribution ? 'Enter video title' : releaseTitlePlaceholder;
+  const releaseAiDisclosure = useMemo(() => summarizeReleaseAiDisclosure(tracks), [tracks]);
+  const aiDisclosureReady = isVideoDistribution || tracks.every(isAiTrackDisclosureComplete);
   const flowSteps = useMemo(() => steps.map((step) => {
     if (!isVideoDistribution) return step;
     if (step.id === 1) {
@@ -580,12 +665,13 @@ export default function Upload({ enterpriseMode = false }) {
     artworkReady: Boolean(artworkFile || existingRelease?.artwork_path),
     tracks,
     rightsCertified,
+    aiDisclosureReady,
     distributionMode: isVideoDistribution ? 'video' : 'music',
     vevoChannelAction: isVideoDistribution ? vevoChannelAction : '',
     videoBetaAcknowledged,
     videoReady: isVideoDistribution ? Boolean(videoFile || existingRelease?.video_path) : true,
     videoDistributionPaid,
-  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, videoDistributionPaid]);
+  }), [title, effectiveGenre, releaseDate, primaryArtists, collaboratorTotal, artworkFile, existingRelease?.artwork_path, tracks, rightsCertified, aiDisclosureReady, isVideoDistribution, vevoChannelAction, videoBetaAcknowledged, videoFile, existingRelease?.video_path, videoDistributionPaid]);
 
   const containsEmoji = (value) => /\p{Extended_Pictographic}/u.test(value);
   const getMetadataValidationError = (label, value) => {
@@ -698,6 +784,7 @@ export default function Upload({ enterpriseMode = false }) {
             isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
             audioFile: null,
             existingAudioUrl: track.audio_url || '',
+            ...normalizeAiTrackState(track),
             credits: Array.isArray(track.credits) ? track.credits.reduce((acc, credit) => {
               const existingCredit = acc.find((entry) => entry.name === credit.name);
               if (existingCredit) {
@@ -1080,6 +1167,12 @@ export default function Upload({ enterpriseMode = false }) {
     setTracks(updatedTracks);
   };
 
+  const updateTrackFields = (index, updates) => {
+    const updatedTracks = [...tracks];
+    updatedTracks[index] = { ...updatedTracks[index], ...updates };
+    setTracks(updatedTracks);
+  };
+
   const removeTrack = (index) => {
     if (tracks.length === 1) return;
     setTracks(tracks.filter((_, trackIndex) => trackIndex !== index).map((track, trackIndex) => ({
@@ -1369,6 +1462,10 @@ export default function Upload({ enterpriseMode = false }) {
       setError('You must certify that you own all rights to this audio and artwork and agree to the Distribution Terms');
       return false;
     }
+    if (currentStep === 6 && !aiDisclosureReady) {
+      setError('Complete the AI disclosure for every track made with AI before submitting.');
+      return false;
+    }
     return true;
   };
 
@@ -1432,6 +1529,14 @@ export default function Upload({ enterpriseMode = false }) {
           id: track.existingTrackId || null,
           title: track.title,
           isrc: (track.isrc || (isTransfer && tracks.length === 1 ? originalIsrc.trim() : '')) || null,
+          ai_usage: track.aiUsage || 'none',
+          ai_tool: track.aiUsage === 'none' ? null : (track.aiTool || '').trim() || null,
+          ai_plan: track.aiUsage === 'none' ? 'none' : track.aiPlan,
+          ai_paid_plan_active_at_creation: track.aiUsage === 'none' ? null : Boolean(track.aiPaidPlanActiveAtCreation),
+          ai_generated_vocals: Boolean(track.aiGeneratedVocals),
+          ai_generated_instrumental: Boolean(track.aiGeneratedInstrumental),
+          lyrics_origin: track.lyricsOrigin || 'unknown',
+          ai_rights_confirmed: track.aiUsage === 'none' ? false : Boolean(track.aiRightsConfirmed),
           featured_artists: trackContributors
             .filter((artist) => artist.roleType !== 'remixer')
             .map((artist) => ({
@@ -1490,6 +1595,7 @@ export default function Upload({ enterpriseMode = false }) {
         tracks: trackPayload,
         is_cover_song: isCoverSong,
         cover_song_license_requested: coverSongLicenseSelected,
+        ...releaseAiDisclosure,
         collaborator_splits: collaboratorSplits
           .filter((split) => split.email.trim() && Number(split.sharePercent) > 0)
           .map((split) => ({
@@ -2911,6 +3017,130 @@ export default function Upload({ enterpriseMode = false }) {
                     )}
                   </div>
 
+                  <div className="rounded-lg border border-white/10 bg-surface p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-white">AI Disclosure</p>
+                        <p className="mt-1 text-xs text-gray-500">Required for every track, including Suno, Udio, AI vocals, AI beats, AI lyrics, or AI-assisted production.</p>
+                      </div>
+                      {isAiTrackDisclosureComplete(track) ? (
+                        <Badge className="w-fit border-emerald-400/30 bg-emerald-500/10 text-emerald-200">Complete</Badge>
+                      ) : (
+                        <Badge className="w-fit border-amber-400/30 bg-amber-500/10 text-amber-200">Needs details</Badge>
+                      )}
+                    </div>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <Label className="text-gray-300">AI Use *</Label>
+                        <Select
+                          value={track.aiUsage || 'none'}
+                          onValueChange={(value) => {
+                            updateTrackFields(trackIndex, value === 'none'
+                              ? {
+                                aiUsage: value,
+                                aiTool: '',
+                                aiPlan: 'none',
+                                aiPaidPlanActiveAtCreation: false,
+                                aiGeneratedVocals: false,
+                                aiGeneratedInstrumental: false,
+                                aiRightsConfirmed: false,
+                              }
+                              : { aiUsage: value });
+                          }}
+                        >
+                          <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-surface border-white/10">
+                            <SelectItem value="none" className="text-white">No AI used</SelectItem>
+                            <SelectItem value="ai_assisted" className="text-white">AI-assisted</SelectItem>
+                            <SelectItem value="ai_generated" className="text-white">AI-generated music</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div>
+                        <Label className="text-gray-300">Lyrics</Label>
+                        <Select value={track.lyricsOrigin || 'unknown'} onValueChange={(value) => updateTrack(trackIndex, 'lyricsOrigin', value)}>
+                          <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-surface border-white/10">
+                            {Object.entries(lyricsOriginLabels).map(([value, label]) => (
+                              <SelectItem key={value} value={value} className="text-white">{label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    {(track.aiUsage || 'none') !== 'none' && (
+                      <div className="mt-4 space-y-3">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div>
+                            <Label className="text-gray-300">AI Tool *</Label>
+                            <Input
+                              value={track.aiTool || ''}
+                              onChange={(event) => updateTrack(trackIndex, 'aiTool', event.target.value)}
+                              placeholder="Suno, Udio, etc."
+                              className="mt-1 bg-surface-elevated border-white/10 text-white"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-gray-300">Plan / License *</Label>
+                            <Select value={track.aiPlan || 'unknown'} onValueChange={(value) => updateTrack(trackIndex, 'aiPlan', value)}>
+                              <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="bg-surface border-white/10">
+                                {aiPlanOptions.filter((option) => option.value !== 'none').map((option) => (
+                                  <SelectItem key={option.value} value={option.value} className="text-white">{option.label}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        {['suno_free_basic', 'other_free'].includes(track.aiPlan) && (
+                          <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-100">
+                            Free or non-commercial AI plans are not eligible for distribution monetization or Content ID.
+                          </p>
+                        )}
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                            <Checkbox
+                              checked={Boolean(track.aiGeneratedVocals)}
+                              onCheckedChange={(checked) => updateTrack(trackIndex, 'aiGeneratedVocals', Boolean(checked))}
+                              className="mt-0.5"
+                            />
+                            <span className="text-sm text-gray-300">AI generated vocals</span>
+                          </label>
+                          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                            <Checkbox
+                              checked={Boolean(track.aiGeneratedInstrumental)}
+                              onCheckedChange={(checked) => updateTrack(trackIndex, 'aiGeneratedInstrumental', Boolean(checked))}
+                              className="mt-0.5"
+                            />
+                            <span className="text-sm text-gray-300">AI generated beat or instrumental</span>
+                          </label>
+                        </div>
+                        <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                          <Checkbox
+                            checked={Boolean(track.aiPaidPlanActiveAtCreation)}
+                            onCheckedChange={(checked) => updateTrack(trackIndex, 'aiPaidPlanActiveAtCreation', Boolean(checked))}
+                            className="mt-0.5"
+                          />
+                          <span className="text-sm text-gray-300">The paid commercial-use plan was active when this track was created.</span>
+                        </label>
+                        <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                          <Checkbox
+                            checked={Boolean(track.aiRightsConfirmed)}
+                            onCheckedChange={(checked) => updateTrack(trackIndex, 'aiRightsConfirmed', Boolean(checked))}
+                            className="mt-0.5"
+                          />
+                          <span className="text-sm text-gray-300">I have commercial rights for the AI-generated or AI-assisted material in this track.</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
                   {trackIndex === 0 && (
                     <div>
                       <Label className="text-gray-300">Beat / License Agreement</Label>
@@ -3198,6 +3428,9 @@ export default function Upload({ enterpriseMode = false }) {
                 <p className="text-gray-400">Primary Artist: <span className="text-white">{primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name).join(', ') || '—'}</span></p>
                 <p className="text-gray-400">UPC: <span className="text-white">{upc || 'Distributor generated'}</span></p>
                 <p className="text-gray-400">Agreement: <span className="text-white">{agreementFile?.name || existingRelease?.agreement_document_original_filename || 'Not attached'}</span></p>
+                {!isVideoDistribution && (
+                  <p className="text-gray-400">AI Disclosure: <span className="text-white">{releaseAiDisclosure.ai_usage === 'none' ? 'No AI disclosed' : `${releaseAiDisclosure.ai_track_count} track${releaseAiDisclosure.ai_track_count === 1 ? '' : 's'} disclosed`}</span></p>
+                )}
                 {isVideoDistribution && (
                   <p className="text-gray-400">Video File: <span className="text-white">{videoFile?.name || existingRelease?.video_original_filename || (existingRelease?.video_path ? 'Existing video attached' : 'Missing file')}</span></p>
                 )}
@@ -3322,8 +3555,17 @@ export default function Upload({ enterpriseMode = false }) {
                       <div className="text-sm text-gray-400 sm:text-right">
                         <p>ISRC: <span className="text-white">{track.isrc?.trim() || 'Distributor generated'}</span></p>
                         <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Missing file')}</span></p>
+                        <p className="mt-1">AI: <span className="text-white">{aiUsageLabels[track.aiUsage || 'none'] || 'No AI used'}</span></p>
                       </div>
                       </div>
+
+                      {(track.aiUsage || 'none') !== 'none' && (
+                        <div className="mt-3 rounded-lg border border-[#0070f3]/20 bg-[#0070f3]/10 px-3 py-2 text-sm text-gray-300">
+                          <p><span className="text-gray-500">Tool:</span> <span className="text-white">{track.aiTool || 'Missing'}</span></p>
+                          <p className="mt-1"><span className="text-gray-500">Plan:</span> <span className="text-white">{aiPlanOptions.find((option) => option.value === track.aiPlan)?.label || track.aiPlan || 'Missing'}</span></p>
+                          <p className="mt-1"><span className="text-gray-500">Lyrics:</span> <span className="text-white">{lyricsOriginLabels[track.lyricsOrigin || 'unknown'] || 'Unknown'}</span></p>
+                        </div>
+                      )}
 
                       {(track.credits?.length > 0 || track.songwriterNames?.length > 0) && (
                         <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm">
@@ -3821,6 +4063,14 @@ export default function Upload({ enterpriseMode = false }) {
                 <Checkbox checked disabled className="mt-1 opacity-100" />
                 <p className="text-sm text-gray-200">You have certified that you own the necessary rights to distribute this release.</p>
               </div>
+              {!isVideoDistribution && (
+                <div className="flex items-start gap-3">
+                  <Checkbox checked={aiDisclosureReady} disabled className="mt-1 opacity-100" />
+                  <p className="text-sm text-gray-200">
+                    AI disclosure is complete for this release{releaseAiDisclosure.ai_usage === 'none' ? '; no AI use was disclosed.' : `; ${releaseAiDisclosure.ai_track_count} track${releaseAiDisclosure.ai_track_count === 1 ? '' : 's'} include AI-generated or AI-assisted material.`}
+                  </p>
+                </div>
+              )}
               <div className="flex items-start gap-3">
                 <Checkbox checked disabled className="mt-1 opacity-100" />
                 <p className="text-sm text-gray-200">

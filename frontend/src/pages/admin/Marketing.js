@@ -57,7 +57,14 @@ export default function AdminMarketing() {
         body: body.trim(),
         recipient_scope: 'all_users',
       });
-      setSuccess(`Sent to ${data.sent_count} of ${data.recipient_count} recipients.`);
+      if (data.failed_count > 0) {
+        const failedPreview = Array.isArray(data.failed_recipients) && data.failed_recipients.length
+          ? ` Failed: ${data.failed_recipients.join(', ')}${data.failed_count > data.failed_recipients.length ? ', ...' : ''}`
+          : '';
+        setError(`Sent to ${data.sent_count} of ${data.recipient_count} recipients. ${data.failed_count} failed after retrying.${failedPreview}`);
+      } else {
+        setSuccess(`Sent to all ${data.recipient_count} recipients.`);
+      }
       setSubject('');
       setBody('');
       setConfirmTyped('');

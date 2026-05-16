@@ -1,5 +1,6 @@
 import { Button } from '../components/ui/button';
 import { Music, RefreshCw, Wrench } from 'lucide-react';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 export default function Maintenance({ message = 'We are updating our servers right now. Please check back soon.' }) {
   return (
@@ -29,7 +30,7 @@ export default function Maintenance({ message = 'We are updating our servers rig
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
-          <a href="mailto:support@therecordbase.com">
+          <a href={SUPPORT_CENTER_URL}>
             <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
               Contact support
             </Button>

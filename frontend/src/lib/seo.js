@@ -1,4 +1,5 @@
 import { buildPublicSiteUrl } from './backendUrl';
+import { SUPPORT_CENTER_URL, SUPPORT_EMAIL } from './support';
 
 export const SEO_SITE_NAME = 'The Record Base';
 export const SEO_SITE_URL = 'https://therecordbase.com';
@@ -30,8 +31,8 @@ export function createOrganizationSchema() {
       {
         '@type': 'ContactPoint',
         contactType: 'customer support',
-        email: 'support@therecordbase.com',
-        url: buildSeoUrl('/contact'),
+        email: SUPPORT_EMAIL,
+        url: SUPPORT_CENTER_URL,
       },
       {
         '@type': 'ContactPoint',

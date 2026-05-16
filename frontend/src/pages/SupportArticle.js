@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, ShieldCheck } from 'lucide-react';
 import { publicAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { Button } from '../components/ui/button';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createArticleSchema, createBreadcrumbSchema } from '../lib/seo';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 export default function SupportArticle() {
   const { slug } = useParams();
@@ -66,7 +67,7 @@ export default function SupportArticle() {
       <div className="relative">
         <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
           <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-            <Link to="/support" className="flex items-center gap-3">
+            <a href={SUPPORT_CENTER_URL} className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0070f3]">
                 <BookOpen className="h-5 w-5 text-white" />
               </div>
@@ -74,13 +75,13 @@ export default function SupportArticle() {
                 <span className="font-unbounded text-base font-bold text-white">Support Center</span>
                 <p className="text-[11px] uppercase tracking-[0.22em] text-gray-500">Article</p>
               </div>
-            </Link>
-            <Link to="/support">
+            </a>
+            <a href={SUPPORT_CENTER_URL}>
               <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
                 <ArrowLeft className="mr-2 h-4 w-4" />
                 Back to Support
               </Button>
-            </Link>
+            </a>
           </div>
         </header>
 

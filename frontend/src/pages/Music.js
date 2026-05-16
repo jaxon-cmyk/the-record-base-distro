@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasVideoDistributionAccess } from '../lib/entitlements';
+import { hasArtistRosterAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import TrackList from '../components/TrackList';
@@ -12,7 +12,7 @@ import {
 } from '../components/ui/select';
 import { 
   Disc, Search, Filter, Loader2, Calendar,
-  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2, Video
+  CheckCircle2, Clock, XCircle, FileText, Trash2, Info, Pencil, Link2, Video, Users
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -31,10 +31,47 @@ const statusConfig = {
   deleted: { label: 'Deleted', color: 'badge-rejected', icon: XCircle }
 };
 
+const normalizeArtistFilterKey = (value = '') => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'unknown-artist';
+
+const getReleaseArtistFilterMeta = (release) => {
+  const assignedName = String(release?.assigned_artist_name || '').trim();
+  const assignedKey = String(release?.assigned_artist_key || '').trim();
+  if (assignedName || assignedKey) {
+    return {
+      key: assignedKey || normalizeArtistFilterKey(assignedName),
+      name: assignedName || assignedKey,
+    };
+  }
+
+  const primaryArtists = Array.isArray(release?.primary_artists) ? release.primary_artists : [];
+  const firstArtist = primaryArtists
+    .map((artist) => (typeof artist === 'string' ? artist : artist?.name))
+    .map((name) => String(name || '').trim())
+    .find(Boolean);
+  return {
+    key: normalizeArtistFilterKey(firstArtist || 'Unknown Artist'),
+    name: firstArtist || 'Unknown Artist',
+  };
+};
+
+const sortReleasesForRoster = (items, selectedArtistKey) => {
+  const copy = [...items];
+  return copy.sort((a, b) => {
+    if (selectedArtistKey === 'all') {
+      const artistCompare = getReleaseArtistFilterMeta(a).name.localeCompare(getReleaseArtistFilterMeta(b).name);
+      if (artistCompare !== 0) return artistCompare;
+    }
+    const aDate = String(a.release_date || a.created_at || '');
+    const bDate = String(b.release_date || b.created_at || '');
+    return bDate.localeCompare(aDate);
+  });
+};
+
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
+  const canUseArtistRoster = hasArtistRosterAccess(user);
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -45,6 +82,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const [checkoutLoadingKey, setCheckoutLoadingKey] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [artistFilter, setArtistFilter] = useState('all');
   const [viewMode, setViewMode] = useState('list');
   const [successMessage, setSuccessMessage] = useState(location.state?.successMessage || '');
   const [errorMessage, setErrorMessage] = useState('');
@@ -232,13 +270,47 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     }
   };
 
-  const filteredReleases = releases.filter((r) =>
-    ((r.distribution_mode || 'music').toLowerCase() === catalogType) &&
+  const catalogReleases = useMemo(
+    () => releases.filter((release) => (release.distribution_mode || 'music').toLowerCase() === catalogType),
+    [catalogType, releases],
+  );
+  const artistOptions = useMemo(() => {
+    const artistMap = new Map();
+    catalogReleases.forEach((release) => {
+      const meta = getReleaseArtistFilterMeta(release);
+      if (!artistMap.has(meta.key)) {
+        artistMap.set(meta.key, {
+          ...meta,
+          count: 0,
+          distributed: 0,
+          draft: 0,
+        });
+      }
+      const current = artistMap.get(meta.key);
+      current.count += 1;
+      if ((release.status || '').toLowerCase() === 'distributed') current.distributed += 1;
+      if ((release.status || '').toLowerCase() === 'draft') current.draft += 1;
+    });
+    return Array.from(artistMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [catalogReleases]);
+  const selectedArtistMeta = artistOptions.find((artist) => artist.key === artistFilter) || null;
+  const showArtistFilter = canUseArtistRoster && artistOptions.length > 1;
+
+  useEffect(() => {
+    if (artistFilter === 'all') return;
+    if (!artistOptions.some((artist) => artist.key === artistFilter)) {
+      setArtistFilter('all');
+    }
+  }, [artistFilter, artistOptions]);
+
+  const filteredReleases = sortReleasesForRoster(catalogReleases.filter((r) =>
+    (artistFilter === 'all' || getReleaseArtistFilterMeta(r).key === artistFilter) &&
     (
       (r.title || '').toLowerCase().includes(search.toLowerCase()) ||
+      (r.assigned_artist_name || '').toLowerCase().includes(search.toLowerCase()) ||
       (r.primary_artists || []).some((a) => (a || '').toLowerCase().includes(search.toLowerCase()))
     )
-  );
+  ), artistFilter);
   const calendarGroups = useMemo(() => {
     const groups = {};
     filteredReleases.forEach((release) => {
@@ -521,6 +593,43 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
           </div>
         )}
 
+        {showArtistFilter && (
+          <div className="mb-6 rounded-lg border border-white/10 bg-surface p-4">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#0070f3]/15">
+                  <Users className="h-5 w-5 text-[#66a8ff]" />
+                </div>
+                <div>
+                  <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Artist Roster</p>
+                  <h2 className="mt-1 font-unbounded text-base text-white">
+                    {artistFilter === 'all' ? 'All artists' : selectedArtistMeta?.name || 'Selected artist'}
+                  </h2>
+                  <p className="mt-1 text-sm text-gray-400">
+                    {artistFilter === 'all'
+                      ? 'Switch between artists on your label plan and keep each catalog view focused.'
+                      : `${selectedArtistMeta?.count || 0} release${selectedArtistMeta?.count === 1 ? '' : 's'} in this artist view.`}
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-2 text-sm text-gray-300 sm:grid-cols-3 lg:min-w-[420px]">
+                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Artists</p>
+                  <p className="mt-1 text-white">{artistOptions.length}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Visible</p>
+                  <p className="mt-1 text-white">{filteredReleases.length}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                  <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Sorted</p>
+                  <p className="mt-1 text-white">{artistFilter === 'all' ? 'By artist' : 'By date'}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row gap-4 mb-6">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -532,6 +641,24 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
               data-testid="search-input"
             />
           </div>
+          {showArtistFilter && (
+            <Select value={artistFilter} onValueChange={setArtistFilter}>
+              <SelectTrigger className="w-full sm:w-64 bg-surface border-white/10 text-white" data-testid="artist-filter">
+                <Users className="w-4 h-4 mr-2" />
+                <SelectValue placeholder="Filter by artist" />
+              </SelectTrigger>
+              <SelectContent className="bg-surface border-white/10">
+                <SelectItem value="all" className="text-white">
+                  All Artists ({artistOptions.reduce((sum, artist) => sum + artist.count, 0)})
+                </SelectItem>
+                {artistOptions.map((artist) => (
+                  <SelectItem key={artist.key} value={artist.key} className="text-white">
+                    {artist.name} ({artist.count})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-full sm:w-48 bg-surface border-white/10 text-white" data-testid="status-filter">
               <Filter className="w-4 h-4 mr-2" />

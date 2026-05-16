@@ -5,7 +5,6 @@ import {
   ArrowRight,
   BookOpen,
   LifeBuoy,
-  Mail,
   MessageSquare,
   ShieldCheck,
   Sparkles,
@@ -16,6 +15,7 @@ import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
+import { SUPPORT_CENTER_URL, buildSupportMailto, SUPPORT_EMAIL } from '../lib/support';
 
 const SUPPORT_DESK_ROLES = new Set(['owner', 'admin', 'support_agent', 'qc_officer']);
 
@@ -78,12 +78,11 @@ export default function Support() {
   const components = Array.isArray(overview.components) ? overview.components : [];
   const hasPrivateTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
   const hasSupportDeskAccess = SUPPORT_DESK_ROLES.has(user?.role);
-  const ticketHref = hasSupportDeskAccess ? '/admin/tickets' : '/support/new';
-  const ticketButtonLabel = hasSupportDeskAccess ? 'Open Ticket Desk' : 'Open Private Ticket';
-  const ticketTitle = hasSupportDeskAccess ? 'Support ticket desk' : 'Private support tickets';
+  const ticketButtonLabel = hasSupportDeskAccess ? 'Open Zoho Desk' : 'Submit a Ticket';
+  const ticketTitle = hasSupportDeskAccess ? 'Zoho ticket desk' : 'Support tickets';
   const ticketBody = hasSupportDeskAccess
-    ? 'Jump straight into the admin support ticket queue from the support center.'
-    : 'Signed-in users can send account-specific or release-specific issues through the private ticket system.';
+    ? 'Open the Zoho-hosted support desk that now owns ticket intake.'
+    : 'Submit account-specific or release-specific issues through the hosted support center.';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -128,10 +127,10 @@ export default function Support() {
               </p>
 
               <div className="mt-8 flex flex-wrap gap-3">
-                <a href="mailto:support@therecordbase.com">
+                <a href={SUPPORT_CENTER_URL}>
                   <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                    <Mail className="mr-2 h-4 w-4" />
-                    Email Support
+                    <MessageSquare className="mr-2 h-4 w-4" />
+                    Submit a Ticket
                   </Button>
                 </a>
                 <Link to="/status">
@@ -177,7 +176,7 @@ export default function Support() {
                   Secure by default
                 </p>
                 <p className="mt-2 leading-6 text-gray-300">
-                  Support articles are public, but account-specific issues still stay behind the private portal.
+                  Support articles are public, and ticket intake now runs through the hosted Zoho support center.
                 </p>
               </div>
             </div>
@@ -242,20 +241,24 @@ export default function Support() {
               </div>
 
               <div className="space-y-3">
-                <a href="mailto:support@therecordbase.com" className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
-                  <p className="text-sm font-semibold text-white">Support Email</p>
-                  <p className="mt-1 text-sm text-gray-400">Best for account help, release questions, and product support.</p>
+                <a href={SUPPORT_CENTER_URL} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
+                  <p className="text-sm font-semibold text-white">Support Center</p>
+                  <p className="mt-1 text-sm text-gray-400">Best for account help, release questions, product support, and ticket tracking.</p>
                 </a>
                 {hasPrivateTicketAccess && (
-                  <Link to={ticketHref} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
+                  <a href={SUPPORT_CENTER_URL} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
                     <p className="text-sm font-semibold text-white">{ticketTitle}</p>
                     <p className="mt-1 text-sm text-gray-400">{ticketBody}</p>
                     <div className="mt-4 flex items-center gap-1 text-sm font-medium text-[#66a8ff]">
                       {ticketButtonLabel}
                       <ArrowRight className="h-4 w-4" />
                     </div>
-                  </Link>
+                  </a>
                 )}
+                <a href={buildSupportMailto()} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
+                  <p className="text-sm font-semibold text-white">Email Support</p>
+                  <p className="mt-1 text-sm text-gray-400">{SUPPORT_EMAIL}</p>
+                </a>
                 <a href="mailto:corporate@therecordbase.com" className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
                   <p className="text-sm font-semibold text-white">Corporate Inquiries</p>
                   <p className="mt-1 text-sm text-gray-400">Best for business development, enterprise setups, and partnerships.</p>

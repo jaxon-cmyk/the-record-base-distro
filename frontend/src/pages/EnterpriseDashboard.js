@@ -60,6 +60,7 @@ import TaxComplianceModule from '../components/TaxComplianceModule';
 import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { EnterpriseShell } from '../components/EnterpriseShell';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 const sectionMeta = {
   overview: {
@@ -1586,12 +1587,12 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               Tools
             </Button>
           </Link>
-          <Link to="/support">
+          <a href={SUPPORT_CENTER_URL}>
             <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
               <Clock className="mr-2 h-4 w-4 text-[#0070f3]" />
               Support
             </Button>
-          </Link>
+          </a>
         </div>
       </motion.div>
 

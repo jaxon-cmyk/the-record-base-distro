@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { Mail, Music } from 'lucide-react';
+import { ExternalLink, Mail, Music } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 export function SiteFooter() {
   const navigate = useNavigate();
@@ -80,9 +81,9 @@ export function SiteFooter() {
         <div className="mt-8 flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Support</p>
-            <a href="mailto:support@therecordbase.com" className="mt-1 inline-flex items-center gap-2 text-sm text-gray-200 hover:text-white">
-              <Mail className="h-4 w-4 text-[#66a8ff]" />
-              support@therecordbase.com
+            <a href={SUPPORT_CENTER_URL} className="mt-1 inline-flex items-center gap-2 text-sm text-gray-200 hover:text-white">
+              <ExternalLink className="h-4 w-4 text-[#66a8ff]" />
+              Open Support Center
             </a>
           </div>
           <div>

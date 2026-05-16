@@ -35,6 +35,7 @@ import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAcce
 import { getBackendBaseUrl } from '../lib/backendUrl';
 import { paymentsAPI } from '../lib/api';
 import { toast } from './ui/sonner';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
@@ -360,7 +361,7 @@ export function Layout({ children }) {
       { path: '/tools', label: 'Tools', icon: Wrench },
       { path: '/team', label: 'Team', icon: Users, requiresLabel: true },
       { path: '/enterprise/artists', label: 'Artists', icon: Users, requiresRoster: true },
-      { path: '/support', label: 'Support', icon: HelpCircle },
+      { path: '/support', label: 'Support', icon: HelpCircle, externalUrl: SUPPORT_CENTER_URL },
     ];
     return isViewer
       ? baseItems.filter((item) => ['/dashboard', '/music', '/videos', '/bank'].includes(item.path))
@@ -431,6 +432,11 @@ export function Layout({ children }) {
   };
 
   const handleNavClick = (item, e) => {
+    if (item.externalUrl) {
+      e.preventDefault();
+      window.location.href = item.externalUrl;
+      return true;
+    }
     if (item.requiresLabel && !isLabelPlan) {
       e.preventDefault();
       setUpgradeModalOpen(true);

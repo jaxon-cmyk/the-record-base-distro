@@ -6,6 +6,7 @@ import { Button } from '../components/ui/button';
 import { statusAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 const toneStyles = {
   success: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-200',
@@ -79,9 +80,9 @@ export default function Status() {
               </div>
             </Link>
             <div className="flex items-center gap-3">
-              <Link to="/support" className="text-sm text-gray-400 transition-colors hover:text-white">
+              <a href={SUPPORT_CENTER_URL} className="text-sm text-gray-400 transition-colors hover:text-white">
                 Support
-              </Link>
+              </a>
               <Link to="/contact" className="text-sm text-gray-400 transition-colors hover:text-white">
                 Contact
               </Link>
@@ -233,15 +234,15 @@ export default function Status() {
                 </div>
               </div>
               <p className="mt-4 text-sm leading-7 text-gray-300">
-                Open the secure support portal for tickets, articles, and account-specific help. Private threads stay attached to your login.
+                Open the hosted support portal for tickets, articles, and account-specific help.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
-                <Link to="/support">
+                <a href={SUPPORT_CENTER_URL}>
                   <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                     Open Support
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
-                </Link>
+                </a>
                 <Link to="/contact">
                   <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
                     Contact Us
@@ -265,7 +266,7 @@ export default function Status() {
                   'Compliance files are encrypted and access-controlled.',
                   'Owner-only tools stay behind authenticated admin routes.',
                   'Status output is sanitized for public viewing.',
-                  'Support tickets remain private to the signed-in account.',
+                  'Support ticket intake runs through the hosted support center.',
                 ].map((item) => (
                   <div key={item} className="rounded-2xl border border-white/10 bg-surface-elevated p-4 text-sm text-gray-300">
                     {item}

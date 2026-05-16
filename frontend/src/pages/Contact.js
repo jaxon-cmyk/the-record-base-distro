@@ -5,6 +5,7 @@ import { SiteFooter } from '../components/SiteFooter';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
+import { SUPPORT_CENTER_URL } from '../lib/support';
 
 export default function Contact() {
   useDocumentMeta({
@@ -45,12 +46,12 @@ export default function Contact() {
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0070f3]/15">
                 <MessageSquare className="h-5 w-5 text-[#66a8ff]" />
               </div>
-              <h2 className="mt-4 font-unbounded text-xl text-white">Support Email</h2>
+              <h2 className="mt-4 font-unbounded text-xl text-white">Support Center</h2>
               <p className="mt-2 text-sm leading-6 text-gray-400">
-                Best for account help, release questions, and product support.
+                Best for account help, release questions, product support, and ticket tracking.
               </p>
-              <a href="mailto:support@therecordbase.com" className="mt-4 inline-flex text-sm font-medium text-white hover:text-[#66a8ff]">
-                support@therecordbase.com
+              <a href={SUPPORT_CENTER_URL} className="mt-4 inline-flex text-sm font-medium text-white hover:text-[#66a8ff]">
+                Open support.therecordbase.com
               </a>
             </div>
 
@@ -81,14 +82,14 @@ export default function Contact() {
               <p className="font-medium text-white">Need immediate help?</p>
             </div>
             <p className="mt-2 text-sm leading-6 text-gray-400">
-              Logged-in users can also open a support ticket from the dashboard for release-specific or account-specific issues.
+              Open the support center to submit a ticket for release-specific or account-specific issues.
             </p>
             <div className="mt-4">
-              <Link to="/support">
+              <a href={SUPPORT_CENTER_URL}>
                 <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                   Open Support Center
                 </Button>
-              </Link>
+              </a>
             </div>
           </div>
         </div>
