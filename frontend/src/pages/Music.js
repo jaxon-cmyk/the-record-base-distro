@@ -59,13 +59,11 @@ const getReleaseArtistFilterMeta = (release) => {
 const sortReleasesForRoster = (items, selectedArtistKey) => {
   const copy = [...items];
   return copy.sort((a, b) => {
-    if (selectedArtistKey === 'all') {
-      const artistCompare = getReleaseArtistFilterMeta(a).name.localeCompare(getReleaseArtistFilterMeta(b).name);
-      if (artistCompare !== 0) return artistCompare;
-    }
     const aDate = String(a.release_date || a.created_at || '');
     const bDate = String(b.release_date || b.created_at || '');
-    return bDate.localeCompare(aDate);
+    const dateCompare = bDate.localeCompare(aDate);
+    if (dateCompare !== 0) return dateCompare;
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''));
   });
 };
 
@@ -625,7 +623,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                 </div>
                 <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
                   <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Sorted</p>
-                  <p className="mt-1 text-white">{artistFilter === 'all' ? 'By artist' : 'By date'}</p>
+                  <p className="mt-1 text-white">Newest first</p>
                 </div>
               </div>
             </div>
