@@ -14053,7 +14053,7 @@ YOUTUBE_CONTENT_ID_PARTNER_EMAIL = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_E
 YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK = (os.environ.get("YOUTUBE_CONTENT_ID_PARTNER_WEBHOOK") or "").strip() or None
 SOURCEAUDIO_BASE_URL = (os.environ.get("SOURCEAUDIO_BASE_URL") or "https://therecordbase.sourceaudio.com").strip().rstrip("/")
 SOURCEAUDIO_API_TOKEN = (os.environ.get("SOURCEAUDIO_API_TOKEN") or os.environ.get("SOURCEAUDIO_TOKEN") or "").strip()
-SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claim").strip() or "/api/contentid/claim"
+SOURCEAUDIO_CLAIMS_ENDPOINT = (os.environ.get("SOURCEAUDIO_CLAIMS_ENDPOINT") or "/api/contentid/claims").strip() or "/api/contentid/claims"
 SOURCEAUDIO_IMPORT_FORMATS = (os.environ.get("SOURCEAUDIO_IMPORT_FORMATS") or "mp3").strip()
 SOURCEAUDIO_IMPORT_ONCOMPLETE = (os.environ.get("SOURCEAUDIO_IMPORT_ONCOMPLETE") or "jaxon@therecordbase.com").strip()
 SOURCEAUDIO_IMPORT_AUTO_PUBLISH = (os.environ.get("SOURCEAUDIO_IMPORT_AUTO_PUBLISH") or "true").strip().lower() in {"1", "true", "yes", "on"}
@@ -25193,12 +25193,58 @@ def _sourceaudio_track_id_from_case(case_doc: dict) -> Optional[int]:
 
 
 async def sourceaudio_claims_request(payload: dict) -> Any:
-    endpoint = SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") or "/api/contentid/claim"
-    fallback_endpoint = "/api/contentid/claims" if endpoint == "/api/contentid/claim" else "/api/contentid/claim"
-    try:
-        return await sourceaudio_request(endpoint, payload)
-    except HTTPException:
-        return await sourceaudio_request(fallback_endpoint, payload)
+    def _normalize_claims_response(response: Any) -> Any:
+        if not isinstance(response, dict):
+            return response
+        normalized = dict(response)
+        claims = normalized.get("claim")
+        if claims is None:
+            claims = normalized.get("claims")
+        if claims is None:
+            claims = []
+        elif isinstance(claims, dict):
+            claims = [claims]
+        elif not isinstance(claims, list):
+            claims = []
+        normalized["claim"] = claims
+        normalized["claims"] = claims
+        return normalized
+
+    def _claim_count(response: Any) -> int:
+        if not isinstance(response, dict):
+            return 0
+        claims = response.get("claim")
+        if claims is None:
+            claims = response.get("claims")
+        if isinstance(claims, list):
+            return len(claims)
+        if isinstance(claims, dict):
+            return 1
+        return 0
+
+    configured_endpoint = SOURCEAUDIO_CLAIMS_ENDPOINT.rstrip("/") or "/api/contentid/claims"
+    endpoints = list(dict.fromkeys([
+        configured_endpoint,
+        "/api/contentid/claims",
+        "/api/contentid/claim",
+    ]))
+    first_empty_response = None
+    first_error = None
+    for endpoint in endpoints:
+        try:
+            response = await sourceaudio_request(endpoint, payload)
+        except HTTPException as exc:
+            first_error = first_error or exc
+            continue
+        normalized = _normalize_claims_response(response)
+        if _claim_count(normalized) > 0:
+            return normalized
+        first_empty_response = first_empty_response or normalized
+    if first_empty_response is not None:
+        return first_empty_response
+    if first_error:
+        raise first_error
+    return {"claim": [], "claims": [], "res": {"count": 0}}
 
 
 @api_router.post("/tools/content-id/claims/query")

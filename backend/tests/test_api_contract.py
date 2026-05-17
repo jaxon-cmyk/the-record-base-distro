@@ -4866,3 +4866,34 @@ def test_serialize_artist_site_builds_public_url_and_normalizes_status():
     assert serialized["payment_status"] == "paid"
     assert serialized["active"] is True
     assert serialized["owner_user_id"] == "507f1f77bcf86cd799439016"
+
+
+def test_sourceaudio_claims_request_falls_back_when_configured_endpoint_is_empty(monkeypatch):
+    calls = []
+
+    async def fake_sourceaudio_request(endpoint, payload):
+        calls.append((endpoint, payload))
+        if endpoint == "/api/contentid/claim":
+            return {"claim": [], "res": {"count": 0}}
+        if endpoint == "/api/contentid/claims":
+            return {
+                "claim": {
+                    "claim_id": "claim-1",
+                    "video_id": "video-1",
+                    "channel_id": "channel-1",
+                    "track_id": 7640946,
+                    "released": 0,
+                },
+                "res": {"count": 1},
+            }
+        raise AssertionError(f"Unexpected endpoint {endpoint}")
+
+    monkeypatch.setattr(server, "SOURCEAUDIO_CLAIMS_ENDPOINT", "/api/contentid/claim")
+    monkeypatch.setattr(server, "sourceaudio_request", fake_sourceaudio_request)
+
+    result = asyncio.run(server.sourceaudio_claims_request({"track_id": 7640946}))
+
+    assert [endpoint for endpoint, _payload in calls] == ["/api/contentid/claim", "/api/contentid/claims"]
+    assert calls[0][1] == {"track_id": 7640946}
+    assert result["claim"] == result["claims"]
+    assert result["claim"][0]["claim_id"] == "claim-1"
