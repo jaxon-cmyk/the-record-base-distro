@@ -11507,6 +11507,9 @@ def build_ticket_ai_source(ticket: dict, messages: List[dict]) -> dict:
 
 
 def build_ticket_ai_fallback(ticket: dict, messages: List[dict]) -> dict:
+    def _message_contains(terms: List[str]) -> bool:
+        return any(term in text for term in terms)
+
     text = " ".join([
         ticket.get("subject") or "",
         ticket.get("message") or "",
@@ -11517,64 +11520,112 @@ def build_ticket_ai_fallback(ticket: dict, messages: List[dict]) -> dict:
     priority = normalize_ticket_priority(ticket.get("priority"), category)
     status = normalize_ticket_status(ticket.get("status"))
     summary = "Ticket needs staff review."
+    missing_information: List[str] = []
+    signal_notes: List[str] = []
 
-    if any(term in text for term in ["manager", "supervisor", "someone higher", "escalate"]):
-        category = "label_enterprise"
-        department = "Label / Enterprise Support"
+    has_manager_request = _message_contains(["manager", "supervisor", "someone higher", "escalate", "escalation"])
+    has_account_access_signal = _message_contains(["login", "log in", "password", "email", "account", "access", "invite", "team", "verification", "locked out", "2fa", "two factor"])
+
+    if category == "account_access" or has_account_access_signal:
+        category = "account_access"
+        department = "Account Access"
+        priority = "high" if has_manager_request else priority
+        status = "escalated" if has_manager_request else "triaged"
+        summary = "Ticket appears related to account access, login, verification, team access, or account settings."
+        signal_notes.append("Account access language found in the ticket or existing routing.")
+        missing_information.extend([
+            "Confirm the account email and artist/account name.",
+            "Ask what action the artist cannot complete: login, verification, invite, email change, or settings update.",
+            "Do not ask for passwords, full payment details, or private security codes.",
+        ])
+    elif has_manager_request:
+        category = category if category != "general" else "label_enterprise"
+        department = normalize_ticket_department(None, category)
         priority = "high"
         status = "escalated"
-        summary = "Artist is asking to be routed to a manager or higher-level support."
-    elif any(term in text for term in ["reject", "rejected", "store", "spotify", "apple", "tiktok"]):
+        summary = "Artist is asking for escalation or a manager review; keep the current support context attached."
+        signal_notes.append("Escalation language found in the latest thread.")
+    elif _message_contains(["reject", "rejected", "store", "spotify", "apple", "tiktok"]):
         category = "store_rejection"
         department = "Store Rejections"
         priority = "high"
         status = "triaged"
         summary = "Ticket appears related to a store or platform issue."
-    elif any(term in text for term in ["payout", "withdraw", "bank", "royalt", "money"]):
+        missing_information.extend(["Exact store/platform name.", "Exact rejection or display message.", "Release title, UPC, or store link."])
+    elif _message_contains(["payout", "withdraw", "bank", "royalt", "money"]):
         category = "payouts"
         department = "Payments & Royalties"
         priority = "high"
         status = "finance_review"
         summary = "Ticket appears related to payouts, royalties, or banking."
-    elif any(term in text for term in ["content id", "claim", "copyright", "whitelist"]):
+        missing_information.extend(["Payout period or statement date.", "Whether the payout profile/tax details are complete.", "Any visible payout error text."])
+    elif _message_contains(["content id", "claim", "copyright", "whitelist"]):
         category = "content_id"
         department = "Content ID"
         priority = "high"
         status = "trust_review"
         summary = "Ticket appears related to Content ID, copyright, or claims."
-    elif any(term in text for term in ["move", "migrate", "distrokid", "tunecore", "unitedmasters", "too lost"]):
+        missing_information.extend(["Claim or video URL.", "Rights/ownership confirmation.", "Whether the artist wants release, dispute, or whitelist review."])
+    elif _message_contains(["move", "migrate", "distrokid", "tunecore", "unitedmasters", "too lost"]):
         category = "migration"
         department = "Catalog Migration"
         priority = "high"
         status = "triaged"
         summary = "Ticket appears related to catalog migration."
+        missing_information.extend(["Current distributor.", "Catalog size.", "Whether UPCs/ISRCs must be preserved.", "Target migration date."])
+    elif category != "general":
+        summary = f"Ticket is already routed to {department}; review the thread and confirm the next action before replying."
+        signal_notes.append("Using the existing ticket category because no stronger conflicting signal was found.")
 
     artist_name = ticket.get("user_name") or "there"
     release = ticket.get("release_context") or {}
     release_title = release.get("title") or "this"
-    drafts = [
-        {
-            "label": "Ask clarifying question",
-            "body": (
-                f"Hi {artist_name},\n\n"
-                "I can help route this to the right person. Can you tell me what this is about: release issue, payout, account access, catalog migration, store rejection, or label/enterprise support?\n\n"
-                "Once I know the reason, I will assign it to the right team."
-            ),
-        },
-        {
-            "label": "Escalation acknowledgement",
-            "body": (
-                f"Hi {artist_name},\n\n"
-                "I can escalate this for review. I am moving the ticket to the right support queue now and will keep the thread updated here.\n\n"
-                f"If this is tied to {release_title} release, I will keep that context attached."
-            ),
-        },
-    ]
+    drafts = []
+    if category == "account_access":
+        drafts.extend([
+            {
+                "label": "Account access verification",
+                "body": (
+                    f"Hi {artist_name},\n\n"
+                    "I can help with the account access issue. To keep the account secure, please confirm the account email, artist/account name, and what you are trying to access or change.\n\n"
+                    "Please do not send passwords, full payment details, or private security codes here."
+                ),
+            },
+            {
+                "label": "Account escalation acknowledgement",
+                "body": (
+                    f"Hi {artist_name},\n\n"
+                    "I am escalating this inside the Account Access queue so the right person can review the login or account permissions issue with the proper context.\n\n"
+                    "I will keep this ticket open and update you here with the next step."
+                ),
+            },
+        ])
+    else:
+        drafts.extend([
+            {
+                "label": "Focused clarification",
+                "body": (
+                    f"Hi {artist_name},\n\n"
+                    f"I am reviewing this under {department}. Can you send the specific detail that is blocking you right now, plus any screenshot, link, UPC, ISRC, or error message tied to the issue?\n\n"
+                    "Once I have that, I can take the next step without making you repeat the whole situation."
+                ),
+            },
+            {
+                "label": "Escalation acknowledgement",
+                "body": (
+                    f"Hi {artist_name},\n\n"
+                    f"I can escalate this for review. I am keeping it in {department} with the ticket context attached and will update this thread when we have the next step.\n\n"
+                    f"If this is tied to {release_title} release, I will keep that context attached."
+                ),
+            },
+        ])
     if category == "store_rejection":
         drafts.insert(0, {
             "label": "Store details needed",
             "body": f"Hi {artist_name},\n\nPlease send the exact store message and the platform name so we can compare it against the release metadata and determine the next step.",
         })
+    if not missing_information:
+        missing_information.append("Confirm the exact blocker, affected account/release, and any error text or screenshots.")
 
     return {
         "summary": summary,
@@ -11583,9 +11634,12 @@ def build_ticket_ai_fallback(ticket: dict, messages: List[dict]) -> dict:
         "suggested_priority": priority,
         "suggested_status": status,
         "confidence": "medium",
+        "signal_notes": signal_notes[:5],
+        "missing_information": missing_information[:5],
         "recommended_actions": [
-            "Review the suggested routing before applying it.",
-            "Insert and edit a draft reply before sending.",
+            f"Keep routing in {department} unless the agent sees a stronger mismatch.",
+            "Check whether the next reply should ask for verification details or confirm escalation.",
+            "Insert and edit a draft reply before sending; AI replies are not auto-sent.",
         ],
         "draft_replies": drafts[:3],
         "provider": "fallback",
@@ -11611,10 +11665,13 @@ async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
         system_prompt = (
             "You are TRB Desk AI Assist for a music distribution support team. Analyze the ticket and return JSON only.\n"
             "You help staff route tickets and draft replies, but you never auto-send.\n"
+            "Respect the existing ticket category when it is plausible. A manager request usually means escalate inside the current queue, not automatically label_enterprise.\n"
+            "For account access tickets, focus on secure verification, login/team access/email/settings problems, and never request passwords, full payment details, or security codes.\n"
             "Allowed categories: release_review, store_rejection, payouts, billing, content_id, youtube_oac, lyrics, account_access, migration, label_enterprise, general.\n"
             "Allowed statuses: triaged, waiting_on_staff, waiting_on_artist, waiting_on_store, engineering_needed, finance_review, trust_review, escalated, resolved.\n"
             "Allowed priorities: low, normal, high, urgent, release_blocking.\n"
-            "Return keys: summary, suggested_category, suggested_department, suggested_priority, suggested_status, confidence, recommended_actions, draft_replies.\n"
+            "Return keys: summary, suggested_category, suggested_department, suggested_priority, suggested_status, confidence, signal_notes, missing_information, recommended_actions, draft_replies.\n"
+            "signal_notes should explain the evidence you used. missing_information should list what the agent still needs from the artist or internal tools.\n"
             "draft_replies must be an array of 2-3 objects with label and body. Keep replies professional, concise, and specific to music distribution support.\n"
             "Do not invent facts. Ask for missing details when needed."
         )
@@ -11642,6 +11699,8 @@ async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
             "suggested_priority": priority,
             "suggested_status": status,
             "confidence": str(parsed.get("confidence") or "medium")[:40],
+            "signal_notes": [str(item)[:220] for item in (parsed.get("signal_notes") or [])[:5]],
+            "missing_information": [str(item)[:220] for item in (parsed.get("missing_information") or [])[:5]],
             "recommended_actions": [str(item)[:240] for item in (parsed.get("recommended_actions") or [])[:5]],
             "draft_replies": [
                 {

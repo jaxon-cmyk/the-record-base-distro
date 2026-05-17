@@ -178,7 +178,11 @@ export default function AdminTickets() {
     if (!selectedTicket) return supportReplyTemplates;
     const categoryMatches = supportReplyTemplates.filter((template) => template.category === selectedTicket.category);
     const generalTemplates = supportReplyTemplates.filter((template) => template.category === 'general');
-    return [...categoryMatches, ...generalTemplates.filter((template) => !categoryMatches.some((item) => item.key === template.key))];
+    const featuredTemplates = supportReplyTemplates.filter((template) => template.featured);
+
+    return [...categoryMatches, ...generalTemplates, ...featuredTemplates].filter(
+      (template, index, templates) => templates.findIndex((item) => item.key === template.key) === index
+    );
   }, [selectedTicket]);
 
   const insertTemplate = (template) => {
@@ -410,9 +414,30 @@ export default function AdminTickets() {
                       <p className="text-sm leading-6 text-gray-200">{aiAssist.summary}</p>
                       <div className="grid gap-2 text-xs text-gray-300">
                         {aiAssist.suggested_category && <p>Category: {getSupportCategory(aiAssist.suggested_category).label}</p>}
+                        {aiAssist.suggested_department && <p>Department: {aiAssist.suggested_department}</p>}
                         {aiAssist.suggested_priority && <p>Priority: {formatPriority(aiAssist.suggested_priority)}</p>}
                         {aiAssist.suggested_status && <p>Status: {getDeskStatus(aiAssist.suggested_status).label}</p>}
                       </div>
+                      {(aiAssist.signal_notes || []).length > 0 && (
+                        <div className="rounded-xl border border-white/10 bg-black/15 p-3">
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#9cc7ff]">Why AI thinks this</p>
+                          <div className="space-y-1">
+                            {(aiAssist.signal_notes || []).map((note) => (
+                              <p key={note} className="text-xs leading-5 text-gray-300">- {note}</p>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {(aiAssist.missing_information || []).length > 0 && (
+                        <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 p-3">
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-200">Still needed</p>
+                          <div className="space-y-1">
+                            {(aiAssist.missing_information || []).map((item) => (
+                              <p key={item} className="text-xs leading-5 text-amber-100/80">- {item}</p>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {(aiAssist.recommended_actions || []).length > 0 && (
                         <div className="space-y-1">
                           {(aiAssist.recommended_actions || []).map((action) => (
