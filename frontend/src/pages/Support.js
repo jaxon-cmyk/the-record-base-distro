@@ -1,32 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import {
-  ArrowRight,
-  BookOpen,
-  LifeBuoy,
-  MessageSquare,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+import { ArrowRight, BookOpen, Clock3, LifeBuoy, MessageSquare, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { publicAPI, statusAPI } from '../lib/api';
+import { Input } from '../components/ui/input';
+import { publicAPI, statusAPI, ticketsAPI } from '../lib/api';
 import { SiteFooter } from '../components/SiteFooter';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
-import { SUPPORT_CENTER_URL, buildSupportMailto, SUPPORT_EMAIL } from '../lib/support';
-
-const SUPPORT_DESK_ROLES = new Set(['owner', 'admin', 'support_agent', 'qc_officer']);
+import { getDeskStatus, getSupportCategory, supportCategories } from '../lib/supportDesk';
 
 export default function Support() {
   const { user } = useAuth();
   const [articles, setArticles] = useState([]);
+  const [tickets, setTickets] = useState([]);
   const [statusData, setStatusData] = useState(null);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const hasTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
+
   useDocumentMeta({
-    title: 'Support Center | The Record Base',
-    description: 'Browse public support articles, check live status, and contact the right team without logging in.',
+    title: 'TRB Desk | The Record Base Support',
+    description: 'Get music distribution support for releases, store rejections, payouts, Content ID, migration, labels, and account issues.',
     canonicalPath: '/support',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
@@ -36,53 +32,43 @@ export default function Support() {
 
   useEffect(() => {
     let active = true;
-
     const loadSupportData = async () => {
       try {
-        const [articleResult, statusResult] = await Promise.allSettled([
+        const requests = [
           publicAPI.getHelpArticles(),
           statusAPI.getSiteStatus(),
-        ]);
-
+        ];
+        if (hasTicketAccess) requests.push(ticketsAPI.getAll());
+        const [articleResult, statusResult, ticketResult] = await Promise.allSettled(requests);
         if (!active) return;
-
-        if (articleResult.status === 'fulfilled') {
-          setArticles(Array.isArray(articleResult.value.data) ? articleResult.value.data : []);
-        } else {
-          setArticles([]);
-        }
-
-        if (statusResult.status === 'fulfilled') {
-          setStatusData(statusResult.value.data || null);
-        } else {
-          setStatusData(null);
-        }
+        setArticles(articleResult.status === 'fulfilled' && Array.isArray(articleResult.value.data) ? articleResult.value.data : []);
+        setStatusData(statusResult.status === 'fulfilled' ? statusResult.value.data || null : null);
+        setTickets(ticketResult?.status === 'fulfilled' && Array.isArray(ticketResult.value.data) ? ticketResult.value.data : []);
       } catch (err) {
         console.error('Failed to load support center:', err);
       } finally {
-        if (active) {
-          setLoading(false);
-        }
+        if (active) setLoading(false);
       }
     };
-
     loadSupportData();
     const timer = window.setInterval(loadSupportData, 60000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [hasTicketAccess]);
 
+  const filteredArticles = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return articles;
+    return articles.filter((article) => {
+      const haystack = `${article.title || ''} ${article.summary || ''} ${article.category || ''}`.toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [articles, query]);
+
+  const openTickets = tickets.filter((ticket) => !['resolved', 'closed'].includes(ticket.status));
   const overview = statusData?.overview || {};
-  const components = Array.isArray(overview.components) ? overview.components : [];
-  const hasPrivateTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
-  const hasSupportDeskAccess = SUPPORT_DESK_ROLES.has(user?.role);
-  const ticketButtonLabel = hasSupportDeskAccess ? 'Open Zoho Desk' : 'Submit a Ticket';
-  const ticketTitle = hasSupportDeskAccess ? 'Zoho ticket desk' : 'Support tickets';
-  const ticketBody = hasSupportDeskAccess
-    ? 'Open the Zoho-hosted support desk that now owns ticket intake.'
-    : 'Submit account-specific or release-specific issues through the hosted support center.';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -97,42 +83,51 @@ export default function Support() {
                 <ShieldCheck className="h-5 w-5 text-white" />
               </div>
               <div>
-                <span className="font-unbounded text-base font-bold text-white">The Record Base</span>
+                <span className="font-unbounded text-base font-bold text-white">TRB Desk</span>
                 <p className="text-[11px] uppercase tracking-[0.22em] text-gray-500">Support</p>
               </div>
             </Link>
             <div className="flex items-center gap-3">
-              <Link to="/status" className="text-sm text-gray-400 transition-colors hover:text-white">
-                Status
-              </Link>
-              <Link to="/contact" className="text-sm text-gray-400 transition-colors hover:text-white">
-                Contact
-              </Link>
+              <Link to="/status" className="text-sm text-gray-400 transition-colors hover:text-white">Status</Link>
+              {hasTicketAccess && (
+                <Link to="/support/new">
+                  <Button size="sm" className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                    New Ticket
+                  </Button>
+                </Link>
+              )}
             </div>
           </div>
         </header>
 
         <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
-          <section className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
+          <section className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
             <div className="rounded-3xl border border-white/10 bg-surface p-8 shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-200">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#66a8ff]/20 bg-[#0070f3]/10 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-[#c7ddff]">
                 <LifeBuoy className="h-3.5 w-3.5" />
-                Public support
+                Music distribution support
               </div>
               <h1 className="font-unbounded text-3xl font-black tracking-tight sm:text-5xl">
-                Support Center
+                Support that understands the release.
               </h1>
               <p className="mt-4 max-w-3xl text-base leading-7 text-gray-300 sm:text-lg">
-                Browse help articles, check live service status, and reach the support team without logging in.
+                Open guided tickets for store rejections, release review, payouts, Content ID, migration, and account issues. TRB Desk keeps ticket context tied to your account and releases.
               </p>
-
               <div className="mt-8 flex flex-wrap gap-3">
-                <a href={SUPPORT_CENTER_URL}>
-                  <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                    <MessageSquare className="mr-2 h-4 w-4" />
-                    Submit a Ticket
-                  </Button>
-                </a>
+                {hasTicketAccess ? (
+                  <Link to="/support/new">
+                    <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                      <MessageSquare className="mr-2 h-4 w-4" />
+                      Start a Ticket
+                    </Button>
+                  </Link>
+                ) : (
+                  <Link to="/login">
+                    <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                      Log In for Ticket Support
+                    </Button>
+                  </Link>
+                )}
                 <Link to="/status">
                   <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
                     View Status
@@ -147,141 +142,152 @@ export default function Support() {
                   <Sparkles className="h-5 w-5 text-[#66a8ff]" />
                 </div>
                 <div>
-                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Status overview</p>
-                  <h2 className="font-unbounded text-xl text-white">What looks good right now</h2>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Desk overview</p>
+                  <h2 className="font-unbounded text-xl text-white">What gets routed where</h2>
                 </div>
               </div>
-
-              <div className="mt-5 rounded-2xl border border-white/10 bg-surface-elevated p-5">
-                <p className="text-sm text-gray-400">Quick summary</p>
-                <p className="mt-2 text-base leading-7 text-gray-200">
-                  {overview.summary || 'We are pulling the latest status details now.'}
-                </p>
+              <div className="mt-5 grid gap-3">
+                {[
+                  ['Release blockers', 'Reviewed first when release day is affected.'],
+                  ['Store issues', 'Routed with platform, rejection, and release context.'],
+                  ['Payouts', 'Sent to finance-aware support with account context.'],
+                ].map(([title, body]) => (
+                  <div key={title} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                    <p className="text-sm font-semibold text-white">{title}</p>
+                    <p className="mt-1 text-sm leading-6 text-gray-400">{body}</p>
+                  </div>
+                ))}
               </div>
-
-              <div className="mt-5">
-                <p className="text-sm font-semibold text-white">Working now</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {(overview.working || []).map((item) => (
-                    <span key={item} className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
-                      {item}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-5 rounded-2xl border border-white/10 bg-[#0070f3]/10 p-4 text-sm text-gray-200">
-                <p className="flex items-center gap-2 font-semibold text-white">
-                  <ShieldCheck className="h-4 w-4 text-[#9cc7ff]" />
-                  Secure by default
-                </p>
-                <p className="mt-2 leading-6 text-gray-300">
-                  Support articles are public, and ticket intake now runs through the hosted Zoho support center.
-                </p>
+              <div className="mt-5 rounded-2xl border border-white/10 bg-[#0070f3]/10 p-4 text-sm leading-6 text-gray-300">
+                {overview.summary || 'Public status and help center data are checked regularly.'}
               </div>
             </div>
           </section>
 
-          <section className="mt-8 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
-            <div className="rounded-3xl border border-white/10 bg-surface p-8">
-              <div className="flex items-center gap-3 mb-5">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0070f3]/15">
-                  <BookOpen className="h-5 w-5 text-[#66a8ff]" />
-                </div>
+          <section className="mt-8 grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
+            <div className="rounded-3xl border border-white/10 bg-surface p-6">
+              <div className="mb-5 flex items-center justify-between gap-4">
                 <div>
-                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Help center</p>
-                  <h2 className="font-unbounded text-xl text-white">Support Articles</h2>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Ticket paths</p>
+                  <h2 className="font-unbounded text-xl text-white">Start with the right queue.</h2>
                 </div>
               </div>
-
-              {loading ? (
-                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-6 text-gray-400">Loading articles...</div>
-              ) : articles.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/10 bg-surface-elevated p-6 text-gray-400">
-                  No help articles are published yet.
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {articles.map((article, index) => (
-                    <motion.div
-                      key={article.id}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3, delay: index * 0.05 }}
-                    >
-                      <Link
-                        to={`/support/articles/${article.slug}`}
-                        className="block rounded-2xl border border-white/10 bg-surface-elevated p-5 transition-colors hover:border-[#0070f3]/40"
-                      >
-                        <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff] mb-2">
-                          {(article.category || 'general').replace(/_/g, ' ')}
-                        </p>
-                        <h3 className="text-xl font-semibold text-white">{article.title}</h3>
-                        <p className="mt-3 text-sm leading-6 text-gray-400">{article.summary}</p>
-                        <div className="mt-4 flex items-center gap-1 text-sm font-medium text-[#66a8ff]">
-                          Read article
-                          <ArrowRight className="h-4 w-4" />
-                        </div>
-                      </Link>
-                    </motion.div>
-                  ))}
-                </div>
-              )}
+              <div className="grid gap-3">
+                {supportCategories.slice(0, 10).map((category) => (
+                  <Link
+                    key={category.key}
+                    to={hasTicketAccess ? `/support/new?category=${category.key}` : '/login'}
+                    className="rounded-2xl border border-white/10 bg-surface-elevated p-4 transition-colors hover:border-[#66a8ff]/35"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-white">{category.label}</p>
+                        <p className="mt-1 text-sm leading-6 text-gray-400">{category.description}</p>
+                      </div>
+                      <ArrowRight className="mt-1 h-4 w-4 text-[#66a8ff]" />
+                    </div>
+                  </Link>
+                ))}
+              </div>
             </div>
 
-            <div className="rounded-3xl border border-white/10 bg-surface p-8">
-              <div className="flex items-center gap-3 mb-5">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15">
-                  <MessageSquare className="h-5 w-5 text-emerald-300" />
-                </div>
-                <div>
-                  <p className="text-[11px] uppercase tracking-[0.2em] text-emerald-300">Need help fast?</p>
-                  <h2 className="font-unbounded text-xl text-white">Contact options</h2>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <a href={SUPPORT_CENTER_URL} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
-                  <p className="text-sm font-semibold text-white">Support Center</p>
-                  <p className="mt-1 text-sm text-gray-400">Best for account help, release questions, product support, and ticket tracking.</p>
-                </a>
-                {hasPrivateTicketAccess && (
-                  <a href={SUPPORT_CENTER_URL} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
-                    <p className="text-sm font-semibold text-white">{ticketTitle}</p>
-                    <p className="mt-1 text-sm text-gray-400">{ticketBody}</p>
-                    <div className="mt-4 flex items-center gap-1 text-sm font-medium text-[#66a8ff]">
-                      {ticketButtonLabel}
-                      <ArrowRight className="h-4 w-4" />
+            <div className="space-y-6">
+              {hasTicketAccess && (
+                <div className="rounded-3xl border border-white/10 bg-surface p-6">
+                  <div className="mb-5 flex items-center justify-between">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.2em] text-emerald-300">My tickets</p>
+                      <h2 className="font-unbounded text-xl text-white">Current support threads</h2>
                     </div>
-                  </a>
-                )}
-                <a href={buildSupportMailto()} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
-                  <p className="text-sm font-semibold text-white">Email Support</p>
-                  <p className="mt-1 text-sm text-gray-400">{SUPPORT_EMAIL}</p>
-                </a>
-                <a href="mailto:corporate@therecordbase.com" className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 hover:border-[#0070f3]/40">
-                  <p className="text-sm font-semibold text-white">Corporate Inquiries</p>
-                  <p className="mt-1 text-sm text-gray-400">Best for business development, enterprise setups, and partnerships.</p>
-                </a>
-              </div>
+                    <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
+                      {openTickets.length} open
+                    </span>
+                  </div>
 
-              <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-                <p className="text-sm font-semibold text-white">Service surfaces</p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  {components.length > 0 ? (
-                    components.map((component) => (
-                      <div key={component.key} className="rounded-xl border border-white/10 bg-black/20 px-3 py-2">
-                        <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">{component.label}</p>
-                        <p className="text-sm text-gray-200 mt-1">{component.status?.replace(/_/g, ' ')}</p>
-                      </div>
-                    ))
+                  {loading ? (
+                    <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5 text-sm text-gray-400">Loading tickets...</div>
+                  ) : tickets.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-white/10 bg-surface-elevated p-5 text-sm text-gray-400">
+                      No tickets yet. Start one from a support path and TRB Desk will keep the thread here.
+                    </div>
                   ) : (
-                    <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-300">
-                      Status details are loading.
+                    <div className="space-y-3">
+                      {tickets.slice(0, 5).map((ticket) => {
+                        const status = getDeskStatus(ticket.status);
+                        const category = getSupportCategory(ticket.category);
+                        return (
+                          <Link key={ticket.id} to={`/support/tickets/${ticket.id}`} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 transition-colors hover:border-[#66a8ff]/35">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">{category.label}</p>
+                                <h3 className="mt-1 font-semibold text-white">{ticket.subject}</h3>
+                                <p className="mt-2 line-clamp-1 text-sm text-gray-400">{ticket.last_message}</p>
+                              </div>
+                              <span className={`shrink-0 rounded-full border px-2 py-1 text-[11px] font-semibold ${status.pill}`}>
+                                {status.label}
+                              </span>
+                            </div>
+                          </Link>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
+              )}
+
+              <div className="rounded-3xl border border-white/10 bg-surface p-6">
+                <div className="mb-5 flex items-center gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0070f3]/15">
+                    <BookOpen className="h-5 w-5 text-[#66a8ff]" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#66a8ff]">Help center</p>
+                    <h2 className="font-unbounded text-xl text-white">Search articles</h2>
+                  </div>
+                </div>
+
+                <div className="relative mb-5">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+                  <Input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Search release, payout, Content ID, OAC..."
+                    className="border-white/10 bg-surface-elevated pl-10 text-white"
+                  />
+                </div>
+
+                {loading ? (
+                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5 text-sm text-gray-400">Loading articles...</div>
+                ) : filteredArticles.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-white/10 bg-surface-elevated p-5 text-sm text-gray-400">
+                    No matching articles yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredArticles.slice(0, 6).map((article, index) => (
+                      <motion.div key={article.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: index * 0.03 }}>
+                        <Link to={`/support/articles/${article.slug}`} className="block rounded-2xl border border-white/10 bg-surface-elevated p-4 transition-colors hover:border-[#66a8ff]/35">
+                          <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">{(article.category || 'general').replace(/_/g, ' ')}</p>
+                          <h3 className="mt-1 font-semibold text-white">{article.title}</h3>
+                          <p className="mt-2 line-clamp-2 text-sm leading-6 text-gray-400">{article.summary}</p>
+                        </Link>
+                      </motion.div>
+                    ))}
+                  </div>
+                )}
               </div>
+            </div>
+          </section>
+
+          <section className="mt-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <Clock3 className="h-5 w-5 text-[#66a8ff]" />
+                <p className="text-sm leading-6 text-gray-300">
+                  Tickets with release-day blockers, store rejections, payout issues, or active claims are routed with higher urgency.
+                </p>
+              </div>
+              <Link to="/status" className="text-sm font-medium text-[#9cc7ff] hover:text-white">View platform status</Link>
             </div>
           </section>
         </main>

@@ -11324,6 +11324,115 @@ async def get_ticket_thread(ticket: dict) -> List[dict]:
     }]
 
 
+TRB_DESK_STATUSES = {
+    "new",
+    "triaged",
+    "waiting_on_staff",
+    "waiting_on_artist",
+    "waiting_on_store",
+    "engineering_needed",
+    "finance_review",
+    "trust_review",
+    "escalated",
+    "resolved",
+    "closed",
+    "open",
+    "waiting_on_admin",
+    "waiting_on_user",
+}
+
+TRB_DESK_CATEGORY_DEPARTMENTS = {
+    "release_review": "Release Support",
+    "store_rejection": "Store Rejections",
+    "payouts": "Payments & Royalties",
+    "bank": "Payments & Royalties",
+    "billing": "Billing",
+    "content_id": "Content ID",
+    "youtube_oac": "YouTube / OAC",
+    "lyrics": "Lyrics",
+    "account_access": "Account Access",
+    "migration": "Catalog Migration",
+    "label_enterprise": "Label / Enterprise Support",
+    "general": "General Support",
+}
+
+
+def normalize_ticket_category(value: Optional[str]) -> str:
+    normalized = (value or "general").strip().lower().replace(" ", "_").replace("-", "_")
+    return normalized if normalized in TRB_DESK_CATEGORY_DEPARTMENTS else "general"
+
+
+def normalize_ticket_department(value: Optional[str], category: str) -> str:
+    department = (value or "").strip()
+    return department or TRB_DESK_CATEGORY_DEPARTMENTS.get(category, "General Support")
+
+
+def normalize_ticket_priority(value: Optional[str], category: str, user: Optional[dict] = None) -> str:
+    priority = (value or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if priority not in {"low", "normal", "high", "urgent", "release_blocking"}:
+        priority = "normal"
+    if category in {"store_rejection", "content_id"} and priority == "normal":
+        priority = "high"
+    if category == "payouts" and priority == "normal":
+        priority = "high"
+    plan = get_user_plan(user or {})
+    if plan in {"label", "enterprise"} and priority in {"low", "normal"}:
+        priority = "high"
+    return priority
+
+
+def normalize_ticket_status(value: Optional[str]) -> str:
+    status = (value or "waiting_on_staff").strip().lower().replace(" ", "_").replace("-", "_")
+    if status == "waiting_on_admin":
+        return "waiting_on_staff"
+    if status == "waiting_on_user":
+        return "waiting_on_artist"
+    return status if status in TRB_DESK_STATUSES else "waiting_on_staff"
+
+
+def get_ticket_customer_status(status: Optional[str]) -> str:
+    normalized = normalize_ticket_status(status)
+    if normalized in {"new", "triaged", "waiting_on_staff", "engineering_needed", "finance_review", "trust_review", "open"}:
+        return "waiting_on_trb"
+    if normalized == "waiting_on_artist":
+        return "waiting_on_you"
+    if normalized == "waiting_on_store":
+        return "waiting_on_store"
+    if normalized == "escalated":
+        return "escalated"
+    if normalized in {"resolved", "closed"}:
+        return normalized
+    return "waiting_on_trb"
+
+
+async def build_ticket_release_context(release_id: Optional[str], user: dict) -> Optional[dict]:
+    release_ref = (release_id or "").strip()
+    if not release_ref:
+        return None
+    release = await db.releases.find_one({"id": release_ref}, {"_id": 0})
+    if not release:
+        return None
+    if user.get("role") not in INTERNAL_ROLES and release.get("user_id") != user.get("_id"):
+        team_id = get_effective_team_id(user)
+        if not team_id or release.get("team_id") != team_id:
+            return None
+    tracks = release.get("tracks") or []
+    isrcs = []
+    for track in tracks:
+        code = (track.get("isrc") or "").strip()
+        if code and code not in isrcs:
+            isrcs.append(code)
+    return {
+        "id": release.get("id"),
+        "title": release.get("title") or "Untitled Release",
+        "artist": ", ".join(release.get("primary_artists") or []) or release.get("artist_name") or None,
+        "status": release.get("status"),
+        "release_date": release.get("release_date"),
+        "upc": release.get("upc"),
+        "isrcs": isrcs[:20],
+    }
+
+
 def _append_ticket_status_event(history: Optional[List[dict]], *, event_type: str, status: Optional[str], actor: Optional[dict], note: Optional[str] = None, created_at: Optional[str] = None) -> List[dict]:
     event = {
         "id": str(uuid.uuid4()),
@@ -11373,6 +11482,14 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
     serialized = dict(ticket)
     if "_id" in serialized:
         serialized.pop("_id", None)
+    serialized["category"] = normalize_ticket_category(serialized.get("category"))
+    serialized["department"] = normalize_ticket_department(serialized.get("department"), serialized["category"])
+    serialized["priority"] = normalize_ticket_priority(serialized.get("priority"), serialized["category"])
+    serialized["status"] = normalize_ticket_status(serialized.get("status"))
+    serialized["customer_status"] = serialized.get("customer_status") or get_ticket_customer_status(serialized["status"])
+    serialized["internal_status"] = serialized.get("internal_status") or serialized["status"]
+    serialized["source"] = serialized.get("source") or "trb_desk"
+    serialized["release_context"] = serialized.get("release_context") or None
     thread = messages or []
     serialized["messages"] = thread
     serialized["message_count"] = len(thread)
@@ -16701,6 +16818,13 @@ class TicketCreate(BaseModel):
     subject: str
     message: str
     category: str = "general"
+    department: Optional[str] = None
+    priority: Optional[str] = None
+    release_id: Optional[str] = None
+    store_name: Optional[str] = None
+    issue_type: Optional[str] = None
+    impact: Optional[str] = None
+    external_link: Optional[str] = None
 
 
 class TicketReplyCreate(BaseModel):
@@ -23419,23 +23543,46 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot contact support")
     created_at = datetime.now(timezone.utc).isoformat()
+    category = normalize_ticket_category(ticket_data.category)
+    department = normalize_ticket_department(ticket_data.department, category)
+    priority = normalize_ticket_priority(ticket_data.priority, category, user)
+    release_context = await build_ticket_release_context(ticket_data.release_id, user)
+    initial_status = "waiting_on_staff"
     status_history = _append_ticket_status_event(
         [],
         event_type="created",
-        status="waiting_on_admin",
+        status=initial_status,
         actor=user,
         note="Ticket opened",
         created_at=created_at,
     )
+    subject = ticket_data.subject.strip()
+    message = ticket_data.message.strip()
+    if not subject or not message:
+        raise HTTPException(status_code=400, detail="Subject and message are required")
     ticket_doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
         "user_email": user["email"],
         "user_name": user["name"],
-        "subject": ticket_data.subject,
-        "message": ticket_data.message,
-        "category": ticket_data.category,
-        "status": "waiting_on_admin",
+        "subject": subject,
+        "message": message,
+        "category": category,
+        "department": department,
+        "priority": priority,
+        "status": initial_status,
+        "customer_status": get_ticket_customer_status(initial_status),
+        "internal_status": initial_status,
+        "release_id": release_context.get("id") if release_context else None,
+        "release_context": release_context,
+        "store_name": (ticket_data.store_name or "").strip() or None,
+        "issue_type": (ticket_data.issue_type or "").strip() or None,
+        "impact": (ticket_data.impact or "").strip() or None,
+        "external_link": (ticket_data.external_link or "").strip() or None,
+        "source": "trb_desk",
+        "zoho_ticket_id": None,
+        "assigned_to": None,
+        "sla_due_at": None,
         "created_at": created_at,
         "updated_at": created_at,
         "status_history": status_history,
@@ -23445,7 +23592,7 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "id": str(uuid.uuid4()),
         "ticket_id": ticket_doc["id"],
         "sender_id": user["_id"],
-        "message": ticket_data.message.strip(),
+        "message": message,
         "created_at": created_at,
         "is_admin_reply": False,
     })
@@ -24222,7 +24369,7 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         raise HTTPException(status_code=400, detail="Reply message is required")
 
     created_at = datetime.now(timezone.utc).isoformat()
-    next_status = "waiting_on_user" if is_admin_reply else "waiting_on_admin"
+    next_status = "waiting_on_artist" if is_admin_reply else "waiting_on_staff"
     message_doc = {
         "id": str(uuid.uuid4()),
         "ticket_id": ticket_id,
@@ -24251,6 +24398,8 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
         {"id": ticket_id},
         {"$set": {
             "status": next_status,
+            "customer_status": get_ticket_customer_status(next_status),
+            "internal_status": next_status,
             "updated_at": created_at,
             "handled_by": user["_id"] if is_admin_reply else ticket.get("handled_by"),
             "last_message_at": created_at,
@@ -28118,8 +28267,8 @@ async def get_admin_ticket_summary(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "tickets")
 
-    waiting_on_admin = await db.tickets.count_documents({"status": "waiting_on_admin"})
-    open_total = await db.tickets.count_documents({"status": {"$ne": "resolved"}})
+    waiting_on_admin = await db.tickets.count_documents({"status": {"$in": ["waiting_on_staff", "waiting_on_admin", "new", "triaged"]}})
+    open_total = await db.tickets.count_documents({"status": {"$nin": ["resolved", "closed"]}})
     return {
         "waiting_on_admin": waiting_on_admin,
         "open_total": open_total,
@@ -28130,8 +28279,8 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
     user = await get_current_user(request)
     require_admin_panel_access(user, "tickets")
 
-    allowed_statuses = {"open", "waiting_on_user", "waiting_on_admin", "resolved"}
-    if status not in allowed_statuses:
+    normalized_status = normalize_ticket_status(status)
+    if normalized_status not in TRB_DESK_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid ticket status")
 
     ticket = await db.tickets.find_one({"id": ticket_id})
@@ -28140,13 +28289,20 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
     status_history = _append_ticket_status_event(
         list(ticket.get("status_history") or []),
         event_type="status_change",
-        status=status,
+        status=normalized_status,
         actor=user,
-        note=f"Ticket marked {status.replace('_', ' ')}",
+        note=f"Ticket marked {normalized_status.replace('_', ' ')}",
     )
     await db.tickets.update_one(
         {"id": ticket_id},
-        {"$set": {"status": status, "handled_by": user["_id"], "updated_at": datetime.now(timezone.utc).isoformat(), "status_history": status_history}}
+        {"$set": {
+            "status": normalized_status,
+            "customer_status": get_ticket_customer_status(normalized_status),
+            "internal_status": normalized_status,
+            "handled_by": user["_id"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "status_history": status_history,
+        }}
     )
     return {"message": "Ticket updated"}
 

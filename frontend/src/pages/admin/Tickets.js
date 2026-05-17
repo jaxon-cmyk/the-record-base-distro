@@ -1,23 +1,46 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Textarea } from '../../components/ui/textarea';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle
-} from '../../components/ui/dialog';
-import {
-  MessageSquare, Loader2, Clock, CheckCircle2,
-  AlertCircle, Mail, User, Send
-} from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { AlertCircle, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, Send, ShieldAlert, User } from 'lucide-react';
+import { getDeskStatus, getSupportCategory } from '../../lib/supportDesk';
 
-const statusConfig = {
-  open: { label: 'Open', color: 'text-[#0070f3]' },
-  waiting_on_admin: { label: 'Waiting on Admin', color: 'text-red-400' },
-  waiting_on_user: { label: 'Waiting on User', color: 'text-amber-400' },
-  resolved: { label: 'Resolved', color: 'text-emerald-400' }
+const queueFilters = [
+  { key: 'all', label: 'All tickets' },
+  { key: 'waiting_on_staff', label: 'Waiting on TRB' },
+  { key: 'release_blocking', label: 'Release blockers' },
+  { key: 'store_rejection', label: 'Store rejections' },
+  { key: 'payouts', label: 'Payouts' },
+  { key: 'escalated', label: 'Escalated' },
+];
+
+const statusOptions = [
+  'triaged',
+  'waiting_on_staff',
+  'waiting_on_artist',
+  'waiting_on_store',
+  'engineering_needed',
+  'finance_review',
+  'trust_review',
+  'escalated',
+  'resolved',
+  'closed',
+];
+
+const priorityStyles = {
+  low: 'border-white/10 bg-white/5 text-gray-300',
+  normal: 'border-[#66a8ff]/20 bg-[#0070f3]/10 text-[#c7ddff]',
+  high: 'border-amber-500/25 bg-amber-500/10 text-amber-200',
+  urgent: 'border-red-500/25 bg-red-500/10 text-red-200',
+  release_blocking: 'border-red-500/30 bg-red-500/15 text-red-100',
 };
+
+function formatPriority(priority) {
+  return (priority || 'normal').replace(/_/g, ' ');
+}
 
 export default function AdminTickets() {
   const [tickets, setTickets] = useState([]);
@@ -26,26 +49,45 @@ export default function AdminTickets() {
   const [replyMessage, setReplyMessage] = useState('');
   const [threadOpen, setThreadOpen] = useState(false);
   const [replying, setReplying] = useState(false);
-  const [resolving, setResolving] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [activeQueue, setActiveQueue] = useState('waiting_on_staff');
 
   const loadTickets = useCallback(async () => {
     try {
       const { data } = await adminAPI.getTickets();
-      setTickets(data);
-      if (selectedTicket) {
-        const refreshed = data.find((ticket) => ticket.id === selectedTicket.id);
-        if (refreshed) setSelectedTicket(refreshed);
-      }
+      const list = Array.isArray(data) ? data : [];
+      setTickets(list);
     } catch (err) {
       console.error('Failed to load tickets:', err);
     } finally {
       setLoading(false);
     }
-  }, [selectedTicket]);
+  }, []);
 
   useEffect(() => {
     loadTickets();
   }, [loadTickets]);
+
+  const summary = useMemo(() => {
+    return {
+      total: tickets.length,
+      waiting: tickets.filter((ticket) => ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status)).length,
+      escalated: tickets.filter((ticket) => ticket.status === 'escalated').length,
+      blockers: tickets.filter((ticket) => ticket.priority === 'release_blocking' || ticket.impact === 'Release day is blocked').length,
+    };
+  }, [tickets]);
+
+  const filteredTickets = useMemo(() => {
+    if (activeQueue === 'all') return tickets;
+    if (activeQueue === 'waiting_on_staff') {
+      return tickets.filter((ticket) => ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status));
+    }
+    if (activeQueue === 'release_blocking') {
+      return tickets.filter((ticket) => ticket.priority === 'release_blocking' || ticket.impact === 'Release day is blocked');
+    }
+    if (activeQueue === 'escalated') return tickets.filter((ticket) => ticket.status === 'escalated');
+    return tickets.filter((ticket) => ticket.category === activeQueue);
+  }, [activeQueue, tickets]);
 
   const openTicket = (ticket) => {
     setSelectedTicket(ticket);
@@ -68,54 +110,86 @@ export default function AdminTickets() {
     }
   };
 
-  const handleResolve = async () => {
+  const handleStatusChange = async (status) => {
     if (!selectedTicket) return;
-    setResolving(true);
+    setUpdatingStatus(true);
     try {
-      await adminAPI.updateTicket(selectedTicket.id, 'resolved');
+      await adminAPI.updateTicket(selectedTicket.id, status);
       await loadTickets();
-      setSelectedTicket((current) => current ? { ...current, status: 'resolved' } : current);
+      setSelectedTicket((current) => current ? { ...current, status } : current);
     } catch (err) {
-      console.error('Failed to resolve ticket:', err);
+      console.error('Failed to update ticket:', err);
     } finally {
-      setResolving(false);
+      setUpdatingStatus(false);
     }
   };
 
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
-              <MessageSquare className="w-5 h-5 text-amber-400" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500/20">
+              <MessageSquare className="h-5 w-5 text-amber-400" />
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-tickets-title">
-                Support Desk
+                TRB Desk
               </h1>
-              <p className="text-gray-400 text-sm">
-                Manage support threads, reply to users, and resolve conversations.
+              <p className="text-sm text-gray-400">
+                Music-specific support queues with release, store, payout, and account context.
               </p>
             </div>
           </div>
         </div>
 
+        <div className="mb-6 grid gap-4 md:grid-cols-4">
+          {[
+            ['Total', summary.total, MessageSquare],
+            ['Waiting on TRB', summary.waiting, Clock3],
+            ['Release blockers', summary.blockers, ShieldAlert],
+            ['Escalated', summary.escalated, AlertCircle],
+          ].map(([label, value, Icon]) => (
+            <div key={label} className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+              <div className="flex items-center gap-2 text-gray-400">
+                <Icon className="h-4 w-4 text-[#66a8ff]" />
+                <span className="text-xs uppercase tracking-[0.18em]">{label}</span>
+              </div>
+              <p className="mt-2 font-unbounded text-2xl text-white">{value}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mb-5 flex flex-wrap gap-2">
+          {queueFilters.map((filter) => (
+            <button
+              key={filter.key}
+              type="button"
+              onClick={() => setActiveQueue(filter.key)}
+              className={`rounded-full border px-4 py-2 text-sm transition-colors ${activeQueue === filter.key ? 'border-[#66a8ff]/40 bg-[#0070f3]/15 text-white' : 'border-white/10 bg-white/5 text-gray-300 hover:text-white'}`}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#0070f3] animate-spin" />
+            <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
           </div>
-        ) : tickets.length === 0 ? (
-          <div className="text-center py-20">
-            <MessageSquare className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-            <h3 className="text-xl font-semibold text-white mb-2">No tickets</h3>
-            <p className="text-gray-400">Support tickets will appear here</p>
+        ) : filteredTickets.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-white/10 bg-surface p-12 text-center">
+            <MessageSquare className="mx-auto mb-4 h-14 w-14 text-gray-600" />
+            <h3 className="mb-2 text-xl font-semibold text-white">No tickets in this queue</h3>
+            <p className="text-gray-400">New TRB Desk tickets will appear here when they match this queue.</p>
           </div>
         ) : (
           <div className="space-y-4">
-            {tickets.map((ticket, i) => {
-              const status = statusConfig[ticket.status] || statusConfig.open;
-              const waitingOnAdmin = ticket.status === 'waiting_on_admin';
+            {filteredTickets.map((ticket, index) => {
+              const status = getDeskStatus(ticket.status);
+              const category = getSupportCategory(ticket.category);
+              const priorityClass = priorityStyles[ticket.priority] || priorityStyles.normal;
+              const needsStaff = ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status);
 
               return (
                 <motion.button
@@ -123,49 +197,46 @@ export default function AdminTickets() {
                   type="button"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: i * 0.03 }}
+                  transition={{ delay: index * 0.03 }}
                   onClick={() => openTicket(ticket)}
-                  className={`w-full p-6 rounded-lg bg-surface border text-left transition-colors ${
-                    waitingOnAdmin ? 'border-red-500/40' : 'border-white/10 hover:border-[#0070f3]/40'
-                  }`}
+                  className={`w-full rounded-2xl border bg-surface p-5 text-left transition-colors ${needsStaff ? 'border-amber-500/35' : 'border-white/10 hover:border-[#66a8ff]/35'}`}
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-start gap-4">
-                    <div className="flex items-center gap-3 lg:w-56 shrink-0">
-                      <div className={`w-10 h-10 rounded-full flex items-center justify-center ${waitingOnAdmin ? 'bg-red-500/10' : 'bg-[#0070f3]/20'}`}>
-                        <User className={`w-5 h-5 ${waitingOnAdmin ? 'text-red-400' : 'text-[#0070f3]'}`} />
+                  <div className="grid gap-4 lg:grid-cols-[240px_1fr_220px] lg:items-start">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${needsStaff ? 'bg-amber-500/10' : 'bg-[#0070f3]/20'}`}>
+                        <User className={`h-5 w-5 ${needsStaff ? 'text-amber-300' : 'text-[#66a8ff]'}`} />
                       </div>
                       <div className="min-w-0">
-                        <p className="font-medium text-white truncate">{ticket.user_name}</p>
-                        <p className="text-xs text-gray-400 truncate flex items-center gap-1">
-                          <Mail className="w-3 h-3" />
+                        <p className="truncate font-medium text-white">{ticket.user_name}</p>
+                        <p className="flex items-center gap-1 truncate text-xs text-gray-400">
+                          <Mail className="h-3 w-3" />
                           {ticket.user_email}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="px-2 py-0.5 rounded text-xs bg-white/10 text-gray-300">
-                          {ticket.category}
-                        </span>
-                        <span className={`text-xs font-medium ${status.color}`}>
-                          {status.label}
-                        </span>
+                    <div className="min-w-0">
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300">{category.label}</span>
+                        <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${status.pill}`}>{status.label}</span>
+                        <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold capitalize ${priorityClass}`}>{formatPriority(ticket.priority)}</span>
                       </div>
-                      <h3 className="font-semibold text-white mb-1">{ticket.subject}</h3>
-                      <p className="text-sm text-gray-400 line-clamp-2">{ticket.last_message || ticket.message}</p>
-                      <p className="text-xs text-gray-500 mt-2">
-                        {new Date(ticket.last_message_at || ticket.created_at).toLocaleString()}
-                      </p>
+                      <h3 className="font-semibold text-white">{ticket.subject}</h3>
+                      <p className="mt-1 line-clamp-2 text-sm text-gray-400">{ticket.last_message || ticket.message}</p>
+                      {ticket.release_context && (
+                        <p className="mt-2 text-xs text-[#9cc7ff]">
+                          {ticket.release_context.title} / {ticket.release_context.status || 'status pending'}
+                        </p>
+                      )}
                     </div>
 
-                    {waitingOnAdmin && (
-                      <div className="lg:w-20 shrink-0 flex justify-end">
-                        <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-red-500 text-white font-bold">
-                          !
-                        </span>
-                      </div>
-                    )}
+                    <div className="text-left lg:text-right">
+                      <p className="text-xs text-gray-500">
+                        Updated {new Date(ticket.last_message_at || ticket.updated_at || ticket.created_at).toLocaleString()}
+                      </p>
+                      {ticket.store_name && <p className="mt-2 text-xs text-gray-400">Store: {ticket.store_name}</p>}
+                      {ticket.impact && <p className="mt-1 text-xs text-gray-400">{ticket.impact}</p>}
+                    </div>
                   </div>
                 </motion.button>
               );
@@ -174,87 +245,99 @@ export default function AdminTickets() {
         )}
 
         <Dialog open={threadOpen} onOpenChange={setThreadOpen}>
-          <DialogContent className="bg-surface border-white/10 max-w-4xl">
+          <DialogContent className="max-w-5xl border-white/10 bg-surface">
             <DialogHeader>
-              <DialogTitle className="text-white">
-                {selectedTicket?.subject || 'Support Thread'}
-              </DialogTitle>
+              <DialogTitle className="text-white">{selectedTicket?.subject || 'Support Thread'}</DialogTitle>
             </DialogHeader>
 
-            <div className="space-y-4 mt-4">
-              <div className="flex items-center justify-between rounded-lg border border-white/10 bg-surface-elevated px-4 py-3">
-                <div>
+            <div className="mt-4 grid gap-4 lg:grid-cols-[0.85fr_1.15fr]">
+              <aside className="space-y-4">
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
                   <p className="text-sm text-gray-400">Ticket #{selectedTicket?.id}</p>
-                  <p className="text-white">{selectedTicket?.user_name} • {selectedTicket?.user_email}</p>
+                  <p className="mt-1 text-white">{selectedTicket?.user_name}</p>
+                  <p className="text-sm text-gray-400">{selectedTicket?.user_email}</p>
                 </div>
-                <span className={`text-sm font-medium ${(statusConfig[selectedTicket?.status] || statusConfig.open).color}`}>
-                  {(statusConfig[selectedTicket?.status] || statusConfig.open).label}
-                </span>
-              </div>
 
-              <div className="max-h-[420px] overflow-y-auto space-y-4 rounded-lg border border-white/10 bg-surface-elevated p-4">
-                {(selectedTicket?.messages || []).map((entry) => {
-                  const isAdmin = entry.is_admin_reply;
-                  return (
-                    <div key={entry.id} className={`flex ${isAdmin ? 'justify-start' : 'justify-end'}`}>
-                      <div className={`max-w-[80%] rounded-2xl px-4 py-3 ${isAdmin ? 'bg-white/5 text-gray-100 border border-white/10' : 'bg-[#0070f3] text-white'}`}>
-                        <p className="text-sm whitespace-pre-wrap">{entry.message}</p>
-                        <p className={`text-[11px] mt-2 ${isAdmin ? 'text-gray-500' : 'text-white/70'}`}>
-                          {isAdmin ? 'Admin' : selectedTicket?.user_name} • {new Date(entry.created_at).toLocaleString()}
-                        </p>
-                      </div>
+                {selectedTicket && (
+                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                    <p className="mb-3 text-sm font-semibold text-white">Routing</p>
+                    <div className="space-y-2 text-sm text-gray-300">
+                      <p>Department: {selectedTicket.department || getSupportCategory(selectedTicket.category).department}</p>
+                      <p>Category: {getSupportCategory(selectedTicket.category).label}</p>
+                      <p>Priority: {formatPriority(selectedTicket.priority)}</p>
+                      {selectedTicket.store_name && <p>Store: {selectedTicket.store_name}</p>}
                     </div>
-                  );
-                })}
-              </div>
-
-              {selectedTicket?.status !== 'resolved' && (
-                <div className="space-y-3">
-                  <Textarea
-                    value={replyMessage}
-                    onChange={(e) => setReplyMessage(e.target.value)}
-                    rows={4}
-                    placeholder="Reply to this ticket..."
-                    className="bg-surface-elevated border-white/10 text-white resize-none"
-                  />
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <Button
-                      type="button"
-                      onClick={handleReply}
-                      disabled={replying || !replyMessage.trim()}
-                      className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                    >
-                      {replying ? (
-                        <>
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                          Sending...
-                        </>
-                      ) : (
-                        <>
-                          <Send className="w-4 h-4 mr-2" />
-                          Send Reply
-                        </>
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleResolve}
-                      disabled={resolving}
-                      className="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
-                    >
-                      {resolving ? (
-                        <>
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                          Resolving...
-                        </>
-                      ) : (
-                        'Mark as Resolved'
-                      )}
-                    </Button>
                   </div>
+                )}
+
+                {selectedTicket?.release_context && (
+                  <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                    <p className="mb-3 text-sm font-semibold text-white">Release context</p>
+                    <p className="text-sm font-medium text-white">{selectedTicket.release_context.title}</p>
+                    <p className="mt-1 text-xs text-gray-400">{selectedTicket.release_context.artist || 'Artist not set'}</p>
+                    <p className="mt-2 text-xs text-[#9cc7ff]">{selectedTicket.release_context.status || 'Status pending'}</p>
+                    {selectedTicket.release_context.upc && <p className="mt-2 text-xs text-gray-500">UPC {selectedTicket.release_context.upc}</p>}
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  <p className="mb-2 text-sm font-semibold text-white">Status</p>
+                  <select
+                    value={selectedTicket?.status || 'waiting_on_staff'}
+                    onChange={(event) => handleStatusChange(event.target.value)}
+                    disabled={updatingStatus || !selectedTicket}
+                    className="h-10 w-full rounded-md border border-white/10 bg-surface px-3 text-sm text-white"
+                  >
+                    {statusOptions.map((status) => (
+                      <option key={status} value={status}>{getDeskStatus(status).label}</option>
+                    ))}
+                  </select>
                 </div>
-              )}
+              </aside>
+
+              <section className="space-y-4">
+                <div className="max-h-[420px] space-y-4 overflow-y-auto rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                  {(selectedTicket?.messages || []).map((entry) => {
+                    const isAdmin = entry.is_admin_reply;
+                    return (
+                      <div key={entry.id} className={`flex ${isAdmin ? 'justify-start' : 'justify-end'}`}>
+                        <div className={`max-w-[82%] rounded-2xl px-4 py-3 ${isAdmin ? 'border border-white/10 bg-white/5 text-gray-100' : 'bg-[#0070f3] text-white'}`}>
+                          <p className="whitespace-pre-wrap text-sm">{entry.message}</p>
+                          <p className={`mt-2 text-[11px] ${isAdmin ? 'text-gray-500' : 'text-white/70'}`}>
+                            {isAdmin ? 'TRB Desk' : selectedTicket?.user_name} / {new Date(entry.created_at).toLocaleString()}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {!['resolved', 'closed'].includes(selectedTicket?.status) ? (
+                  <div className="space-y-3">
+                    <Textarea
+                      value={replyMessage}
+                      onChange={(event) => setReplyMessage(event.target.value)}
+                      rows={4}
+                      placeholder="Reply to the artist..."
+                      className="resize-none border-white/10 bg-surface-elevated text-white"
+                    />
+                    <div className="flex flex-col gap-3 sm:flex-row">
+                      <Button type="button" onClick={handleReply} disabled={replying || !replyMessage.trim()} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                        {replying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+                        Send Reply
+                      </Button>
+                      <Button type="button" variant="outline" onClick={() => handleStatusChange('resolved')} disabled={updatingStatus} className="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">
+                        <CheckCircle2 className="mr-2 h-4 w-4" />
+                        Mark Resolved
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                    This ticket is no longer active.
+                  </div>
+                )}
+              </section>
             </div>
           </DialogContent>
         </Dialog>

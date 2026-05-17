@@ -1,20 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ArrowLeft, Loader2, Send, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock3, Loader2, Send, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
 import { SiteFooter } from '../components/SiteFooter';
 import { ticketsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from '../components/ui/sonner';
-import { SUPPORT_CENTER_URL, buildSupportMailto } from '../lib/support';
-
-const statusConfig = {
-  open: { label: 'Open', tone: 'text-[#66a8ff]' },
-  waiting_on_admin: { label: 'Waiting on Admin', tone: 'text-amber-300' },
-  waiting_on_user: { label: 'Waiting on You', tone: 'text-emerald-300' },
-  resolved: { label: 'Resolved', tone: 'text-emerald-300' },
-};
+import { buildSupportMailto } from '../lib/support';
+import { getDeskStatus, getSupportCategory } from '../lib/supportDesk';
 
 export default function SupportTicket() {
   const { ticketId } = useParams();
@@ -45,8 +39,12 @@ export default function SupportTicket() {
   }, [loadTicket]);
 
   const activeStatus = useMemo(
-    () => statusConfig[ticket?.status] || statusConfig.open,
+    () => getDeskStatus(ticket?.status),
     [ticket?.status],
+  );
+  const activeCategory = useMemo(
+    () => getSupportCategory(ticket?.category),
+    [ticket?.category],
   );
 
   const handleReply = async () => {
@@ -72,16 +70,16 @@ export default function SupportTicket() {
       <div className="relative">
         <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0a0a0a]/95 backdrop-blur-xl">
           <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-            <a href={SUPPORT_CENTER_URL} className="flex items-center gap-3">
+            <a href="/support" className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0070f3]">
                 <ShieldCheck className="h-5 w-5 text-white" />
               </div>
               <div>
-                <span className="font-unbounded text-base font-bold text-white">Support Center</span>
+                <span className="font-unbounded text-base font-bold text-white">TRB Desk</span>
                 <p className="text-[11px] uppercase tracking-[0.22em] text-gray-500">Ticket</p>
               </div>
             </a>
-            <a href={SUPPORT_CENTER_URL}>
+            <a href="/support">
               <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
                 <ArrowLeft className="mr-2 h-4 w-4" />
                 Back to Support
@@ -128,16 +126,65 @@ export default function SupportTicket() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">
-                        {(ticket.category || 'general').replace(/_/g, ' ')}
+                        {activeCategory.label} / {ticket.department || activeCategory.department}
                       </p>
                       <h2 className="mt-2 text-xl font-semibold text-white">{ticket.subject}</h2>
                       <p className="mt-2 text-sm text-gray-400">
                         Opened by {ticket.user_name || user?.name || 'you'} on {new Date(ticket.created_at).toLocaleString()}
                       </p>
                     </div>
-                    <span className={`text-sm font-semibold ${activeStatus.tone}`}>
+                    <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${activeStatus.pill}`}>
                       {activeStatus.label}
                     </span>
+                  </div>
+                </div>
+
+                {(ticket.release_context || ticket.store_name || ticket.impact) && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {ticket.release_context && (
+                      <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                        <p className="text-[11px] uppercase tracking-[0.18em] text-[#66a8ff]">Release</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{ticket.release_context.title}</p>
+                        <p className="mt-1 text-xs text-gray-400">{ticket.release_context.artist || 'Artist not set'}</p>
+                        <p className="mt-2 text-xs text-gray-500">{ticket.release_context.status || 'Status pending'}</p>
+                      </div>
+                    )}
+                    {ticket.store_name && (
+                      <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                        <p className="text-[11px] uppercase tracking-[0.18em] text-[#66a8ff]">Store</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{ticket.store_name}</p>
+                      </div>
+                    )}
+                    {ticket.impact && (
+                      <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
+                        <p className="text-[11px] uppercase tracking-[0.18em] text-[#66a8ff]">Impact</p>
+                        <p className="mt-2 text-sm font-semibold text-white">{ticket.impact}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                  <p className="mb-3 text-sm font-semibold text-white">Ticket timeline</p>
+                  <div className="space-y-3">
+                    {(ticket.status_history || []).map((event) => {
+                      const status = getDeskStatus(event.status);
+                      return (
+                        <div key={event.id} className="flex items-start gap-3">
+                          {event.status === 'resolved' ? (
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 text-emerald-300" />
+                          ) : (
+                            <Clock3 className="mt-0.5 h-4 w-4 text-[#66a8ff]" />
+                          )}
+                          <div>
+                            <p className="text-sm text-gray-200">{status.label}</p>
+                            <p className="text-xs text-gray-500">
+                              {event.note || 'Status updated'} • {new Date(event.created_at).toLocaleString()}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -187,7 +234,7 @@ export default function SupportTicket() {
                           </>
                         )}
                       </Button>
-                      <a href={SUPPORT_CENTER_URL}>
+                      <a href="/support">
                         <Button type="button" variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
                           Back to Support
                         </Button>
