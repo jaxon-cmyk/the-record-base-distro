@@ -123,8 +123,8 @@ const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease) => {
   if (accountLevel === 'vip') {
     return {
       estimate: '1-2 Days',
-      status: 'VIP Review',
-      description: 'Your VIP account is routed to the fastest review lane once submitted.',
+      status: 'Priority VIP Review',
+      description: 'Your Priority VIP account is routed to the fastest review lane once submitted.',
     };
   }
   if (accountLevel === 'priority' || hasPriorityRelease) {

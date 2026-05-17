@@ -244,7 +244,7 @@ export default function Fans() {
                             <Input
                               value={editing[signup.id]?.tags ?? (signup.tags || []).join(', ')}
                               onChange={(event) => updateDraft(signup.id, 'tags', event.target.value)}
-                              placeholder="Tags: vip, email-first, playlist"
+                              placeholder="Tags: priority-vip, email-first, playlist"
                               className="bg-surface border-white/10 text-white"
                             />
                             <Textarea

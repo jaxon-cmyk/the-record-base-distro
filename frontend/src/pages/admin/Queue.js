@@ -29,7 +29,7 @@ const AccountPriorityBadge = ({ level }) => {
   if (level === 'vip') {
     return (
       <span className="px-2 py-0.5 rounded-full text-[11px] uppercase tracking-[0.18em] bg-amber-500/15 text-amber-200 border border-amber-400/20">
-        VIP
+        Priority VIP
       </span>
     );
   }

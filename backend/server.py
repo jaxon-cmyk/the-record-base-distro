@@ -4070,6 +4070,38 @@ def summarize_release_collaborator_splits_for_edit_summary(release: dict) -> str
     return ", ".join(sorted(splits)) if splits else "No collaborator splits"
 
 
+def normalize_release_value_for_change_compare(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: normalize_release_value_for_change_compare(nested_value)
+            for key, nested_value in sorted(value.items())
+            if key != "_id" and nested_value not in (None, "")
+        }
+    if isinstance(value, list):
+        return [normalize_release_value_for_change_compare(item) for item in value]
+    if isinstance(value, float):
+        return round(value, 6)
+    return value
+
+
+def release_update_is_split_only(update_dict: dict, existing_release: dict) -> bool:
+    if "collaborator_splits" not in update_dict:
+        return False
+
+    for key in ("status", "is_exported", "moderation_status"):
+        if key in update_dict and normalize_release_value_for_change_compare(update_dict.get(key)) != normalize_release_value_for_change_compare(existing_release.get(key)):
+            return False
+
+    proposed_release = {**existing_release, **update_dict}
+    existing_snapshot = capture_release_edit_snapshot(existing_release)
+    proposed_snapshot = capture_release_edit_snapshot(proposed_release)
+    existing_snapshot.pop("collaborator_splits", None)
+    proposed_snapshot.pop("collaborator_splits", None)
+    if normalize_release_value_for_change_compare(proposed_snapshot) != normalize_release_value_for_change_compare(existing_snapshot):
+        return False
+    return True
+
+
 def capture_release_edit_snapshot(release: dict) -> dict:
     featured_artists = release.get("featured_artists") or []
     if not featured_artists and release.get("featured_artists_full"):
@@ -21935,7 +21967,8 @@ async def update_release(
             release_id=release_id,
         )
 
-    should_resubmit_for_review = release.get("status") != "draft"
+    split_only_update = release_update_is_split_only(update_dict, release)
+    should_resubmit_for_review = release.get("status") != "draft" and not split_only_update
     if should_resubmit_for_review:
         next_status = "owner_review" if release.get("owner_approval_required") else "pending"
         edit_baseline_snapshot = release.get("edit_baseline_snapshot") or capture_release_edit_snapshot(release)

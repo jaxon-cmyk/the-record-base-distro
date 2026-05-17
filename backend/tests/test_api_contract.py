@@ -4897,3 +4897,45 @@ def test_sourceaudio_claims_request_falls_back_when_configured_endpoint_is_empty
     assert calls[0][1] == {"track_id": 7640946}
     assert result["claim"] == result["claims"]
     assert result["claim"][0]["claim_id"] == "claim-1"
+
+
+def test_release_update_is_split_only_allows_unchanged_full_payload():
+    existing_release = {
+        "title": "Night Run",
+        "genre": "Hip-Hop/Rap",
+        "language": "English",
+        "release_date": "2026-06-01",
+        "collaborator_splits": [],
+        "owner_split_percent": 100,
+        "tracks": [{"title": "Night Run", "track_number": 1, "audio_path": "uploads/audio.wav"}],
+    }
+    update_dict = {
+        "title": "Night Run",
+        "genre": "Hip-Hop/Rap",
+        "language": "English",
+        "release_date": "2026-06-01",
+        "collaborator_splits": [{"email": "producer@example.com", "share_percent": 10}],
+        "owner_split_percent": 90,
+        "tracks": [{"title": "Night Run", "track_number": 1, "audio_path": "uploads/audio.wav"}],
+        "updated_at": "2026-05-17T19:30:00+00:00",
+    }
+
+    assert server.release_update_is_split_only(update_dict, existing_release) is True
+
+
+def test_release_update_is_split_only_rejects_metadata_changes():
+    existing_release = {
+        "title": "Night Run",
+        "genre": "Hip-Hop/Rap",
+        "collaborator_splits": [],
+        "owner_split_percent": 100,
+    }
+    update_dict = {
+        "title": "Night Run Deluxe",
+        "genre": "Hip-Hop/Rap",
+        "collaborator_splits": [{"email": "producer@example.com", "share_percent": 10}],
+        "owner_split_percent": 90,
+        "updated_at": "2026-05-17T19:30:00+00:00",
+    }
+
+    assert server.release_update_is_split_only(update_dict, existing_release) is False

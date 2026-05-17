@@ -48,7 +48,7 @@ const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner
 const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
 const AccountPriorityBadge = ({ level }) => {
   if (level === 'vip') {
-    return <span className="rounded-full border border-amber-400/20 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">VIP</span>;
+    return <span className="rounded-full border border-amber-400/20 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">Priority VIP</span>;
   }
   if (level === 'priority') {
     return <span className="rounded-full border border-[#0070f3]/20 bg-[#0070f3]/15 px-2 py-0.5 text-[11px] font-medium text-[#8fc2ff]">Priority Account</span>;

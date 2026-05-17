@@ -45,6 +45,13 @@ function requirementLine(item) {
   return `${formatNumber(item.minimum_spotify_streams)} Spotify streams on a ${target}`;
 }
 
+function formatAccountPriorityLevel(level) {
+  const normalized = (level || '').toLowerCase();
+  if (normalized === 'vip') return 'Priority VIP';
+  if (normalized === 'priority') return 'Priority Account';
+  return level || 'Default';
+}
+
 export default function AdminArtistAwards() {
   const [data, setData] = useState({ requirements: [], items: [], artists: [], releases: [], email_configured: false });
   const [loading, setLoading] = useState(true);
@@ -262,7 +269,7 @@ export default function AdminArtistAwards() {
                   <p className="mt-2 text-sm text-white/55">{requirementLine(item)}</p>
                   {item.account_priority_level && (
                     <p className="mt-2 text-xs uppercase tracking-[0.18em] text-amber-200">
-                      Upgrades account to {item.account_priority_level}
+                      Upgrades account to {formatAccountPriorityLevel(item.account_priority_level)}
                     </p>
                   )}
                 </div>
@@ -368,7 +375,7 @@ export default function AdminArtistAwards() {
                     </div>
                     {selectedAward.priority_upgraded_to && (
                       <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">
-                        {selectedAward.priority_upgraded_to.toUpperCase()}
+                        {formatAccountPriorityLevel(selectedAward.priority_upgraded_to)}
                       </Badge>
                     )}
                   </div>

@@ -78,7 +78,7 @@ const partnerTypeOptions = [
 const accountPriorityOptions = [
   { value: 'default', label: 'Default', description: 'Shows no account badge and uses normal queue ordering.' },
   { value: 'priority', label: 'Priority Account', description: 'Moves this account above default accounts in queue.' },
-  { value: 'vip', label: 'VIP', description: 'Front of the line, above Priority accounts.' },
+  { value: 'vip', label: 'Priority VIP', description: 'Front of the line, above Priority accounts.' },
 ];
 
 const roleDefaults = {
@@ -312,7 +312,7 @@ export default function AdminUsers() {
 
   const accountPriorityBadge = (level) => {
     if (level === 'vip') {
-      return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-400/20">VIP</span>;
+      return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-400/20">Priority VIP</span>;
     }
     if (level === 'priority') {
       return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#0070f3]/15 text-[#8fc2ff] border border-[#0070f3]/20">Priority Account</span>;

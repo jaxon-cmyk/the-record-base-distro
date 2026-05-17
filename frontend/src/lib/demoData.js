@@ -76,7 +76,7 @@ export const demoPlatformData = [
 ];
 
 export const demoFans = [
-  { email: 'maya@example.com', release: 'Midnight Signal', status: 'Superfan', tags: ['pre-save', 'vip'], source: 'Spotify' },
+  { email: 'maya@example.com', release: 'Midnight Signal', status: 'Superfan', tags: ['pre-save', 'priority-vip'], source: 'Spotify' },
   { email: 'dante@example.com', release: 'Northside Bloom', status: 'Contacted', tags: ['email-first'], source: 'Smart Link' },
   { email: 'eli@example.com', release: 'Glass City', status: 'New', tags: ['playlist'], source: 'Pre-save' },
   { email: 'ren@example.com', release: 'Midnight Signal', status: 'New', tags: ['social'], source: 'TikTok' },
