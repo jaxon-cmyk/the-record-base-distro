@@ -266,6 +266,7 @@ ACRCLOUD_SCAN_UPLOAD_DIR = UPLOADS_ROOT / "acrcloud-scans"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
 AWARD_ASSET_DIR = Path(__file__).resolve().parent / "award_assets"
+CUSTOM_AWARD_ASSET_DIR = AWARD_ASSET_DIR / "custom"
 COMPLIANCE_FILE_ENCRYPTION_MAGIC = b"TRBENC1"
 COMPLIANCE_FILE_NONCE_SIZE = 12
 GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID = (
@@ -12179,6 +12180,7 @@ def get_account_priority_rank(owner: Optional[dict]) -> int:
 
 
 ARTIST_AWARD_REQUIREMENTS = {
+    "custom_award": {"label": "Custom One-Time Award", "category": "custom", "minimum_spotify_streams": None, "release_kind": "artist", "account_priority_level": None, "automatic": False, "scope": "one_time"},
     "first_release_award": {"label": "First Release Award", "category": "milestone", "minimum_spotify_streams": None, "release_kind": "any", "account_priority_level": None, "automatic": True, "trigger": "first_release_sent_to_distribution", "scope": "artist"},
     "certified_single": {"label": "Certified Single", "category": "stream", "minimum_spotify_streams": 1000, "release_kind": "single", "account_priority_level": None, "automatic": True},
     "certified_album": {"label": "Certified Album", "category": "stream", "minimum_spotify_streams": 10000, "release_kind": "album", "account_priority_level": None, "automatic": True},
@@ -12245,7 +12247,10 @@ def serialize_artist_award(award: dict) -> dict:
         serialized["award_download_url"] = build_artist_award_download_url(serialized)
         serialized["award_display_url"] = build_artist_award_display_url(serialized)
         serialized["award_image_url"] = build_artist_award_image_url(serialized)
-    serialized["award_asset_available"] = get_artist_award_asset_path(serialized.get("award_key")).exists()
+    try:
+        serialized["award_asset_available"] = get_artist_award_asset_path_for_award(serialized).exists()
+    except HTTPException:
+        serialized["award_asset_available"] = False
     return serialized
 
 
@@ -12257,6 +12262,31 @@ def get_artist_award_asset_path(award_key: str) -> Path:
     if AWARD_ASSET_DIR.resolve() not in path.parents:
         raise HTTPException(status_code=400, detail="Invalid award asset path")
     return path
+
+
+def get_custom_artist_award_asset_path(filename: Optional[str]) -> Path:
+    safe_name = Path(filename or "").name
+    if not safe_name or safe_name != filename or safe_name.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid custom award asset")
+    path = (CUSTOM_AWARD_ASSET_DIR / safe_name).resolve()
+    if CUSTOM_AWARD_ASSET_DIR.resolve() not in path.parents:
+        raise HTTPException(status_code=400, detail="Invalid custom award asset path")
+    return path
+
+
+def get_artist_award_asset_path_for_award(award: dict) -> Path:
+    if (award.get("award_key") or "").strip().lower() == "custom_award":
+        return get_custom_artist_award_asset_path(award.get("custom_award_asset_filename"))
+    return get_artist_award_asset_path(award.get("award_key"))
+
+
+def get_image_media_type(path: Path) -> str:
+    return {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }.get(path.suffix.lower(), "image/png")
 
 
 def build_artist_award_download_url(award: dict) -> Optional[str]:
@@ -12314,7 +12344,17 @@ def render_award_email_html(award: dict) -> str:
             if paragraph.strip()
         )
     else:
-        if (award.get("award_key") or "").strip().lower() == "first_release_award":
+        award_key = (award.get("award_key") or "").strip().lower()
+        if award_key == "custom_award":
+            body_html = f"""
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+                Congratulations. The Record Base team created a custom award for you: <strong>{award_label}</strong>.
+            </p>
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+                This is a one-time recognition for work, growth, or impact that stood out to the team.
+            </p>
+        """
+        elif award_key == "first_release_award":
             body_html = f"""
             <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
                 Congratulations. <strong>{release_title}</strong> has been approved and sent to distribution through The Record Base.
@@ -12446,7 +12486,7 @@ async def create_or_update_artist_award(*, award_key: str, release: Optional[dic
     existing_query = {"award_key": award_key, "user_id": user_id}
     if requirement.get("scope") != "artist":
         existing_query["release_id"] = release_id
-    existing = await db.artist_awards.find_one(existing_query, {"_id": 0})
+    existing = None if requirement.get("scope") == "one_time" else await db.artist_awards.find_one(existing_query, {"_id": 0})
     base_doc = {
         "award_key": award_key,
         "award_label": requirement["label"],
@@ -16439,14 +16479,17 @@ class ArtistAwardCreateRequest(BaseModel):
     award_key: str
     user_id: Optional[str] = None
     release_id: Optional[str] = None
+    award_label: Optional[str] = Field(default=None, max_length=160)
     artist_name: Optional[str] = Field(default=None, max_length=160)
     recipient_email: Optional[EmailStr] = None
     release_title: Optional[str] = Field(default=None, max_length=200)
     spotify_streams: Optional[int] = None
     notes: Optional[str] = Field(default=None, max_length=2000)
+    custom_award_asset_filename: Optional[str] = Field(default=None, max_length=180)
 
 
 class ArtistAwardUpdateRequest(BaseModel):
+    award_label: Optional[str] = Field(default=None, max_length=160)
     artist_name: Optional[str] = Field(default=None, max_length=160)
     recipient_email: Optional[EmailStr] = None
     release_title: Optional[str] = Field(default=None, max_length=200)
@@ -16455,6 +16498,7 @@ class ArtistAwardUpdateRequest(BaseModel):
     email_subject: Optional[str] = Field(default=None, max_length=160)
     email_body: Optional[str] = Field(default=None, max_length=10000)
     notes: Optional[str] = Field(default=None, max_length=2000)
+    custom_award_asset_filename: Optional[str] = Field(default=None, max_length=180)
 
 
 class GenericSpecialAccessCreate(BaseModel):
@@ -29591,12 +29635,45 @@ async def get_artist_awards_admin(request: Request):
     }
 
 
+@api_router.post("/admin/artist-awards/upload-asset")
+async def upload_artist_award_asset_admin(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "artist_awards")
+
+    extension = validate_upload_file(file, allowed_extensions={"jpg", "jpeg", "png", "webp"}, max_bytes=12 * 1024 * 1024, label="Award image")
+    CUSTOM_AWARD_ASSET_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid.uuid4().hex}.{extension}"
+    path = CUSTOM_AWARD_ASSET_DIR / filename
+    try:
+        contents = await file.read()
+        if len(contents) > 12 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Award image exceeds the maximum supported size")
+        path.write_bytes(contents)
+    finally:
+        await file.close()
+    return {
+        "message": "Award image uploaded",
+        "filename": filename,
+        "original_filename": file.filename,
+        "uploaded_by": user.get("email"),
+    }
+
+
 @api_router.post("/admin/artist-awards")
 async def create_artist_award_admin(payload: ArtistAwardCreateRequest, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "artist_awards")
 
     requirement = get_artist_award_requirement(payload.award_key)
+    award_key = payload.award_key.strip().lower()
+    custom_award_asset_filename = (payload.custom_award_asset_filename or "").strip() or None
+    if award_key == "custom_award":
+        if not (payload.award_label or "").strip():
+            raise HTTPException(status_code=400, detail="Custom awards need an award name")
+        if not custom_award_asset_filename:
+            raise HTTPException(status_code=400, detail="Custom awards need an uploaded award image")
+        if not get_custom_artist_award_asset_path(custom_award_asset_filename).exists():
+            raise HTTPException(status_code=400, detail="Uploaded custom award image was not found")
     artist_user = None
     release = None
     if payload.user_id:
@@ -29617,7 +29694,7 @@ async def create_artist_award_admin(payload: ArtistAwardCreateRequest, request: 
                 artist_user = await db.users.find_one({"_id": release.get("user_id")})
 
     award, _ = await create_or_update_artist_award(
-        award_key=payload.award_key,
+        award_key=award_key,
         release=release,
         artist_user=artist_user,
         source="manual_admin",
@@ -29626,13 +29703,15 @@ async def create_artist_award_admin(payload: ArtistAwardCreateRequest, request: 
         status="eligible",
     )
     updates = {
-        "award_label": requirement["label"],
+        "award_label": (payload.award_label or "").strip() if award_key == "custom_award" else requirement["label"],
         "artist_name": payload.artist_name or award.get("artist_name"),
         "recipient_email": str(payload.recipient_email) if payload.recipient_email else award.get("recipient_email"),
         "release_title": payload.release_title or award.get("release_title"),
         "notes": payload.notes,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if custom_award_asset_filename:
+        updates["custom_award_asset_filename"] = custom_award_asset_filename
     await db.artist_awards.update_one({"id": award["id"]}, {"$set": updates})
     saved = await db.artist_awards.find_one({"id": award["id"]}, {"_id": 0})
     return serialize_artist_award(saved or {**award, **updates})
@@ -29652,6 +29731,20 @@ async def update_artist_award_admin(award_id: str, payload: ArtistAwardUpdateReq
         value = getattr(payload, field)
         if value is not None:
             update_fields[field] = value.strip() if isinstance(value, str) else value
+    if payload.award_label is not None:
+        if (existing.get("award_key") or "").strip().lower() != "custom_award":
+            raise HTTPException(status_code=400, detail="Only custom awards can rename the award label")
+        label = payload.award_label.strip()
+        if not label:
+            raise HTTPException(status_code=400, detail="Custom award name is required")
+        update_fields["award_label"] = label
+    if payload.custom_award_asset_filename is not None:
+        if (existing.get("award_key") or "").strip().lower() != "custom_award":
+            raise HTTPException(status_code=400, detail="Only custom awards can use a custom award image")
+        filename = payload.custom_award_asset_filename.strip()
+        if not get_custom_artist_award_asset_path(filename).exists():
+            raise HTTPException(status_code=400, detail="Uploaded custom award image was not found")
+        update_fields["custom_award_asset_filename"] = filename
     if payload.recipient_email is not None:
         update_fields["recipient_email"] = str(payload.recipient_email).strip().lower()
     if payload.spotify_streams is not None:
@@ -29754,13 +29847,13 @@ async def download_artist_award_asset(award_id: str, token: str = Query("")):
     expected_token = (award.get("download_token") or "").strip()
     if not expected_token or not secrets.compare_digest(expected_token, (token or "").strip()):
         raise HTTPException(status_code=403, detail="Award download is only available from the emailed award link")
-    path = get_artist_award_asset_path(award.get("award_key"))
+    path = get_artist_award_asset_path_for_award(award)
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="Award file not found")
     award_label = slugify_text(award.get("award_label") or award.get("award_key") or "trb-award") or "trb-award"
     artist_name = slugify_text(award.get("artist_name") or "artist") or "artist"
-    filename = f"the-record-base-{artist_name}-{award_label}.png"
-    return FileResponse(path, media_type="image/png", filename=filename)
+    filename = f"the-record-base-{artist_name}-{award_label}{path.suffix.lower() or '.png'}"
+    return FileResponse(path, media_type=get_image_media_type(path), filename=filename)
 
 
 @api_router.get("/public/artist-awards/{award_id}/image")
@@ -29768,10 +29861,10 @@ async def view_artist_award_asset(award_id: str):
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     if not award:
         raise HTTPException(status_code=404, detail="Award not found")
-    path = get_artist_award_asset_path(award.get("award_key"))
+    path = get_artist_award_asset_path_for_award(award)
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="Award file not found")
-    return FileResponse(path, media_type="image/png", headers={"Content-Disposition": "inline"})
+    return FileResponse(path, media_type=get_image_media_type(path), headers={"Content-Disposition": "inline"})
 
 
 @api_router.get("/public/artist-awards/{award_id}")

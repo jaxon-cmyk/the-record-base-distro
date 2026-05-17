@@ -22,11 +22,13 @@ const emptyForm = {
   award_key: 'bronze_certified',
   user_id: '',
   release_id: '',
+  award_label: '',
   artist_name: '',
   recipient_email: '',
   release_title: '',
   spotify_streams: '',
   notes: '',
+  custom_award_asset_filename: '',
 };
 
 function awardEmailAlreadySent(award) {
@@ -40,6 +42,7 @@ function formatNumber(value) {
 }
 
 function requirementLine(item) {
+  if (item.key === 'custom_award') return 'One-time award with an uploaded custom plaque image';
   if (!item.automatic) return 'Manual editorial award';
   if (item.trigger === 'first_release_sent_to_distribution') return 'First approved release sent to distribution through TRB';
   const target = item.release_kind === 'album' ? 'album/project' : item.release_kind === 'single' ? 'single' : 'release';
@@ -62,6 +65,8 @@ export default function AdminArtistAwards() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [form, setForm] = useState(emptyForm);
+  const [customAwardFile, setCustomAwardFile] = useState(null);
+  const [customAwardUploadName, setCustomAwardUploadName] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [editDraft, setEditDraft] = useState({});
 
@@ -100,6 +105,7 @@ export default function AdminArtistAwards() {
       artist_name: selectedAward.artist_name || '',
       recipient_email: selectedAward.recipient_email || '',
       release_title: selectedAward.release_title || '',
+      award_label: selectedAward.award_label || '',
       spotify_streams: selectedAward.spotify_streams || 0,
       status: selectedAward.status || 'eligible',
       email_subject: selectedAward.email_subject || '',
@@ -142,16 +148,34 @@ export default function AdminArtistAwards() {
     setError('');
     setMessage('');
     try {
+      let customAwardAssetFilename = form.custom_award_asset_filename || '';
+      if (form.award_key === 'custom_award') {
+        if (!form.award_label.trim()) {
+          setError('Custom awards need an award name.');
+          return;
+        }
+        if (customAwardFile) {
+          const { data: uploaded } = await adminAPI.uploadArtistAwardAsset(customAwardFile);
+          customAwardAssetFilename = uploaded.filename;
+        }
+        if (!customAwardAssetFilename) {
+          setError('Custom awards need an uploaded award image.');
+          return;
+        }
+      }
       const payload = {
         ...form,
         user_id: form.user_id || undefined,
         release_id: form.release_id || undefined,
         spotify_streams: form.spotify_streams === '' ? undefined : Number(form.spotify_streams),
+        custom_award_asset_filename: customAwardAssetFilename || undefined,
       };
       const { data: created } = await adminAPI.createArtistAward(payload);
       setMessage('Award created.');
       setSelectedId(created.id);
       setForm(emptyForm);
+      setCustomAwardFile(null);
+      setCustomAwardUploadName('');
       await loadAwards();
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not create award.');
@@ -170,6 +194,9 @@ export default function AdminArtistAwards() {
         ...editDraft,
         spotify_streams: Number(editDraft.spotify_streams || 0),
       };
+      if (selectedAward.award_key !== 'custom_award') {
+        delete payload.award_label;
+      }
       const { data: updated } = await adminAPI.updateArtistAward(selectedAward.id, payload);
       setMessage('Award updated.');
       setSelectedId(updated.id);
@@ -314,6 +341,27 @@ export default function AdminArtistAwards() {
                     ))}
                   </select>
                 </div>
+                {form.award_key === 'custom_award' && (
+                  <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-4">
+                    <Label className="text-white/70">Custom Award Name</Label>
+                    <Input value={form.award_label} onChange={(event) => updateForm('award_label', event.target.value)} placeholder="Example: Breakout Artist Award" className="mt-2 border-white/10 bg-black text-white" />
+                    <Label className="mt-4 block text-white/70">Award Image</Label>
+                    <Input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] || null;
+                        setCustomAwardFile(file);
+                        setCustomAwardUploadName(file?.name || '');
+                        updateForm('custom_award_asset_filename', '');
+                      }}
+                      className="mt-2 border-white/10 bg-black text-white file:mr-3 file:rounded-md file:border-0 file:bg-white file:px-3 file:py-1 file:text-sm file:font-medium file:text-black"
+                    />
+                    <p className="mt-2 text-xs text-white/50">
+                      {customAwardUploadName || 'Upload the finished plaque or award image for this one recipient.'}
+                    </p>
+                  </div>
+                )}
                 <div>
                   <Label className="text-white/70">Release</Label>
                   <select value={form.release_id} onChange={(event) => updateForm('release_id', event.target.value)} className="mt-2 h-10 w-full rounded-md border border-white/10 bg-black px-3 text-sm text-white">
@@ -394,7 +442,9 @@ export default function AdminArtistAwards() {
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 p-4">
                     <div>
                       <p className="text-lg font-semibold text-white">{selectedAward.award_label}</p>
-                      <p className="text-sm text-white/50">{selectedAward.source === 'spotify_import' ? 'Automatic Spotify award' : 'Manual award'}</p>
+                      <p className="text-sm text-white/50">
+                        {selectedAward.award_key === 'custom_award' ? 'Custom one-time award' : selectedAward.source === 'spotify_import' ? 'Automatic Spotify award' : 'Manual award'}
+                      </p>
                     </div>
                     {selectedAward.priority_upgraded_to && (
                       <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">
@@ -402,6 +452,18 @@ export default function AdminArtistAwards() {
                       </Badge>
                     )}
                   </div>
+
+                  {selectedAward.award_key === 'custom_award' && (
+                    <div>
+                      <Label className="text-white/70">Custom Award Name</Label>
+                      <Input value={editDraft.award_label || ''} onChange={(event) => setEditDraft((current) => ({ ...current, award_label: event.target.value }))} className="mt-2 border-white/10 bg-black text-white" />
+                      {selectedAward.award_image_url && (
+                        <div className="mt-3 overflow-hidden rounded-lg border border-white/10 bg-black/30">
+                          <img src={selectedAward.award_image_url} alt={selectedAward.award_label} className="max-h-64 w-full object-contain" />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>

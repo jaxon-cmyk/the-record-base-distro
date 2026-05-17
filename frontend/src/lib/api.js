@@ -616,6 +616,13 @@ export const adminAPI = {
   getMarketingAudienceSummary: () => api.get('/admin/marketing/audience-summary'),
   sendMarketingBroadcast: (data) => api.post('/admin/marketing/broadcast', data),
   getArtistAwards: () => api.get('/admin/artist-awards'),
+  uploadArtistAwardAsset: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/artist-awards/upload-asset', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   createArtistAward: (data) => api.post('/admin/artist-awards', data),
   updateArtistAward: (id, data) => api.patch(`/admin/artist-awards/${id}`, data),
   sendArtistAward: (id) => api.post(`/admin/artist-awards/${id}/send`),
