@@ -357,10 +357,6 @@ export const releasesAPI = {
   getTrackStatus: (taskId) => api.get(`/track-status/${taskId}`),
 };
 
-export const migrationAPI = {
-  scanSpotify: (data) => api.post('/migration/spotify/scan', data),
-};
-
 // Dashboard
 export const dashboardAPI = {
   getStats: (ownedOnly = true) => api.get('/dashboard/stats', { params: { owned_only: ownedOnly } }),

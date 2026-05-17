@@ -353,14 +353,6 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                 </Button>
               </Link>
             )}
-            {!isVideoCatalog && (
-              <Link to="/transfer">
-                <Button variant="outline" className="border-emerald-400/30 bg-emerald-500/10 text-emerald-100 hover:bg-emerald-500/15" data-testid="transfer-now-btn">
-                  <Link2 className="w-4 h-4 mr-2" />
-                  Transfer Now
-                </Button>
-              </Link>
-            )}
             <Link to={primaryActionLink}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-release-btn">
                 {isVideoCatalog ? <Video className="w-4 h-4 mr-2" /> : <Disc className="w-4 h-4 mr-2" />}

@@ -3900,17 +3900,6 @@ export default function Upload({ enterpriseMode = false }) {
               >
                 {bulkUploadLabel}
               </Button>
-              {!isVideoDistribution && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => navigate('/transfer')}
-                  className="border-emerald-400/30 bg-emerald-500/10 text-emerald-100 hover:bg-emerald-500/15"
-                >
-                  <RefreshCcw className="w-4 h-4 mr-2" />
-                  Transfer Now
-                </Button>
-              )}
             </div>
           )}
         </div>

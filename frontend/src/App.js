@@ -60,7 +60,6 @@ import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 // Portal Pages
 import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
-import TransferUpload from "./pages/TransferUpload";
 import Music from "./pages/Music";
 import VevoDashboard from "./pages/Videos";
 import VevoChannelDashboard from "./pages/VevoChannelDashboard";
@@ -346,11 +345,6 @@ function App() {
           <Route path="/upload" element={
             <ProtectedRoute>
               <Upload />
-            </ProtectedRoute>
-          } />
-          <Route path="/transfer" element={
-            <ProtectedRoute>
-              <TransferUpload />
             </ProtectedRoute>
           } />
           <Route path="/enterprise/upload" element={
