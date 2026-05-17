@@ -59,14 +59,32 @@ export function ProductSuiteMenu() {
                 The pages, team tools, branding, support, and release prep that usually end up spread across too many apps.
               </p>
               <div className="mt-8">
-                <Link
-                  to="/product-suite"
-                  onClick={() => setOpen(false)}
-                  className="inline-flex items-center gap-2 text-sm font-medium text-[#9fc8ff] transition-colors hover:text-white"
-                >
-                  Explore the full suite
-                  <ChevronDown className="h-4 w-4 -rotate-90" />
-                </Link>
+                <div className="grid gap-3">
+                  <Link
+                    to="/product-suite"
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-2 text-sm font-medium text-[#9fc8ff] transition-colors hover:text-white"
+                  >
+                    Explore the full suite
+                    <ChevronDown className="h-4 w-4 -rotate-90" />
+                  </Link>
+                  <Link
+                    to="/stores"
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+                  >
+                    Store delivery list
+                    <ChevronDown className="h-4 w-4 -rotate-90" />
+                  </Link>
+                  <Link
+                    to="/roadmap"
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+                  >
+                    Public roadmap
+                    <ChevronDown className="h-4 w-4 -rotate-90" />
+                  </Link>
+                </div>
               </div>
             </div>
 
@@ -171,6 +189,20 @@ export function PublicSiteNav({
                 className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
               >
                 Product Suite
+              </Link>
+              <Link
+                to="/stores"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
+              >
+                Store Delivery
+              </Link>
+              <Link
+                to="/roadmap"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-white"
+              >
+                Roadmap
               </Link>
               {extraLinks.map((item) => (
                 <Link

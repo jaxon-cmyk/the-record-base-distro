@@ -1588,6 +1588,96 @@ async def ensure_unique_news_slug(base_slug: str, post_id: Optional[str] = None)
         suffix += 1
 
 
+ROADMAP_STATUSES = {"shipped", "in_progress", "planned", "researching"}
+
+DEFAULT_ROADMAP_ITEMS = [
+    {
+        "title": "Release Command Center",
+        "summary": "A central launch view for readiness, approvals, metadata, and campaign assets.",
+        "status": "shipped",
+        "category": "release operations",
+        "target_window": "Live now",
+        "public_note": "Available inside release workflows.",
+        "order_index": 10,
+        "featured": True,
+    },
+    {
+        "title": "Smart Links and Pre-Save Pages",
+        "summary": "Release-connected public pages for fan capture, listening links, and pre-release momentum.",
+        "status": "shipped",
+        "category": "marketing",
+        "target_window": "Live now",
+        "public_note": "Included with core artist tools.",
+        "order_index": 20,
+        "featured": True,
+    },
+    {
+        "title": "Public Store Delivery Directory",
+        "summary": "A clearer public map of the music, video, social, and international platforms TRB supports.",
+        "status": "in_progress",
+        "category": "public website",
+        "target_window": "Rolling out",
+        "public_note": "The first version focuses on transparency before signup.",
+        "order_index": 30,
+        "featured": True,
+    },
+    {
+        "title": "Catalog Migration Center",
+        "summary": "Guidance and intake for artists and labels moving releases from another distributor.",
+        "status": "planned",
+        "category": "catalog",
+        "target_window": "Next up",
+        "public_note": "Built for switchers with existing UPCs, ISRCs, and live catalogs.",
+        "order_index": 40,
+        "featured": False,
+    },
+    {
+        "title": "Deeper Streaming Analytics",
+        "summary": "More useful reporting once real DSP data integrations are connected.",
+        "status": "researching",
+        "category": "analytics",
+        "target_window": "Under review",
+        "public_note": "Focused on useful insight, not noisy charts.",
+        "order_index": 50,
+        "featured": False,
+    },
+]
+
+
+def normalize_roadmap_status(value: Optional[str]) -> str:
+    status = (value or "planned").strip().lower().replace(" ", "_").replace("-", "_")
+    return status if status in ROADMAP_STATUSES else "planned"
+
+
+async def ensure_default_roadmap_items():
+    existing_count = await db.roadmap_items.count_documents({})
+    if existing_count > 0:
+        return
+    seeded = await db.site_settings.find_one({"key": "roadmap_defaults_seeded"}, {"_id": 0})
+    if seeded:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    docs = []
+    for item in DEFAULT_ROADMAP_ITEMS:
+        docs.append({
+            "id": str(uuid.uuid4()),
+            **item,
+            "status": normalize_roadmap_status(item.get("status")),
+            "published": True,
+            "created_by": "system",
+            "created_at": now,
+            "updated_at": now,
+        })
+    if docs:
+        await db.roadmap_items.insert_many(docs)
+        await db.site_settings.update_one(
+            {"key": "roadmap_defaults_seeded"},
+            {"$set": {"key": "roadmap_defaults_seeded", "seeded_at": now}},
+            upsert=True,
+        )
+
+
 def serialize_public_release(release: dict) -> dict:
     release_date = release.get("release_date")
     release_day_reached = is_release_live_by_date(release_date)
@@ -1657,6 +1747,21 @@ def serialize_news_post(post: dict) -> dict:
     return serialized
 
 
+def serialize_roadmap_item(item: dict, *, include_internal: bool = False) -> dict:
+    serialized = dict(item)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    serialized["status"] = normalize_roadmap_status(serialized.get("status"))
+    serialized["category"] = (serialized.get("category") or "platform").strip().lower()
+    serialized["order_index"] = int(serialized.get("order_index") or 0)
+    serialized["featured"] = bool(serialized.get("featured"))
+    serialized["published"] = bool(serialized.get("published", True))
+    if not include_internal:
+        serialized.pop("internal_note", None)
+        serialized.pop("created_by", None)
+    return serialized
+
+
 def build_sitemap_url_entry(path: str, *, lastmod: Optional[str] = None, changefreq: Optional[str] = None, priority: Optional[str] = None) -> dict:
     return {
         "loc": f"{FRONTEND_URL}{path}",
@@ -1689,6 +1794,8 @@ async def build_public_sitemap_entries() -> list[dict]:
         build_sitemap_url_entry("/compare", changefreq="weekly", priority="0.8"),
         build_sitemap_url_entry("/demo", changefreq="weekly", priority="0.8"),
         build_sitemap_url_entry("/product-suite", changefreq="weekly", priority="0.8"),
+        build_sitemap_url_entry("/roadmap", changefreq="weekly", priority="0.7"),
+        build_sitemap_url_entry("/stores", changefreq="monthly", priority="0.7"),
         build_sitemap_url_entry("/book-demo", changefreq="weekly", priority="0.8"),
         build_sitemap_url_entry("/case-studies", changefreq="weekly", priority="0.7"),
         build_sitemap_url_entry("/how-distribution-works", changefreq="weekly", priority="0.7"),
@@ -13618,6 +13725,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "compliance": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo"},
     "affiliates": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
     "news": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "roadmap": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
     "legal": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "users_admin": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "demo_accounts": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cmo"},
@@ -16642,6 +16750,32 @@ class NewsPostUpdate(BaseModel):
     summary: Optional[str] = None
     body: Optional[str] = None
     cover_image_url: Optional[str] = None
+    featured: Optional[bool] = None
+    published: Optional[bool] = None
+
+
+class RoadmapItemCreate(BaseModel):
+    title: str
+    summary: str
+    status: str = "planned"
+    category: str = "platform"
+    target_window: Optional[str] = None
+    public_note: Optional[str] = None
+    internal_note: Optional[str] = None
+    order_index: int = 0
+    featured: bool = False
+    published: bool = True
+
+
+class RoadmapItemUpdate(BaseModel):
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    status: Optional[str] = None
+    category: Optional[str] = None
+    target_window: Optional[str] = None
+    public_note: Optional[str] = None
+    internal_note: Optional[str] = None
+    order_index: Optional[int] = None
     featured: Optional[bool] = None
     published: Optional[bool] = None
 
@@ -24010,6 +24144,17 @@ async def get_public_news_post(slug: str):
     return serialize_news_post(post)
 
 
+@api_router.get("/public/roadmap")
+async def get_public_roadmap_items():
+    await ensure_default_roadmap_items()
+    items = await db.roadmap_items.find({"published": True}, {"_id": 0}).sort([
+        ("featured", -1),
+        ("order_index", 1),
+        ("updated_at", -1),
+    ]).to_list(200)
+    return [serialize_roadmap_item(item) for item in items]
+
+
 @api_router.post("/public/takedown-request")
 async def create_public_takedown_request(payload: PublicTakedownRequestCreate):
     request_doc = {
@@ -24286,6 +24431,95 @@ async def admin_delete_news_post(post_id: str, request: Request):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="News post not found")
     return {"message": "News post deleted"}
+
+
+@api_router.get("/admin/roadmap")
+async def admin_get_roadmap_items(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "roadmap")
+    await ensure_default_roadmap_items()
+    items = await db.roadmap_items.find({}, {"_id": 0}).sort([
+        ("order_index", 1),
+        ("updated_at", -1),
+    ]).to_list(200)
+    return [serialize_roadmap_item(item, include_internal=True) for item in items]
+
+
+@api_router.post("/admin/roadmap")
+async def admin_create_roadmap_item(payload: RoadmapItemCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "roadmap")
+
+    now = datetime.now(timezone.utc).isoformat()
+    title = payload.title.strip()
+    summary = payload.summary.strip()
+    if not title or not summary:
+        raise HTTPException(status_code=400, detail="Title and summary are required")
+
+    item_doc = {
+        "id": str(uuid.uuid4()),
+        "title": title,
+        "summary": summary,
+        "status": normalize_roadmap_status(payload.status),
+        "category": (payload.category or "platform").strip().lower().replace("_", " "),
+        "target_window": (payload.target_window or "").strip() or None,
+        "public_note": (payload.public_note or "").strip() or None,
+        "internal_note": (payload.internal_note or "").strip() or None,
+        "order_index": int(payload.order_index or 0),
+        "featured": bool(payload.featured),
+        "published": bool(payload.published),
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.roadmap_items.insert_one(item_doc)
+    return serialize_roadmap_item(item_doc, include_internal=True)
+
+
+@api_router.patch("/admin/roadmap/{item_id}")
+async def admin_update_roadmap_item(item_id: str, payload: RoadmapItemUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "roadmap")
+
+    item = await db.roadmap_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Roadmap item not found")
+
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "summary" in update_dict:
+        update_dict["summary"] = update_dict["summary"].strip()
+    if "status" in update_dict:
+        update_dict["status"] = normalize_roadmap_status(update_dict["status"])
+    if "category" in update_dict:
+        update_dict["category"] = (update_dict["category"] or "platform").strip().lower().replace("_", " ")
+    for optional_field in ("target_window", "public_note", "internal_note"):
+        if optional_field in update_dict:
+            update_dict[optional_field] = (update_dict[optional_field] or "").strip() or None
+    if "order_index" in update_dict:
+        update_dict["order_index"] = int(update_dict["order_index"] or 0)
+    if "featured" in update_dict:
+        update_dict["featured"] = bool(update_dict["featured"])
+    if "published" in update_dict:
+        update_dict["published"] = bool(update_dict["published"])
+
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update_dict["updated_by"] = user.get("email")
+    await db.roadmap_items.update_one({"id": item_id}, {"$set": update_dict})
+    updated = await db.roadmap_items.find_one({"id": item_id}, {"_id": 0})
+    return serialize_roadmap_item(updated, include_internal=True)
+
+
+@api_router.delete("/admin/roadmap/{item_id}")
+async def admin_delete_roadmap_item(item_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "roadmap")
+
+    result = await db.roadmap_items.delete_one({"id": item_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Roadmap item not found")
+    return {"message": "Roadmap item deleted"}
 
 
 @api_router.get("/admin/site-announcement")

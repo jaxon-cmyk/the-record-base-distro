@@ -35,6 +35,8 @@ import DMCA from "./pages/DMCA";
 import TrustSafety from "./pages/TrustSafety";
 import Maintenance from "./pages/Maintenance";
 import ProductSuite from "./pages/ProductSuite";
+import Roadmap from "./pages/Roadmap";
+import Stores from "./pages/Stores";
 import PublicDemo from "./pages/PublicDemo";
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
@@ -108,6 +110,7 @@ import AdminCareers from "./pages/admin/Careers";
 import AdminMarketing from "./pages/admin/Marketing";
 import AdminAffiliates from "./pages/admin/Affiliates";
 import AdminNews from "./pages/admin/News";
+import AdminRoadmap from "./pages/admin/Roadmap";
 import AdminLegal from "./pages/admin/Legal";
 import AdminCompliance from "./pages/admin/Compliance";
 import AdminBoardroom from "./pages/admin/Boardroom";
@@ -280,6 +283,10 @@ function App() {
           <Route path="/news/:slug" element={<NewsArticle />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/product-suite" element={<ProductSuite />} />
+          <Route path="/roadmap" element={<Roadmap />} />
+          <Route path="/stores" element={<Stores />} />
+          <Route path="/delivery" element={<Navigate to="/stores" replace />} />
+          <Route path="/dsp-delivery" element={<Navigate to="/stores" replace />} />
           <Route path="/demo" element={<PublicDemo />} />
           <Route path="/case-studies" element={<CaseStudies />} />
           <Route path="/book-demo" element={<BookDemo />} />
@@ -610,6 +617,11 @@ function App() {
           <Route path="/admin/news" element={
             <AdminRoute requiredRoles={adminPanelRoles.news}>
               <AdminNews />
+            </AdminRoute>
+          } />
+          <Route path="/admin/roadmap" element={
+            <AdminRoute requiredRoles={adminPanelRoles.roadmap}>
+              <AdminRoadmap />
             </AdminRoute>
           } />
           <Route path="/admin/legal" element={
