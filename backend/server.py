@@ -12146,6 +12146,7 @@ def get_account_priority_rank(owner: Optional[dict]) -> int:
 
 
 ARTIST_AWARD_REQUIREMENTS = {
+    "first_release_award": {"label": "First Release Award", "category": "milestone", "minimum_spotify_streams": None, "release_kind": "any", "account_priority_level": None, "automatic": True, "trigger": "first_release_sent_to_distribution", "scope": "artist"},
     "certified_single": {"label": "Certified Single", "category": "stream", "minimum_spotify_streams": 1000, "release_kind": "single", "account_priority_level": None, "automatic": True},
     "certified_album": {"label": "Certified Album", "category": "stream", "minimum_spotify_streams": 10000, "release_kind": "album", "account_priority_level": None, "automatic": True},
     "bronze_certified": {"label": "Bronze Certified", "category": "stream", "minimum_spotify_streams": 1000, "release_kind": "any", "account_priority_level": None, "automatic": True},
@@ -12159,6 +12160,7 @@ ARTIST_AWARD_REQUIREMENTS = {
 }
 
 ARTIST_AWARD_ASSET_FILES = {
+    "first_release_award": "first_release_award.png",
     "certified_single": "certified_single.png",
     "certified_album": "certified_album.png",
     "bronze_certified": "bronze_certified.png",
@@ -12182,6 +12184,8 @@ def get_artist_award_requirement(award_key: str) -> dict:
 def format_artist_award_requirement(requirement: dict) -> str:
     if not requirement.get("automatic"):
         return "Selected manually by the TRB awards team"
+    if requirement.get("trigger") == "first_release_sent_to_distribution":
+        return "First approved release sent to distribution through The Record Base"
     stream_count = int(requirement.get("minimum_spotify_streams") or 0)
     release_kind = (requirement.get("release_kind") or "release").strip().lower()
     target = "album/project" if release_kind == "album" else "single" if release_kind == "single" else "release"
@@ -12277,7 +12281,17 @@ def render_award_email_html(award: dict) -> str:
             if paragraph.strip()
         )
     else:
-        body_html = f"""
+        if (award.get("award_key") or "").strip().lower() == "first_release_award":
+            body_html = f"""
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+                Congratulations. <strong>{release_title}</strong> has been approved and sent to distribution through The Record Base.
+            </p>
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+                This award marks your first release milestone with TRB. Thank you for trusting us with the launch.
+            </p>
+        """
+        else:
+            body_html = f"""
             <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
                 Congratulations. <strong>{release_title}</strong> has passed The Record Base requirements for <strong>{award_label}</strong>.
             </p>
@@ -12369,7 +12383,10 @@ async def create_or_update_artist_award(*, award_key: str, release: Optional[dic
     now = datetime.now(timezone.utc).isoformat()
     user_id = str((artist_user or {}).get("_id") or (release or {}).get("user_id") or "")
     release_id = (release or {}).get("id")
-    existing = await db.artist_awards.find_one({"award_key": award_key, "user_id": user_id, "release_id": release_id}, {"_id": 0})
+    existing_query = {"award_key": award_key, "user_id": user_id}
+    if requirement.get("scope") != "artist":
+        existing_query["release_id"] = release_id
+    existing = await db.artist_awards.find_one(existing_query, {"_id": 0})
     base_doc = {
         "award_key": award_key,
         "award_label": requirement["label"],
@@ -12401,6 +12418,46 @@ async def create_or_update_artist_award(*, award_key: str, release: Optional[dic
     return doc, True
 
 
+async def evaluate_first_release_award_for_release(release: dict, owner: Optional[dict], *, source: str, send_automatic_emails: bool = True) -> Optional[dict]:
+    if not release or not owner:
+        return None
+    status = str(release.get("status") or "").strip().lower()
+    if status not in {"pending_distribution", "distributed"}:
+        return None
+    award, was_created = await create_or_update_artist_award(
+        award_key="first_release_award",
+        release=release,
+        artist_user=owner,
+        source=source,
+        spotify_streams=0,
+        status="eligible",
+    )
+    if not was_created or artist_award_email_already_sent(award):
+        return None
+    if send_automatic_emails and award.get("recipient_email"):
+        try:
+            result = await send_artist_award_email(award)
+            await db.artist_awards.update_one(
+                {"id": award["id"]},
+                {"$set": {
+                    "status": "sent" if result else "eligible",
+                    "email_status": "sent" if result else "not_configured",
+                    "email_sent_at": datetime.now(timezone.utc).isoformat() if result else None,
+                    "triggered_by_release_id": release.get("id"),
+                }},
+            )
+            award["email_status"] = "sent" if result else "not_configured"
+            award["status"] = "sent" if result else "eligible"
+        except Exception as exc:
+            logger.warning("Failed to send first release award email for %s: %s", award.get("id"), exc)
+            await db.artist_awards.update_one(
+                {"id": award["id"]},
+                {"$set": {"email_status": "failed", "email_error": str(exc), "email_attempted_at": datetime.now(timezone.utc).isoformat()}},
+            )
+            award["email_status"] = "failed"
+    return serialize_artist_award(award)
+
+
 async def evaluate_stream_awards_for_release(release: dict, owner: dict, *, source: str, send_automatic_emails: bool = True) -> list[dict]:
     if not release or not owner:
         return []
@@ -12410,7 +12467,7 @@ async def evaluate_stream_awards_for_release(release: dict, owner: dict, *, sour
         spotify_streams = 0
     created_awards = []
     for award_key, requirement in ARTIST_AWARD_REQUIREMENTS.items():
-        if not requirement.get("automatic"):
+        if not requirement.get("automatic") or requirement.get("category") != "stream":
             continue
         minimum_streams = requirement.get("minimum_spotify_streams")
         if minimum_streams is None or spotify_streams < int(minimum_streams):
@@ -29985,10 +30042,19 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         department="Distribution",
         occurred_at=datetime.now(timezone.utc),
     )
+    first_release_award = None
+    if owner:
+        first_release_award = await evaluate_first_release_award_for_release(
+            updated_release,
+            owner,
+            source="release_manager_sent_to_distribution",
+            send_automatic_emails=True,
+        )
     return {
         "message": "Release sent to distribution",
         "exported_at": distributed_at,
         "override_used": override_used,
+        "first_release_award": first_release_award,
     }
 
 
@@ -30111,7 +30177,14 @@ async def mark_release_store_accepted(release_id: str, request: Request):
         release=updated_release,
         metadata={"status": "distributed"},
     )
-    return {"message": "Release marked as accepted by stores", "accepted_at": accepted_at}
+    owner = await get_release_owner(updated_release)
+    first_release_award = await evaluate_first_release_award_for_release(
+        updated_release,
+        owner,
+        source="release_manager_store_accepted",
+        send_automatic_emails=True,
+    )
+    return {"message": "Release marked as accepted by stores", "accepted_at": accepted_at, "first_release_award": first_release_award}
 
 
 @api_router.get("/admin/releases/{release_id}/assets.zip")
@@ -30880,6 +30953,7 @@ async def export_csv(request: Request):
         ])
     
     # Stamp exported releases
+    automatic_awards_created: list[dict] = []
     if release_ids:
         exported_at = datetime.now(timezone.utc).isoformat()
         await db.releases.update_many(
@@ -30891,12 +30965,26 @@ async def export_csv(request: Request):
                 "updated_at": exported_at,
             }}
         )
+        for release in releases:
+            updated_release = {**release, "status": "pending_distribution", "is_exported": True, "exported_at": exported_at, "updated_at": exported_at}
+            owner = await get_release_owner(updated_release)
+            award = await evaluate_first_release_award_for_release(
+                updated_release,
+                owner,
+                source="export_csv_sent_to_distribution",
+                send_automatic_emails=True,
+            )
+            if award:
+                automatic_awards_created.append(award)
     
     output.seek(0)
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=too_lost_export.csv"}
+        headers={
+            "Content-Disposition": "attachment; filename=too_lost_export.csv",
+            "X-TRB-Automatic-Awards-Created": str(len(automatic_awards_created)),
+        }
     )
 
 
@@ -32069,6 +32157,7 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
     matched_release_ids: set[str] = set()
     matched_updates: List[dict] = []
     pending_updates: List[dict] = []
+    first_release_awards_created: list[dict] = []
     unchanged_matched_count = 0
     now = datetime.now(timezone.utc).isoformat()
 
@@ -32143,6 +32232,18 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
                     await notify_pre_save_signups_release_live(updated_release)
                 except Exception as exc:
                     logger.error("Failed live-catalog release-live notification send for %s: %s", release_id, exc)
+                try:
+                    owner = await get_release_owner(updated_release)
+                    award = await evaluate_first_release_award_for_release(
+                        updated_release,
+                        owner,
+                        source="live_catalog_distribution_confirmed",
+                        send_automatic_emails=True,
+                    )
+                    if award:
+                        first_release_awards_created.append(award)
+                except Exception as exc:
+                    logger.warning("Failed live-catalog first release award for %s: %s", release_id, exc)
         else:
             unchanged_matched_count += 1
 
@@ -32179,6 +32280,18 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
             release=updated_release,
             metadata={"status": "pending_distribution", "sync_source": "live_catalog_csv"},
         )
+        try:
+            owner = await get_release_owner(updated_release)
+            award = await evaluate_first_release_award_for_release(
+                updated_release,
+                owner,
+                source="live_catalog_pending_distribution",
+                send_automatic_emails=True,
+            )
+            if award:
+                first_release_awards_created.append(award)
+        except Exception as exc:
+            logger.warning("Failed pending-distribution first release award for %s: %s", release_id, exc)
 
     return {
         "message": "Live catalog distribution sync completed",
@@ -32186,6 +32299,7 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
         "matched_distributed_count": len(matched_updates),
         "matched_unchanged_count": unchanged_matched_count,
         "pending_distribution_count": len(pending_updates),
+        "first_release_awards_created": first_release_awards_created,
         "matched_release_ids": sorted(matched_release_ids),
         "distributed_releases": matched_updates[:50],
         "pending_distribution_releases": pending_updates[:50],

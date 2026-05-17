@@ -119,6 +119,7 @@ const workflowSteps = [
 ];
 
 const awardPlaques = [
+  { key: 'first_release_award', title: 'First Release Award', src: '/awards/first_release_award.png', label: 'Milestone award', requirement: 'First approved release sent to distribution through TRB' },
   { key: 'bronze_certified', title: 'Bronze Certified', src: '/awards/bronze_certified.png', label: 'Tier 01', requirement: '1,000 Spotify streams on a release' },
   { key: 'silver_certified', title: 'Silver Certified', src: '/awards/silver_certified.png', label: 'Tier 02', requirement: '5,000 Spotify streams on a release' },
   { key: 'gold_certified', title: 'Gold Certified', src: '/awards/gold_certified.png', label: 'Tier 03', requirement: '25,000 Spotify streams on a release' },
