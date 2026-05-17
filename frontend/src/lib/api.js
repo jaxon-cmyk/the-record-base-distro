@@ -549,6 +549,7 @@ export const adminAPI = {
   getTickets: () => api.get('/admin/tickets'),
   getTicketSummary: () => api.get('/admin/tickets/summary'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),
+  generateTicketAiAssist: (id) => api.post(`/admin/tickets/${id}/ai-assist`),
   replyToTicket: (id, data) => api.post(`/tickets/${id}/reply`, data),
   getBankSummary: () => api.get('/admin/bank/summary'),
   completeWithdrawal: (id) => api.post(`/admin/withdrawals/${id}/complete`),

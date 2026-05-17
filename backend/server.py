@@ -11472,6 +11472,192 @@ def build_ticket_lookup(ticket_ref: str) -> dict:
     return {"$or": clauses}
 
 
+def build_ticket_ai_source(ticket: dict, messages: List[dict]) -> dict:
+    release = ticket.get("release_context") or {}
+    return {
+        "ticket_label": f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else ticket.get("id"),
+        "subject": ticket.get("subject"),
+        "category": ticket.get("category"),
+        "department": ticket.get("department"),
+        "priority": ticket.get("priority"),
+        "status": ticket.get("status"),
+        "customer_status": ticket.get("customer_status"),
+        "store_name": ticket.get("store_name"),
+        "impact": ticket.get("impact"),
+        "external_link": ticket.get("external_link"),
+        "user_name": ticket.get("user_name"),
+        "user_email": ticket.get("user_email"),
+        "release_context": {
+            "title": release.get("title"),
+            "artist": release.get("artist"),
+            "status": release.get("status"),
+            "release_date": release.get("release_date"),
+            "upc": release.get("upc"),
+            "isrc_count": len(release.get("isrcs") or []),
+        } if release else None,
+        "messages": [
+            {
+                "from": "staff" if message.get("is_admin_reply") else "artist",
+                "message": (message.get("message") or "")[:1000],
+                "created_at": message.get("created_at"),
+            }
+            for message in messages[-8:]
+        ],
+    }
+
+
+def build_ticket_ai_fallback(ticket: dict, messages: List[dict]) -> dict:
+    text = " ".join([
+        ticket.get("subject") or "",
+        ticket.get("message") or "",
+        " ".join((message.get("message") or "") for message in messages[-4:]),
+    ]).lower()
+    category = normalize_ticket_category(ticket.get("category"))
+    department = normalize_ticket_department(ticket.get("department"), category)
+    priority = normalize_ticket_priority(ticket.get("priority"), category)
+    status = normalize_ticket_status(ticket.get("status"))
+    summary = "Ticket needs staff review."
+
+    if any(term in text for term in ["manager", "supervisor", "someone higher", "escalate"]):
+        category = "label_enterprise"
+        department = "Label / Enterprise Support"
+        priority = "high"
+        status = "escalated"
+        summary = "Artist is asking to be routed to a manager or higher-level support."
+    elif any(term in text for term in ["reject", "rejected", "store", "spotify", "apple", "tiktok"]):
+        category = "store_rejection"
+        department = "Store Rejections"
+        priority = "high"
+        status = "triaged"
+        summary = "Ticket appears related to a store or platform issue."
+    elif any(term in text for term in ["payout", "withdraw", "bank", "royalt", "money"]):
+        category = "payouts"
+        department = "Payments & Royalties"
+        priority = "high"
+        status = "finance_review"
+        summary = "Ticket appears related to payouts, royalties, or banking."
+    elif any(term in text for term in ["content id", "claim", "copyright", "whitelist"]):
+        category = "content_id"
+        department = "Content ID"
+        priority = "high"
+        status = "trust_review"
+        summary = "Ticket appears related to Content ID, copyright, or claims."
+    elif any(term in text for term in ["move", "migrate", "distrokid", "tunecore", "unitedmasters", "too lost"]):
+        category = "migration"
+        department = "Catalog Migration"
+        priority = "high"
+        status = "triaged"
+        summary = "Ticket appears related to catalog migration."
+
+    artist_name = ticket.get("user_name") or "there"
+    release = ticket.get("release_context") or {}
+    release_title = release.get("title") or "this"
+    drafts = [
+        {
+            "label": "Ask clarifying question",
+            "body": (
+                f"Hi {artist_name},\n\n"
+                "I can help route this to the right person. Can you tell me what this is about: release issue, payout, account access, catalog migration, store rejection, or label/enterprise support?\n\n"
+                "Once I know the reason, I will assign it to the right team."
+            ),
+        },
+        {
+            "label": "Escalation acknowledgement",
+            "body": (
+                f"Hi {artist_name},\n\n"
+                "I can escalate this for review. I am moving the ticket to the right support queue now and will keep the thread updated here.\n\n"
+                f"If this is tied to {release_title} release, I will keep that context attached."
+            ),
+        },
+    ]
+    if category == "store_rejection":
+        drafts.insert(0, {
+            "label": "Store details needed",
+            "body": f"Hi {artist_name},\n\nPlease send the exact store message and the platform name so we can compare it against the release metadata and determine the next step.",
+        })
+
+    return {
+        "summary": summary,
+        "suggested_category": category,
+        "suggested_department": department,
+        "suggested_priority": priority,
+        "suggested_status": status,
+        "confidence": "medium",
+        "recommended_actions": [
+            "Review the suggested routing before applying it.",
+            "Insert and edit a draft reply before sending.",
+        ],
+        "draft_replies": drafts[:3],
+        "provider": "fallback",
+        "model": None,
+    }
+
+
+async def generate_ticket_ai_assist(ticket: dict, messages: List[dict]) -> dict:
+    model = (os.environ.get("ADMIN_SUPPORT_AI_MODEL") or os.environ.get("ADMIN_QUEUE_AI_MODEL") or "").strip()
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    enabled = os.environ.get("ADMIN_SUPPORT_AI_ENABLED", os.environ.get("ADMIN_QUEUE_AI_ENABLED", "true")).lower() not in {"0", "false", "no"}
+    fallback = build_ticket_ai_fallback(ticket, messages)
+
+    if not enabled:
+        return {**fallback, "provider": "disabled"}
+    if not api_key or not model:
+        return {**fallback, "note": "Set OPENAI_API_KEY and ADMIN_SUPPORT_AI_MODEL to enable live AI ticket analysis."}
+
+    try:
+        from openai import OpenAI  # type: ignore
+
+        client = OpenAI(api_key=api_key)
+        system_prompt = (
+            "You are TRB Desk AI Assist for a music distribution support team. Analyze the ticket and return JSON only.\n"
+            "You help staff route tickets and draft replies, but you never auto-send.\n"
+            "Allowed categories: release_review, store_rejection, payouts, billing, content_id, youtube_oac, lyrics, account_access, migration, label_enterprise, general.\n"
+            "Allowed statuses: triaged, waiting_on_staff, waiting_on_artist, waiting_on_store, engineering_needed, finance_review, trust_review, escalated, resolved.\n"
+            "Allowed priorities: low, normal, high, urgent, release_blocking.\n"
+            "Return keys: summary, suggested_category, suggested_department, suggested_priority, suggested_status, confidence, recommended_actions, draft_replies.\n"
+            "draft_replies must be an array of 2-3 objects with label and body. Keep replies professional, concise, and specific to music distribution support.\n"
+            "Do not invent facts. Ask for missing details when needed."
+        )
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(build_ticket_ai_source(ticket, messages), ensure_ascii=False)},
+            ],
+            temperature=0.25,
+            max_tokens=900,
+            response_format={"type": "json_object"},
+        )
+        raw = completion.choices[0].message.content or "{}"
+        parsed = json.loads(raw)
+        category = normalize_ticket_category(parsed.get("suggested_category"))
+        status = normalize_ticket_status(parsed.get("suggested_status"))
+        priority = normalize_ticket_priority(parsed.get("suggested_priority"), category)
+        department = normalize_ticket_department(parsed.get("suggested_department"), category)
+        drafts = parsed.get("draft_replies") if isinstance(parsed.get("draft_replies"), list) else []
+        return {
+            "summary": str(parsed.get("summary") or fallback["summary"])[:600],
+            "suggested_category": category,
+            "suggested_department": department,
+            "suggested_priority": priority,
+            "suggested_status": status,
+            "confidence": str(parsed.get("confidence") or "medium")[:40],
+            "recommended_actions": [str(item)[:240] for item in (parsed.get("recommended_actions") or [])[:5]],
+            "draft_replies": [
+                {
+                    "label": str(item.get("label") or "Draft reply")[:80],
+                    "body": str(item.get("body") or "")[:3000],
+                }
+                for item in drafts[:3]
+                if isinstance(item, dict) and str(item.get("body") or "").strip()
+            ] or fallback["draft_replies"],
+            "provider": "openai",
+            "model": model,
+        }
+    except Exception as exc:
+        return {**fallback, "provider": "fallback_error", "model": model or None, "error": str(exc)[:220]}
+
+
 def _append_ticket_status_event(history: Optional[List[dict]], *, event_type: str, status: Optional[str], actor: Optional[dict], note: Optional[str] = None, created_at: Optional[str] = None) -> List[dict]:
     event = {
         "id": str(uuid.uuid4()),
@@ -28322,6 +28508,33 @@ async def get_admin_ticket_summary(request: Request):
         "waiting_on_admin": waiting_on_admin,
         "open_total": open_total,
     }
+
+
+@api_router.post("/admin/tickets/{ticket_id}/ai-assist")
+async def generate_admin_ticket_ai_assist(ticket_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "tickets")
+
+    ticket = await db.tickets.find_one(build_ticket_lookup(ticket_id), {"_id": 0})
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = await ensure_ticket_number(ticket)
+    messages = await get_ticket_thread(ticket)
+    assist = await generate_ticket_ai_assist(ticket, messages)
+    now = datetime.now(timezone.utc).isoformat()
+    assist_doc = {
+        **assist,
+        "generated_at": now,
+        "generated_by": user.get("email"),
+    }
+    await db.tickets.update_one({"id": ticket["id"]}, {"$set": {"ai_assist": assist_doc, "ai_assist_updated_at": now}})
+    return {
+        "ticket_id": ticket["id"],
+        "ticket_number": ticket.get("ticket_number"),
+        "ticket_label": f"#{ticket.get('ticket_number')}",
+        **assist_doc,
+    }
+
 
 @api_router.patch("/admin/tickets/{ticket_id}")
 async def update_ticket(ticket_id: str, request: Request, status: str = Query(...)):

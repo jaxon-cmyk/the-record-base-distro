@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { AlertCircle, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, User } from 'lucide-react';
+import { AlertCircle, Bot, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, Sparkles, User } from 'lucide-react';
 import { getDeskStatus, getSupportCategory } from '../../lib/supportDesk';
 import { fillSupportTemplate, supportReplyTemplates } from '../../lib/supportTemplates';
 
@@ -54,6 +54,8 @@ export default function AdminTickets() {
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [activeQueue, setActiveQueue] = useState('waiting_on_staff');
   const [query, setQuery] = useState('');
+  const [aiAssist, setAiAssist] = useState(null);
+  const [aiLoading, setAiLoading] = useState(false);
 
   const loadTickets = useCallback(async () => {
     try {
@@ -120,6 +122,7 @@ export default function AdminTickets() {
   const openTicket = (ticket) => {
     setSelectedTicket(ticket);
     setReplyMessage('');
+    setAiAssist(ticket.ai_assist || null);
     setThreadOpen(true);
   };
 
@@ -152,6 +155,25 @@ export default function AdminTickets() {
     }
   };
 
+  const handleAiAssist = async () => {
+    if (!selectedTicket) return;
+    setAiLoading(true);
+    try {
+      const { data } = await adminAPI.generateTicketAiAssist(selectedTicket.id);
+      setAiAssist(data);
+    } catch (err) {
+      console.error('Failed to generate AI ticket assist:', err);
+      setAiAssist({
+        summary: 'AI Assist could not generate a response right now.',
+        recommended_actions: ['Use a reply template or write a manual response.'],
+        draft_replies: [],
+        provider: 'error',
+      });
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const matchingTemplates = useMemo(() => {
     if (!selectedTicket) return supportReplyTemplates;
     const categoryMatches = supportReplyTemplates.filter((template) => template.category === selectedTicket.category);
@@ -165,6 +187,14 @@ export default function AdminTickets() {
     setReplyMessage((current) => {
       const existing = current.trim();
       return existing ? `${existing}\n\n${filled}` : filled;
+    });
+  };
+
+  const insertDraftReply = (draft) => {
+    if (!draft?.body) return;
+    setReplyMessage((current) => {
+      const existing = current.trim();
+      return existing ? `${existing}\n\n${draft.body}` : draft.body;
     });
   };
 
@@ -357,6 +387,49 @@ export default function AdminTickets() {
                     ))}
                   </select>
                 </div>
+
+                <div className="rounded-2xl border border-[#66a8ff]/20 bg-[#0070f3]/10 p-4">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Bot className="h-4 w-4 text-[#9cc7ff]" />
+                      <p className="text-sm font-semibold text-white">AI Assist</p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleAiAssist}
+                      disabled={aiLoading || !selectedTicket}
+                      className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                    >
+                      {aiLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+                      Analyze
+                    </Button>
+                  </div>
+                  {aiAssist ? (
+                    <div className="space-y-3">
+                      <p className="text-sm leading-6 text-gray-200">{aiAssist.summary}</p>
+                      <div className="grid gap-2 text-xs text-gray-300">
+                        {aiAssist.suggested_category && <p>Category: {getSupportCategory(aiAssist.suggested_category).label}</p>}
+                        {aiAssist.suggested_priority && <p>Priority: {formatPriority(aiAssist.suggested_priority)}</p>}
+                        {aiAssist.suggested_status && <p>Status: {getDeskStatus(aiAssist.suggested_status).label}</p>}
+                      </div>
+                      {(aiAssist.recommended_actions || []).length > 0 && (
+                        <div className="space-y-1">
+                          {(aiAssist.recommended_actions || []).map((action) => (
+                            <p key={action} className="text-xs leading-5 text-gray-400">- {action}</p>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">
+                        {aiAssist.provider || 'ai'}{aiAssist.model ? ` / ${aiAssist.model}` : ''}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-sm leading-6 text-gray-300">
+                      Scan the thread to suggest routing, priority, status, and draft replies.
+                    </p>
+                  )}
+                </div>
               </aside>
 
               <section className="space-y-4">
@@ -378,6 +451,27 @@ export default function AdminTickets() {
 
                 {!['resolved', 'closed'].includes(selectedTicket?.status) ? (
                   <div className="space-y-3">
+                    {aiAssist?.draft_replies?.length > 0 && (
+                      <div className="rounded-2xl border border-[#66a8ff]/20 bg-[#0070f3]/10 p-3">
+                        <div className="mb-3 flex items-center justify-between gap-3">
+                          <p className="text-sm font-semibold text-white">AI draft replies</p>
+                          <span className="text-xs text-gray-400">Review before sending</span>
+                        </div>
+                        <div className="grid gap-2">
+                          {aiAssist.draft_replies.map((draft, index) => (
+                            <button
+                              key={`${draft.label}-${index}`}
+                              type="button"
+                              onClick={() => insertDraftReply(draft)}
+                              className="rounded-xl border border-white/10 bg-surface-elevated px-3 py-2 text-left text-sm text-gray-200 transition-colors hover:border-[#66a8ff]/35 hover:text-white"
+                            >
+                              <span className="font-semibold">{draft.label}</span>
+                              <span className="mt-1 block line-clamp-2 text-xs leading-5 text-gray-400">{draft.body}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                       <div className="mb-3 flex items-center justify-between gap-3">
                         <p className="text-sm font-semibold text-white">Reply templates</p>
