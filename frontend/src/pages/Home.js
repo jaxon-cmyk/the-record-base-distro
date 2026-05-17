@@ -98,7 +98,11 @@ const awardPlaques = [
   { title: 'Gold Certified', src: '/awards/gold_certified.png' },
   { title: 'Platinum Certified', src: '/awards/platinum_certified.png' },
   { title: 'Diamond Certified', src: '/awards/diamond_certified.png' },
+  { title: 'Certified Album', src: '/awards/certified_album.png' },
+  { title: 'Certified Single', src: '/awards/certified_single.png' },
   { title: 'Artist of the Month', src: '/awards/artist_of_the_month.png' },
+  { title: 'Independent Artist', src: '/awards/independent_artist.png' },
+  { title: 'Rising Artist', src: '/awards/rising_artist.png' },
   { title: 'Silver Certified', src: '/awards/silver_certified.png' },
   { title: 'Bronze Certified', src: '/awards/bronze_certified.png' },
 ];
