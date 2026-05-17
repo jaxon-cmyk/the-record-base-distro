@@ -3,9 +3,10 @@ import { motion } from 'framer-motion';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
-import { AlertCircle, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, Send, ShieldAlert, User } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, User } from 'lucide-react';
 import { getDeskStatus, getSupportCategory } from '../../lib/supportDesk';
 
 const queueFilters = [
@@ -51,6 +52,7 @@ export default function AdminTickets() {
   const [replying, setReplying] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [activeQueue, setActiveQueue] = useState('waiting_on_staff');
+  const [query, setQuery] = useState('');
 
   const loadTickets = useCallback(async () => {
     try {
@@ -78,16 +80,39 @@ export default function AdminTickets() {
   }, [tickets]);
 
   const filteredTickets = useMemo(() => {
-    if (activeQueue === 'all') return tickets;
-    if (activeQueue === 'waiting_on_staff') {
-      return tickets.filter((ticket) => ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status));
+    let nextTickets = tickets;
+    if (activeQueue === 'all') {
+      nextTickets = tickets;
+    } else if (activeQueue === 'waiting_on_staff') {
+      nextTickets = tickets.filter((ticket) => ['new', 'triaged', 'waiting_on_staff', 'waiting_on_admin'].includes(ticket.status));
+    } else if (activeQueue === 'release_blocking') {
+      nextTickets = tickets.filter((ticket) => ticket.priority === 'release_blocking' || ticket.impact === 'Release day is blocked');
+    } else if (activeQueue === 'escalated') {
+      nextTickets = tickets.filter((ticket) => ticket.status === 'escalated');
+    } else {
+      nextTickets = tickets.filter((ticket) => ticket.category === activeQueue);
     }
-    if (activeQueue === 'release_blocking') {
-      return tickets.filter((ticket) => ticket.priority === 'release_blocking' || ticket.impact === 'Release day is blocked');
-    }
-    if (activeQueue === 'escalated') return tickets.filter((ticket) => ticket.status === 'escalated');
-    return tickets.filter((ticket) => ticket.category === activeQueue);
-  }, [activeQueue, tickets]);
+
+    const needle = query.trim().toLowerCase();
+    if (!needle) return nextTickets;
+    return nextTickets.filter((ticket) => {
+      const release = ticket.release_context || {};
+      const haystack = [
+        ticket.id,
+        ticket.subject,
+        ticket.user_name,
+        ticket.user_email,
+        ticket.category,
+        ticket.department,
+        ticket.store_name,
+        ticket.impact,
+        release.title,
+        release.artist,
+        release.upc,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [activeQueue, query, tickets]);
 
   const openTicket = (ticket) => {
     setSelectedTicket(ticket);
@@ -141,6 +166,15 @@ export default function AdminTickets() {
               </p>
             </div>
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={loadTickets}
+            className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+          >
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Refresh
+          </Button>
         </div>
 
         <div className="mb-6 grid gap-4 md:grid-cols-4">
@@ -160,17 +194,28 @@ export default function AdminTickets() {
           ))}
         </div>
 
-        <div className="mb-5 flex flex-wrap gap-2">
-          {queueFilters.map((filter) => (
-            <button
-              key={filter.key}
-              type="button"
-              onClick={() => setActiveQueue(filter.key)}
-              className={`rounded-full border px-4 py-2 text-sm transition-colors ${activeQueue === filter.key ? 'border-[#66a8ff]/40 bg-[#0070f3]/15 text-white' : 'border-white/10 bg-white/5 text-gray-300 hover:text-white'}`}
-            >
-              {filter.label}
-            </button>
-          ))}
+        <div className="mb-5 grid gap-3 xl:grid-cols-[1fr_320px] xl:items-center">
+          <div className="flex flex-wrap gap-2">
+            {queueFilters.map((filter) => (
+              <button
+                key={filter.key}
+                type="button"
+                onClick={() => setActiveQueue(filter.key)}
+                className={`rounded-full border px-4 py-2 text-sm transition-colors ${activeQueue === filter.key ? 'border-[#66a8ff]/40 bg-[#0070f3]/15 text-white' : 'border-white/10 bg-white/5 text-gray-300 hover:text-white'}`}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search tickets, artist, UPC..."
+              className="border-white/10 bg-surface-elevated pl-10 text-white"
+            />
+          </div>
         </div>
 
         {loading ? (

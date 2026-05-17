@@ -11,6 +11,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { getDeskStatus, getSupportCategory, supportCategories } from '../lib/supportDesk';
 
+const SUPPORT_DESK_ROLES = new Set(['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent']);
+
 export default function Support() {
   const { user } = useAuth();
   const [articles, setArticles] = useState([]);
@@ -19,6 +21,7 @@ export default function Support() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const hasTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
+  const hasDeskManagementAccess = SUPPORT_DESK_ROLES.has(user?.role);
 
   useDocumentMeta({
     title: 'TRB Desk | The Record Base Support',
@@ -114,6 +117,13 @@ export default function Support() {
                 Open guided tickets for store rejections, release review, payouts, Content ID, migration, and account issues. TRB Desk keeps ticket context tied to your account and releases.
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
+                {hasDeskManagementAccess && (
+                  <Link to="/admin/tickets">
+                    <Button className="bg-amber-500 text-black hover:bg-amber-400">
+                      Open Management Desk
+                    </Button>
+                  </Link>
+                )}
                 {hasTicketAccess ? (
                   <Link to="/support/new">
                     <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
