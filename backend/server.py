@@ -11636,6 +11636,16 @@ def get_artist_award_requirement(award_key: str) -> dict:
     return requirement
 
 
+def format_artist_award_requirement(requirement: dict) -> str:
+    if not requirement.get("automatic"):
+        return "Selected manually by the TRB awards team"
+    stream_count = int(requirement.get("minimum_spotify_streams") or 0)
+    release_kind = (requirement.get("release_kind") or "release").strip().lower()
+    target = "album/project" if release_kind == "album" else "single" if release_kind == "single" else "release"
+    article = "an" if release_kind == "album" else "a"
+    return f"{stream_count:,} Spotify streams on {article} {target}"
+
+
 def release_matches_award_kind(release: dict, release_kind: str) -> bool:
     kind = (release_kind or "any").strip().lower()
     if kind == "any":
@@ -28705,6 +28715,34 @@ async def send_artist_award_admin(award_id: str, request: Request):
     await db.artist_awards.update_one({"id": award_id}, {"$set": update_fields})
     updated = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     return {"message": "Award email sent", "award": serialize_artist_award(updated or {**award, **update_fields})}
+
+
+@api_router.get("/public/artist-awards/summary")
+async def get_public_artist_awards_summary():
+    awards = await db.artist_awards.find(
+        {"status": {"$nin": ["draft", "archived"]}},
+        {"_id": 0, "award_key": 1, "user_id": 1, "recipient_email": 1},
+    ).to_list(10000)
+    holders_by_key = {key: set() for key in ARTIST_AWARD_REQUIREMENTS.keys()}
+    for award in awards:
+        award_key = (award.get("award_key") or "").strip().lower()
+        if award_key not in holders_by_key:
+            continue
+        holder_id = str(award.get("user_id") or award.get("recipient_email") or "").strip().lower()
+        if holder_id:
+            holders_by_key[award_key].add(holder_id)
+
+    return {
+        "items": [
+            {
+                "key": key,
+                "label": value["label"],
+                "requirement": format_artist_award_requirement(value),
+                "holder_count": len(holders_by_key.get(key, set())),
+            }
+            for key, value in ARTIST_AWARD_REQUIREMENTS.items()
+        ]
+    }
 
 
 @api_router.get("/public/artist-awards/{award_id}/download")

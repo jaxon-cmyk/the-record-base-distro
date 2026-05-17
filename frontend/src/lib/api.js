@@ -38,6 +38,7 @@ const AGREEMENT_ALLOWLIST = [
   '/user/accept-agreement',
   '/help/articles',
   '/public/site-status',
+  '/public/artist-awards',
 ];
 
 function getCachedAuthUser() {
@@ -178,6 +179,7 @@ export const publicAPI = {
   getNewsPost: (slug) => api.get(`/public/news/${slug}`),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
+  getArtistAwardSummary: () => api.get('/public/artist-awards/summary'),
   getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
 };
 

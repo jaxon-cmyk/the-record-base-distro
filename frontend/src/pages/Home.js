@@ -95,21 +95,22 @@ const workflowSteps = [
 ];
 
 const awardPlaques = [
-  { title: 'Bronze Certified', src: '/awards/bronze_certified.png', label: 'Tier 01' },
-  { title: 'Silver Certified', src: '/awards/silver_certified.png', label: 'Tier 02' },
-  { title: 'Gold Certified', src: '/awards/gold_certified.png', label: 'Tier 03' },
-  { title: 'Platinum Certified', src: '/awards/platinum_certified.png', label: 'Tier 04' },
-  { title: 'Diamond Certified', src: '/awards/diamond_certified.png', label: 'Tier 05' },
-  { title: 'Certified Single', src: '/awards/certified_single.png', label: 'Format award' },
-  { title: 'Certified Album', src: '/awards/certified_album.png', label: 'Format award' },
-  { title: 'Rising Artist', src: '/awards/rising_artist.png', label: 'Artist honor' },
-  { title: 'Independent Artist', src: '/awards/independent_artist.png', label: 'Artist honor' },
-  { title: 'Artist of the Month', src: '/awards/artist_of_the_month.png', label: 'Artist honor' },
+  { key: 'bronze_certified', title: 'Bronze Certified', src: '/awards/bronze_certified.png', label: 'Tier 01', requirement: '1,000 Spotify streams on a release' },
+  { key: 'silver_certified', title: 'Silver Certified', src: '/awards/silver_certified.png', label: 'Tier 02', requirement: '5,000 Spotify streams on a release' },
+  { key: 'gold_certified', title: 'Gold Certified', src: '/awards/gold_certified.png', label: 'Tier 03', requirement: '25,000 Spotify streams on a release' },
+  { key: 'platinum_certified', title: 'Platinum Certified', src: '/awards/platinum_certified.png', label: 'Tier 04', requirement: '100,000 Spotify streams on a release' },
+  { key: 'diamond_certified', title: 'Diamond Certified', src: '/awards/diamond_certified.png', label: 'Tier 05', requirement: '500,000 Spotify streams on a release' },
+  { key: 'certified_single', title: 'Certified Single', src: '/awards/certified_single.png', label: 'Format award', requirement: '1,000 Spotify streams on a single' },
+  { key: 'certified_album', title: 'Certified Album', src: '/awards/certified_album.png', label: 'Format award', requirement: '10,000 Spotify streams on an album/project' },
+  { key: 'rising_artist', title: 'Rising Artist', src: '/awards/rising_artist.png', label: 'Artist honor', requirement: 'Selected manually by the TRB awards team' },
+  { key: 'independent_artist', title: 'Independent Artist', src: '/awards/independent_artist.png', label: 'Artist honor', requirement: 'Selected manually by the TRB awards team' },
+  { key: 'artist_of_the_month', title: 'Artist of the Month', src: '/awards/artist_of_the_month.png', label: 'Artist honor', requirement: 'Selected manually by the TRB awards team' },
 ];
 
 export default function Home() {
   const [newsPosts, setNewsPosts] = useState([]);
   const [awardShielded, setAwardShielded] = useState(false);
+  const [awardSummary, setAwardSummary] = useState({});
 
   useDocumentMeta({
     title: 'The Record Base | Music Distribution for Artists and Labels',
@@ -133,6 +134,23 @@ export default function Home() {
     };
 
     loadNews();
+  }, []);
+
+  useEffect(() => {
+    const loadAwardSummary = async () => {
+      try {
+        const { data } = await publicAPI.getArtistAwardSummary();
+        const summary = {};
+        (data.items || []).forEach((item) => {
+          summary[item.key] = item;
+        });
+        setAwardSummary(summary);
+      } catch {
+        setAwardSummary({});
+      }
+    };
+
+    loadAwardSummary();
   }, []);
 
   useEffect(() => {
@@ -354,31 +372,44 @@ export default function Home() {
               ))}
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              {awardPlaques.map((plaque) => (
-                <div key={plaque.title} className="group relative overflow-hidden rounded-md border border-white/10 bg-black/35 p-3 transition duration-300 hover:-translate-y-1 hover:border-white/25 hover:bg-white/[0.04]">
-                  <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent opacity-0 transition group-hover:opacity-100" />
-                  <div className="flex min-h-[300px] items-center justify-center rounded bg-black/20 px-2 py-3 sm:min-h-[340px] lg:min-h-[280px] xl:min-h-[320px]">
-                    <img
-                      src={plaque.src}
-                      alt={`${plaque.title} plaque`}
-                      draggable="false"
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        setAwardShielded(true);
-                        window.setTimeout(() => setAwardShielded(false), 1200);
-                      }}
-                      className="max-h-[280px] w-auto select-none object-contain drop-shadow-[0_24px_44px_rgba(0,0,0,0.45)] sm:max-h-[320px] lg:max-h-[260px] xl:max-h-[300px]"
-                    />
-                  </div>
-                  <div className="mt-3 min-h-[56px]">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#66a8ff]/80">{plaque.label}</span>
-                    <div className="mt-1 flex items-center justify-between gap-3">
-                      <span className="text-sm font-medium leading-snug text-white">{plaque.title}</span>
-                      <span className="shrink-0 text-[10px] uppercase tracking-[0.18em] text-white/35">Preview</span>
+              {awardPlaques.map((plaque) => {
+                const summary = awardSummary[plaque.key] || {};
+                const holderCount = Number(summary.holder_count || 0);
+                const holderLabel = holderCount === 1 ? '1 person' : `${holderCount.toLocaleString()} people`;
+                return (
+                  <div key={plaque.title} className="group relative overflow-hidden rounded-md border border-white/10 bg-black/35 p-3 transition duration-300 hover:-translate-y-1 hover:border-white/25 hover:bg-white/[0.04]">
+                    <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent opacity-0 transition group-hover:opacity-100" />
+                    <div className="flex min-h-[300px] items-center justify-center rounded bg-black/20 px-2 py-3 sm:min-h-[340px] lg:min-h-[280px] xl:min-h-[320px]">
+                      <img
+                        src={plaque.src}
+                        alt={`${plaque.title} plaque`}
+                        draggable="false"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setAwardShielded(true);
+                          window.setTimeout(() => setAwardShielded(false), 1200);
+                        }}
+                        className="max-h-[280px] w-auto select-none object-contain drop-shadow-[0_24px_44px_rgba(0,0,0,0.45)] sm:max-h-[320px] lg:max-h-[260px] xl:max-h-[300px]"
+                      />
+                    </div>
+                    <div className="mt-3 min-h-[148px]">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#66a8ff]/80">{plaque.label}</span>
+                        <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/65">{holderLabel}</span>
+                      </div>
+                      <span className="mt-2 block text-sm font-medium leading-snug text-white">{plaque.title}</span>
+                      <div className="mt-3 border-t border-white/10 pt-3">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/35">Requirement</span>
+                        <p className="mt-1 text-xs leading-relaxed text-white/65">{summary.requirement || plaque.requirement}</p>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-3 text-[10px] uppercase tracking-[0.18em] text-white/35">
+                        <span>Public count</span>
+                        <span>Preview</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
