@@ -292,6 +292,8 @@ if COOKIE_SAMESITE not in {"lax", "strict", "none"}:
 FPCALC_BINARY_PATH = os.environ.get("FPCALC_BINARY_PATH", "").strip()
 FFMPEG_BINARY_PATH = os.environ.get("FFMPEG_BINARY_PATH", "").strip()
 CATALOG_RECONCILIATION_INTERVAL_SECONDS = max(120, int(os.environ.get("CATALOG_RECONCILIATION_INTERVAL_SECONDS", "120")))
+FIRST_RELEASE_AWARD_SCAN_INTERVAL_SECONDS = max(60, int(os.environ.get("FIRST_RELEASE_AWARD_SCAN_INTERVAL_SECONDS", "900") or 900))
+FIRST_RELEASE_AWARD_SCAN_BATCH_SIZE = max(10, min(500, int(os.environ.get("FIRST_RELEASE_AWARD_SCAN_BATCH_SIZE", "100") or 100)))
 CHROMAPRINT_RECONCILIATION_BATCH_SIZE = max(1, int(os.environ.get("CHROMAPRINT_RECONCILIATION_BATCH_SIZE", "25")))
 CHROMAPRINT_ENABLE_AUTO_RECONCILIATION = os.environ.get("CHROMAPRINT_ENABLE_AUTO_RECONCILIATION", "true").strip().lower() in {"1", "true", "yes", "on"}
 CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS = max(30, int(os.environ.get("CHROMAPRINT_RECONCILIATION_STARTUP_DELAY_SECONDS", "300")))
@@ -4586,9 +4588,13 @@ async def get_release_owner(release: dict) -> Optional[dict]:
     users = getattr(db, "users", None)
     if users is None:
         return None
+    user_id = release.get("user_id")
     try:
-        return await users.find_one({"_id": ObjectId(release["user_id"])})
+        return await users.find_one({"_id": user_id if isinstance(user_id, ObjectId) else ObjectId(str(user_id))})
     except Exception:
+        owner = await users.find_one({"_id": user_id})
+        if owner:
+            return owner
         return await users.find_one({"email": release.get("user_email")})
 
 
@@ -8719,6 +8725,33 @@ async def _billing_trial_reminder_loop() -> None:
         return
 
 
+async def _first_release_award_scan_loop() -> None:
+    try:
+        while not _first_release_award_scan_stop.is_set():
+            try:
+                summary = await scan_first_release_awards(
+                    limit=FIRST_RELEASE_AWARD_SCAN_BATCH_SIZE,
+                    send_automatic_emails=True,
+                    source="first_release_award_background_scan",
+                )
+                if summary.get("sent_count"):
+                    logger.info("First release award scan sent %s award email(s).", summary["sent_count"])
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("First release award scan failed: %s", exc)
+
+            try:
+                await asyncio.wait_for(
+                    _first_release_award_scan_stop.wait(),
+                    timeout=FIRST_RELEASE_AWARD_SCAN_INTERVAL_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                continue
+    except asyncio.CancelledError:
+        return
+
+
 async def _find_internal_approved_catalog_match(release: dict, track_target: dict) -> Optional[dict]:
     catalog = _get_internal_approved_catalog_collection()
     track_title = (track_target.get("title") or "").strip()
@@ -12378,6 +12411,33 @@ async def apply_award_priority_upgrade(award: dict) -> Optional[str]:
     return target_level
 
 
+async def mark_first_release_award_sent_for_user(owner: Optional[dict], award: dict, release: Optional[dict]) -> None:
+    if not owner:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "first_release_award_sent": True,
+        "first_release_award_sent_at": award.get("email_sent_at") or now,
+        "first_release_award_id": award.get("id"),
+        "first_release_award_release_id": (release or {}).get("id") or award.get("release_id"),
+        "first_release_award_email_status": "sent",
+        "updated_at": now,
+    }
+    if owner.get("_id"):
+        await db.users.update_one({"_id": owner["_id"]}, {"$set": update_fields})
+    elif owner.get("email"):
+        await db.users.update_one({"email": owner["email"]}, {"$set": update_fields})
+
+
+async def sync_first_release_award_checkmark(owner: Optional[dict], award: Optional[dict], release: Optional[dict] = None) -> bool:
+    if not owner or not award:
+        return False
+    if not artist_award_email_already_sent(award):
+        return False
+    await mark_first_release_award_sent_for_user(owner, award, release)
+    return True
+
+
 async def create_or_update_artist_award(*, award_key: str, release: Optional[dict], artist_user: Optional[dict], source: str, spotify_streams: int = 0, created_by: Optional[dict] = None, status: str = "eligible") -> tuple[dict, bool]:
     requirement = get_artist_award_requirement(award_key)
     now = datetime.now(timezone.utc).isoformat()
@@ -12404,6 +12464,11 @@ async def create_or_update_artist_award(*, award_key: str, release: Optional[dic
     }
     if existing:
         existing_update = {key: value for key, value in base_doc.items() if key != "status"}
+        if requirement.get("scope") == "artist":
+            if existing.get("release_id"):
+                existing_update.pop("release_id", None)
+            if existing.get("release_title"):
+                existing_update.pop("release_title", None)
         await db.artist_awards.update_one({"id": existing["id"]}, {"$set": existing_update})
         return {**existing, **existing_update}, False
     doc = {
@@ -12424,6 +12489,8 @@ async def evaluate_first_release_award_for_release(release: dict, owner: Optiona
     status = str(release.get("status") or "").strip().lower()
     if status not in {"pending_distribution", "distributed"}:
         return None
+    if owner.get("first_release_award_sent") and owner.get("first_release_award_sent_at"):
+        return None
     award, was_created = await create_or_update_artist_award(
         award_key="first_release_award",
         release=release,
@@ -12432,22 +12499,28 @@ async def evaluate_first_release_award_for_release(release: dict, owner: Optiona
         spotify_streams=0,
         status="eligible",
     )
-    if not was_created or artist_award_email_already_sent(award):
+    if artist_award_email_already_sent(award):
+        await sync_first_release_award_checkmark(owner, award, release)
         return None
     if send_automatic_emails and award.get("recipient_email"):
         try:
             result = await send_artist_award_email(award)
+            now = datetime.now(timezone.utc).isoformat()
             await db.artist_awards.update_one(
                 {"id": award["id"]},
                 {"$set": {
                     "status": "sent" if result else "eligible",
                     "email_status": "sent" if result else "not_configured",
-                    "email_sent_at": datetime.now(timezone.utc).isoformat() if result else None,
+                    "email_sent_at": now if result else None,
                     "triggered_by_release_id": release.get("id"),
+                    "updated_at": now,
                 }},
             )
             award["email_status"] = "sent" if result else "not_configured"
             award["status"] = "sent" if result else "eligible"
+            if result:
+                award["email_sent_at"] = now
+                await mark_first_release_award_sent_for_user(owner, award, release)
         except Exception as exc:
             logger.warning("Failed to send first release award email for %s: %s", award.get("id"), exc)
             await db.artist_awards.update_one(
@@ -12456,6 +12529,69 @@ async def evaluate_first_release_award_for_release(release: dict, owner: Optiona
             )
             award["email_status"] = "failed"
     return serialize_artist_award(award)
+
+
+async def scan_first_release_awards(*, limit: Optional[int] = None, send_automatic_emails: bool = True, source: str = "first_release_award_scanner") -> dict:
+    batch_size = max(1, min(int(limit or FIRST_RELEASE_AWARD_SCAN_BATCH_SIZE), 500))
+    releases = await db.releases.find(
+        {
+            "status": {"$in": ["pending_distribution", "distributed"]},
+            "user_id": {"$exists": True, "$nin": [None, ""]},
+        },
+        {
+            "_id": 0,
+            "id": 1,
+            "user_id": 1,
+            "title": 1,
+            "status": 1,
+            "tracks": 1,
+            "primary_artists": 1,
+            "artist_name": 1,
+            "created_at": 1,
+            "exported_at": 1,
+            "distributed_at": 1,
+            "updated_at": 1,
+        },
+    ).sort([("exported_at", 1), ("distributed_at", 1), ("created_at", 1)]).to_list(batch_size * 4)
+
+    checked_users: set[str] = set()
+    checked_releases = 0
+    already_checked = 0
+    missing_owner = 0
+    awards_created_or_retried: list[dict] = []
+
+    for release in releases:
+        if len(checked_users) >= batch_size:
+            break
+        user_id = str(release.get("user_id") or "").strip()
+        if not user_id or user_id in checked_users:
+            continue
+        checked_users.add(user_id)
+        checked_releases += 1
+        owner = await get_release_owner(release)
+        if not owner:
+            missing_owner += 1
+            continue
+        if owner.get("first_release_award_sent") and owner.get("first_release_award_sent_at"):
+            already_checked += 1
+            continue
+        award = await evaluate_first_release_award_for_release(
+            release,
+            owner,
+            source=source,
+            send_automatic_emails=send_automatic_emails,
+        )
+        if award:
+            awards_created_or_retried.append(award)
+
+    return {
+        "checked_users": len(checked_users),
+        "checked_releases": checked_releases,
+        "already_checked": already_checked,
+        "missing_owner": missing_owner,
+        "awards_created_or_retried": awards_created_or_retried,
+        "sent_count": len([award for award in awards_created_or_retried if (award.get("email_status") or "").lower() == "sent"]),
+    }
 
 
 async def evaluate_stream_awards_for_release(release: dict, owner: dict, *, source: str, send_automatic_emails: bool = True) -> list[dict]:
@@ -17825,6 +17961,8 @@ _catalog_reconciliation_task: Optional[asyncio.Task] = None
 _catalog_reconciliation_stop = asyncio.Event()
 _billing_trial_reminder_task: Optional[asyncio.Task] = None
 _billing_trial_reminder_stop = asyncio.Event()
+_first_release_award_scan_task: Optional[asyncio.Task] = None
+_first_release_award_scan_stop = asyncio.Event()
 _chromaprint_reconciliation_cursor: Optional[str] = None
 ensure_upload_dirs()
 
@@ -29565,6 +29703,21 @@ async def send_artist_award_admin(award_id: str, request: Request):
     return {"message": "Award email sent", "award": serialize_artist_award(updated or {**award, **update_fields})}
 
 
+@api_router.post("/admin/artist-awards/scan-first-release")
+async def scan_first_release_awards_admin(request: Request, limit: int = Query(FIRST_RELEASE_AWARD_SCAN_BATCH_SIZE, ge=1, le=500)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "artist_awards")
+    summary = await scan_first_release_awards(
+        limit=limit,
+        send_automatic_emails=True,
+        source="artist_awards_admin_scan",
+    )
+    return {
+        "message": "First release award scan completed",
+        **summary,
+    }
+
+
 @api_router.get("/public/artist-awards/summary")
 async def get_public_artist_awards_summary():
     awards = await db.artist_awards.find(
@@ -33856,9 +34009,10 @@ async def seed_help_articles():
 
 @app.on_event("startup")
 async def startup():
-    global _catalog_reconciliation_task, _billing_trial_reminder_task
+    global _catalog_reconciliation_task, _billing_trial_reminder_task, _first_release_award_scan_task
     _catalog_reconciliation_stop.clear()
     _billing_trial_reminder_stop.clear()
+    _first_release_award_scan_stop.clear()
     ensure_upload_dirs()
     await db.users.create_index("email", unique=True)
     await db.users.create_index("refresh_token_jti")
@@ -33868,6 +34022,7 @@ async def startup():
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
     await db.artist_awards.create_index([("award_key", 1), ("user_id", 1), ("release_id", 1)])
+    await db.artist_awards.create_index([("award_key", 1), ("user_id", 1)])
     await db.help_articles.create_index("slug", unique=True)
     await db.news_posts.create_index("slug", unique=True)
     await db.site_settings.create_index("key", unique=True)
@@ -33887,13 +34042,16 @@ async def startup():
         logger.info("Chromaprint auto reconciliation is disabled by configuration.")
     if _billing_trial_reminder_task is None or _billing_trial_reminder_task.done():
         _billing_trial_reminder_task = asyncio.create_task(_billing_trial_reminder_loop())
+    if _first_release_award_scan_task is None or _first_release_award_scan_task.done():
+        _first_release_award_scan_task = asyncio.create_task(_first_release_award_scan_loop())
     logger.info("The Record Base API started")
 
 @app.on_event("shutdown")
 async def shutdown():
-    global _catalog_reconciliation_task, _billing_trial_reminder_task
+    global _catalog_reconciliation_task, _billing_trial_reminder_task, _first_release_award_scan_task
     _catalog_reconciliation_stop.set()
     _billing_trial_reminder_stop.set()
+    _first_release_award_scan_stop.set()
     if _catalog_reconciliation_task and not _catalog_reconciliation_task.done():
         _catalog_reconciliation_task.cancel()
         try:
@@ -33908,4 +34066,11 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     _billing_trial_reminder_task = None
+    if _first_release_award_scan_task and not _first_release_award_scan_task.done():
+        _first_release_award_scan_task.cancel()
+        try:
+            await _first_release_award_scan_task
+        except asyncio.CancelledError:
+            pass
+    _first_release_award_scan_task = None
     client.close()

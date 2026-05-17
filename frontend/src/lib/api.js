@@ -619,6 +619,7 @@ export const adminAPI = {
   createArtistAward: (data) => api.post('/admin/artist-awards', data),
   updateArtistAward: (id, data) => api.patch(`/admin/artist-awards/${id}`, data),
   sendArtistAward: (id) => api.post(`/admin/artist-awards/${id}/send`),
+  scanFirstReleaseAwards: () => api.post('/admin/artist-awards/scan-first-release'),
   getAffiliates: () => api.get('/admin/affiliates'),
   createAffiliate: (data) => api.post('/admin/affiliates', data),
   updateAffiliate: (id, data) => api.patch(`/admin/affiliates/${id}`, data),

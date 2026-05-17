@@ -41,6 +41,7 @@ function formatNumber(value) {
 
 function requirementLine(item) {
   if (!item.automatic) return 'Manual editorial award';
+  if (item.trigger === 'first_release_sent_to_distribution') return 'First approved release sent to distribution through TRB';
   const target = item.release_kind === 'album' ? 'album/project' : item.release_kind === 'single' ? 'single' : 'release';
   return `${formatNumber(item.minimum_spotify_streams)} Spotify streams on a ${target}`;
 }
@@ -57,6 +58,7 @@ export default function AdminArtistAwards() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sendingId, setSendingId] = useState(null);
+  const [scanningFirstRelease, setScanningFirstRelease] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [form, setForm] = useState(emptyForm);
@@ -199,9 +201,24 @@ export default function AdminArtistAwards() {
     }
   };
 
+  const scanFirstReleaseAwards = async () => {
+    setScanningFirstRelease(true);
+    setError('');
+    setMessage('');
+    try {
+      const { data: result } = await adminAPI.scanFirstReleaseAwards();
+      setMessage(`First release scan complete. Sent ${result.sent_count || 0} email${result.sent_count === 1 ? '' : 's'}.`);
+      await loadAwards();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not scan first release awards.');
+    } finally {
+      setScanningFirstRelease(false);
+    }
+  };
+
   const stats = useMemo(() => {
     const sent = data.items.filter((item) => item.status === 'sent').length;
-    const automatic = data.items.filter((item) => item.source === 'spotify_import').length;
+    const automatic = data.items.filter((item) => item.source !== 'manual_admin').length;
     const priority = data.items.filter((item) => item.priority_upgraded_to).length;
     return { sent, automatic, priority };
   }, [data.items]);
@@ -221,10 +238,16 @@ export default function AdminArtistAwards() {
             Manage TRB award requirements, manual editorial awards, and the stream-triggered Spotify certification emails.
           </p>
         </div>
-        <Button onClick={loadAwards} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap gap-3">
+          <Button onClick={scanFirstReleaseAwards} disabled={scanningFirstRelease} className="bg-white text-black hover:bg-white/90">
+            <Sparkles className="mr-2 h-4 w-4" />
+            {scanningFirstRelease ? 'Scanning...' : 'Scan First Release Awards'}
+          </Button>
+          <Button onClick={loadAwards} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {(message || error) && (
