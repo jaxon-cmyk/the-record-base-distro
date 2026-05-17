@@ -34,6 +34,18 @@ function releaseKey(release) {
   return release.source_release_id || `${release.title}-${release.upc}`;
 }
 
+function getApiErrorMessage(err) {
+  const detail = err.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (err.response?.status === 502) {
+    return 'The API gateway could not complete the Spotify scan. Try an album or track link first, or scan the artist without appears-on releases.';
+  }
+  if (err.response?.status === 503) {
+    return 'Spotify scanning is not configured on the server yet. Add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.';
+  }
+  return 'Could not scan Spotify right now.';
+}
+
 function buildReleasePayload(release) {
   const primaryArtists = (release.primary_artists || [])
     .filter((artist) => artist.name)
@@ -101,6 +113,7 @@ export default function TransferUpload() {
         spotify_url: spotifyInput,
         query: spotifyInput,
         include_appears_on: includeAppearsOn,
+        max_releases: 40,
       });
       setScanResult(data);
       const nextSelected = {};
@@ -113,7 +126,7 @@ export default function TransferUpload() {
     } catch (err) {
       setScanResult(null);
       setSelected({});
-      setError(err.response?.data?.detail || 'Could not scan Spotify right now.');
+      setError(getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -131,7 +144,8 @@ export default function TransferUpload() {
       }
       setCreatedDrafts(created);
     } catch (err) {
-      setError(err.response?.data?.detail || 'One of the transfer drafts could not be created.');
+      const detail = err.response?.data?.detail;
+      setError((typeof detail === 'string' && detail.trim()) || 'One of the transfer drafts could not be created.');
     } finally {
       setCreating(false);
     }
@@ -147,6 +161,9 @@ export default function TransferUpload() {
             <p className="mt-3 max-w-3xl text-sm leading-7 text-gray-400">
               Paste a Spotify artist, album, or track link. The scanner pulls release titles, UPC/EAN codes, track ISRCs,
               release dates, artwork references, and tracklists, then turns selected items into normal upload drafts.
+            </p>
+            <p className="mt-3 text-sm text-gray-500">
+              Artist scans pull the first 40 album and single results to keep the transfer fast. Use a specific album link for one release.
             </p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
@@ -208,6 +225,11 @@ export default function TransferUpload() {
                 <h2 className="mt-1 font-unbounded text-2xl text-white">
                   {scanResult.summary.release_count} releases, {scanResult.summary.track_count} tracks found
                 </h2>
+                {scanResult.summary.has_more && (
+                  <p className="mt-2 text-sm text-amber-200">
+                    Showing the first {scanResult.summary.limited_to} releases. Paste a specific Spotify album link for anything missing.
+                  </p>
+                )}
               </div>
               <Button
                 type="button"

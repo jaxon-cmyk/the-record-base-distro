@@ -15617,6 +15617,7 @@ class SpotifyMigrationScanRequest(BaseModel):
     spotify_url: Optional[str] = None
     query: Optional[str] = None
     include_appears_on: Optional[bool] = False
+    max_releases: Optional[int] = 40
 
 
 def extract_spotify_entity(value: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -15636,41 +15637,9 @@ def extract_spotify_entity(value: Optional[str]) -> tuple[Optional[str], Optiona
     return None, None
 
 
-def get_spotify_access_token() -> str:
-    client_id = (os.environ.get("SPOTIFY_CLIENT_ID") or "").strip()
-    client_secret = (os.environ.get("SPOTIFY_CLIENT_SECRET") or "").strip()
-    if not client_id or not client_secret:
-        raise HTTPException(status_code=503, detail="Spotify migration scanning is not configured yet")
-    response = requests.post(
-        "https://accounts.spotify.com/api/token",
-        data={"grant_type": "client_credentials"},
-        auth=(client_id, client_secret),
-        timeout=15,
-    )
-    if response.status_code >= 400:
-        logger.warning("Spotify token request failed: %s %s", response.status_code, response.text[:240])
-        raise HTTPException(status_code=502, detail="Spotify could not authorize the migration scan")
-    token = response.json().get("access_token")
-    if not token:
-        raise HTTPException(status_code=502, detail="Spotify did not return an access token")
-    return token
-
-
-def spotify_get(path: str, token: str, params: Optional[dict] = None) -> dict:
-    response = requests.get(
-        f"https://api.spotify.com/v1{path}",
-        headers={"Authorization": f"Bearer {token}"},
-        params=params or {},
-        timeout=20,
-    )
-    if response.status_code == 404:
-        raise HTTPException(status_code=404, detail="Spotify item not found")
-    if response.status_code == 429:
-        raise HTTPException(status_code=429, detail="Spotify rate limit reached. Try again in a minute.")
-    if response.status_code >= 400:
-        logger.warning("Spotify API request failed: %s %s", response.status_code, response.text[:240])
-        raise HTTPException(status_code=502, detail="Spotify could not complete the migration scan")
-    return response.json()
+async def spotify_migration_get(path: str, access_token: str, params: Optional[dict] = None) -> dict:
+    query = f"?{urlencode(params)}" if params else ""
+    return await spotify_get_json(f"https://api.spotify.com/v1{path}{query}", access_token)
 
 
 def normalize_spotify_release_date(value: Optional[str]) -> Optional[str]:
@@ -15748,13 +15717,20 @@ def build_spotify_migration_release(album: dict, full_tracks: List[dict]) -> dic
     }
 
 
-def scan_spotify_catalog_sync(payload: SpotifyMigrationScanRequest) -> dict:
-    token = get_spotify_access_token()
+async def scan_spotify_catalog(payload: SpotifyMigrationScanRequest) -> dict:
+    if not spotify_is_configured():
+        raise HTTPException(status_code=503, detail="Spotify migration scanning is not configured yet")
+
+    token = await spotify_get_app_access_token()
+    if not token:
+        raise HTTPException(status_code=502, detail="Spotify did not return an app access token")
+
     entity_type, entity_id = extract_spotify_entity(payload.spotify_url or payload.query)
     query = (payload.query or payload.spotify_url or "").strip()
+    max_releases = max(1, min(50, int(payload.max_releases or 40)))
 
     if not entity_type and query:
-        search = spotify_get("/search", token, {
+        search = await spotify_migration_get("/search", token, {
             "q": query,
             "type": "artist,album,track",
             "limit": 1,
@@ -15773,14 +15749,15 @@ def scan_spotify_catalog_sync(payload: SpotifyMigrationScanRequest) -> dict:
 
     album_ids: List[str] = []
     artist = None
+    has_more_albums = False
     if entity_type == "artist":
-        artist = spotify_get(f"/artists/{entity_id}", token)
+        artist = await spotify_migration_get(f"/artists/{entity_id}", token)
         groups = "album,single"
         if payload.include_appears_on:
             groups = "album,single,appears_on,compilation"
         offset = 0
         while True:
-            page = spotify_get(f"/artists/{entity_id}/albums", token, {
+            page = await spotify_migration_get(f"/artists/{entity_id}/albums", token, {
                 "include_groups": groups,
                 "market": "US",
                 "limit": 50,
@@ -15790,27 +15767,29 @@ def scan_spotify_catalog_sync(payload: SpotifyMigrationScanRequest) -> dict:
                 album_id = album.get("id")
                 if album_id and album_id not in album_ids:
                     album_ids.append(album_id)
-            if not page.get("next") or len(album_ids) >= 150:
+            if page.get("next") and len(album_ids) >= max_releases:
+                has_more_albums = True
+            if not page.get("next") or len(album_ids) >= max_releases:
                 break
             offset += 50
     elif entity_type == "album":
         album_ids = [entity_id]
     elif entity_type == "track":
-        track = spotify_get(f"/tracks/{entity_id}", token, {"market": "US"})
+        track = await spotify_migration_get(f"/tracks/{entity_id}", token, {"market": "US"})
         album_id = (track.get("album") or {}).get("id")
         if album_id:
             album_ids = [album_id]
 
     releases = []
-    for album_id in album_ids[:150]:
-        album = spotify_get(f"/albums/{album_id}", token, {"market": "US"})
+    for album_id in album_ids[:max_releases]:
+        album = await spotify_migration_get(f"/albums/{album_id}", token, {"market": "US"})
         simplified_tracks = ((album.get("tracks") or {}).get("items") or [])
         full_tracks = []
         for start in range(0, len(simplified_tracks), 50):
             ids = [track.get("id") for track in simplified_tracks[start:start + 50] if track.get("id")]
             if not ids:
                 continue
-            batch = spotify_get("/tracks", token, {"ids": ",".join(ids), "market": "US"})
+            batch = await spotify_migration_get("/tracks", token, {"ids": ",".join(ids), "market": "US"})
             full_tracks.extend(batch.get("tracks") or [])
         releases.append(build_spotify_migration_release(album, full_tracks))
 
@@ -15829,6 +15808,8 @@ def scan_spotify_catalog_sync(payload: SpotifyMigrationScanRequest) -> dict:
             "ready_count": sum(1 for release in releases if release.get("ready_for_draft")),
             "upc_count": sum(1 for release in releases if release.get("upc")),
             "isrc_count": sum(1 for release in releases for track in release.get("tracks") or [] if track.get("isrc")),
+            "limited_to": max_releases,
+            "has_more": has_more_albums,
         },
         "releases": releases,
     }
@@ -20309,7 +20290,7 @@ async def update_admin_career_application(application_id: str, update_data: Care
 async def scan_spotify_migration_catalog(payload: SpotifyMigrationScanRequest, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot scan migration catalogs")
-    return await asyncio.to_thread(scan_spotify_catalog_sync, payload)
+    return await scan_spotify_catalog(payload)
 
 
 @api_router.post("/releases")
