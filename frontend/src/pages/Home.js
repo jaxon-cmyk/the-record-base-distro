@@ -95,16 +95,16 @@ const workflowSteps = [
 ];
 
 const awardPlaques = [
-  { title: 'Gold Certified', src: '/awards/gold_certified.png' },
-  { title: 'Platinum Certified', src: '/awards/platinum_certified.png' },
-  { title: 'Diamond Certified', src: '/awards/diamond_certified.png' },
-  { title: 'Certified Album', src: '/awards/certified_album.png' },
-  { title: 'Certified Single', src: '/awards/certified_single.png' },
-  { title: 'Artist of the Month', src: '/awards/artist_of_the_month.png' },
-  { title: 'Independent Artist', src: '/awards/independent_artist.png' },
-  { title: 'Rising Artist', src: '/awards/rising_artist.png' },
-  { title: 'Silver Certified', src: '/awards/silver_certified.png' },
-  { title: 'Bronze Certified', src: '/awards/bronze_certified.png' },
+  { title: 'Bronze Certified', src: '/awards/bronze_certified.png', label: 'Tier 01' },
+  { title: 'Silver Certified', src: '/awards/silver_certified.png', label: 'Tier 02' },
+  { title: 'Gold Certified', src: '/awards/gold_certified.png', label: 'Tier 03' },
+  { title: 'Platinum Certified', src: '/awards/platinum_certified.png', label: 'Tier 04' },
+  { title: 'Diamond Certified', src: '/awards/diamond_certified.png', label: 'Tier 05' },
+  { title: 'Certified Single', src: '/awards/certified_single.png', label: 'Format award' },
+  { title: 'Certified Album', src: '/awards/certified_album.png', label: 'Format award' },
+  { title: 'Rising Artist', src: '/awards/rising_artist.png', label: 'Artist honor' },
+  { title: 'Independent Artist', src: '/awards/independent_artist.png', label: 'Artist honor' },
+  { title: 'Artist of the Month', src: '/awards/artist_of_the_month.png', label: 'Artist honor' },
 ];
 
 export default function Home() {
@@ -353,23 +353,29 @@ export default function Home() {
                 </span>
               ))}
             </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {awardPlaques.map((plaque) => (
-                <div key={plaque.title} className="relative overflow-hidden rounded-md border border-white/10 bg-black/30 p-3">
-                  <img
-                    src={plaque.src}
-                    alt={`${plaque.title} plaque`}
-                    draggable="false"
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      setAwardShielded(true);
-                      window.setTimeout(() => setAwardShielded(false), 1200);
-                    }}
-                    className="mx-auto max-h-[420px] w-auto select-none object-contain"
-                  />
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium text-white">{plaque.title}</span>
-                    <span className="text-xs uppercase tracking-[0.18em] text-white/35">Preview</span>
+                <div key={plaque.title} className="group relative overflow-hidden rounded-md border border-white/10 bg-black/35 p-3 transition duration-300 hover:-translate-y-1 hover:border-white/25 hover:bg-white/[0.04]">
+                  <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent opacity-0 transition group-hover:opacity-100" />
+                  <div className="flex min-h-[300px] items-center justify-center rounded bg-black/20 px-2 py-3 sm:min-h-[340px] lg:min-h-[280px] xl:min-h-[320px]">
+                    <img
+                      src={plaque.src}
+                      alt={`${plaque.title} plaque`}
+                      draggable="false"
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setAwardShielded(true);
+                        window.setTimeout(() => setAwardShielded(false), 1200);
+                      }}
+                      className="max-h-[280px] w-auto select-none object-contain drop-shadow-[0_24px_44px_rgba(0,0,0,0.45)] sm:max-h-[320px] lg:max-h-[260px] xl:max-h-[300px]"
+                    />
+                  </div>
+                  <div className="mt-3 min-h-[56px]">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#66a8ff]/80">{plaque.label}</span>
+                    <div className="mt-1 flex items-center justify-between gap-3">
+                      <span className="text-sm font-medium leading-snug text-white">{plaque.title}</span>
+                      <span className="shrink-0 text-[10px] uppercase tracking-[0.18em] text-white/35">Preview</span>
+                    </div>
                   </div>
                 </div>
               ))}
