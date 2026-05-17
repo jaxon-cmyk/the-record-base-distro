@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { ArrowRight, Award, Check, EyeOff, Music, Radio, Shield, Users, Workflow } from 'lucide-react';
+import { ArrowRight, Award, Check, EyeOff, Film, Globe2, Music, Radio, Users, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -16,23 +16,23 @@ import { publicTestimonials, trustBullets, trustStats } from '../lib/publicProof
 const featureCards = [
   {
     icon: Music,
-    title: 'Distribution with more range',
-    description: 'Release to Spotify, Apple Music, YouTube Music, TikTok, and 450+ platforms without stopping at upload alone.',
+    title: 'Global music delivery',
+    description: 'Release to the major streaming, social, video, and international platforms from one clean workflow.',
   },
   {
     icon: Workflow,
-    title: 'A clearer release workflow',
-    description: 'See launch readiness, approvals, metadata, and public campaign assets in one operating flow.',
+    title: 'Release command center',
+    description: 'See launch readiness, approvals, metadata, and public campaign assets before release day arrives.',
   },
   {
     icon: Users,
-    title: 'Built for teams too',
-    description: 'Labels, managers, and rosters get branding, permissions, and shared release visibility without a patchwork stack.',
+    title: 'Fan-facing tools',
+    description: 'Build smarter public pages, pre-save campaigns, and artist surfaces around every release.',
   },
   {
-    icon: Shield,
-    title: 'Rights stay with you',
-    description: 'Keep ownership of your catalog while using a platform designed to make launches cleaner and less chaotic.',
+    icon: Film,
+    title: 'TRB Video',
+    description: 'Bring music videos into a branded TRB workflow built to feel premium alongside your catalog.',
   },
 ];
 
@@ -60,7 +60,31 @@ const comparisonPoints = [
   'Migration help is part of the conversation when larger catalogs need to move',
 ];
 
-const platformPills = ['Spotify', 'Apple Music', 'YouTube Music', 'TikTok', 'Amazon Music', 'Deezer'];
+const platformPills = [
+  'Spotify',
+  'Apple Music',
+  'YouTube Music',
+  'TikTok',
+  'Instagram',
+  'Facebook',
+  'Amazon Music',
+  'Deezer',
+  'TIDAL',
+  'SoundCloud',
+  'Beatport',
+  'Boomplay',
+  'Audiomack',
+  'Pandora',
+  'Shazam',
+  '450+ more',
+];
+
+const trbVideoFeatures = [
+  'Video release dashboard',
+  'Branded channel presentation',
+  'Thumbnail and asset review',
+  'Music plus video workflow',
+];
 
 const audiencePaths = [
   {
@@ -114,7 +138,7 @@ export default function Home() {
 
   useDocumentMeta({
     title: 'The Record Base | Music Distribution for Artists and Labels',
-    description: 'Music distribution for artists, labels, and teams that need more than a basic uploader. Launch smarter releases, keep your rights, and manage a cleaner workflow.',
+    description: 'Music distribution for artists, labels, and teams. Release to 450+ platforms, launch smarter campaigns, and bring music videos into TRB Video.',
     canonicalPath: '/',
     structuredData: [
       createOrganizationSchema(),
@@ -246,14 +270,14 @@ export default function Home() {
             transition={{ duration: 0.5 }}
           >
             <div className="inline-flex items-center gap-2 rounded-full border border-[#0070f3]/30 bg-[#0070f3]/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#a6ceff]">
-              Music distribution for artists and labels
+              Music, video, and release workflow
             </div>
             <h1 className="mt-6 font-unbounded text-4xl font-black tracking-tight sm:text-5xl lg:text-6xl" data-testid="hero-title">
-              More than a basic uploader.
-              <span className="block text-[#66a8ff]">A better release system.</span>
+              Release everywhere.
+              <span className="block text-[#66a8ff]">Build from one base.</span>
             </h1>
             <p className="mt-6 max-w-2xl text-lg leading-8 text-gray-300">
-              The Record Base is built for artists, labels, and teams who still need wide distribution, but also need better launch pages, clearer workflow, and fewer moving parts around release day.
+              The Record Base helps artists, labels, and teams deliver music to 450+ destinations, manage launches, collect fans, and bring music videos into a branded TRB Video workflow.
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -268,29 +292,18 @@ export default function Home() {
                   See Pricing
                 </Button>
               </Link>
-              <Link to="/demo">
+              <Link to="/book-demo">
                 <Button size="lg" variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                  View Demo
+                  Book Demo
                 </Button>
-              </Link>
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center gap-4 text-sm text-gray-300">
-              <Link to="/distrokid-alternative" className="inline-flex items-center gap-2 text-[#9fc8ff] transition-colors hover:text-white">
-                Switching from DistroKid?
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-              <Link to="/music-distribution-for-labels" className="inline-flex items-center gap-2 text-[#9fc8ff] transition-colors hover:text-white">
-                Music distribution for labels
-                <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
 
             <div className="mt-8 grid gap-3 sm:grid-cols-3">
               {[
-                '450+ platforms supported',
+                '450+ delivery destinations',
+                'TRB Video workflow',
                 '100% rights stay with you',
-                'Migration help for larger catalogs',
               ].map((item) => (
                 <div key={item} className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4 text-sm text-gray-200">
                   <Check className="mr-2 inline h-4 w-4 text-[#66a8ff]" />
@@ -326,6 +339,36 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="border-b border-white/10 bg-[#080808] py-16">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 sm:px-6 lg:grid-cols-[0.78fr_1.22fr] lg:px-8">
+          <div>
+            <p className="mb-3 inline-flex items-center gap-2 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">
+              <Globe2 className="h-4 w-4" />
+              Delivery network
+            </p>
+            <h2 className="font-unbounded text-3xl text-white sm:text-4xl">Top stores first. Hundreds more behind them.</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              Send releases to the places fans already listen, watch, discover, and share music, with broad global coverage behind the familiar names.
+            </p>
+            <Link to="/how-distribution-works">
+              <Button variant="outline" className="mt-6 border-white/10 bg-white/5 text-white hover:bg-white/10">
+                How Distribution Works
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+          <div className="rounded-3xl border border-white/10 bg-surface p-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {platformPills.map((platform) => (
+                <div key={platform} className="flex min-h-14 items-center justify-center rounded-2xl border border-white/10 bg-black/25 px-3 text-center text-sm font-medium text-white/85">
+                  {platform}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="border-b border-white/10 bg-white/[0.02] py-8">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid gap-4 lg:grid-cols-4">
@@ -335,6 +378,69 @@ export default function Home() {
                 {signal}
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="trb-video" className="border-b border-white/10 py-20">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
+          <div>
+            <p className="mb-3 inline-flex items-center gap-2 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">
+              <Film className="h-4 w-4" />
+              TRB Video
+            </p>
+            <h2 className="font-unbounded text-3xl text-white sm:text-4xl">A video platform that feels like part of your label.</h2>
+            <p className="mt-4 text-gray-400">
+              TRB Video gives artists and labels a premium video release lane with intake, review, channel presentation, and dashboard visibility beside the music catalog.
+            </p>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              {trbVideoFeatures.map((feature) => (
+                <div key={feature} className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4 text-sm text-gray-200">
+                  <Check className="mr-2 inline h-4 w-4 text-[#66a8ff]" />
+                  {feature}
+                </div>
+              ))}
+            </div>
+            <Link to="/book-demo">
+              <Button className="mt-7 bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                Talk About TRB Video
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="overflow-hidden rounded-3xl border border-white/10 bg-[radial-gradient(circle_at_top_right,rgba(0,112,243,0.28),transparent_32%),#111318] p-5">
+            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+              <div>
+                <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Video release</p>
+                <h3 className="mt-1 font-unbounded text-xl text-white">TRB Video Dashboard</h3>
+              </div>
+              <Badge className="border-emerald-400/25 bg-emerald-400/10 text-emerald-200">In Review</Badge>
+            </div>
+            <div className="mt-5 grid gap-5 md:grid-cols-[1.15fr_0.85fr]">
+              <div className="aspect-video rounded-2xl border border-white/10 bg-[linear-gradient(135deg,rgba(0,112,243,0.45),rgba(255,255,255,0.08)_45%,rgba(0,0,0,0.5))] p-4">
+                <div className="flex h-full flex-col justify-between rounded-xl border border-white/10 bg-black/35 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="rounded-full bg-white/10 px-3 py-1 text-xs text-white/75">4K Master</span>
+                    <Film className="h-5 w-5 text-white/70" />
+                  </div>
+                  <div>
+                    <p className="text-sm text-white/60">Artist video premiere</p>
+                    <p className="mt-1 font-unbounded text-2xl text-white">Ready for channel review</p>
+                  </div>
+                </div>
+              </div>
+              <div className="grid gap-3">
+                {['Video asset', 'Thumbnail', 'Metadata', 'Channel setup'].map((item, index) => (
+                  <div key={item} className="rounded-2xl border border-white/10 bg-black/25 px-4 py-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm text-white">{item}</span>
+                      <span className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">{index === 3 ? 'Next' : 'Done'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </section>
