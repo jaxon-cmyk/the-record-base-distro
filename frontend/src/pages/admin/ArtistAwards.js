@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Mail, RefreshCw, Save, Send, Sparkles } from 'lucide-react';
+import { Award, Download, Mail, RefreshCw, Save, Send, Sparkles } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Badge } from '../../components/ui/badge';
@@ -28,6 +28,12 @@ const emptyForm = {
   spotify_streams: '',
   notes: '',
 };
+
+function awardEmailAlreadySent(award) {
+  const status = (award?.status || '').toLowerCase();
+  const emailStatus = (award?.email_status || '').toLowerCase();
+  return Boolean(award?.email_sent_at || emailStatus === 'sent' || ['sent', 'accepted', 'posted'].includes(status));
+}
 
 function formatNumber(value) {
   return Number(value || 0).toLocaleString();
@@ -168,6 +174,10 @@ export default function AdminArtistAwards() {
 
   const sendAward = async () => {
     if (!selectedAward) return;
+    if (awardEmailAlreadySent(selectedAward)) {
+      setError('This award email has already been sent and cannot be resent.');
+      return;
+    }
     setSendingId(selectedAward.id);
     setError('');
     setMessage('');
@@ -404,9 +414,17 @@ export default function AdminArtistAwards() {
                       <Save className="mr-2 h-4 w-4" />
                       Save
                     </Button>
-                    <Button onClick={sendAward} disabled={sendingId === selectedAward.id} className="bg-white text-black hover:bg-white/90">
+                    {selectedAward.award_download_url && (
+                      <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+                        <a href={selectedAward.award_download_url} target="_blank" rel="noopener noreferrer">
+                          <Download className="mr-2 h-4 w-4" />
+                          Download Award
+                        </a>
+                      </Button>
+                    )}
+                    <Button onClick={sendAward} disabled={sendingId === selectedAward.id || awardEmailAlreadySent(selectedAward)} className="bg-white text-black hover:bg-white/90">
                       <Send className="mr-2 h-4 w-4" />
-                      Send Award
+                      {awardEmailAlreadySent(selectedAward) ? 'Already Sent' : 'Send Award'}
                     </Button>
                   </div>
                 </div>

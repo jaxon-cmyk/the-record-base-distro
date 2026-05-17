@@ -265,6 +265,7 @@ CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
 ACRCLOUD_SCAN_UPLOAD_DIR = UPLOADS_ROOT / "acrcloud-scans"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
 COMPLIANCE_UPLOAD_DIR = SECURE_DOCS_ROOT / "compliance"
+AWARD_ASSET_DIR = Path(__file__).resolve().parent / "award_assets"
 COMPLIANCE_FILE_ENCRYPTION_MAGIC = b"TRBENC1"
 COMPLIANCE_FILE_NONCE_SIZE = 12
 GOOGLE_DRIVE_COMPLIANCE_ROOT_FOLDER_ID = (
@@ -11614,6 +11615,19 @@ ARTIST_AWARD_REQUIREMENTS = {
     "independent_artist": {"label": "Independent Artist Award", "category": "editorial", "minimum_spotify_streams": None, "release_kind": "artist", "account_priority_level": None, "automatic": False},
 }
 
+ARTIST_AWARD_ASSET_FILES = {
+    "certified_single": "certified_single.png",
+    "certified_album": "certified_album.png",
+    "bronze_certified": "bronze_certified.png",
+    "silver_certified": "silver_certified.png",
+    "gold_certified": "gold_certified.png",
+    "platinum_certified": "platinum_certified.png",
+    "diamond_certified": "diamond_certified.png",
+    "artist_of_the_month": "artist_of_the_month.png",
+    "rising_artist": "rising_artist.png",
+    "independent_artist": "independent_artist.png",
+}
+
 
 def get_artist_award_requirement(award_key: str) -> dict:
     requirement = ARTIST_AWARD_REQUIREMENTS.get((award_key or "").strip().lower())
@@ -11635,7 +11649,29 @@ def release_matches_award_kind(release: dict, release_kind: str) -> bool:
 
 
 def serialize_artist_award(award: dict) -> dict:
-    return {key: value for key, value in award.items() if key != "_id"}
+    serialized = {key: value for key, value in award.items() if key != "_id"}
+    award_id = serialized.get("id")
+    if award_id:
+        serialized["award_download_url"] = build_artist_award_download_url(serialized)
+    serialized["award_asset_available"] = get_artist_award_asset_path(serialized.get("award_key")).exists()
+    return serialized
+
+
+def get_artist_award_asset_path(award_key: str) -> Path:
+    filename = ARTIST_AWARD_ASSET_FILES.get((award_key or "").strip().lower())
+    if not filename:
+        raise HTTPException(status_code=400, detail="Award asset is not configured")
+    path = (AWARD_ASSET_DIR / filename).resolve()
+    if AWARD_ASSET_DIR.resolve() not in path.parents:
+        raise HTTPException(status_code=400, detail="Invalid award asset path")
+    return path
+
+
+def build_artist_award_download_url(award: dict) -> Optional[str]:
+    award_id = award.get("id")
+    if not award_id:
+        return None
+    return f"{PUBLIC_API_BASE_URL}/api/public/artist-awards/{award_id}/download"
 
 
 def get_award_email_subject(award: dict) -> str:
@@ -11649,6 +11685,7 @@ def render_award_email_html(award: dict) -> str:
     release_title = escape(award.get("release_title") or "your music")
     stream_count = int(float(award.get("spotify_streams") or 0) or 0)
     custom_body = (award.get("email_body") or "").strip()
+    download_url = build_artist_award_download_url(award)
     if custom_body:
         body_html = "".join(
             f"<p style=\"color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;\">{escape(paragraph)}</p>"
@@ -11670,6 +11707,16 @@ def render_award_email_html(award: dict) -> str:
             <td style="color: #ffffff; font-size: 13px; padding: 8px 16px; text-align: right;">{stream_count:,}</td>
         </tr>
     """ if stream_count else ""
+    download_button = f"""
+        <div style="margin: 24px 0;">
+            <a href="{download_url}" style="display: inline-block; background: #ffffff; color: #050505; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 18px; border-radius: 8px;">
+                Download your award
+            </a>
+        </div>
+        <p style="color: #9ca3af; font-size: 12px; line-height: 1.6; margin: 0 0 18px 0;">
+            If the button does not open, use this link: <a href="{download_url}" style="color: #9fc8ff; text-decoration: none;">{download_url}</a>
+        </p>
+    """ if download_url else ""
     return f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 620px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 14px;">
         <p style="color: #9ca3af; letter-spacing: 0.18em; text-transform: uppercase; font-size: 11px; margin: 0 0 10px 0;">The Record Base Awards</p>
@@ -11689,8 +11736,9 @@ def render_award_email_html(award: dict) -> str:
                 {stream_row}
             </tbody>
         </table>
+        {download_button}
         <p style="color: #9ca3af; font-size: 13px; line-height: 1.7; margin: 0;">
-            You can share this award and tag The Record Base when you post it. Reply here if you want spelling, title, or artwork details adjusted before public posting.
+            You can share this award and tag The Record Base when you post it. Reply here if you want spelling or title details adjusted before public posting.
         </p>
     </div>
     """
@@ -11701,6 +11749,12 @@ async def send_artist_award_email(award: dict) -> Optional[dict]:
     if not recipient:
         return None
     return await send_notification_email(recipient, get_award_email_subject(award), render_award_email_html(award))
+
+
+def artist_award_email_already_sent(award: dict) -> bool:
+    status = (award.get("status") or "").strip().lower()
+    email_status = (award.get("email_status") or "").strip().lower()
+    return bool(award.get("email_sent_at") or email_status == "sent" or status in {"sent", "accepted", "posted"})
 
 
 async def apply_award_priority_upgrade(award: dict) -> Optional[str]:
@@ -11784,6 +11838,8 @@ async def evaluate_stream_awards_for_release(release: dict, owner: dict, *, sour
             status="eligible",
         )
         if not was_created:
+            continue
+        if artist_award_email_already_sent(award):
             continue
         priority_level = await apply_award_priority_upgrade(award)
         if priority_level:
@@ -28586,6 +28642,8 @@ async def send_artist_award_admin(award_id: str, request: Request):
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     if not award:
         raise HTTPException(status_code=404, detail="Award not found")
+    if artist_award_email_already_sent(award):
+        raise HTTPException(status_code=409, detail="This award email has already been sent and cannot be resent")
     if not award.get("recipient_email"):
         raise HTTPException(status_code=400, detail="Award needs a recipient email before sending")
     if not is_email_delivery_configured():
@@ -28607,6 +28665,20 @@ async def send_artist_award_admin(award_id: str, request: Request):
     await db.artist_awards.update_one({"id": award_id}, {"$set": update_fields})
     updated = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     return {"message": "Award email sent", "award": serialize_artist_award(updated or {**award, **update_fields})}
+
+
+@api_router.get("/public/artist-awards/{award_id}/download")
+async def download_artist_award_asset(award_id: str):
+    award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    if not award:
+        raise HTTPException(status_code=404, detail="Award not found")
+    path = get_artist_award_asset_path(award.get("award_key"))
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Award file not found")
+    award_label = slugify_text(award.get("award_label") or award.get("award_key") or "trb-award") or "trb-award"
+    artist_name = slugify_text(award.get("artist_name") or "artist") or "artist"
+    filename = f"the-record-base-{artist_name}-{award_label}.png"
+    return FileResponse(path, media_type="image/png", filename=filename)
 
 @api_router.patch("/admin/users/{user_id}")
 async def update_user(user_id: str, request: Request):
