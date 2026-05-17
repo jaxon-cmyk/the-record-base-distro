@@ -15617,7 +15617,7 @@ class SpotifyMigrationScanRequest(BaseModel):
     spotify_url: Optional[str] = None
     query: Optional[str] = None
     include_appears_on: Optional[bool] = False
-    max_releases: Optional[int] = 40
+    max_releases: Optional[int] = 8
 
 
 def extract_spotify_entity(value: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -15727,7 +15727,7 @@ async def scan_spotify_catalog(payload: SpotifyMigrationScanRequest) -> dict:
 
     entity_type, entity_id = extract_spotify_entity(payload.spotify_url or payload.query)
     query = (payload.query or payload.spotify_url or "").strip()
-    max_releases = max(1, min(50, int(payload.max_releases or 40)))
+    max_releases = max(1, min(12, int(payload.max_releases or 8)))
 
     if not entity_type and query:
         search = await spotify_migration_get("/search", token, {
@@ -20286,6 +20286,17 @@ async def update_admin_career_application(application_id: str, update_data: Care
     return {"message": "Application updated", "application": updated}
 
 # Release/Music routes
+@api_router.get("/migration/spotify/status")
+async def get_spotify_migration_status(request: Request):
+    await get_current_user(request)
+    return {
+        "configured": spotify_is_configured(),
+        "mode": "client_credentials",
+        "callback_required": False,
+        "default_release_limit": 8,
+    }
+
+
 @api_router.post("/migration/spotify/scan")
 async def scan_spotify_migration_catalog(payload: SpotifyMigrationScanRequest, request: Request):
     user = await get_current_user(request)

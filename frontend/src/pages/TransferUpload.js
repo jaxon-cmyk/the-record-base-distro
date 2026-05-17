@@ -38,7 +38,7 @@ function getApiErrorMessage(err) {
   const detail = err.response?.data?.detail;
   if (typeof detail === 'string' && detail.trim()) return detail;
   if (err.response?.status === 502) {
-    return 'The API gateway could not complete the Spotify scan. Try an album or track link first, or scan the artist without appears-on releases.';
+    return 'The API gateway could not complete the Spotify scan. Try a single Spotify album link first. If that still fails, the backend service logs will show whether Spotify auth or outbound network is failing.';
   }
   if (err.response?.status === 503) {
     return 'Spotify scanning is not configured on the server yet. Add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET.';
@@ -113,7 +113,7 @@ export default function TransferUpload() {
         spotify_url: spotifyInput,
         query: spotifyInput,
         include_appears_on: includeAppearsOn,
-        max_releases: 40,
+        max_releases: 8,
       });
       setScanResult(data);
       const nextSelected = {};
@@ -163,7 +163,7 @@ export default function TransferUpload() {
               release dates, artwork references, and tracklists, then turns selected items into normal upload drafts.
             </p>
             <p className="mt-3 text-sm text-gray-500">
-              Artist scans pull the first 40 album and single results to keep the transfer fast. Use a specific album link for one release.
+              Artist scans pull the first 8 album and single results to keep the transfer fast. Use a specific album link for one release.
             </p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-surface p-5">
