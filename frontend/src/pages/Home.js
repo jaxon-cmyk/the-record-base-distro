@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { ArrowRight, Check, Music, Radio, Shield, Users, Workflow } from 'lucide-react';
+import { ArrowRight, Award, Check, EyeOff, Music, Radio, Shield, Users, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Button } from '../components/ui/button';
+import { Badge } from '../components/ui/badge';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { PublicSiteNav } from '../components/PublicSiteNav';
 import { SiteFooter } from '../components/SiteFooter';
@@ -93,8 +94,18 @@ const workflowSteps = [
   ['Keep the team aligned', 'Track status, approvals, and support next steps so release day feels organized instead of improvised.'],
 ];
 
+const awardPlaques = [
+  { title: 'Gold Certified', src: '/awards/gold_certified.png' },
+  { title: 'Platinum Certified', src: '/awards/platinum_certified.png' },
+  { title: 'Diamond Certified', src: '/awards/diamond_certified.png' },
+  { title: 'Artist of the Month', src: '/awards/artist_of_the_month.png' },
+  { title: 'Silver Certified', src: '/awards/silver_certified.png' },
+  { title: 'Bronze Certified', src: '/awards/bronze_certified.png' },
+];
+
 export default function Home() {
   const [newsPosts, setNewsPosts] = useState([]);
+  const [awardShielded, setAwardShielded] = useState(false);
 
   useDocumentMeta({
     title: 'The Record Base | Music Distribution for Artists and Labels',
@@ -120,8 +131,51 @@ export default function Home() {
     loadNews();
   }, []);
 
+  useEffect(() => {
+    const showShield = () => setAwardShielded(true);
+    const hideShield = () => {
+      if (!document.hidden) setAwardShielded(false);
+    };
+    const handleVisibility = () => setAwardShielded(document.hidden);
+    const handleKeyDown = (event) => {
+      const key = event.key?.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && ['p', 's'].includes(key)) {
+        event.preventDefault();
+        showShield();
+        window.setTimeout(hideShield, 1400);
+      }
+    };
+
+    window.addEventListener('blur', showShield);
+    window.addEventListener('focus', hideShield);
+    window.addEventListener('beforeprint', showShield);
+    window.addEventListener('afterprint', hideShield);
+    document.addEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('blur', showShield);
+      window.removeEventListener('focus', hideShield);
+      window.removeEventListener('beforeprint', showShield);
+      window.removeEventListener('afterprint', hideShield);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
+      <style>{`
+        @media print {
+          .home-award-showcase { display: none !important; }
+          .home-award-print-shield { display: flex !important; }
+        }
+      `}</style>
+      <div className="home-award-print-shield fixed inset-0 z-[100] hidden items-center justify-center bg-black text-center text-white">
+        <div>
+          <EyeOff className="mx-auto h-10 w-10 text-white/70" />
+          <p className="mt-4 text-lg font-semibold">Protected TRB award display</p>
+        </div>
+      </div>
       <PublicSiteNav
         logoTestId="home-logo"
         extraLinks={[
@@ -259,6 +313,63 @@ export default function Home() {
                 {signal}
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="home-award-showcase border-b border-white/10 py-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-10 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div>
+              <p className="mb-3 inline-flex items-center gap-2 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">
+                <Award className="h-4 w-4" />
+                TRB Awards
+              </p>
+              <h2 className="font-unbounded text-3xl text-white sm:text-4xl">Recognition artists can actually display.</h2>
+              <p className="mt-4 max-w-3xl text-gray-400">
+                Award plaques are shown publicly as protected previews. Download access is only included in the official award email sent to the recipient.
+              </p>
+            </div>
+            <Badge className="w-fit border-white/10 bg-white/[0.04] text-white/70">Protected preview</Badge>
+          </div>
+
+          <div className="relative overflow-hidden rounded-lg border border-white/10 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.12),transparent_34%),#080808] p-4 sm:p-6">
+            {awardShielded && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-black text-center">
+                <div>
+                  <EyeOff className="mx-auto h-10 w-10 text-white/70" />
+                  <p className="mt-4 text-lg font-semibold">Protected TRB award display</p>
+                </div>
+              </div>
+            )}
+            <div className="pointer-events-none absolute inset-0 z-20 grid rotate-[-18deg] select-none grid-cols-2 gap-8 opacity-[0.07] sm:grid-cols-4">
+              {Array.from({ length: 24 }).map((_, index) => (
+                <span key={index} className="whitespace-nowrap text-xs font-semibold uppercase tracking-[0.24em] text-white">
+                  The Record Base Awards
+                </span>
+              ))}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {awardPlaques.map((plaque) => (
+                <div key={plaque.title} className="relative overflow-hidden rounded-md border border-white/10 bg-black/30 p-3">
+                  <img
+                    src={plaque.src}
+                    alt={`${plaque.title} plaque`}
+                    draggable="false"
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setAwardShielded(true);
+                      window.setTimeout(() => setAwardShielded(false), 1200);
+                    }}
+                    className="mx-auto max-h-[420px] w-auto select-none object-contain"
+                  />
+                  <div className="mt-3 flex items-center justify-between gap-3">
+                    <span className="text-sm font-medium text-white">{plaque.title}</span>
+                    <span className="text-xs uppercase tracking-[0.18em] text-white/35">Preview</span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </section>

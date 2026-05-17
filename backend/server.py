@@ -11653,6 +11653,8 @@ def serialize_artist_award(award: dict) -> dict:
     award_id = serialized.get("id")
     if award_id:
         serialized["award_download_url"] = build_artist_award_download_url(serialized)
+        serialized["award_display_url"] = build_artist_award_display_url(serialized)
+        serialized["award_image_url"] = build_artist_award_image_url(serialized)
     serialized["award_asset_available"] = get_artist_award_asset_path(serialized.get("award_key")).exists()
     return serialized
 
@@ -11671,7 +11673,35 @@ def build_artist_award_download_url(award: dict) -> Optional[str]:
     award_id = award.get("id")
     if not award_id:
         return None
-    return f"{PUBLIC_API_BASE_URL}/api/public/artist-awards/{award_id}/download"
+    token = (award.get("download_token") or "").strip()
+    token_query = f"?token={quote_plus(token)}" if token else ""
+    return f"{PUBLIC_API_BASE_URL}/api/public/artist-awards/{award_id}/download{token_query}"
+
+
+def build_artist_award_image_url(award: dict) -> Optional[str]:
+    award_id = award.get("id")
+    if not award_id:
+        return None
+    return f"{PUBLIC_API_BASE_URL}/api/public/artist-awards/{award_id}/image"
+
+
+def build_artist_award_display_url(award: dict) -> Optional[str]:
+    award_id = award.get("id")
+    if not award_id:
+        return None
+    return f"{FRONTEND_URL}/award/{award_id}"
+
+
+async def ensure_artist_award_download_token(award: dict) -> dict:
+    if (award.get("download_token") or "").strip():
+        return award
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.artist_awards.update_one(
+        {"id": award["id"]},
+        {"$set": {"download_token": token, "download_token_created_at": now, "updated_at": now}},
+    )
+    return {**award, "download_token": token, "download_token_created_at": now, "updated_at": now}
 
 
 def get_award_email_subject(award: dict) -> str:
@@ -11686,6 +11716,7 @@ def render_award_email_html(award: dict) -> str:
     stream_count = int(float(award.get("spotify_streams") or 0) or 0)
     custom_body = (award.get("email_body") or "").strip()
     download_url = build_artist_award_download_url(award)
+    display_url = build_artist_award_display_url(award)
     if custom_body:
         body_html = "".join(
             f"<p style=\"color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;\">{escape(paragraph)}</p>"
@@ -11709,14 +11740,17 @@ def render_award_email_html(award: dict) -> str:
     """ if stream_count else ""
     download_button = f"""
         <div style="margin: 24px 0;">
+            <a href="{display_url}" style="display: inline-block; background: #ffffff; color: #050505; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 18px; border-radius: 8px; margin-right: 8px;">
+                View award display
+            </a>
             <a href="{download_url}" style="display: inline-block; background: #ffffff; color: #050505; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 18px; border-radius: 8px;">
-                Download your award
+                Download
             </a>
         </div>
         <p style="color: #9ca3af; font-size: 12px; line-height: 1.6; margin: 0 0 18px 0;">
-            If the button does not open, use this link: <a href="{download_url}" style="color: #9fc8ff; text-decoration: none;">{download_url}</a>
+            If the buttons do not open, use this display link: <a href="{display_url}" style="color: #9fc8ff; text-decoration: none;">{display_url}</a>
         </p>
-    """ if download_url else ""
+    """ if download_url and display_url else ""
     return f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 620px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 14px;">
         <p style="color: #9ca3af; letter-spacing: 0.18em; text-transform: uppercase; font-size: 11px; margin: 0 0 10px 0;">The Record Base Awards</p>
@@ -11748,6 +11782,7 @@ async def send_artist_award_email(award: dict) -> Optional[dict]:
     recipient = (award.get("recipient_email") or "").strip().lower()
     if not recipient:
         return None
+    award = await ensure_artist_award_download_token(award)
     return await send_notification_email(recipient, get_award_email_subject(award), render_award_email_html(award))
 
 
@@ -28673,10 +28708,13 @@ async def send_artist_award_admin(award_id: str, request: Request):
 
 
 @api_router.get("/public/artist-awards/{award_id}/download")
-async def download_artist_award_asset(award_id: str):
+async def download_artist_award_asset(award_id: str, token: str = Query("")):
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     if not award:
         raise HTTPException(status_code=404, detail="Award not found")
+    expected_token = (award.get("download_token") or "").strip()
+    if not expected_token or not secrets.compare_digest(expected_token, (token or "").strip()):
+        raise HTTPException(status_code=403, detail="Award download is only available from the emailed award link")
     path = get_artist_award_asset_path(award.get("award_key"))
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="Award file not found")
@@ -28684,6 +28722,38 @@ async def download_artist_award_asset(award_id: str):
     artist_name = slugify_text(award.get("artist_name") or "artist") or "artist"
     filename = f"the-record-base-{artist_name}-{award_label}.png"
     return FileResponse(path, media_type="image/png", filename=filename)
+
+
+@api_router.get("/public/artist-awards/{award_id}/image")
+async def view_artist_award_asset(award_id: str):
+    award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    if not award:
+        raise HTTPException(status_code=404, detail="Award not found")
+    path = get_artist_award_asset_path(award.get("award_key"))
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Award file not found")
+    return FileResponse(path, media_type="image/png", headers={"Content-Disposition": "inline"})
+
+
+@api_router.get("/public/artist-awards/{award_id}")
+async def get_public_artist_award(award_id: str):
+    award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    if not award:
+        raise HTTPException(status_code=404, detail="Award not found")
+    serialized = serialize_artist_award(award)
+    return {
+        "id": serialized.get("id"),
+        "award_key": serialized.get("award_key"),
+        "award_label": serialized.get("award_label"),
+        "artist_name": serialized.get("artist_name"),
+        "release_title": serialized.get("release_title"),
+        "spotify_streams": serialized.get("spotify_streams"),
+        "created_at": serialized.get("created_at"),
+        "email_sent_at": serialized.get("email_sent_at"),
+        "award_display_url": serialized.get("award_display_url"),
+        "award_image_url": serialized.get("award_image_url"),
+    }
+
 
 @api_router.patch("/admin/users/{user_id}")
 async def update_user(user_id: str, request: Request):

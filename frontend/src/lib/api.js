@@ -178,6 +178,7 @@ export const publicAPI = {
   getNewsPost: (slug) => api.get(`/public/news/${slug}`),
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
+  getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
 };
 
 export const statusAPI = {
