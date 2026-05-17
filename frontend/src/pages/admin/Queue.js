@@ -292,6 +292,7 @@ export default function AdminQueue() {
   };
 
   const handleApprove = async (releaseId, force = false) => {
+    if (force && !window.confirm('Override the verification/moderation warning and approve this release?')) return;
     setActionLoading(true);
     try {
       await adminAPI.approveRelease(releaseId, force);
@@ -968,7 +969,8 @@ export default function AdminQueue() {
               const isVideoRelease = (release.distribution_mode || '').toLowerCase() === 'video';
               const videoPreviewUrl = release.video_preview_url || release.download_video_url;
               const scanDecision = release?.moderation_details?.scan_decision;
-              const canOverrideApproval = release.moderation_status !== 'FLAGGED' && ['needs_review', 'provider_unavailable'].includes((scanDecision?.scan_status || '').toLowerCase());
+              const hasVerificationReview = ['requested', 'responded'].includes((release.verification_status || '').toLowerCase());
+              const canOverrideApproval = hasVerificationReview || (release.moderation_status !== 'FLAGGED' && ['needs_review', 'provider_unavailable'].includes((scanDecision?.scan_status || '').toLowerCase()));
               return (
               <motion.div
                 key={release.id}
@@ -1337,7 +1339,7 @@ export default function AdminQueue() {
                       data-testid={`approve-${release.id}`}
                     >
                       <CheckCircle2 className="w-4 h-4 mr-2" />
-                      {canOverrideApproval && release.moderation_status !== 'CLEARED' ? 'Override Approve' : 'Approve'}
+                      {canOverrideApproval && release.moderation_status !== 'CLEARED' ? 'Override Approval' : 'Approve'}
                     </Button>
                     {release.moderation_status === 'FLAGGED' ? (
                       <>

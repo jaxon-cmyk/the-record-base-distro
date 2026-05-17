@@ -27161,7 +27161,9 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
-    if release.get("moderation_status") == "FLAGGED":
+    verification_status = (release.get("verification_status") or "").strip().lower()
+    verification_override_allowed = verification_status in {"requested", "responded"}
+    if release.get("moderation_status") == "FLAGGED" and not (force and verification_override_allowed):
         raise HTTPException(status_code=400, detail=release.get("moderation_reason") or "Release is flagged by moderation.")
     if release.get("moderation_status") != "CLEARED" and not force:
         raise HTTPException(status_code=400, detail="Release moderation has not cleared yet.")
@@ -27176,13 +27178,15 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
                 "approved_by": user["_id"],
                 "approved_at": approved_at,
                 "approval_override": bool(force),
+                "verification_approval_override": bool(force and verification_override_allowed),
             },
             "$push": {
                 "moderation_history": {
                     "status": "approved",
-                    "reason": "Approved by admin override." if force else "Approved by admin.",
+                    "reason": "Approved by admin verification override." if force and verification_override_allowed else ("Approved by admin override." if force else "Approved by admin."),
                     "checked_at": approved_at,
                     "approval_override": bool(force),
+                    "verification_approval_override": bool(force and verification_override_allowed),
                 }
             },
         }
@@ -27194,6 +27198,7 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
         "approved_by": user["_id"],
         "approved_at": approved_at,
         "approval_override": bool(force),
+        "verification_approval_override": bool(force and verification_override_allowed),
     }
     internal_catalog_result = await _store_internal_approved_catalog_entries(updated_release)
     if internal_catalog_result.get("available") is False:
