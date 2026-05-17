@@ -1,0 +1,420 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Award, Mail, RefreshCw, Save, Send, Sparkles } from 'lucide-react';
+import { Layout } from '../../components/Layout';
+import { adminAPI } from '../../lib/api';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
+import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
+import { Textarea } from '../../components/ui/textarea';
+
+const statusStyles = {
+  sent: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
+  eligible: 'border-sky-400/30 bg-sky-400/10 text-sky-200',
+  draft: 'border-white/10 bg-white/[0.04] text-white/70',
+  accepted: 'border-violet-400/30 bg-violet-400/10 text-violet-200',
+  posted: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
+  archived: 'border-zinc-500/30 bg-zinc-500/10 text-zinc-300',
+};
+
+const emptyForm = {
+  award_key: 'bronze_certified',
+  user_id: '',
+  release_id: '',
+  artist_name: '',
+  recipient_email: '',
+  release_title: '',
+  spotify_streams: '',
+  notes: '',
+};
+
+function formatNumber(value) {
+  return Number(value || 0).toLocaleString();
+}
+
+function requirementLine(item) {
+  if (!item.automatic) return 'Manual editorial award';
+  const target = item.release_kind === 'album' ? 'album/project' : item.release_kind === 'single' ? 'single' : 'release';
+  return `${formatNumber(item.minimum_spotify_streams)} Spotify streams on a ${target}`;
+}
+
+export default function AdminArtistAwards() {
+  const [data, setData] = useState({ requirements: [], items: [], artists: [], releases: [], email_configured: false });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [sendingId, setSendingId] = useState(null);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [form, setForm] = useState(emptyForm);
+  const [selectedId, setSelectedId] = useState(null);
+  const [editDraft, setEditDraft] = useState({});
+
+  const selectedAward = useMemo(
+    () => data.items.find((item) => item.id === selectedId) || data.items[0] || null,
+    [data.items, selectedId]
+  );
+
+  const loadAwards = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data: payload } = await adminAPI.getArtistAwards();
+      setData(payload);
+      if (!selectedId && payload.items?.length) {
+        setSelectedId(payload.items[0].id);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not load artist awards.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAwards();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!selectedAward) {
+      setEditDraft({});
+      return;
+    }
+    setEditDraft({
+      artist_name: selectedAward.artist_name || '',
+      recipient_email: selectedAward.recipient_email || '',
+      release_title: selectedAward.release_title || '',
+      spotify_streams: selectedAward.spotify_streams || 0,
+      status: selectedAward.status || 'eligible',
+      email_subject: selectedAward.email_subject || '',
+      email_body: selectedAward.email_body || '',
+      notes: selectedAward.notes || '',
+    });
+  }, [selectedAward]);
+
+  const updateForm = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    if (field === 'release_id') {
+      const release = data.releases.find((item) => item.id === value);
+      if (release) {
+        setForm((current) => ({
+          ...current,
+          release_id: value,
+          user_id: release.user_id || current.user_id,
+          release_title: release.title || current.release_title,
+          artist_name: release.artist_name || current.artist_name,
+          spotify_streams: release.streams || current.spotify_streams,
+        }));
+      }
+    }
+    if (field === 'user_id') {
+      const artist = data.artists.find((item) => item.id === value);
+      if (artist) {
+        setForm((current) => ({
+          ...current,
+          user_id: value,
+          artist_name: artist.name || current.artist_name,
+          recipient_email: artist.email || current.recipient_email,
+        }));
+      }
+    }
+  };
+
+  const createAward = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const payload = {
+        ...form,
+        user_id: form.user_id || undefined,
+        release_id: form.release_id || undefined,
+        spotify_streams: form.spotify_streams === '' ? undefined : Number(form.spotify_streams),
+      };
+      const { data: created } = await adminAPI.createArtistAward(payload);
+      setMessage('Award created.');
+      setSelectedId(created.id);
+      setForm(emptyForm);
+      await loadAwards();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not create award.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveAward = async () => {
+    if (!selectedAward) return;
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const payload = {
+        ...editDraft,
+        spotify_streams: Number(editDraft.spotify_streams || 0),
+      };
+      const { data: updated } = await adminAPI.updateArtistAward(selectedAward.id, payload);
+      setMessage('Award updated.');
+      setSelectedId(updated.id);
+      await loadAwards();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not update award.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const sendAward = async () => {
+    if (!selectedAward) return;
+    setSendingId(selectedAward.id);
+    setError('');
+    setMessage('');
+    try {
+      await adminAPI.sendArtistAward(selectedAward.id);
+      setMessage('Award email sent.');
+      await loadAwards();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not send award email.');
+    } finally {
+      setSendingId(null);
+    }
+  };
+
+  const stats = useMemo(() => {
+    const sent = data.items.filter((item) => item.status === 'sent').length;
+    const automatic = data.items.filter((item) => item.source === 'spotify_import').length;
+    const priority = data.items.filter((item) => item.priority_upgraded_to).length;
+    return { sent, automatic, priority };
+  }, [data.items]);
+
+  return (
+    <Layout>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">TRB Awards</Badge>
+            <Badge className={data.email_configured ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-red-400/30 bg-red-400/10 text-red-200'}>
+              {data.email_configured ? 'Email ready' : 'Email not configured'}
+            </Badge>
+          </div>
+          <h1 className="mt-4 font-unbounded text-3xl font-bold text-white">Artist Awards</h1>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-white/60">
+            Manage TRB award requirements, manual editorial awards, and the stream-triggered Spotify certification emails.
+          </p>
+        </div>
+        <Button onClick={loadAwards} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh
+        </Button>
+      </div>
+
+      {(message || error) && (
+        <div className={`mt-5 rounded-lg border px-4 py-3 text-sm ${error ? 'border-red-400/30 bg-red-500/10 text-red-200' : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'}`}>
+          {error || message}
+        </div>
+      )}
+
+      <div className="mt-6 grid gap-4 md:grid-cols-3">
+        {[
+          ['Awards', data.items.length, Award],
+          ['Automatic', stats.automatic, Sparkles],
+          ['Sent', stats.sent, Mail],
+        ].map(([label, value, Icon]) => (
+          <Card key={label} className="border-white/10 bg-white/[0.03]">
+            <CardContent className="flex items-center justify-between p-5">
+              <div>
+                <p className="text-sm text-white/50">{label}</p>
+                <p className="mt-1 text-2xl font-semibold text-white">{value}</p>
+              </div>
+              <Icon className="h-5 w-5 text-white/50" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
+        <div className="space-y-6">
+          <Card className="border-white/10 bg-white/[0.03]">
+            <CardHeader>
+              <CardTitle className="text-white">Requirements</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3">
+              {data.requirements.map((item) => (
+                <div key={item.key} className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-medium text-white">{item.label}</p>
+                    <Badge className={item.automatic ? 'border-sky-400/30 bg-sky-400/10 text-sky-200' : 'border-violet-400/30 bg-violet-400/10 text-violet-200'}>
+                      {item.automatic ? 'Auto' : 'Manual'}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-sm text-white/55">{requirementLine(item)}</p>
+                  {item.account_priority_level && (
+                    <p className="mt-2 text-xs uppercase tracking-[0.18em] text-amber-200">
+                      Upgrades account to {item.account_priority_level}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card className="border-white/10 bg-white/[0.03]">
+            <CardHeader>
+              <CardTitle className="text-white">Create Award</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={createAward} className="grid gap-4">
+                <div>
+                  <Label className="text-white/70">Award</Label>
+                  <select value={form.award_key} onChange={(event) => updateForm('award_key', event.target.value)} className="mt-2 h-10 w-full rounded-md border border-white/10 bg-black px-3 text-sm text-white">
+                    {data.requirements.map((item) => (
+                      <option key={item.key} value={item.key}>{item.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-white/70">Release</Label>
+                  <select value={form.release_id} onChange={(event) => updateForm('release_id', event.target.value)} className="mt-2 h-10 w-full rounded-md border border-white/10 bg-black px-3 text-sm text-white">
+                    <option value="">No release</option>
+                    {data.releases.map((release) => (
+                      <option key={release.id} value={release.id}>{release.title} - {release.artist_name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-white/70">Artist Account</Label>
+                  <select value={form.user_id} onChange={(event) => updateForm('user_id', event.target.value)} className="mt-2 h-10 w-full rounded-md border border-white/10 bg-black px-3 text-sm text-white">
+                    <option value="">No account</option>
+                    {data.artists.map((artist) => (
+                      <option key={artist.id} value={artist.id}>{artist.name} - {artist.email}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label className="text-white/70">Artist Name</Label>
+                    <Input value={form.artist_name} onChange={(event) => updateForm('artist_name', event.target.value)} className="mt-2 border-white/10 bg-black text-white" />
+                  </div>
+                  <div>
+                    <Label className="text-white/70">Recipient Email</Label>
+                    <Input value={form.recipient_email} onChange={(event) => updateForm('recipient_email', event.target.value)} className="mt-2 border-white/10 bg-black text-white" />
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label className="text-white/70">Release Title</Label>
+                    <Input value={form.release_title} onChange={(event) => updateForm('release_title', event.target.value)} className="mt-2 border-white/10 bg-black text-white" />
+                  </div>
+                  <div>
+                    <Label className="text-white/70">Spotify Streams</Label>
+                    <Input type="number" min="0" value={form.spotify_streams} onChange={(event) => updateForm('spotify_streams', event.target.value)} className="mt-2 border-white/10 bg-black text-white" />
+                  </div>
+                </div>
+                <Button type="submit" disabled={saving} className="bg-white text-black hover:bg-white/90">
+                  <Save className="mr-2 h-4 w-4" />
+                  Create
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
+          <Card className="border-white/10 bg-white/[0.03]">
+            <CardHeader>
+              <CardTitle className="text-white">Award Queue</CardTitle>
+            </CardHeader>
+            <CardContent className="max-h-[760px] space-y-3 overflow-auto">
+              {loading && <p className="text-sm text-white/50">Loading awards...</p>}
+              {!loading && data.items.length === 0 && <p className="text-sm text-white/50">No awards yet.</p>}
+              {data.items.map((award) => (
+                <button key={award.id} type="button" onClick={() => setSelectedId(award.id)} className={`w-full rounded-lg border p-4 text-left transition ${selectedAward?.id === award.id ? 'border-white/30 bg-white/[0.07]' : 'border-white/10 bg-black/20 hover:bg-white/[0.04]'}`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-medium text-white">{award.award_label}</p>
+                    <Badge className={statusStyles[award.status] || statusStyles.draft}>{award.status || 'draft'}</Badge>
+                  </div>
+                  <p className="mt-2 truncate text-sm text-white/65">{award.artist_name || 'Artist'} - {award.release_title || 'No release'}</p>
+                  <p className="mt-1 text-xs text-white/40">{formatNumber(award.spotify_streams)} Spotify streams</p>
+                </button>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card className="border-white/10 bg-white/[0.03]">
+            <CardHeader>
+              <CardTitle className="text-white">Edit & Send</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!selectedAward ? (
+                <p className="text-sm text-white/50">Select an award to edit it.</p>
+              ) : (
+                <div className="grid gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 p-4">
+                    <div>
+                      <p className="text-lg font-semibold text-white">{selectedAward.award_label}</p>
+                      <p className="text-sm text-white/50">{selectedAward.source === 'spotify_import' ? 'Automatic Spotify award' : 'Manual award'}</p>
+                    </div>
+                    {selectedAward.priority_upgraded_to && (
+                      <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">
+                        {selectedAward.priority_upgraded_to.toUpperCase()}
+                      </Badge>
+                    )}
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <Label className="text-white/70">Artist Name</Label>
+                      <Input value={editDraft.artist_name || ''} onChange={(event) => setEditDraft((current) => ({ ...current, artist_name: event.target.value }))} className="mt-2 border-white/10 bg-black text-white" />
+                    </div>
+                    <div>
+                      <Label className="text-white/70">Recipient Email</Label>
+                      <Input value={editDraft.recipient_email || ''} onChange={(event) => setEditDraft((current) => ({ ...current, recipient_email: event.target.value }))} className="mt-2 border-white/10 bg-black text-white" />
+                    </div>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <Label className="text-white/70">Release Title</Label>
+                      <Input value={editDraft.release_title || ''} onChange={(event) => setEditDraft((current) => ({ ...current, release_title: event.target.value }))} className="mt-2 border-white/10 bg-black text-white" />
+                    </div>
+                    <div>
+                      <Label className="text-white/70">Status</Label>
+                      <select value={editDraft.status || 'eligible'} onChange={(event) => setEditDraft((current) => ({ ...current, status: event.target.value }))} className="mt-2 h-10 w-full rounded-md border border-white/10 bg-black px-3 text-sm text-white">
+                        {['eligible', 'draft', 'sent', 'accepted', 'posted', 'archived'].map((status) => (
+                          <option key={status} value={status}>{status}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <Label className="text-white/70">Email Subject</Label>
+                    <Input value={editDraft.email_subject || ''} onChange={(event) => setEditDraft((current) => ({ ...current, email_subject: event.target.value }))} placeholder={`You earned a TRB ${selectedAward.award_label}`} className="mt-2 border-white/10 bg-black text-white" />
+                  </div>
+                  <div>
+                    <Label className="text-white/70">Email Body</Label>
+                    <Textarea value={editDraft.email_body || ''} onChange={(event) => setEditDraft((current) => ({ ...current, email_body: event.target.value }))} placeholder="Leave blank to use the default TRB award email." className="mt-2 min-h-32 border-white/10 bg-black text-white" />
+                  </div>
+                  <div>
+                    <Label className="text-white/70">Notes</Label>
+                    <Textarea value={editDraft.notes || ''} onChange={(event) => setEditDraft((current) => ({ ...current, notes: event.target.value }))} className="mt-2 min-h-20 border-white/10 bg-black text-white" />
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <Button onClick={saveAward} disabled={saving} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+                      <Save className="mr-2 h-4 w-4" />
+                      Save
+                    </Button>
+                    <Button onClick={sendAward} disabled={sendingId === selectedAward.id} className="bg-white text-black hover:bg-white/90">
+                      <Send className="mr-2 h-4 w-4" />
+                      Send Award
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </Layout>
+  );
+}

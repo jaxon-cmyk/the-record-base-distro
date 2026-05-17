@@ -11601,6 +11601,218 @@ def get_account_priority_rank(owner: Optional[dict]) -> int:
     return {"vip": 0, "priority": 1, "default": 2}.get(level, 2)
 
 
+ARTIST_AWARD_REQUIREMENTS = {
+    "certified_single": {"label": "Certified Single", "category": "stream", "minimum_spotify_streams": 1000, "release_kind": "single", "account_priority_level": None, "automatic": True},
+    "certified_album": {"label": "Certified Album", "category": "stream", "minimum_spotify_streams": 10000, "release_kind": "album", "account_priority_level": None, "automatic": True},
+    "bronze_certified": {"label": "Bronze Certified", "category": "stream", "minimum_spotify_streams": 1000, "release_kind": "any", "account_priority_level": None, "automatic": True},
+    "silver_certified": {"label": "Silver Certified", "category": "stream", "minimum_spotify_streams": 5000, "release_kind": "any", "account_priority_level": None, "automatic": True},
+    "gold_certified": {"label": "Gold Certified", "category": "stream", "minimum_spotify_streams": 25000, "release_kind": "any", "account_priority_level": "priority", "automatic": True},
+    "platinum_certified": {"label": "Platinum Certified", "category": "stream", "minimum_spotify_streams": 100000, "release_kind": "any", "account_priority_level": "priority", "automatic": True},
+    "diamond_certified": {"label": "Diamond Certified", "category": "stream", "minimum_spotify_streams": 500000, "release_kind": "any", "account_priority_level": "vip", "automatic": True},
+    "artist_of_the_month": {"label": "Artist of the Month", "category": "editorial", "minimum_spotify_streams": None, "release_kind": "artist", "account_priority_level": None, "automatic": False},
+    "rising_artist": {"label": "Rising Artist Award", "category": "editorial", "minimum_spotify_streams": None, "release_kind": "artist", "account_priority_level": None, "automatic": False},
+    "independent_artist": {"label": "Independent Artist Award", "category": "editorial", "minimum_spotify_streams": None, "release_kind": "artist", "account_priority_level": None, "automatic": False},
+}
+
+
+def get_artist_award_requirement(award_key: str) -> dict:
+    requirement = ARTIST_AWARD_REQUIREMENTS.get((award_key or "").strip().lower())
+    if not requirement:
+        raise HTTPException(status_code=400, detail="Invalid award type")
+    return requirement
+
+
+def release_matches_award_kind(release: dict, release_kind: str) -> bool:
+    kind = (release_kind or "any").strip().lower()
+    if kind == "any":
+        return True
+    track_count = len(release.get("tracks") or [])
+    if kind == "single":
+        return track_count <= 1
+    if kind == "album":
+        return track_count >= 5
+    return True
+
+
+def serialize_artist_award(award: dict) -> dict:
+    return {key: value for key, value in award.items() if key != "_id"}
+
+
+def get_award_email_subject(award: dict) -> str:
+    award_label = award.get("award_label") or get_artist_award_requirement(award.get("award_key")).get("label")
+    return award.get("email_subject") or f"You earned a TRB {award_label}"
+
+
+def render_award_email_html(award: dict) -> str:
+    artist_name = escape(award.get("artist_name") or "there")
+    award_label = escape(award.get("award_label") or get_artist_award_requirement(award.get("award_key")).get("label"))
+    release_title = escape(award.get("release_title") or "your music")
+    stream_count = int(float(award.get("spotify_streams") or 0) or 0)
+    custom_body = (award.get("email_body") or "").strip()
+    if custom_body:
+        body_html = "".join(
+            f"<p style=\"color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;\">{escape(paragraph)}</p>"
+            for paragraph in custom_body.splitlines()
+            if paragraph.strip()
+        )
+    else:
+        body_html = f"""
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+                Congratulations. <strong>{release_title}</strong> has passed The Record Base requirements for <strong>{award_label}</strong>.
+            </p>
+            <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+                This recognition is based on Spotify stream performance tracked through The Record Base reporting.
+            </p>
+        """
+    stream_row = f"""
+        <tr>
+            <td style="color: #6b7280; font-size: 13px; padding: 8px 16px;">Spotify streams</td>
+            <td style="color: #ffffff; font-size: 13px; padding: 8px 16px; text-align: right;">{stream_count:,}</td>
+        </tr>
+    """ if stream_count else ""
+    return f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 620px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 14px;">
+        <p style="color: #9ca3af; letter-spacing: 0.18em; text-transform: uppercase; font-size: 11px; margin: 0 0 10px 0;">The Record Base Awards</p>
+        <h1 style="color: #ffffff; font-size: 26px; line-height: 1.2; margin: 0 0 18px 0;">{award_label}</h1>
+        <p style="color: #f9fafb; font-size: 15px; margin: 0 0 18px 0;">Hi {artist_name},</p>
+        {body_html}
+        <table style="width: 100%; border-collapse: collapse; background: #111111; border: 1px solid #262626; border-radius: 10px; margin: 22px 0;">
+            <tbody>
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 14px 16px 8px 16px;">Award</td>
+                    <td style="color: #ffffff; font-size: 13px; padding: 14px 16px 8px 16px; text-align: right;">{award_label}</td>
+                </tr>
+                <tr>
+                    <td style="color: #6b7280; font-size: 13px; padding: 8px 16px;">Release</td>
+                    <td style="color: #ffffff; font-size: 13px; padding: 8px 16px; text-align: right;">{release_title}</td>
+                </tr>
+                {stream_row}
+            </tbody>
+        </table>
+        <p style="color: #9ca3af; font-size: 13px; line-height: 1.7; margin: 0;">
+            You can share this award and tag The Record Base when you post it. Reply here if you want spelling, title, or artwork details adjusted before public posting.
+        </p>
+    </div>
+    """
+
+
+async def send_artist_award_email(award: dict) -> Optional[dict]:
+    recipient = (award.get("recipient_email") or "").strip().lower()
+    if not recipient:
+        return None
+    return await send_notification_email(recipient, get_award_email_subject(award), render_award_email_html(award))
+
+
+async def apply_award_priority_upgrade(award: dict) -> Optional[str]:
+    requirement = get_artist_award_requirement(award.get("award_key"))
+    target_level = requirement.get("account_priority_level")
+    user_id = award.get("user_id")
+    if not target_level or not user_id:
+        return None
+    try:
+        target = await db.users.find_one({"_id": ObjectId(str(user_id))}, {"account_priority_level": 1})
+    except Exception:
+        target = await db.users.find_one({"_id": user_id}, {"account_priority_level": 1})
+    if not target:
+        return None
+    current_level = normalize_account_priority_level(target.get("account_priority_level"))
+    if get_account_priority_rank({"account_priority_level": current_level}) <= get_account_priority_rank({"account_priority_level": target_level}):
+        return current_level
+    await db.users.update_one({"_id": target["_id"]}, {"$set": {"account_priority_level": target_level, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return target_level
+
+
+async def create_or_update_artist_award(*, award_key: str, release: Optional[dict], artist_user: Optional[dict], source: str, spotify_streams: int = 0, created_by: Optional[dict] = None, status: str = "eligible") -> tuple[dict, bool]:
+    requirement = get_artist_award_requirement(award_key)
+    now = datetime.now(timezone.utc).isoformat()
+    user_id = str((artist_user or {}).get("_id") or (release or {}).get("user_id") or "")
+    release_id = (release or {}).get("id")
+    existing = await db.artist_awards.find_one({"award_key": award_key, "user_id": user_id, "release_id": release_id}, {"_id": 0})
+    base_doc = {
+        "award_key": award_key,
+        "award_label": requirement["label"],
+        "category": requirement["category"],
+        "source": source,
+        "status": status,
+        "user_id": user_id or None,
+        "artist_name": (artist_user or {}).get("artist_name") or (artist_user or {}).get("name") or ", ".join(extract_artist_names(release or {})) or "Artist",
+        "recipient_email": (artist_user or {}).get("email"),
+        "release_id": release_id,
+        "release_title": (release or {}).get("title"),
+        "spotify_streams": int(spotify_streams or 0),
+        "account_priority_level": requirement.get("account_priority_level"),
+        "updated_at": now,
+    }
+    if existing:
+        existing_update = {key: value for key, value in base_doc.items() if key != "status"}
+        await db.artist_awards.update_one({"id": existing["id"]}, {"$set": existing_update})
+        return {**existing, **existing_update}, False
+    doc = {
+        "id": str(uuid.uuid4()),
+        **base_doc,
+        "created_at": now,
+        "created_by_user_id": str((created_by or {}).get("_id") or "") or None,
+        "created_by_email": (created_by or {}).get("email"),
+        "email_status": "not_sent",
+    }
+    await db.artist_awards.insert_one(doc)
+    return doc, True
+
+
+async def evaluate_stream_awards_for_release(release: dict, owner: dict, *, source: str, send_automatic_emails: bool = True) -> list[dict]:
+    if not release or not owner:
+        return []
+    try:
+        spotify_streams = int(float(release.get("streams") or 0) or 0)
+    except (TypeError, ValueError):
+        spotify_streams = 0
+    created_awards = []
+    for award_key, requirement in ARTIST_AWARD_REQUIREMENTS.items():
+        if not requirement.get("automatic"):
+            continue
+        minimum_streams = requirement.get("minimum_spotify_streams")
+        if minimum_streams is None or spotify_streams < int(minimum_streams):
+            continue
+        if not release_matches_award_kind(release, requirement.get("release_kind")):
+            continue
+        award, was_created = await create_or_update_artist_award(
+            award_key=award_key,
+            release=release,
+            artist_user=owner,
+            source=source,
+            spotify_streams=spotify_streams,
+            status="eligible",
+        )
+        if not was_created:
+            continue
+        priority_level = await apply_award_priority_upgrade(award)
+        if priority_level:
+            await db.artist_awards.update_one({"id": award["id"]}, {"$set": {"priority_upgraded_to": priority_level}})
+            award["priority_upgraded_to"] = priority_level
+        if send_automatic_emails and award.get("recipient_email"):
+            try:
+                result = await send_artist_award_email(award)
+                await db.artist_awards.update_one(
+                    {"id": award["id"]},
+                    {"$set": {
+                        "status": "sent" if result else "eligible",
+                        "email_status": "sent" if result else "not_configured",
+                        "email_sent_at": datetime.now(timezone.utc).isoformat() if result else None,
+                    }},
+                )
+                award["email_status"] = "sent" if result else "not_configured"
+                award["status"] = "sent" if result else "eligible"
+            except Exception as exc:
+                logger.warning("Failed to send automatic artist award email for %s: %s", award.get("id"), exc)
+                await db.artist_awards.update_one(
+                    {"id": award["id"]},
+                    {"$set": {"email_status": "failed", "email_error": str(exc), "email_attempted_at": datetime.now(timezone.utc).isoformat()}},
+                )
+                award["email_status"] = "failed"
+        created_awards.append(serialize_artist_award(award))
+    return created_awards
+
+
 def normalize_seat_limit(value: Any) -> Optional[int]:
     if value is None or value == "":
         return None
@@ -13280,6 +13492,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "content_id": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
     "acrcloud": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
     "needs_attention": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer", "support_agent"},
+    "artist_awards": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "admin"},
 }
 
 
@@ -15382,6 +15595,28 @@ class MarketingBroadcastRequest(BaseModel):
     subject: str = Field(min_length=1, max_length=120)
     body: str = Field(min_length=1, max_length=10000)
     recipient_scope: str = Field(default="all_users")
+
+
+class ArtistAwardCreateRequest(BaseModel):
+    award_key: str
+    user_id: Optional[str] = None
+    release_id: Optional[str] = None
+    artist_name: Optional[str] = Field(default=None, max_length=160)
+    recipient_email: Optional[EmailStr] = None
+    release_title: Optional[str] = Field(default=None, max_length=200)
+    spotify_streams: Optional[int] = None
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ArtistAwardUpdateRequest(BaseModel):
+    artist_name: Optional[str] = Field(default=None, max_length=160)
+    recipient_email: Optional[EmailStr] = None
+    release_title: Optional[str] = Field(default=None, max_length=200)
+    spotify_streams: Optional[int] = None
+    status: Optional[str] = Field(default=None, max_length=40)
+    email_subject: Optional[str] = Field(default=None, max_length=160)
+    email_body: Optional[str] = Field(default=None, max_length=10000)
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
 
 class GenericSpecialAccessCreate(BaseModel):
@@ -28219,6 +28454,160 @@ async def send_marketing_broadcast_endpoint(payload: MarketingBroadcastRequest, 
     result["sent_at"] = datetime.now(timezone.utc).isoformat()
     return result
 
+
+@api_router.get("/admin/artist-awards")
+async def get_artist_awards_admin(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "artist_awards")
+
+    awards = await db.artist_awards.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    users = await db.users.find(
+        {"role": {"$nin": INTERNAL_ROLES}},
+        {"_id": 1, "name": 1, "artist_name": 1, "email": 1, "account_priority_level": 1},
+    ).sort("created_at", -1).to_list(1000)
+    releases = await db.releases.find(
+        {"status": {"$ne": "deleted"}},
+        {"_id": 0, "id": 1, "title": 1, "user_id": 1, "streams": 1, "primary_artists": 1, "tracks": 1},
+    ).sort("updated_at", -1).to_list(1000)
+    return {
+        "requirements": [
+            {"key": key, **value}
+            for key, value in ARTIST_AWARD_REQUIREMENTS.items()
+        ],
+        "items": [serialize_artist_award(award) for award in awards],
+        "artists": [
+            {
+                "id": str(artist.get("_id")),
+                "name": artist.get("artist_name") or artist.get("name") or artist.get("email"),
+                "email": artist.get("email"),
+                "account_priority_level": artist.get("account_priority_level", "default"),
+            }
+            for artist in users
+        ],
+        "releases": [
+            {
+                "id": release.get("id"),
+                "title": release.get("title"),
+                "user_id": str(release.get("user_id") or ""),
+                "artist_name": ", ".join(extract_artist_names(release)) or "Artist",
+                "streams": int(float(release.get("streams") or 0) or 0),
+                "track_count": len(release.get("tracks") or []),
+            }
+            for release in releases
+        ],
+        "email_configured": is_email_delivery_configured(),
+    }
+
+
+@api_router.post("/admin/artist-awards")
+async def create_artist_award_admin(payload: ArtistAwardCreateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "artist_awards")
+
+    requirement = get_artist_award_requirement(payload.award_key)
+    artist_user = None
+    release = None
+    if payload.user_id:
+        try:
+            artist_user = await db.users.find_one({"_id": ObjectId(str(payload.user_id))})
+        except Exception:
+            artist_user = await db.users.find_one({"_id": payload.user_id})
+        if not artist_user:
+            raise HTTPException(status_code=404, detail="Artist account not found")
+    if payload.release_id:
+        release = await db.releases.find_one({"id": payload.release_id}, {"_id": 0})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not artist_user and release.get("user_id"):
+            try:
+                artist_user = await db.users.find_one({"_id": ObjectId(str(release.get("user_id")))})
+            except Exception:
+                artist_user = await db.users.find_one({"_id": release.get("user_id")})
+
+    award, _ = await create_or_update_artist_award(
+        award_key=payload.award_key,
+        release=release,
+        artist_user=artist_user,
+        source="manual_admin",
+        spotify_streams=payload.spotify_streams or int(float((release or {}).get("streams") or 0) or 0),
+        created_by=user,
+        status="eligible",
+    )
+    updates = {
+        "award_label": requirement["label"],
+        "artist_name": payload.artist_name or award.get("artist_name"),
+        "recipient_email": str(payload.recipient_email) if payload.recipient_email else award.get("recipient_email"),
+        "release_title": payload.release_title or award.get("release_title"),
+        "notes": payload.notes,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.artist_awards.update_one({"id": award["id"]}, {"$set": updates})
+    saved = await db.artist_awards.find_one({"id": award["id"]}, {"_id": 0})
+    return serialize_artist_award(saved or {**award, **updates})
+
+
+@api_router.patch("/admin/artist-awards/{award_id}")
+async def update_artist_award_admin(award_id: str, payload: ArtistAwardUpdateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "artist_awards")
+
+    existing = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Award not found")
+    allowed_statuses = {"eligible", "draft", "sent", "accepted", "posted", "archived"}
+    update_fields = {}
+    for field in ("artist_name", "release_title", "email_subject", "email_body", "notes"):
+        value = getattr(payload, field)
+        if value is not None:
+            update_fields[field] = value.strip() if isinstance(value, str) else value
+    if payload.recipient_email is not None:
+        update_fields["recipient_email"] = str(payload.recipient_email).strip().lower()
+    if payload.spotify_streams is not None:
+        update_fields["spotify_streams"] = max(0, int(payload.spotify_streams))
+    if payload.status is not None:
+        status = payload.status.strip().lower()
+        if status not in allowed_statuses:
+            raise HTTPException(status_code=400, detail="Invalid award status")
+        update_fields["status"] = status
+    if not update_fields:
+        raise HTTPException(status_code=400, detail="No award fields to update")
+    update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update_fields["updated_by_email"] = user.get("email")
+    await db.artist_awards.update_one({"id": award_id}, {"$set": update_fields})
+    updated = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    return serialize_artist_award(updated or {**existing, **update_fields})
+
+
+@api_router.post("/admin/artist-awards/{award_id}/send")
+async def send_artist_award_admin(award_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "artist_awards")
+
+    award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    if not award:
+        raise HTTPException(status_code=404, detail="Award not found")
+    if not award.get("recipient_email"):
+        raise HTTPException(status_code=400, detail="Award needs a recipient email before sending")
+    if not is_email_delivery_configured():
+        raise HTTPException(status_code=503, detail="Email delivery is not configured")
+    result = await send_artist_award_email(award)
+    if not result:
+        raise HTTPException(status_code=500, detail="Award email could not be sent")
+    now = datetime.now(timezone.utc).isoformat()
+    priority_level = await apply_award_priority_upgrade(award)
+    update_fields = {
+        "status": "sent",
+        "email_status": "sent",
+        "email_sent_at": now,
+        "email_sent_by": user.get("email"),
+        "updated_at": now,
+    }
+    if priority_level:
+        update_fields["priority_upgraded_to"] = priority_level
+    await db.artist_awards.update_one({"id": award_id}, {"$set": update_fields})
+    updated = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    return {"message": "Award email sent", "award": serialize_artist_award(updated or {**award, **update_fields})}
+
 @api_router.patch("/admin/users/{user_id}")
 async def update_user(user_id: str, request: Request):
     admin = await get_current_user(request)
@@ -28891,6 +29280,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
     owner_user_cache: dict[str, Optional[dict]] = {}
     collaborator_user_cache: dict[str, Optional[dict]] = {}
     pending_split_email_reminders_sent: set[tuple[str, str]] = set()
+    automatic_awards_created: list[dict] = []
 
     def record_estimated_artist(user_id: Any, amount: float, stream_count: int, role: str, source_platform: str, gross_amount: float = 0.0, platform_fee_amount: float = 0.0) -> None:
         if not user_id:
@@ -29063,6 +29453,17 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
                 "updated_at": created_at,
             }},
         )
+        release["streams"] = current_streams + stream_count
+        release["revenue"] = round(current_revenue + amount, 2)
+        if platform == "spotify":
+            automatic_awards_created.extend(
+                await evaluate_stream_awards_for_release(
+                    release,
+                    release_owner_user,
+                    source="spotify_import",
+                    send_automatic_emails=True,
+                )
+            )
         collaborator_splits = release.get("collaborator_splits", [])
         accepted_collaborator_splits = [
             split for split in collaborator_splits
@@ -29286,6 +29687,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
         "users_updated": len(updated_user_ids),
         "platform_breakdown": platform_breakdown,
         "estimated_artist_breakdown": estimated_artist_breakdown,
+        "automatic_awards_created": automatic_awards_created,
         "source_format": f"usage_summary_{usage_summary_platform}" if is_usage_summary_export else ("spotify_stream_export" if is_spotify_stream_export else "royalty_statement"),
     }
 
@@ -32375,6 +32777,7 @@ async def startup():
     await db.password_resets.create_index("token_hash")
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
+    await db.artist_awards.create_index([("award_key", 1), ("user_id", 1), ("release_id", 1)])
     await db.help_articles.create_index("slug", unique=True)
     await db.news_posts.create_index("slug", unique=True)
     await db.site_settings.create_index("key", unique=True)
