@@ -230,7 +230,7 @@ export default function Support() {
                             <div className="flex items-start justify-between gap-3">
                               <div>
                                 <p className="text-xs uppercase tracking-[0.18em] text-[#66a8ff]">{category.label}</p>
-                                <h3 className="mt-1 font-semibold text-white">{ticket.subject}</h3>
+                                <h3 className="mt-1 font-semibold text-white">{ticket.ticket_label} / {ticket.subject}</h3>
                                 <p className="mt-2 line-clamp-1 text-sm text-gray-400">{ticket.last_message}</p>
                               </div>
                               <span className={`shrink-0 rounded-full border px-2 py-1 text-[11px] font-semibold ${status.pill}`}>

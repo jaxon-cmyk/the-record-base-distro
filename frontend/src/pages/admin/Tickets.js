@@ -8,6 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { AlertCircle, CheckCircle2, Clock3, Loader2, Mail, MessageSquare, RefreshCw, Search, Send, ShieldAlert, User } from 'lucide-react';
 import { getDeskStatus, getSupportCategory } from '../../lib/supportDesk';
+import { fillSupportTemplate, supportReplyTemplates } from '../../lib/supportTemplates';
 
 const queueFilters = [
   { key: 'all', label: 'All tickets' },
@@ -99,6 +100,8 @@ export default function AdminTickets() {
       const release = ticket.release_context || {};
       const haystack = [
         ticket.id,
+        ticket.ticket_label,
+        ticket.ticket_number,
         ticket.subject,
         ticket.user_name,
         ticket.user_email,
@@ -147,6 +150,22 @@ export default function AdminTickets() {
     } finally {
       setUpdatingStatus(false);
     }
+  };
+
+  const matchingTemplates = useMemo(() => {
+    if (!selectedTicket) return supportReplyTemplates;
+    const categoryMatches = supportReplyTemplates.filter((template) => template.category === selectedTicket.category);
+    const generalTemplates = supportReplyTemplates.filter((template) => template.category === 'general');
+    return [...categoryMatches, ...generalTemplates.filter((template) => !categoryMatches.some((item) => item.key === template.key))];
+  }, [selectedTicket]);
+
+  const insertTemplate = (template) => {
+    if (!selectedTicket || !template) return;
+    const filled = fillSupportTemplate(template.body, selectedTicket);
+    setReplyMessage((current) => {
+      const existing = current.trim();
+      return existing ? `${existing}\n\n${filled}` : filled;
+    });
   };
 
   return (
@@ -266,7 +285,7 @@ export default function AdminTickets() {
                         <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${status.pill}`}>{status.label}</span>
                         <span className={`rounded-full border px-2 py-1 text-[11px] font-semibold capitalize ${priorityClass}`}>{formatPriority(ticket.priority)}</span>
                       </div>
-                      <h3 className="font-semibold text-white">{ticket.subject}</h3>
+                      <h3 className="font-semibold text-white">{ticket.ticket_label} / {ticket.subject}</h3>
                       <p className="mt-1 line-clamp-2 text-sm text-gray-400">{ticket.last_message || ticket.message}</p>
                       {ticket.release_context && (
                         <p className="mt-2 text-xs text-[#9cc7ff]">
@@ -298,7 +317,7 @@ export default function AdminTickets() {
             <div className="mt-4 grid gap-4 lg:grid-cols-[0.85fr_1.15fr]">
               <aside className="space-y-4">
                 <div className="rounded-2xl border border-white/10 bg-surface-elevated p-4">
-                  <p className="text-sm text-gray-400">Ticket #{selectedTicket?.id}</p>
+                  <p className="text-sm text-gray-400">Ticket {selectedTicket?.ticket_label || '#pending'}</p>
                   <p className="mt-1 text-white">{selectedTicket?.user_name}</p>
                   <p className="text-sm text-gray-400">{selectedTicket?.user_email}</p>
                 </div>
@@ -359,6 +378,24 @@ export default function AdminTickets() {
 
                 {!['resolved', 'closed'].includes(selectedTicket?.status) ? (
                   <div className="space-y-3">
+                    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <p className="text-sm font-semibold text-white">Reply templates</p>
+                        <span className="text-xs text-gray-500">{matchingTemplates.length} available</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {matchingTemplates.map((template) => (
+                          <button
+                            key={template.key}
+                            type="button"
+                            onClick={() => insertTemplate(template)}
+                            className="rounded-full border border-white/10 bg-surface-elevated px-3 py-1.5 text-xs text-gray-300 transition-colors hover:border-[#66a8ff]/35 hover:text-white"
+                          >
+                            {template.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <Textarea
                       value={replyMessage}
                       onChange={(event) => setReplyMessage(event.target.value)}

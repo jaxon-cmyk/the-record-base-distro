@@ -11433,6 +11433,45 @@ async def build_ticket_release_context(release_id: Optional[str], user: dict) ->
     }
 
 
+async def get_next_ticket_number() -> int:
+    existing_counter = await db.counters.find_one({"key": "ticket_number"}, {"_id": 0, "seq": 1})
+    if not existing_counter:
+        highest_ticket = await db.tickets.find(
+            {"ticket_number": {"$type": "int"}},
+            {"_id": 0, "ticket_number": 1},
+        ).sort("ticket_number", -1).limit(1).to_list(1)
+        seed_value = max(99, int((highest_ticket[0] if highest_ticket else {}).get("ticket_number") or 0))
+        try:
+            await db.counters.insert_one({"key": "ticket_number", "seq": seed_value})
+        except Exception:
+            pass
+
+    counter = await db.counters.find_one_and_update(
+        {"key": "ticket_number"},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return max(100, int((counter or {}).get("seq") or 100))
+
+
+async def ensure_ticket_number(ticket: dict) -> dict:
+    if ticket.get("ticket_number"):
+        return ticket
+    ticket_number = await get_next_ticket_number()
+    await db.tickets.update_one({"id": ticket.get("id")}, {"$set": {"ticket_number": ticket_number}})
+    return {**ticket, "ticket_number": ticket_number}
+
+
+def build_ticket_lookup(ticket_ref: str) -> dict:
+    ref = (ticket_ref or "").strip()
+    clauses = [{"id": ref}]
+    numeric_ref = ref[1:] if ref.startswith("#") else ref
+    if numeric_ref.isdigit():
+        clauses.append({"ticket_number": int(numeric_ref)})
+    return {"$or": clauses}
+
+
 def _append_ticket_status_event(history: Optional[List[dict]], *, event_type: str, status: Optional[str], actor: Optional[dict], note: Optional[str] = None, created_at: Optional[str] = None) -> List[dict]:
     event = {
         "id": str(uuid.uuid4()),
@@ -11490,6 +11529,8 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
     serialized["internal_status"] = serialized.get("internal_status") or serialized["status"]
     serialized["source"] = serialized.get("source") or "trb_desk"
     serialized["release_context"] = serialized.get("release_context") or None
+    ticket_number = serialized.get("ticket_number")
+    serialized["ticket_label"] = f"#{int(ticket_number)}" if ticket_number else "#pending"
     thread = messages or []
     serialized["messages"] = thread
     serialized["message_count"] = len(thread)
@@ -11505,12 +11546,13 @@ def serialize_ticket(ticket: dict, messages: Optional[List[dict]] = None) -> dic
 
 async def send_ticket_reply_email(ticket: dict, recipient_email: str, is_admin_recipient: bool = False) -> None:
     ticket_link = f"{ADMIN_FRONTEND_URL}/admin/tickets" if is_admin_recipient else f"{FRONTEND_URL}/support"
-    subject = f"New reply on your ticket #{ticket.get('id')}"
+    ticket_label = f"#{ticket.get('ticket_number')}" if ticket.get("ticket_number") else f"#{ticket.get('id')}"
+    subject = f"New reply on your ticket {ticket_label}"
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
         <h2 style="color: #ffffff; margin: 0 0 10px 0; font-size: 20px;">New Ticket Reply</h2>
         <p style="color: #9ca3af; font-size: 14px; margin: 0 0 20px 0;">
-            There is a new reply on ticket <strong>#{ticket.get("id")}</strong>.
+            There is a new reply on ticket <strong>{ticket_label}</strong>.
         </p>
         <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
             <p style="color: #6b7280; font-size: 13px; margin: 0 0 6px 0;">Subject</p>
@@ -23560,8 +23602,10 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
     message = ticket_data.message.strip()
     if not subject or not message:
         raise HTTPException(status_code=400, detail="Subject and message are required")
+    ticket_number = await get_next_ticket_number()
     ticket_doc = {
         "id": str(uuid.uuid4()),
+        "ticket_number": ticket_number,
         "user_id": user["_id"],
         "user_email": user["email"],
         "user_name": user["name"],
@@ -23596,7 +23640,7 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "created_at": created_at,
         "is_admin_reply": False,
     })
-    return {"message": "Ticket created", "id": ticket_doc["id"]}
+    return {"message": "Ticket created", "id": ticket_doc["id"], "ticket_number": ticket_number, "ticket_label": f"#{ticket_number}"}
 
 
 @api_router.get("/help/articles")
@@ -24332,6 +24376,7 @@ async def get_tickets(request: Request):
         tickets = await db.tickets.find({"user_id": user["_id"]}, {"_id": 0}).sort("updated_at", -1).to_list(50)
     serialized = []
     for ticket in tickets:
+        ticket = await ensure_ticket_number(ticket)
         messages = await get_ticket_thread(ticket)
         serialized.append(serialize_ticket(ticket, messages))
     return serialized
@@ -24341,13 +24386,14 @@ async def get_tickets(request: Request):
 async def get_ticket(ticket_id: str, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot access support")
-    ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    ticket = await db.tickets.find_one(build_ticket_lookup(ticket_id), {"_id": 0})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
     if user["role"] not in INTERNAL_ROLES and ticket.get("user_id") != user["_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
 
+    ticket = await ensure_ticket_number(ticket)
     messages = await get_ticket_thread(ticket)
     return serialize_ticket(ticket, messages)
 
@@ -24356,9 +24402,10 @@ async def get_ticket(ticket_id: str, request: Request):
 async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot contact support")
-    ticket = await db.tickets.find_one({"id": ticket_id})
+    ticket = await db.tickets.find_one(build_ticket_lookup(ticket_id))
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = await ensure_ticket_number(ticket)
 
     is_admin_reply = user["role"] in INTERNAL_ROLES
     if not is_admin_reply and ticket.get("user_id") != user["_id"]:
@@ -24372,14 +24419,14 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     next_status = "waiting_on_artist" if is_admin_reply else "waiting_on_staff"
     message_doc = {
         "id": str(uuid.uuid4()),
-        "ticket_id": ticket_id,
+        "ticket_id": ticket["id"],
         "sender_id": user["_id"],
         "message": message,
         "created_at": created_at,
         "is_admin_reply": is_admin_reply,
     }
     await db.ticket_messages.insert_one(message_doc)
-    updated_ticket = await db.tickets.find_one({"id": ticket_id})
+    updated_ticket = await db.tickets.find_one({"id": ticket["id"]})
     status_history = list(updated_ticket.get("status_history") or []) if updated_ticket else []
     status_history = _append_ticket_status_event(
         status_history,
@@ -24391,11 +24438,11 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     )
     if updated_ticket:
         await db.tickets.update_one(
-            {"id": ticket_id},
+            {"id": ticket["id"]},
             {"$set": {"status_history": status_history}},
         )
     await db.tickets.update_one(
-        {"id": ticket_id},
+        {"id": ticket["id"]},
         {"$set": {
             "status": next_status,
             "customer_status": get_ticket_customer_status(next_status),
@@ -24419,14 +24466,15 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
             await create_user_notification(
                 user_id=ticket.get("user_id"),
                 user_email=ticket.get("user_email"),
-                title=f'New support reply on ticket #{ticket.get("id")}',
+                title=f'New support reply on ticket #{ticket.get("ticket_number")}',
                 body=ticket.get("subject") or "There is a new reply waiting in support.",
                 notification_type="support_reply",
-                link=f'/support/tickets/{ticket_id}',
-                metadata={"ticket_id": ticket_id},
+                link=f'/support/tickets/{ticket["id"]}',
+                metadata={"ticket_id": ticket["id"], "ticket_number": ticket.get("ticket_number")},
             )
 
-    updated_ticket = await db.tickets.find_one({"id": ticket_id}, {"_id": 0})
+    updated_ticket = await db.tickets.find_one({"id": ticket["id"]}, {"_id": 0})
+    updated_ticket = await ensure_ticket_number(updated_ticket)
     messages = await get_ticket_thread(updated_ticket)
     return serialize_ticket(updated_ticket, messages)
 
@@ -28257,6 +28305,7 @@ async def get_admin_tickets(request: Request):
     tickets = await db.tickets.find({}, {"_id": 0}).sort("updated_at", -1).to_list(100)
     serialized = []
     for ticket in tickets:
+        ticket = await ensure_ticket_number(ticket)
         messages = await get_ticket_thread(ticket)
         serialized.append(serialize_ticket(ticket, messages))
     return serialized
@@ -28283,9 +28332,10 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
     if normalized_status not in TRB_DESK_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid ticket status")
 
-    ticket = await db.tickets.find_one({"id": ticket_id})
+    ticket = await db.tickets.find_one(build_ticket_lookup(ticket_id))
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = await ensure_ticket_number(ticket)
     status_history = _append_ticket_status_event(
         list(ticket.get("status_history") or []),
         event_type="status_change",
@@ -28294,7 +28344,7 @@ async def update_ticket(ticket_id: str, request: Request, status: str = Query(..
         note=f"Ticket marked {normalized_status.replace('_', ' ')}",
     )
     await db.tickets.update_one(
-        {"id": ticket_id},
+        {"id": ticket["id"]},
         {"$set": {
             "status": normalized_status,
             "customer_status": get_ticket_customer_status(normalized_status),

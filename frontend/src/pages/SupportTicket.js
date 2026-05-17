@@ -94,7 +94,7 @@ export default function SupportTicket() {
               <ShieldCheck className="h-3.5 w-3.5" />
               Private ticket thread
             </div>
-            <h1 className="font-unbounded text-3xl text-white mb-3">Ticket {ticketId}</h1>
+            <h1 className="font-unbounded text-3xl text-white mb-3">Ticket {ticket?.ticket_label || '...'}</h1>
             <p className="text-gray-300 leading-7">
               Stay in one secure thread with the support team. Replies here stay attached to your account and release history.
             </p>
@@ -126,7 +126,7 @@ export default function SupportTicket() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <p className="text-[11px] uppercase tracking-[0.18em] text-gray-500">
-                        {activeCategory.label} / {ticket.department || activeCategory.department}
+                        {ticket.ticket_label} / {activeCategory.label} / {ticket.department || activeCategory.department}
                       </p>
                       <h2 className="mt-2 text-xl font-semibold text-white">{ticket.subject}</h2>
                       <p className="mt-2 text-sm text-gray-400">
