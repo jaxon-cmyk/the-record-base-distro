@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -11,6 +11,7 @@ import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { CalendarIcon } from 'lucide-react';
 import { format } from 'date-fns';
+import { paymentsAPI } from '../lib/api';
 
 export default function Signup() {
   const location = useLocation();
@@ -33,7 +34,6 @@ export default function Signup() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { register } = useAuth();
-  const navigate = useNavigate();
   const age = dob ? (() => {
     const birthDate = new Date(`${dob}T00:00:00`);
     if (Number.isNaN(birthDate.getTime())) return null;
@@ -103,17 +103,23 @@ export default function Signup() {
         guardian_agreement: needsGuardian ? guardianAgreement : false,
         agreement_version: 'master_agreement_v3',
       });
+      let nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       if (inviteId) {
-        navigate(`/invite/${inviteId}`);
+        nextPath = `/invite/${encodeURIComponent(inviteId)}`;
       } else if (initialPlan === 'enterprise') {
-        navigate(`/onboarding/enterprise${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`);
+        nextPath = `/onboarding/enterprise${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       } else if (redirectPath) {
-        navigate(`${redirectPath}${redirectFrom?.search || ''}`);
+        nextPath = `${redirectPath}${redirectFrom?.search || ''}`;
       } else if (paidPlans.has(initialPlan)) {
-        navigate(`/pricing${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`);
+        nextPath = `/pricing${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       } else {
-        navigate(`/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`, { state: { selectedPlan: initialPlan } });
+        nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       }
+      const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
+      if (!data?.url) {
+        throw new Error('Stripe checkout did not return a redirect URL.');
+      }
+      window.location.href = data.url;
     } catch (err) {
       setError(err.message || 'Registration failed');
     } finally {
@@ -327,7 +333,7 @@ export default function Signup() {
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Accepting agreement...
+                    Starting card check...
                   </>
                 ) : (
                   'Accept & Create Account'

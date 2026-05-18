@@ -241,6 +241,10 @@ export const paymentsAPI = {
     promo_code: promoCode || undefined,
     application_id: applicationId || undefined,
   }),
+  createSignupCardCheckCheckout: (originUrl, nextPath = '/onboarding/plan') => api.post('/payments/create-signup-card-check-checkout', {
+    origin_url: originUrl,
+    next_path: nextPath,
+  }),
   createVideoCheckout: (originUrl, releaseId, promoCode = '') => api.post('/payments/create-video-checkout', {
     origin_url: originUrl,
     release_id: releaseId,

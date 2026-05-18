@@ -355,7 +355,7 @@ export function Layout({ children }) {
       { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { path: '/upload', label: 'Upload', icon: Upload },
       { path: '/music', label: 'Music', icon: Music },
-      { path: '/videos', label: 'TRB Video Dashboard', icon: Video },
+      { path: '/videos', label: 'TRB Video', icon: Video },
       { path: '/content-id', label: 'Content ID', icon: Youtube },
       { path: '/bank', label: 'Bank', icon: Wallet, requiresBank: true },
       { path: '/fans', label: 'Fans', icon: Radio },
@@ -371,6 +371,10 @@ export function Layout({ children }) {
   };
 
   const navItems = getNavItems();
+  const primaryNavPaths = new Set(['/dashboard', '/upload', '/music', '/videos', '/bank', '/awards']);
+  const primaryNavItems = navItems.filter((item) => primaryNavPaths.has(item.path));
+  const overflowNavItems = navItems.filter((item) => !primaryNavPaths.has(item.path));
+  const overflowNavActive = overflowNavItems.some((item) => location.pathname === item.path);
 
   const handleLogout = async () => {
     await logout();
@@ -579,8 +583,8 @@ export function Layout({ children }) {
             </Link>
 
             {/* Desktop Nav */}
-            <nav className="hidden md:flex items-center gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
-              {navItems.map((item) => {
+            <nav className="hidden md:flex min-w-0 flex-1 items-center justify-center gap-1 overflow-hidden">
+              {primaryNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname === item.path;
                 const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !canAccessArtistRoster) || (item.requiresBank && !canAccessBank);
@@ -607,6 +611,50 @@ export function Layout({ children }) {
                   </Link>
                 );
               })}
+              {overflowNavItems.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className={`flex items-center gap-1.5 px-2.5 py-2 text-[15px] font-medium ${
+                        overflowNavActive
+                          ? 'bg-[#0070f3]/20 text-[#0070f3]'
+                          : 'text-gray-400 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      More
+                      <ChevronDown className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56 border-white/10 bg-[#111111] text-white">
+                    <DropdownMenuLabel className="text-xs uppercase tracking-[0.18em] text-gray-500">More tools</DropdownMenuLabel>
+                    <DropdownMenuSeparator className="bg-white/10" />
+                    {overflowNavItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = location.pathname === item.path;
+                      const isLocked = (item.requiresLabel && !canAccessTeamManagement) || (item.requiresRoster && !canAccessArtistRoster) || (item.requiresBank && !canAccessBank);
+                      return (
+                        <DropdownMenuItem
+                          key={item.path}
+                          onSelect={(event) => {
+                            const syntheticEvent = { preventDefault: () => event.preventDefault() };
+                            if (handleNavClick(item, syntheticEvent) === false) return;
+                            if (!isLocked && !item.externalUrl) navigate(item.path);
+                          }}
+                          className={`flex cursor-pointer items-center gap-2 ${
+                            isActive ? 'bg-[#0070f3]/15 text-[#66a8ff]' : isLocked ? 'text-gray-500' : 'text-gray-200 focus:bg-white/10 focus:text-white'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
+                          <span className="flex-1">{item.label}</span>
+                          {isLocked && <Lock className="h-3 w-3 text-gray-600" />}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </nav>
 
             {/* User Menu */}

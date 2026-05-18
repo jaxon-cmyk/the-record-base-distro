@@ -21,6 +21,10 @@ export default function PaymentSuccess() {
   const [flow, setFlow] = useState('');
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
+  const rawSignupNextPath = searchParams.get('next') || '/onboarding/plan';
+  const signupNextPath = rawSignupNextPath.startsWith('/') && !rawSignupNextPath.startsWith('//')
+    ? rawSignupNextPath
+    : '/onboarding/plan';
 
   useEffect(() => {
     if (!sessionId) { setStatus('error'); return; }
@@ -35,6 +39,17 @@ export default function PaymentSuccess() {
           setDistributionMode(data.distribution_mode || 'music');
           await refreshUser();
           setStatus('success');
+          if ((searchParams.get('flow') || '') === 'signup_card_check' || data.purpose === 'signup_card_check') {
+            setTimeout(() => {
+              navigate(signupNextPath, {
+                replace: true,
+                state: {
+                  successMessage: 'Card check complete. The $1 hold has been refunded.',
+                },
+              });
+            }, 1200);
+            return;
+          }
           if ((searchParams.get('flow') || '') === 'artist_site' || data.purpose === 'artist_site_purchase') {
             setTimeout(() => {
               navigate('/artist-site', {
@@ -102,7 +117,7 @@ export default function PaymentSuccess() {
     };
 
     poll();
-  }, [sessionId, attempts, refreshUser, navigate, searchParams]);
+  }, [sessionId, attempts, refreshUser, navigate, searchParams, signupNextPath]);
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center px-4">
@@ -179,6 +194,23 @@ export default function PaymentSuccess() {
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-artist-site">
                     Open Artist Site
+                  </Button>
+                </Link>
+              </>
+            ) : flow === 'signup_card_check' ? (
+              <>
+                <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Card Check Complete</h1>
+                <p className="text-gray-400 mb-8">
+                  Your card was verified and the $1 check has been refunded. We’re sending you into onboarding now.
+                </p>
+                <Link
+                  to={signupNextPath}
+                  state={{
+                    successMessage: 'Card check complete. The $1 hold has been refunded.',
+                  }}
+                >
+                  <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-onboarding">
+                    Continue
                   </Button>
                 </Link>
               </>

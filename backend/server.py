@@ -153,6 +153,12 @@ PRIORITY_RELEASE_CONFIG = {
     "alert_email": (os.environ.get("PRIORITY_RELEASE_ALERT_EMAIL") or "jaxon@therecordbase.com").strip() or "jaxon@therecordbase.com",
 }
 
+SIGNUP_CARD_CHECK_CONFIG = {
+    "price_id": os.environ.get("STRIPE_SIGNUP_CARD_CHECK_PRICE_ID") or "price_1TYWssFsKFZProJ1cNbYS08o",
+    "amount_cents": max(100, int(os.environ.get("STRIPE_SIGNUP_CARD_CHECK_AMOUNT_CENTS", "100") or 100)),
+    "display_name": (os.environ.get("STRIPE_SIGNUP_CARD_CHECK_DISPLAY_NAME") or "Signup Card Check").strip() or "Signup Card Check",
+}
+
 COVER_SONG_LICENSE_CONFIG = {
     "amount_cents": max(1500, int(os.environ.get("STRIPE_COVER_SONG_LICENSE_AMOUNT_CENTS", "1500") or 1500)),
     "display_name": (os.environ.get("STRIPE_COVER_SONG_LICENSE_DISPLAY_NAME") or "Cover Song Licensing").strip() or "Cover Song Licensing",
@@ -194,6 +200,10 @@ def get_video_distribution_config() -> dict:
 
 def get_vevo_channel_creation_config() -> dict:
     return VEVO_CHANNEL_CREATION_CONFIG
+
+
+def get_signup_card_check_config() -> dict:
+    return SIGNUP_CARD_CHECK_CONFIG
 
 
 def build_one_time_checkout_line_item(config: dict) -> dict:
@@ -13604,6 +13614,22 @@ async def sync_user_subscription_from_stripe_event(event: dict) -> Optional[dict
         )
         return txn
 
+    if (txn.get("purpose") or "").strip().lower() == "signup_card_check":
+        if payment_status == "paid" or event_type in {"checkout.session.completed", "payment_intent.succeeded"}:
+            await apply_signup_card_check_checkout(
+                {
+                    **txn,
+                    "payment_intent": extract_stripe_object_id(data_object.get("payment_intent")) or txn.get("payment_intent"),
+                    "amount_total": data_object.get("amount_total") or data_object.get("amount") or txn.get("amount_total"),
+                    "currency": data_object.get("currency") or txn.get("currency"),
+                },
+                amount_total=data_object.get("amount_total") or data_object.get("amount") or txn.get("amount_total"),
+                currency=data_object.get("currency") or txn.get("currency"),
+                session_id=session_id or txn.get("session_id"),
+                payment_intent_id=extract_stripe_object_id(data_object.get("payment_intent")) or txn.get("payment_intent"),
+            )
+        return txn
+
     if event_type == "customer.subscription.deleted" or status == "canceled":
         await update_billing_state_from_stripe_status(
             user_id=user_id,
@@ -14209,6 +14235,125 @@ async def maybe_refund_previous_plan_for_upgrade(current_transaction: dict, upgr
         )
     return {
         **previous_txn,
+        "refund_status": "refunded",
+        "refund_amount": getattr(refund, "amount", refund_amount),
+        "refund_id": getattr(refund, "id", None),
+        "refund_payment_intent": payment_intent_id,
+    }
+
+
+async def apply_signup_card_check_checkout(
+    transaction: dict,
+    *,
+    amount_total: Optional[int] = None,
+    currency: Optional[str] = None,
+    session_id: Optional[str] = None,
+    payment_intent_id: Optional[str] = None,
+) -> Optional[dict]:
+    txn_id = (transaction.get("id") or "").strip()
+    user_id = (transaction.get("user_id") or "").strip()
+    checkout_session_id = (session_id or transaction.get("session_id") or "").strip()
+    now = datetime.now(timezone.utc).isoformat()
+
+    if user_id:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user_id)},
+            {"$set": {
+                "signup_card_check_status": "verified",
+                "signup_card_check_verified_at": now,
+                "signup_card_check_session_id": checkout_session_id or None,
+                "updated_at": now,
+            }},
+        )
+
+    if not txn_id:
+        return transaction
+
+    refund_status = (transaction.get("refund_status") or "").strip().lower()
+    if refund_status == "refunded" or transaction.get("refund_processed_at"):
+        return transaction
+
+    payment_intent_id = (payment_intent_id or transaction.get("payment_intent") or "").strip()
+    if not payment_intent_id and checkout_session_id:
+        payment_intent_id = await get_checkout_session_payment_intent_id(checkout_session_id) or ""
+
+    if not payment_intent_id:
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "refund_status": "manual_review",
+                "refund_error": "Missing payment intent for signup card-check refund",
+                "refund_requested_at": now,
+                "updated_at": now,
+            }},
+        )
+        return transaction
+
+    refund_amount = int(amount_total or transaction.get("amount_total") or get_signup_card_check_config()["amount_cents"])
+    if refund_amount <= 0:
+        return transaction
+
+    lock_result = await db.payment_transactions.find_one_and_update(
+        {
+            "id": txn_id,
+            "$or": [
+                {"refund_status": {"$exists": False}},
+                {"refund_status": None},
+                {"refund_status": {"$nin": ["processing", "refunded"]}},
+            ],
+        },
+        {"$set": {
+            "refund_status": "processing",
+            "refund_requested_at": now,
+            "refund_amount": refund_amount,
+            "updated_at": now,
+        }},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not lock_result:
+        return transaction
+
+    try:
+        refund = await asyncio.to_thread(
+            stripe.Refund.create,
+            payment_intent=payment_intent_id,
+            amount=refund_amount,
+            reason="requested_by_customer",
+            metadata={
+                "purpose": "signup_card_check",
+                "transaction_id": txn_id,
+                "user_id": user_id,
+                "checkout_session_id": checkout_session_id,
+            },
+        )
+    except Exception as exc:
+        logger.exception("Failed to refund signup card check transaction %s", txn_id)
+        await db.payment_transactions.update_one(
+            {"id": txn_id},
+            {"$set": {
+                "refund_status": "failed",
+                "refund_error": str(exc),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+        return transaction
+
+    updated_at = datetime.now(timezone.utc).isoformat()
+    await db.payment_transactions.update_one(
+        {"id": txn_id},
+        {"$set": {
+            "refund_status": "refunded",
+            "refund_processed_at": updated_at,
+            "refund_amount": getattr(refund, "amount", refund_amount),
+            "refund_currency": getattr(refund, "currency", currency or transaction.get("currency") or "usd"),
+            "refund_id": getattr(refund, "id", None),
+            "refund_payment_intent": payment_intent_id,
+            "signup_card_check_verified_at": updated_at,
+            "updated_at": updated_at,
+        }},
+    )
+    return {
+        **transaction,
         "refund_status": "refunded",
         "refund_amount": getattr(refund, "amount", refund_amount),
         "refund_id": getattr(refund, "id", None),
@@ -19107,6 +19252,79 @@ async def create_podcasting_checkout(request: Request):
     raise HTTPException(status_code=410, detail="Podcast distribution has been removed.")
 
 
+@api_router.post("/payments/create-signup-card-check-checkout")
+async def create_signup_card_check_checkout(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    origin_url = body.get("origin_url", "")
+    next_path = (body.get("next_path") or "/onboarding/plan").strip() or "/onboarding/plan"
+
+    if not origin_url:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    if not next_path.startswith("/") or next_path.startswith("//"):
+        next_path = "/onboarding/plan"
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=500, detail="Stripe not configured")
+
+    config = get_signup_card_check_config()
+    success_url = f"{origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}&flow=signup_card_check&next={quote_plus(next_path)}"
+    cancel_url = f"{origin_url}/signup"
+    metadata = build_stripe_metadata({
+        "user_id": str(user["_id"]),
+        "user_email": user["email"],
+        "purpose": "signup_card_check",
+        "price_id": config["price_id"],
+        "next_path": next_path,
+    })
+
+    session_kwargs = {
+        "mode": "payment",
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(user["_id"]),
+        "customer_email": user["email"],
+        "line_items": [build_one_time_checkout_line_item(config)],
+        "metadata": metadata,
+        "payment_intent_data": {
+            "metadata": metadata,
+        },
+    }
+
+    try:
+        session = await asyncio.to_thread(stripe.checkout.Session.create, **session_kwargs)
+    except Exception as exc:
+        logger.exception("Stripe signup card-check session creation failed for user %s", user.get("email"))
+        raise HTTPException(status_code=502, detail=f"Stripe checkout failed: {exc}") from exc
+
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": config["amount_cents"],
+        "amount_total": None,
+        "currency": "usd",
+        "plan": "artist",
+        "purpose": "signup_card_check",
+        "price_id": config["price_id"],
+        "payment_status": "pending",
+        "refund_status": "pending",
+        "next_path": next_path,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user["_id"])},
+        {"$set": {
+            "signup_card_check_status": "pending",
+            "signup_card_check_session_id": session.id,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+    return {"url": session.url, "session_id": session.id}
+
+
 @api_router.post("/payments/create-video-checkout")
 async def create_video_checkout(request: Request):
     user = await get_current_user(request)
@@ -19942,6 +20160,19 @@ async def check_payment_status(session_id: str, request: Request):
                     currency=currency,
                     session_id=session_id,
                 )
+            elif purpose == "signup_card_check":
+                await apply_signup_card_check_checkout(
+                    {
+                        **txn,
+                        "amount_total": amount_total,
+                        "currency": currency,
+                        "payment_intent": payment_intent_id,
+                    },
+                    amount_total=amount_total,
+                    currency=currency,
+                    session_id=session_id,
+                    payment_intent_id=payment_intent_id,
+                )
             elif purpose == "podcasting_addon":
                 await db.payment_transactions.update_one(
                     {"id": txn["id"]},
@@ -19989,7 +20220,20 @@ async def check_payment_status(session_id: str, request: Request):
                         "subscription_id": subscription_id,
                     }
                 )
-    if txn and payment_status == "paid":
+    if txn and payment_status == "paid" and (txn.get("purpose") or "").strip().lower() == "signup_card_check":
+        await apply_signup_card_check_checkout(
+            {
+                **txn,
+                "amount_total": amount_total,
+                "currency": currency,
+                "payment_intent": payment_intent_id,
+            },
+            amount_total=amount_total,
+            currency=currency,
+            session_id=session_id,
+            payment_intent_id=payment_intent_id,
+        )
+    if txn and payment_status == "paid" and (txn.get("purpose") or "").strip().lower() != "signup_card_check":
         await send_payment_receipt_email_for_transaction(
             {
                 **txn,
@@ -20009,6 +20253,7 @@ async def check_payment_status(session_id: str, request: Request):
         "currency": currency,
         "plan": txn.get("plan") if txn else None,
         "purpose": txn.get("purpose") if txn else None,
+        "refund_status": txn.get("refund_status") if txn else None,
         "release_id": txn.get("release_id") if txn else None,
         "signup_id": txn.get("signup_id") if txn else None,
         "distribution_mode": txn.get("distribution_mode") if txn else None,
@@ -20770,6 +21015,21 @@ async def stripe_webhook(request: Request):
                                 "subscription_id": subscription_id,
                             }
                         )
+            elif purpose == "signup_card_check":
+                txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id}, {"_id": 0})
+                if txn:
+                    await apply_signup_card_check_checkout(
+                        {
+                            **txn,
+                            "amount_total": getattr(webhook_response, "amount_total", None),
+                            "currency": getattr(webhook_response, "currency", None),
+                            "payment_intent": payment_intent_id,
+                        },
+                        amount_total=getattr(webhook_response, "amount_total", None),
+                        currency=getattr(webhook_response, "currency", None),
+                        session_id=webhook_response.session_id,
+                        payment_intent_id=payment_intent_id,
+                    )
             elif purpose == "podcasting_addon":
                 await db.payment_transactions.update_one(
                     {"session_id": webhook_response.session_id},
@@ -20802,7 +21062,8 @@ async def stripe_webhook(request: Request):
             if paid_transaction:
                 if (paid_transaction.get("purpose") or "").strip().lower() == "plan_subscription" and paid_transaction.get("trial_offer_applied"):
                     await send_trial_activation_email_for_transaction(paid_transaction)
-                await send_payment_receipt_email_for_transaction(paid_transaction)
+                if (paid_transaction.get("purpose") or "").strip().lower() != "signup_card_check":
+                    await send_payment_receipt_email_for_transaction(paid_transaction)
 
         try:
             stripe_event = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
@@ -20828,7 +21089,8 @@ async def stripe_webhook(request: Request):
                         and ((stripe_event.get("data") or {}).get("object") or {}).get("payment_status") == "paid"
                     )
                 ):
-                    await send_payment_receipt_email_for_transaction(synced_txn)
+                    if (synced_txn.get("purpose") or "").strip().lower() != "signup_card_check":
+                        await send_payment_receipt_email_for_transaction(synced_txn)
 
         return {"status": "ok"}
     except Exception as e:
