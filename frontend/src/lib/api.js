@@ -182,6 +182,7 @@ export const publicAPI = {
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
   getArtistAwardSummary: () => api.get('/public/artist-awards/summary'),
   getArtistAwardWall: (limit) => api.get('/public/artist-awards/wall', { params: limit ? { limit } : {} }),
+  getFrontPageArtistAwards: (limit) => api.get('/public/artist-awards/front-page', { params: limit ? { limit } : {} }),
   getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
 };
 

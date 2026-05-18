@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Bell, ExternalLink, Eye, EyeOff, Mail, RefreshCw, Save, Send, Sparkles, Star, Trophy, Users } from 'lucide-react';
+import { Award, ExternalLink, Eye, EyeOff, Mail, RefreshCw, Save, Send, Sparkles, Trophy, Users } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { buildPublicSiteUrl } from '../../lib/backendUrl';
@@ -92,15 +92,6 @@ function getAwardHonorRank(award) {
   return 75;
 }
 
-function getAwardDate(award) {
-  return new Date(award.email_sent_at || award.created_at || 0).getTime() || 0;
-}
-
-function isPublicWallEligible(award) {
-  const status = (award.status || '').toLowerCase();
-  return !['draft', 'archived'].includes(status) && award.public_visible !== false;
-}
-
 export default function AdminArtistAwards() {
   const [data, setData] = useState({ requirements: [], items: [], artists: [], releases: [], email_configured: false });
   const [loading, setLoading] = useState(true);
@@ -108,7 +99,6 @@ export default function AdminArtistAwards() {
   const [sendingId, setSendingId] = useState(null);
   const [scanningFirstRelease, setScanningFirstRelease] = useState(false);
   const [visibilitySavingId, setVisibilitySavingId] = useState(null);
-  const [featureSavingId, setFeatureSavingId] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [form, setForm] = useState(emptyForm);
@@ -296,26 +286,6 @@ export default function AdminArtistAwards() {
     }
   };
 
-  const toggleSelectedAwardFeature = async () => {
-    if (!selectedAward) return;
-    setFeatureSavingId(selectedAward.id);
-    setError('');
-    setMessage('');
-    try {
-      const nextFeatured = selectedAward.front_page_featured !== true;
-      const { data: updated } = await adminAPI.updateArtistAward(selectedAward.id, { front_page_featured: nextFeatured });
-      setMessage(nextFeatured ? 'Award will be featured on the front page.' : 'Award removed from front page features.');
-      setData((current) => ({
-        ...current,
-        items: (current.items || []).map((item) => item.id === selectedAward.id ? { ...item, ...updated } : item),
-      }));
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Could not update front page feature.');
-    } finally {
-      setFeatureSavingId(null);
-    }
-  };
-
   const scanFirstReleaseAwards = async () => {
     setScanningFirstRelease(true);
     setError('');
@@ -334,26 +304,7 @@ export default function AdminArtistAwards() {
   const stats = useMemo(() => {
     const sent = data.items.filter((item) => item.status === 'sent').length;
     const automatic = data.items.filter((item) => item.source !== 'manual_admin').length;
-    const priority = data.items.filter((item) => item.priority_upgraded_to).length;
-    const publicCount = data.items.filter((item) => item.public_visible !== false).length;
-    const privateCount = data.items.filter((item) => item.public_visible === false).length;
-    const featuredCount = data.items.filter((item) => item.front_page_featured === true).length;
-    return { sent, automatic, priority, publicCount, privateCount, featuredCount };
-  }, [data.items]);
-
-  const weeklyPublicAwards = useMemo(() => {
-    const now = new Date();
-    const weekStart = new Date(now);
-    const day = weekStart.getDay();
-    weekStart.setDate(weekStart.getDate() - ((day + 6) % 7));
-    weekStart.setHours(0, 0, 0, 0);
-    return [...data.items]
-      .filter((award) => isPublicWallEligible(award) && (award.front_page_featured === true || getAwardDate(award) >= weekStart.getTime()))
-      .sort((a, b) => {
-        const featuredSort = (a.front_page_featured === true ? 0 : 1) - (b.front_page_featured === true ? 0 : 1);
-        return featuredSort || getAwardHonorRank(a) - getAwardHonorRank(b) || getAwardDate(b) - getAwardDate(a);
-      })
-      .slice(0, 10);
+    return { sent, automatic };
   }, [data.items]);
 
   const labelLeaderboard = useMemo(() => {
@@ -402,6 +353,12 @@ export default function AdminArtistAwards() {
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
+          <Button asChild className="bg-white text-black hover:bg-white/90">
+            <a href="/admin/award-wall">
+              <Trophy className="mr-2 h-4 w-4" />
+              Manage Award Wall
+            </a>
+          </Button>
           <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
             <a href={awardWallUrl} target="_blank" rel="noreferrer">
               <ExternalLink className="mr-2 h-4 w-4" />
@@ -443,81 +400,7 @@ export default function AdminArtistAwards() {
         ))}
       </div>
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-        <Card className="border-white/10 bg-white/[0.03]">
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <CardTitle className="flex items-center gap-2 text-white">
-                <Trophy className="h-5 w-5 text-amber-200" />
-                Award Wall Tools
-              </CardTitle>
-              <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">{weeklyPublicAwards.length}/10 featured this week</Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="grid gap-4 lg:grid-cols-[0.85fr_1.15fr]">
-            <div className="grid gap-3">
-              <div className="rounded-lg border border-white/10 bg-black/20 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm text-white/55">Public awards</p>
-                  <Eye className="h-4 w-4 text-white/45" />
-                </div>
-                <p className="mt-2 text-2xl font-semibold text-white">{stats.publicCount}</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-black/20 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm text-white/55">Private awards</p>
-                  <EyeOff className="h-4 w-4 text-white/45" />
-                </div>
-                <p className="mt-2 text-2xl font-semibold text-white">{stats.privateCount}</p>
-              </div>
-              <div className="rounded-lg border border-amber-400/25 bg-amber-400/10 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm text-amber-100/80">Front page featured</p>
-                  <Star className="h-4 w-4 text-amber-200" />
-                </div>
-                <p className="mt-2 text-2xl font-semibold text-white">{stats.featuredCount}</p>
-              </div>
-              <div className="rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 p-4">
-                <div className="flex items-center gap-2">
-                  <Bell className="h-4 w-4 text-[#9cc7ff]" />
-                  <p className="font-medium text-white">Notification process</p>
-                </div>
-                <p className="mt-2 text-sm leading-6 text-white/60">
-                  Artists are notified when a stream-based award is at least 80% unlocked. First Release Awards are still handled by the scan button above.
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-white/10 bg-black/20">
-              <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-                <p className="font-medium text-white">Weekly public wall preview</p>
-                <Button asChild size="sm" variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-                  <a href={awardWallUrl} target="_blank" rel="noreferrer">Open</a>
-                </Button>
-              </div>
-              <div className="max-h-72 overflow-auto">
-                {weeklyPublicAwards.length === 0 ? (
-                  <p className="p-4 text-sm text-white/50">No public award wall entries yet this week.</p>
-                ) : (
-                  weeklyPublicAwards.map((award, index) => (
-                    <div key={award.id} className="grid gap-3 border-b border-white/10 p-4 last:border-b-0 sm:grid-cols-[42px_1fr_auto] sm:items-center">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-sm font-semibold text-white">{index + 1}</div>
-                      <div>
-                        <p className="font-medium text-white">{award.award_label}</p>
-                        <p className="mt-1 text-sm text-white/50">{award.artist_name || 'Artist'} - {award.release_title || 'No release'}</p>
-                      </div>
-                      <div className="flex flex-wrap gap-2 sm:justify-end">
-                        {award.front_page_featured === true && <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">Front Page</Badge>}
-                        <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-200">Public</Badge>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
+      <div className="mt-6 grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
         <Card className="border-white/10 bg-white/[0.03]">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-white">
@@ -756,10 +639,6 @@ export default function AdminArtistAwards() {
                     <Textarea value={editDraft.notes || ''} onChange={(event) => setEditDraft((current) => ({ ...current, notes: event.target.value }))} className="mt-2 min-h-20 border-white/10 bg-black text-white" />
                   </div>
 		                  <div className="flex flex-wrap gap-3">
-		                    <Button onClick={toggleSelectedAwardFeature} disabled={featureSavingId === selectedAward.id} className={selectedAward.front_page_featured === true ? 'bg-amber-400 text-black hover:bg-amber-300' : 'bg-white text-black hover:bg-white/90'}>
-		                      <Star className="mr-2 h-4 w-4" />
-		                      {featureSavingId === selectedAward.id ? 'Saving...' : selectedAward.front_page_featured === true ? 'Remove Front Page Feature' : 'Feature on Front Page'}
-		                    </Button>
 		                    <Button onClick={toggleSelectedAwardVisibility} disabled={visibilitySavingId === selectedAward.id} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
 	                      {selectedAward.public_visible === false ? <Eye className="mr-2 h-4 w-4" /> : <EyeOff className="mr-2 h-4 w-4" />}
 	                      {visibilitySavingId === selectedAward.id ? 'Saving...' : selectedAward.public_visible === false ? 'Make Public' : 'Make Private'}

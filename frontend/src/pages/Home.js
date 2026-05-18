@@ -194,7 +194,7 @@ export default function Home() {
   useEffect(() => {
     const loadAwardWall = async () => {
       try {
-        const { data } = await publicAPI.getArtistAwardWall(3);
+        const { data } = await publicAPI.getFrontPageArtistAwards(3);
         setAwardWall({
           items: Array.isArray(data.items) ? data.items.slice(0, 3) : [],
           disclaimer: data.disclaimer || '',

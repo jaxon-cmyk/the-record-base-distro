@@ -29,7 +29,6 @@ import {
 import { Layout } from '../../components/Layout';
 import { adminPanelRoles } from '../../components/ProtectedRoute';
 import { useAuth } from '../../contexts/AuthContext';
-import { buildPublicSiteUrl } from '../../lib/backendUrl';
 
 const sections = [
   {
@@ -73,7 +72,7 @@ const sections = [
       { label: 'News', href: '/admin/news', icon: Megaphone, tone: 'from-orange-500/20 to-amber-400/10', roles: adminPanelRoles.news },
       { label: 'Marketing', href: '/admin/marketing', icon: Megaphone, tone: 'from-rose-500/20 to-pink-400/10', roles: adminPanelRoles.marketing },
       { label: 'Artist Awards', href: '/admin/artist-awards', icon: Award, tone: 'from-amber-500/20 to-yellow-400/10', roles: adminPanelRoles.artistAwards },
-      { label: 'Award Wall', href: buildPublicSiteUrl('/awards/wall'), icon: Eye, tone: 'from-yellow-500/20 to-amber-400/10', roles: adminPanelRoles.artistAwards, external: true },
+      { label: 'Award Wall', href: '/admin/award-wall', icon: Eye, tone: 'from-yellow-500/20 to-amber-400/10', roles: adminPanelRoles.artistAwards },
       { label: 'Affiliates', href: '/admin/affiliates', icon: Building2, tone: 'from-cyan-500/20 to-sky-400/10', roles: adminPanelRoles.affiliates },
       { label: 'Demo Accounts', href: '/admin/demo-accounts', icon: KeyRound, tone: 'from-[#0070f3]/20 to-violet-400/10', roles: adminPanelRoles.demoAccounts },
       { label: 'Help Articles', href: '/admin/help-articles', icon: FileText, tone: 'from-emerald-500/20 to-lime-400/10', roles: adminPanelRoles.helpArticles },
