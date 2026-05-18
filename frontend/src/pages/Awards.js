@@ -16,6 +16,39 @@ function statusLabel(award) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+const awardHonorRank = {
+  custom_award: 10,
+  diamond_certified: 20,
+  platinum_certified: 30,
+  gold_certified: 40,
+  artist_of_the_month: 50,
+  rising_artist: 60,
+  independent_artist: 70,
+  certified_album: 80,
+  certified_single: 90,
+  silver_certified: 100,
+  bronze_certified: 110,
+  first_release_award: 120,
+};
+
+function getAwardHonorRank(award) {
+  const key = (award?.award_key || '').toLowerCase();
+  if (awardHonorRank[key]) return awardHonorRank[key];
+  const label = (award?.award_label || '').toLowerCase();
+  if (label.includes('diamond')) return awardHonorRank.diamond_certified;
+  if (label.includes('platinum')) return awardHonorRank.platinum_certified;
+  if (label.includes('gold')) return awardHonorRank.gold_certified;
+  if (label.includes('artist of the month')) return awardHonorRank.artist_of_the_month;
+  if (label.includes('rising')) return awardHonorRank.rising_artist;
+  if (label.includes('independent')) return awardHonorRank.independent_artist;
+  if (label.includes('certified album')) return awardHonorRank.certified_album;
+  if (label.includes('certified single')) return awardHonorRank.certified_single;
+  if (label.includes('silver')) return awardHonorRank.silver_certified;
+  if (label.includes('bronze')) return awardHonorRank.bronze_certified;
+  if (label.includes('first release')) return awardHonorRank.first_release_award;
+  return 75;
+}
+
 export default function Awards() {
   const [data, setData] = useState({ items: [], progress: [], stats: {}, disclaimer: '' });
   const [loading, setLoading] = useState(true);
@@ -42,7 +75,11 @@ export default function Awards() {
   }, []);
 
   const earnedAwards = useMemo(
-    () => [...(data.items || [])].sort((left, right) => new Date(right.email_sent_at || right.created_at || 0) - new Date(left.email_sent_at || left.created_at || 0)),
+    () => [...(data.items || [])].sort((left, right) => {
+      const rankDifference = getAwardHonorRank(left) - getAwardHonorRank(right);
+      if (rankDifference !== 0) return rankDifference;
+      return new Date(right.email_sent_at || right.created_at || 0) - new Date(left.email_sent_at || left.created_at || 0);
+    }),
     [data.items]
   );
   const nextAwards = useMemo(
