@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Award, Bell, ExternalLink, Eye, EyeOff, Mail, RefreshCw, Save, Send, Sparkles, Trophy, Users } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { buildPublicSiteUrl } from '../../lib/backendUrl';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
@@ -114,6 +114,7 @@ export default function AdminArtistAwards() {
   const [customAwardUploadName, setCustomAwardUploadName] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [editDraft, setEditDraft] = useState({});
+  const awardWallUrl = buildPublicSiteUrl('/awards/wall');
 
   const selectedAward = useMemo(
     () => data.items.find((item) => item.id === selectedId) || data.items[0] || null,
@@ -376,10 +377,10 @@ export default function AdminArtistAwards() {
         </div>
         <div className="flex flex-wrap gap-3">
           <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-            <Link to="/awards/wall" target="_blank" rel="noreferrer">
+            <a href={awardWallUrl} target="_blank" rel="noreferrer">
               <ExternalLink className="mr-2 h-4 w-4" />
               View Public Wall
-            </Link>
+            </a>
           </Button>
           <Button onClick={scanFirstReleaseAwards} disabled={scanningFirstRelease} className="bg-white text-black hover:bg-white/90">
             <Sparkles className="mr-2 h-4 w-4" />
@@ -458,7 +459,7 @@ export default function AdminArtistAwards() {
               <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
                 <p className="font-medium text-white">Weekly public wall preview</p>
                 <Button asChild size="sm" variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-                  <Link to="/awards/wall" target="_blank" rel="noreferrer">Open</Link>
+                  <a href={awardWallUrl} target="_blank" rel="noreferrer">Open</a>
                 </Button>
               </div>
               <div className="max-h-72 overflow-auto">

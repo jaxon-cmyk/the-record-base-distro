@@ -29,6 +29,7 @@ import {
 import { Layout } from '../../components/Layout';
 import { adminPanelRoles } from '../../components/ProtectedRoute';
 import { useAuth } from '../../contexts/AuthContext';
+import { buildPublicSiteUrl } from '../../lib/backendUrl';
 
 const sections = [
   {
@@ -72,7 +73,7 @@ const sections = [
       { label: 'News', href: '/admin/news', icon: Megaphone, tone: 'from-orange-500/20 to-amber-400/10', roles: adminPanelRoles.news },
       { label: 'Marketing', href: '/admin/marketing', icon: Megaphone, tone: 'from-rose-500/20 to-pink-400/10', roles: adminPanelRoles.marketing },
       { label: 'Artist Awards', href: '/admin/artist-awards', icon: Award, tone: 'from-amber-500/20 to-yellow-400/10', roles: adminPanelRoles.artistAwards },
-      { label: 'Award Wall', href: '/awards/wall', icon: Eye, tone: 'from-yellow-500/20 to-amber-400/10', roles: adminPanelRoles.artistAwards },
+      { label: 'Award Wall', href: buildPublicSiteUrl('/awards/wall'), icon: Eye, tone: 'from-yellow-500/20 to-amber-400/10', roles: adminPanelRoles.artistAwards, external: true },
       { label: 'Affiliates', href: '/admin/affiliates', icon: Building2, tone: 'from-cyan-500/20 to-sky-400/10', roles: adminPanelRoles.affiliates },
       { label: 'Demo Accounts', href: '/admin/demo-accounts', icon: KeyRound, tone: 'from-[#0070f3]/20 to-violet-400/10', roles: adminPanelRoles.demoAccounts },
       { label: 'Help Articles', href: '/admin/help-articles', icon: FileText, tone: 'from-emerald-500/20 to-lime-400/10', roles: adminPanelRoles.helpArticles },
@@ -102,8 +103,7 @@ const sections = [
 
 function MenuCard({ item }) {
   const Icon = item.icon;
-  return (
-    <Link to={item.href} className="group block">
+  const content = (
       <Card className="h-full overflow-hidden border-white/10 bg-white/[0.03] transition-all duration-300 group-hover:-translate-y-1 group-hover:border-white/20 group-hover:bg-white/[0.05]">
         <CardHeader className={`rounded-t-xl border-b border-white/5 bg-gradient-to-br ${item.tone} p-5`}>
           <div className="flex items-start justify-between gap-4">
@@ -126,6 +126,17 @@ function MenuCard({ item }) {
           </div>
         </CardContent>
       </Card>
+  );
+  if (item.external) {
+    return (
+      <a href={item.href} target="_blank" rel="noreferrer" className="group block">
+        {content}
+      </a>
+    );
+  }
+  return (
+    <Link to={item.href} className="group block">
+      {content}
     </Link>
   );
 }
