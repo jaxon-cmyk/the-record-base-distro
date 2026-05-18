@@ -12734,24 +12734,69 @@ def build_artist_award_progress(requirement_key: str, requirement: dict, release
 
 async def build_artist_awards_center_for_user(user: dict) -> dict:
     user_id = str(user.get("_id") or "")
-    user_id_values: list[Any] = [user_id]
+    effective_team_id = get_effective_team_id(user)
+    is_label_team_view = bool(effective_team_id and user.get("role") in {"label_owner", "label_manager"})
+    scoped_users = [user]
+
+    if is_label_team_view:
+        team_user_query = {"team_id": effective_team_id}
+        team_members = await db.users.find(team_user_query, {"password_hash": 0}).to_list(500)
+        scoped_users.extend(team_members)
+        if ObjectId.is_valid(str(effective_team_id)):
+            owner = await db.users.find_one({"_id": ObjectId(str(effective_team_id))}, {"password_hash": 0})
+        else:
+            owner = await db.users.find_one({"_id": effective_team_id}, {"password_hash": 0})
+        if owner:
+            scoped_users.append(owner)
+
+    unique_scoped_users = []
+    seen_user_keys = set()
+    for scoped_user in scoped_users:
+        key = str(scoped_user.get("_id") or scoped_user.get("email") or "").strip()
+        if not key or key in seen_user_keys:
+            continue
+        seen_user_keys.add(key)
+        unique_scoped_users.append(scoped_user)
+
+    user_id_values: list[Any] = []
+    recipient_emails: list[str] = []
+    for scoped_user in unique_scoped_users:
+        scoped_id = str(scoped_user.get("_id") or "").strip()
+        if scoped_id:
+            user_id_values.append(scoped_id)
+            try:
+                user_id_values.append(ObjectId(scoped_id))
+            except Exception:
+                pass
+        scoped_email = (scoped_user.get("email") or "").strip().lower()
+        if scoped_email:
+            recipient_emails.append(scoped_email)
+    if user_id and user_id not in user_id_values:
+        user_id_values.append(user_id)
     try:
         user_id_values.append(ObjectId(user_id))
     except Exception:
         pass
+    user_id_values = list(dict.fromkeys(user_id_values))
+    recipient_emails = list(dict.fromkeys(recipient_emails))
+
+    award_scope_clauses = [{"user_id": {"$in": user_id_values}}]
+    if recipient_emails:
+        award_scope_clauses.append({"recipient_email": {"$in": recipient_emails}})
     awards = await db.artist_awards.find(
         {
-            "$or": [
-                {"user_id": {"$in": user_id_values}},
-                {"recipient_email": (user.get("email") or "").strip().lower()},
-            ],
+            "$or": award_scope_clauses,
             "status": {"$ne": "archived"},
         },
         {"_id": 0},
     ).sort("created_at", -1).to_list(500)
+
+    release_scope_clauses = [{"user_id": {"$in": user_id_values}}]
+    if is_label_team_view and effective_team_id:
+        release_scope_clauses.append({"team_id": effective_team_id})
     releases = await db.releases.find(
         {
-            "user_id": {"$in": user_id_values},
+            "$or": release_scope_clauses,
             "status": {"$nin": ["deleted", "draft"]},
         },
         {"_id": 0, "id": 1, "title": 1, "status": 1, "streams": 1, "tracks": 1, "created_at": 1, "exported_at": 1, "distributed_at": 1},
@@ -12793,6 +12838,12 @@ async def build_artist_awards_center_for_user(user: dict) -> dict:
             "sent_count": len([award for award in serialized_awards if (award.get("email_status") or "").lower() == "sent"]),
             "posted_count": len([award for award in serialized_awards if (award.get("status") or "").lower() == "posted"]),
             "release_count": len(releases),
+        },
+        "scope": {
+            "type": "label_team" if is_label_team_view else "artist",
+            "team_id": effective_team_id if is_label_team_view else None,
+            "label_name": (next((item.get("label_name") for item in unique_scoped_users if item.get("label_name")), None) or user.get("label_name")),
+            "visible_user_count": len(unique_scoped_users),
         },
         "disclaimer": ARTIST_AWARD_DISCLAIMER,
     }

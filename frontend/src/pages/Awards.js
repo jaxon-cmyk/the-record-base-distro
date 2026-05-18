@@ -50,7 +50,7 @@ function getAwardHonorRank(award) {
 }
 
 export default function Awards() {
-  const [data, setData] = useState({ items: [], progress: [], stats: {}, disclaimer: '' });
+  const [data, setData] = useState({ items: [], progress: [], stats: {}, scope: {}, disclaimer: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -94,12 +94,19 @@ export default function Awards() {
           <div>
             <Badge className="mb-4 border-amber-400/30 bg-amber-400/10 text-amber-200">
               <Trophy className="mr-1 h-3.5 w-3.5" />
-              TRB Award Badge Center
+              {data.scope?.type === 'label_team' ? 'Label Award Badge Center' : 'TRB Award Badge Center'}
             </Badge>
             <h1 className="font-unbounded text-3xl font-bold text-white">Awards & Badges</h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-gray-400">
-              View earned TRB awards, open public display pages, download official award files from emailed links, and track what is closest to unlocking next.
+              {data.scope?.type === 'label_team'
+                ? `View combined awards and badge progress across ${data.scope?.label_name || 'your label'} artists, managers, and owner account.`
+                : 'View earned TRB awards, open public display pages, download official award files from emailed links, and track what is closest to unlocking next.'}
             </p>
+            {data.scope?.type === 'label_team' && (
+              <p className="mt-2 text-xs uppercase tracking-[0.18em] text-[#9cc7ff]">
+                Combined label view / {data.scope?.visible_user_count || 1} accounts included
+              </p>
+            )}
             {data.disclaimer && <p className="mt-3 max-w-3xl text-xs leading-6 text-gray-500">{data.disclaimer}</p>}
           </div>
         </div>
