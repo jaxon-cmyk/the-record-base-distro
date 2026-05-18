@@ -181,6 +181,7 @@ export const publicAPI = {
   getArtistProfile: (artistRef) => api.get(`/public/artists/${artistRef}`),
   subscribeToArtist: (artistRef, data) => api.post(`/public/artists/${artistRef}/subscribe`, data),
   getArtistAwardSummary: () => api.get('/public/artist-awards/summary'),
+  getArtistAwardWall: () => api.get('/public/artist-awards/wall'),
   getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
 };
 
@@ -365,6 +366,7 @@ export const dashboardAPI = {
 
 export const awardsAPI = {
   getMine: () => api.get('/artist-awards/me'),
+  updateVisibility: (awardId, publicVisible) => api.patch(`/artist-awards/${awardId}/visibility`, { public_visible: publicVisible }),
 };
 
 export const audienceAPI = {

@@ -12247,6 +12247,7 @@ def serialize_artist_award(award: dict) -> dict:
         serialized["award_download_url"] = build_artist_award_download_url(serialized)
         serialized["award_display_url"] = build_artist_award_display_url(serialized)
         serialized["award_image_url"] = build_artist_award_image_url(serialized)
+    serialized["public_visible"] = serialized.get("public_visible") is not False
     try:
         serialized["award_asset_available"] = get_artist_award_asset_path_for_award(serialized).exists()
     except HTTPException:
@@ -12287,6 +12288,52 @@ def get_image_media_type(path: Path) -> str:
         ".png": "image/png",
         ".webp": "image/webp",
     }.get(path.suffix.lower(), "image/png")
+
+
+ARTIST_AWARD_HONOR_RANK = {
+    "custom_award": 10,
+    "diamond_certified": 20,
+    "platinum_certified": 30,
+    "gold_certified": 40,
+    "artist_of_the_month": 50,
+    "rising_artist": 60,
+    "independent_artist": 70,
+    "certified_album": 80,
+    "certified_single": 90,
+    "silver_certified": 100,
+    "bronze_certified": 110,
+    "first_release_award": 120,
+}
+
+
+def get_artist_award_honor_rank(award: dict) -> int:
+    key = (award.get("award_key") or "").strip().lower()
+    if key in ARTIST_AWARD_HONOR_RANK:
+        return ARTIST_AWARD_HONOR_RANK[key]
+    label = (award.get("award_label") or "").strip().lower()
+    if "diamond" in label:
+        return ARTIST_AWARD_HONOR_RANK["diamond_certified"]
+    if "platinum" in label:
+        return ARTIST_AWARD_HONOR_RANK["platinum_certified"]
+    if "gold" in label:
+        return ARTIST_AWARD_HONOR_RANK["gold_certified"]
+    if "artist of the month" in label:
+        return ARTIST_AWARD_HONOR_RANK["artist_of_the_month"]
+    if "rising" in label:
+        return ARTIST_AWARD_HONOR_RANK["rising_artist"]
+    if "independent" in label:
+        return ARTIST_AWARD_HONOR_RANK["independent_artist"]
+    if "certified album" in label:
+        return ARTIST_AWARD_HONOR_RANK["certified_album"]
+    if "certified single" in label:
+        return ARTIST_AWARD_HONOR_RANK["certified_single"]
+    if "silver" in label:
+        return ARTIST_AWARD_HONOR_RANK["silver_certified"]
+    if "bronze" in label:
+        return ARTIST_AWARD_HONOR_RANK["bronze_certified"]
+    if "first release" in label:
+        return ARTIST_AWARD_HONOR_RANK["first_release_award"]
+    return 75
 
 
 def build_artist_award_download_url(award: dict) -> Optional[str]:
@@ -12732,6 +12779,74 @@ def build_artist_award_progress(requirement_key: str, requirement: dict, release
     }
 
 
+async def maybe_create_award_progress_notifications(user: dict, progress_items: list[dict]) -> list[dict]:
+    created = []
+    user_id = str(user.get("_id") or "")
+    if not user_id:
+        return created
+    for item in progress_items:
+        if item.get("earned") or not item.get("minimum_spotify_streams"):
+            continue
+        progress_percent = float(item.get("progress_percent") or 0)
+        if progress_percent < 80:
+            continue
+        award_key = item.get("key")
+        existing = await db.notifications.find_one({
+            "user_id": user_id,
+            "type": "award_progress_near",
+            "metadata.award_key": award_key,
+        }, {"_id": 0})
+        if existing:
+            continue
+        notification = await create_user_notification(
+            user_id=user_id,
+            user_email=user.get("email"),
+            title=f'You are close to {item.get("label")}',
+            body=f'{item.get("release_title") or "One of your releases"} is {round(progress_percent)}% of the way to {item.get("label")}.',
+            notification_type="award_progress_near",
+            link="/awards",
+            metadata={
+                "award_key": award_key,
+                "progress_percent": progress_percent,
+                "release_id": item.get("release_id"),
+            },
+        )
+        if notification:
+            created.append(serialize_notification(notification))
+    return created
+
+
+def build_label_awards_leaderboard(awards: list[dict]) -> list[dict]:
+    buckets: dict[str, dict] = {}
+    for award in awards:
+        artist_key = str(award.get("user_id") or award.get("recipient_email") or award.get("artist_name") or "unknown").strip().lower()
+        if not artist_key:
+            continue
+        bucket = buckets.setdefault(artist_key, {
+            "artist_name": award.get("artist_name") or award.get("recipient_email") or "Artist",
+            "award_count": 0,
+            "sent_count": 0,
+            "highest_award_label": None,
+            "highest_award_key": None,
+            "highest_rank": 999,
+            "latest_award_at": None,
+        })
+        rank = get_artist_award_honor_rank(award)
+        bucket["award_count"] += 1
+        if (award.get("email_status") or "").strip().lower() == "sent":
+            bucket["sent_count"] += 1
+        if rank < bucket["highest_rank"]:
+            bucket["highest_rank"] = rank
+            bucket["highest_award_label"] = award.get("award_label")
+            bucket["highest_award_key"] = award.get("award_key")
+        latest = award.get("email_sent_at") or award.get("created_at")
+        if latest and (not bucket["latest_award_at"] or latest > bucket["latest_award_at"]):
+            bucket["latest_award_at"] = latest
+    leaderboard = list(buckets.values())
+    leaderboard.sort(key=lambda item: (item["highest_rank"], -item["award_count"], str(item["artist_name"] or "").lower()))
+    return leaderboard[:10]
+
+
 async def build_artist_awards_center_for_user(user: dict) -> dict:
     user_id = str(user.get("_id") or "")
     effective_team_id = get_effective_team_id(user)
@@ -12826,6 +12941,7 @@ async def build_artist_awards_center_for_user(user: dict) -> dict:
         "ready": has_distribution_release,
         "release_title": next((release.get("title") for release in releases if (release.get("status") or "").strip().lower() in {"pending_distribution", "distributed"}), None),
     })
+    award_notifications = await maybe_create_award_progress_notifications(user, automatic_progress)
     return {
         "items": serialized_awards,
         "requirements": [
@@ -12839,6 +12955,19 @@ async def build_artist_awards_center_for_user(user: dict) -> dict:
             "posted_count": len([award for award in serialized_awards if (award.get("status") or "").lower() == "posted"]),
             "release_count": len(releases),
         },
+        "notifications": [
+            {
+                "key": item.get("key"),
+                "label": item.get("label"),
+                "release_title": item.get("release_title"),
+                "progress_percent": item.get("progress_percent"),
+                "remaining_spotify_streams": item.get("remaining_spotify_streams"),
+            }
+            for item in automatic_progress
+            if not item.get("earned") and item.get("minimum_spotify_streams") and float(item.get("progress_percent") or 0) >= 80
+        ],
+        "notifications_created": award_notifications,
+        "leaderboard": build_label_awards_leaderboard(awards) if is_label_team_view else [],
         "scope": {
             "type": "label_team" if is_label_team_view else "artist",
             "team_id": effective_team_id if is_label_team_view else None,
@@ -29976,6 +30105,28 @@ async def get_my_artist_awards(request: Request):
     return await build_artist_awards_center_for_user(user)
 
 
+@api_router.patch("/artist-awards/{award_id}/visibility")
+async def update_my_artist_award_visibility(award_id: str, payload: dict, request: Request):
+    user = await get_current_user(request)
+    center = await build_artist_awards_center_for_user(user)
+    visible_award_ids = {item.get("id") for item in center.get("items") or []}
+    if award_id not in visible_award_ids:
+        raise HTTPException(status_code=404, detail="Award not found")
+    public_visible = bool(payload.get("public_visible"))
+    now = datetime.now(timezone.utc).isoformat()
+    await db.artist_awards.update_one(
+        {"id": award_id},
+        {"$set": {
+            "public_visible": public_visible,
+            "public_visibility_updated_at": now,
+            "public_visibility_updated_by": str(user.get("_id") or ""),
+            "updated_at": now,
+        }},
+    )
+    award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
+    return serialize_artist_award(award or {"id": award_id, "public_visible": public_visible})
+
+
 @api_router.get("/public/artist-awards/summary")
 async def get_public_artist_awards_summary():
     awards = await db.artist_awards.find(
@@ -30001,6 +30152,37 @@ async def get_public_artist_awards_summary():
             }
             for key, value in ARTIST_AWARD_REQUIREMENTS.items()
         ]
+    }
+
+
+@api_router.get("/public/artist-awards/wall")
+async def get_public_artist_awards_wall(limit: int = Query(10, ge=1, le=25)):
+    now = datetime.now(timezone.utc)
+    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start_iso = week_start.isoformat()
+    awards = await db.artist_awards.find(
+        {
+            "status": {"$in": ["sent", "accepted", "posted"]},
+            "public_visible": {"$ne": False},
+            "$or": [
+                {"email_sent_at": {"$gte": week_start_iso}},
+                {"created_at": {"$gte": week_start_iso}},
+            ],
+        },
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(200)
+    public_awards = [serialize_artist_award(award) for award in awards]
+    public_awards.sort(
+        key=lambda award: (
+            get_artist_award_honor_rank(award),
+            -(parse_iso_datetime(award.get("email_sent_at") or award.get("created_at")) or week_start).timestamp(),
+        )
+    )
+    return {
+        "items": public_awards[:limit],
+        "count": len(public_awards[:limit]),
+        "week_start": week_start_iso,
+        "disclaimer": ARTIST_AWARD_DISCLAIMER,
     }
 
 

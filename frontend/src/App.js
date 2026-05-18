@@ -23,6 +23,7 @@ import SmartLinkPage from "./pages/SmartLink";
 import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import AwardDisplay from "./pages/AwardDisplay";
+import AwardWall from "./pages/AwardWall";
 import Careers from "./pages/Careers";
 import News from "./pages/News";
 import NewsArticle from "./pages/NewsArticle";
@@ -325,6 +326,8 @@ function App() {
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
           <Route path="/award/:awardId" element={<AwardDisplay />} />
+          <Route path="/awards/wall" element={<AwardWall />} />
+          <Route path="/award-wall" element={<Navigate to="/awards/wall" replace />} />
           <Route path="/:affiliateSlug" element={<PublicSlugLanding />} />
 
           {/* Onboarding Routes */}

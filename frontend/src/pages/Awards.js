@@ -50,9 +50,10 @@ function getAwardHonorRank(award) {
 }
 
 export default function Awards() {
-  const [data, setData] = useState({ items: [], progress: [], stats: {}, scope: {}, disclaimer: '' });
+  const [data, setData] = useState({ items: [], progress: [], stats: {}, scope: {}, notifications: [], leaderboard: [], disclaimer: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [visibilitySavingId, setVisibilitySavingId] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -87,6 +88,24 @@ export default function Awards() {
     [data.progress]
   );
 
+  const toggleVisibility = async (award) => {
+    if (!award?.id) return;
+    const nextPublic = award.public_visible === false;
+    setVisibilitySavingId(award.id);
+    setError('');
+    try {
+      const { data: updated } = await awardsAPI.updateVisibility(award.id, nextPublic);
+      setData((current) => ({
+        ...current,
+        items: (current.items || []).map((item) => item.id === award.id ? { ...item, ...updated } : item),
+      }));
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not update award visibility.');
+    } finally {
+      setVisibilitySavingId('');
+    }
+  };
+
   return (
     <Layout>
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -109,6 +128,12 @@ export default function Awards() {
             )}
             {data.disclaimer && <p className="mt-3 max-w-3xl text-xs leading-6 text-gray-500">{data.disclaimer}</p>}
           </div>
+          <Button asChild variant="outline" className="w-fit border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+            <Link to="/awards/wall">
+              <ExternalLink className="mr-2 h-4 w-4" />
+              Public Award Wall
+            </Link>
+          </Button>
         </div>
 
         {error && (
@@ -140,6 +165,54 @@ export default function Awards() {
               ))}
             </div>
 
+            {(data.notifications || []).length > 0 && (
+              <section className="mb-10 rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 p-5">
+                <div className="mb-3 flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[#9cc7ff]" />
+                  <h2 className="font-unbounded text-lg font-semibold text-white">Award Notifications</h2>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {(data.notifications || []).map((item) => (
+                    <div key={item.key} className="rounded-lg border border-white/10 bg-black/20 p-4">
+                      <p className="font-semibold text-white">Close to {item.label}</p>
+                      <p className="mt-1 text-sm text-gray-300">
+                        {item.release_title || 'A release'} is {Math.round(Number(item.progress_percent || 0))}% there.
+                      </p>
+                      {item.remaining_spotify_streams > 0 && (
+                        <p className="mt-2 text-xs text-[#9cc7ff]">{formatNumber(item.remaining_spotify_streams)} Spotify streams remaining</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {data.scope?.type === 'label_team' && (data.leaderboard || []).length > 0 && (
+              <section className="mb-10">
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <h2 className="font-unbounded text-xl font-semibold text-white">Label Leaderboard</h2>
+                  <Badge className="border-[#66a8ff]/25 bg-[#0070f3]/10 text-[#9cc7ff]">Top roster awards</Badge>
+                </div>
+                <div className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.03]">
+                  {(data.leaderboard || []).map((artist, index) => (
+                    <div key={`${artist.artist_name}-${index}`} className="grid gap-3 border-b border-white/10 p-4 last:border-b-0 sm:grid-cols-[48px_1fr_auto] sm:items-center">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/30 text-sm font-semibold text-white">
+                        {index + 1}
+                      </div>
+                      <div>
+                        <p className="font-semibold text-white">{artist.artist_name}</p>
+                        <p className="mt-1 text-sm text-gray-400">Highest honor: {artist.highest_award_label || 'Awarded artist'}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 sm:justify-end">
+                        <Badge className="border-white/10 bg-white/[0.04] text-white/70">{artist.award_count} awards</Badge>
+                        <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-200">{artist.sent_count} sent</Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <section className="mb-10">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <h2 className="font-unbounded text-xl font-semibold text-white">Earned Awards</h2>
@@ -170,6 +243,16 @@ export default function Awards() {
                           <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-200">{statusLabel(award)}</Badge>
                         </div>
                         <div className="mt-4 flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => toggleVisibility(award)}
+                            disabled={visibilitySavingId === award.id}
+                            className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]"
+                          >
+                            {visibilitySavingId === award.id ? 'Saving...' : award.public_visible === false ? 'Make Public' : 'Make Private'}
+                          </Button>
                           {award.award_display_url && (
                             <Button asChild size="sm" className="bg-white text-black hover:bg-white/90">
                               <a href={award.award_display_url} target="_blank" rel="noreferrer">
