@@ -12248,6 +12248,7 @@ def serialize_artist_award(award: dict) -> dict:
         serialized["award_display_url"] = build_artist_award_display_url(serialized)
         serialized["award_image_url"] = build_artist_award_image_url(serialized)
     serialized["public_visible"] = serialized.get("public_visible") is not False
+    serialized["front_page_featured"] = serialized.get("front_page_featured") is True
     try:
         serialized["award_asset_available"] = get_artist_award_asset_path_for_award(serialized).exists()
     except HTTPException:
@@ -16868,6 +16869,7 @@ class ArtistAwardUpdateRequest(BaseModel):
     release_title: Optional[str] = Field(default=None, max_length=200)
     spotify_streams: Optional[int] = None
     public_visible: Optional[bool] = None
+    front_page_featured: Optional[bool] = None
     status: Optional[str] = Field(default=None, max_length=40)
     email_subject: Optional[str] = Field(default=None, max_length=160)
     email_body: Optional[str] = Field(default=None, max_length=10000)
@@ -30127,6 +30129,15 @@ async def update_artist_award_admin(award_id: str, payload: ArtistAwardUpdateReq
         update_fields["public_visible"] = bool(payload.public_visible)
         update_fields["public_visibility_updated_at"] = datetime.now(timezone.utc).isoformat()
         update_fields["public_visibility_updated_by"] = str(user.get("_id") or "")
+    if payload.front_page_featured is not None:
+        featured = bool(payload.front_page_featured)
+        update_fields["front_page_featured"] = featured
+        update_fields["front_page_featured_at"] = datetime.now(timezone.utc).isoformat() if featured else None
+        update_fields["front_page_featured_by"] = str(user.get("_id") or "")
+        if featured:
+            update_fields["public_visible"] = True
+            update_fields["public_visibility_updated_at"] = datetime.now(timezone.utc).isoformat()
+            update_fields["public_visibility_updated_by"] = str(user.get("_id") or "")
     if payload.status is not None:
         status = payload.status.strip().lower()
         if status not in allowed_statuses:
@@ -30246,30 +30257,32 @@ async def get_public_artist_awards_summary():
 
 
 @api_router.get("/public/artist-awards/wall")
-async def get_public_artist_awards_wall(limit: int = Query(10, ge=1, le=25)):
+async def get_public_artist_awards_wall(background_tasks: BackgroundTasks, limit: int = Query(10, ge=1, le=25)):
     now = datetime.now(timezone.utc)
     week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     week_start_iso = week_start.isoformat()
     awards = await db.artist_awards.find(
         {
-            "status": {"$in": ["sent", "accepted", "posted"]},
             "public_visible": {"$ne": False},
+            "status": {"$nin": ["draft", "archived"]},
             "$or": [
+                {"front_page_featured": True},
                 {"email_sent_at": {"$gte": week_start_iso}},
                 {"created_at": {"$gte": week_start_iso}},
             ],
         },
         {"_id": 0},
-    ).sort("created_at", -1).to_list(200)
+    ).sort("created_at", -1).to_list(500)
     public_awards = [serialize_artist_award(award) for award in awards]
     public_awards.sort(
         key=lambda award: (
+            0 if award.get("front_page_featured") else 1,
             get_artist_award_honor_rank(award),
             -(parse_iso_datetime(award.get("email_sent_at") or award.get("created_at")) or week_start).timestamp(),
         )
     )
     featured_awards = public_awards[:limit]
-    await notify_award_wall_featured_awards(featured_awards, week_start_iso)
+    background_tasks.add_task(notify_award_wall_featured_awards, featured_awards, week_start_iso)
     return {
         "items": featured_awards,
         "count": len(featured_awards),

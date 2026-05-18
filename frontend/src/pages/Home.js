@@ -194,7 +194,7 @@ export default function Home() {
   useEffect(() => {
     const loadAwardWall = async () => {
       try {
-        const { data } = await publicAPI.getArtistAwardWall();
+        const { data } = await publicAPI.getArtistAwardWall(3);
         setAwardWall({
           items: Array.isArray(data.items) ? data.items.slice(0, 3) : [],
           disclaimer: data.disclaimer || '',
@@ -533,7 +533,7 @@ export default function Home() {
                       </div>
                       <div className="flex h-56 items-center justify-center bg-black/25 p-4">
                         {award.award_image_url ? (
-                          <img src={award.award_image_url} alt={award.award_label} className="max-h-full w-auto object-contain" />
+                          <img src={award.award_image_url} alt={award.award_label} loading="lazy" decoding="async" className="max-h-full w-auto object-contain" />
                         ) : (
                           <Award className="h-10 w-10 text-white/25" />
                         )}
@@ -580,9 +580,11 @@ export default function Home() {
                     <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent opacity-0 transition group-hover:opacity-100" />
                     <div className="flex min-h-[300px] items-center justify-center rounded bg-black/20 px-2 py-3 sm:min-h-[340px] lg:min-h-[280px] xl:min-h-[320px]">
                       <img
-                        src={plaque.src}
-                        alt={`${plaque.title} plaque`}
-                        draggable="false"
+	                        src={plaque.src}
+	                        alt={`${plaque.title} plaque`}
+	                        loading="lazy"
+	                        decoding="async"
+	                        draggable="false"
                         onContextMenu={(event) => {
                           event.preventDefault();
                           setAwardShielded(true);
