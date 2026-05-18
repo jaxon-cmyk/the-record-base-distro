@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { ArrowRight, Award, Check, EyeOff, Film, Globe2, Music, Radio, Users, Workflow } from 'lucide-react';
+import { ArrowRight, Award, Check, EyeOff, Film, Globe2, Music, Radio, Trophy, Users, Workflow } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -134,10 +134,21 @@ const awardPlaques = [
   { key: 'artist_of_the_month', title: 'Artist of the Month', src: '/awards/artist_of_the_month.png', label: 'Artist honor', requirement: 'Selected manually by the TRB awards team' },
 ];
 
+function getAwardDisplayPath(award) {
+  if (!award?.award_display_url) return '/awards/wall';
+  try {
+    const url = new URL(award.award_display_url, typeof window !== 'undefined' ? window.location.origin : 'https://therecordbase.com');
+    return url.pathname || '/awards/wall';
+  } catch {
+    return '/awards/wall';
+  }
+}
+
 export default function Home() {
   const [newsPosts, setNewsPosts] = useState([]);
   const [awardShielded, setAwardShielded] = useState(false);
   const [awardSummary, setAwardSummary] = useState({});
+  const [awardWall, setAwardWall] = useState({ items: [], disclaimer: '' });
 
   useDocumentMeta({
     title: 'The Record Base | Music Distribution for Artists and Labels',
@@ -178,6 +189,22 @@ export default function Home() {
     };
 
     loadAwardSummary();
+  }, []);
+
+  useEffect(() => {
+    const loadAwardWall = async () => {
+      try {
+        const { data } = await publicAPI.getArtistAwardWall();
+        setAwardWall({
+          items: Array.isArray(data.items) ? data.items.slice(0, 3) : [],
+          disclaimer: data.disclaimer || '',
+        });
+      } catch {
+        setAwardWall({ items: [], disclaimer: '' });
+      }
+    };
+
+    loadAwardWall();
   }, []);
 
   useEffect(() => {
@@ -464,7 +491,67 @@ export default function Home() {
                 {awardDisclaimer}
               </p>
             </div>
-            <Badge className="w-fit border-white/10 bg-white/[0.04] text-white/70">Protected preview</Badge>
+            <div className="flex flex-wrap gap-3">
+              <Badge className="w-fit border-white/10 bg-white/[0.04] text-white/70">Protected preview</Badge>
+              <Link to="/awards/wall">
+                <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                  View Award Wall
+                  <ArrowRight className="ml-2 h-4 w-4" />
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          <div className="mb-8 rounded-lg border border-amber-400/20 bg-[radial-gradient(circle_at_top_left,rgba(251,191,36,0.14),transparent_34%),rgba(255,255,255,0.03)] p-5">
+            <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+              <div>
+                <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.22em] text-amber-200">
+                  <Trophy className="h-4 w-4" />
+                  Weekly Award Wall
+                </p>
+                <h3 className="mt-3 font-unbounded text-2xl text-white">Featured TRB award winners this week.</h3>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-white/60">
+                  The public wall automatically features up to 10 public awards each week, sorted by highest honor.
+                </p>
+              </div>
+              <Link to="/awards/wall">
+                <Button className="w-fit bg-white text-black hover:bg-white/90">
+                  Open Wall
+                  <ArrowRight className="ml-2 h-4 w-4" />
+                </Button>
+              </Link>
+            </div>
+
+            {awardWall.items.length > 0 ? (
+              <div className="mt-5 grid gap-4 md:grid-cols-3">
+                {awardWall.items.map((award, index) => (
+                  <Link key={award.id} to={getAwardDisplayPath(award)} className="group block">
+                    <div className="h-full overflow-hidden rounded-md border border-white/10 bg-black/30 transition duration-300 group-hover:-translate-y-1 group-hover:border-amber-200/35">
+                      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                        <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">#{index + 1}</Badge>
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/40">Featured</span>
+                      </div>
+                      <div className="flex h-56 items-center justify-center bg-black/25 p-4">
+                        {award.award_image_url ? (
+                          <img src={award.award_image_url} alt={award.award_label} className="max-h-full w-auto object-contain" />
+                        ) : (
+                          <Award className="h-10 w-10 text-white/25" />
+                        )}
+                      </div>
+                      <div className="p-4">
+                        <p className="font-semibold text-white">{award.award_label}</p>
+                        <p className="mt-1 text-sm text-white/60">{award.artist_name || 'Artist'}</p>
+                        {award.release_title && <p className="mt-1 text-xs text-white/40">{award.release_title}</p>}
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-5 rounded-md border border-white/10 bg-black/25 p-4 text-sm text-white/55">
+                No public awards are featured yet this week.
+              </div>
+            )}
           </div>
 
           <div className="relative overflow-hidden rounded-lg border border-white/10 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.12),transparent_34%),#080808] p-4 sm:p-6">

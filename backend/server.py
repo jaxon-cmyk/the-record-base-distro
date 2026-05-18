@@ -12479,6 +12479,44 @@ async def send_artist_award_email(award: dict) -> Optional[dict]:
     return await send_notification_email(recipient, get_award_email_subject(award), render_award_email_html(award))
 
 
+async def send_artist_award_wall_featured_email(award: dict) -> Optional[dict]:
+    recipient = (award.get("recipient_email") or "").strip().lower()
+    if not recipient:
+        return None
+    raw_award_label = award.get("award_label") or "TRB Award"
+    award_label = escape(raw_award_label)
+    artist_name = escape(award.get("artist_name") or "there")
+    release_title = escape(award.get("release_title") or "your release")
+    wall_url = f"{FRONTEND_URL}/awards/wall"
+    display_url = build_artist_award_display_url(award) or wall_url
+    subject = f"Your {raw_award_label} is featured on the TRB Award Wall"
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 620px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 14px;">
+        <p style="color: #fbbf24; letter-spacing: 0.18em; text-transform: uppercase; font-size: 11px; margin: 0 0 10px 0;">Weekly TRB Award Wall</p>
+        <h1 style="color: #ffffff; font-size: 26px; line-height: 1.2; margin: 0 0 18px 0;">You are featured this week.</h1>
+        <p style="color: #f9fafb; font-size: 15px; margin: 0 0 18px 0;">Hi {artist_name},</p>
+        <p style="color: #d1d5db; font-size: 14px; line-height: 1.7; margin: 0 0 14px 0;">
+            Your {award_label} for <strong style="color: #ffffff;">{release_title}</strong> is currently featured on The Record Base weekly public award wall.
+        </p>
+        <div style="margin: 24px 0;">
+            <a href="{wall_url}" style="display: inline-block; background: #ffffff; color: #050505; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 18px; border-radius: 8px; margin-right: 8px;">
+                View award wall
+            </a>
+            <a href="{display_url}" style="display: inline-block; background: #111827; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 18px; border-radius: 8px; border: 1px solid #374151;">
+                View your award
+            </a>
+        </div>
+        <p style="color: #9ca3af; font-size: 13px; line-height: 1.7; margin: 0;">
+            You can share the wall while your award is featured. If you want this award kept private, sign in and switch it to private from your Award Badge Center.
+        </p>
+        <p style="color: #6b7280; font-size: 11px; line-height: 1.7; margin: 18px 0 0 0;">
+            {escape(ARTIST_AWARD_DISCLAIMER)}
+        </p>
+    </div>
+    """
+    return await send_notification_email(recipient, subject, html)
+
+
 def artist_award_email_already_sent(award: dict) -> bool:
     status = (award.get("status") or "").strip().lower()
     email_status = (award.get("email_status") or "").strip().lower()
@@ -12845,6 +12883,53 @@ def build_label_awards_leaderboard(awards: list[dict]) -> list[dict]:
     leaderboard = list(buckets.values())
     leaderboard.sort(key=lambda item: (item["highest_rank"], -item["award_count"], str(item["artist_name"] or "").lower()))
     return leaderboard[:10]
+
+
+async def notify_award_wall_featured_awards(awards: list[dict], week_key: str) -> None:
+    if not week_key:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    for award in awards:
+        award_id = award.get("id")
+        recipient = (award.get("recipient_email") or "").strip().lower()
+        notified_weeks = award.get("featured_wall_notified_weeks") or []
+        if not award_id or not recipient or week_key in notified_weeks:
+            continue
+        result = None
+        try:
+            result = await send_artist_award_wall_featured_email(award)
+        except Exception as exc:
+            logger.warning("Award wall featured email failed for %s: %s", award_id, exc)
+        status = "sent" if result else "not_configured"
+        await db.artist_awards.update_one(
+            {"id": award_id},
+            {
+                "$addToSet": {"featured_wall_notified_weeks": week_key},
+                "$set": {
+                    "featured_wall_email_status": status,
+                    "featured_wall_email_sent_at": now if result else None,
+                    "featured_wall_last_featured_at": now,
+                    "featured_wall_last_week": week_key,
+                    "updated_at": now,
+                },
+            },
+        )
+        user_id = str(award.get("user_id") or "")
+        if user_id:
+            await create_user_notification(
+                user_id=user_id,
+                user_email=recipient,
+                title="Your award is featured",
+                body=f'{award.get("award_label") or "Your TRB Award"} is on this week\'s public Award Wall.',
+                notification_type="award_wall_featured",
+                link="/awards/wall",
+                metadata={
+                    "award_id": award_id,
+                    "award_key": award.get("award_key"),
+                    "week_start": week_key,
+                    "email_status": status,
+                },
+            )
 
 
 async def build_artist_awards_center_for_user(user: dict) -> dict:
@@ -30183,9 +30268,11 @@ async def get_public_artist_awards_wall(limit: int = Query(10, ge=1, le=25)):
             -(parse_iso_datetime(award.get("email_sent_at") or award.get("created_at")) or week_start).timestamp(),
         )
     )
+    featured_awards = public_awards[:limit]
+    await notify_award_wall_featured_awards(featured_awards, week_start_iso)
     return {
-        "items": public_awards[:limit],
-        "count": len(public_awards[:limit]),
+        "items": featured_awards,
+        "count": len(featured_awards),
         "week_start": week_start_iso,
         "disclaimer": ARTIST_AWARD_DISCLAIMER,
     }
