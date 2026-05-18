@@ -727,6 +727,9 @@ export default function AdminExport() {
               <p className="text-sm text-gray-400">
                 {selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Select releases to apply bulk actions'}
               </p>
+              <p className="mt-1 text-xs text-gray-500">
+                Blocked rows can still be opened. Normal send is disabled until moderation clears, but admins can override from View Data.
+              </p>
             </div>
             <Button
               type="button"
@@ -794,7 +797,13 @@ export default function AdminExport() {
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-white font-medium truncate">{release.title}</p>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRelease(release)}
+                    className="max-w-full truncate text-left font-medium text-white underline-offset-4 hover:text-[#66a8ff] hover:underline"
+                  >
+                    {release.title}
+                  </button>
                   <p className="text-xs text-gray-500 truncate">{release.release_date}</p>
                 </div>
                 <p className="text-gray-300 text-sm truncate">{release.primary_artists?.join(', ') || 'Unknown artist'}</p>
@@ -823,19 +832,18 @@ export default function AdminExport() {
                   data-testid={`submission-isrc-${release.id}`}
                 />
                 <div className="flex items-center gap-2">
-                  {release.moderation_status === 'FLAGGED' ? (
-                    <span className="text-xs text-red-300">Blocked</span>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setSelectedRelease(release)}
-                      className="border-white/10 text-white hover:bg-white/5"
-                      data-testid={`view-submission-${release.id}`}
-                    >
-                      <Eye className="w-4 h-4 mr-2" />
-                      View Data
-                    </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSelectedRelease(release)}
+                    className="border-white/10 text-white hover:bg-white/5"
+                    data-testid={`view-submission-${release.id}`}
+                  >
+                    <Eye className="w-4 h-4 mr-2" />
+                    View Data
+                  </Button>
+                  {release.moderation_status === 'FLAGGED' && (
+                    <span className="text-xs text-red-300" title="Send to distribution is blocked until this release is fixed or an admin override is used from View Data.">Blocked</span>
                   )}
                 </div>
               </motion.div>
