@@ -13,6 +13,8 @@ import { publicAPI } from '../lib/api';
 import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema } from '../lib/seo';
 import { publicTestimonials, trustBullets, trustStats } from '../lib/publicProof';
 
+const awardDisclaimer = 'TRB Awards are independent certifications issued by The Record Base. TRB Awards are not affiliated with RIAA, Spotify, Apple Music, YouTube, Billboard, or any other third-party platform.';
+
 const featureCards = [
   {
     icon: Music,
@@ -457,6 +459,9 @@ export default function Home() {
               <h2 className="font-unbounded text-3xl text-white sm:text-4xl">Recognition artists can actually display.</h2>
               <p className="mt-4 max-w-3xl text-gray-400">
                 Award plaques are shown publicly as protected previews. Download access is only included in the official award email sent to the recipient.
+              </p>
+              <p className="mt-3 max-w-3xl text-xs leading-6 text-gray-500">
+                {awardDisclaimer}
               </p>
             </div>
             <Badge className="w-fit border-white/10 bg-white/[0.04] text-white/70">Protected preview</Badge>

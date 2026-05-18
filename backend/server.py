@@ -12329,6 +12329,9 @@ def get_award_email_subject(award: dict) -> str:
     return award.get("email_subject") or f"You earned a TRB {award_label}"
 
 
+ARTIST_AWARD_DISCLAIMER = "TRB Awards are independent certifications issued by The Record Base. TRB Awards are not affiliated with RIAA, Spotify, Apple Music, YouTube, Billboard, or any other third-party platform."
+
+
 def render_award_email_html(award: dict) -> str:
     artist_name = escape(award.get("artist_name") or "there")
     award_label = escape(award.get("award_label") or get_artist_award_requirement(award.get("award_key")).get("label"))
@@ -12413,6 +12416,9 @@ def render_award_email_html(award: dict) -> str:
         {download_button}
         <p style="color: #9ca3af; font-size: 13px; line-height: 1.7; margin: 0;">
             You can share this award and tag The Record Base when you post it. Reply here if you want spelling or title details adjusted before public posting.
+        </p>
+        <p style="color: #6b7280; font-size: 11px; line-height: 1.7; margin: 18px 0 0 0;">
+            {escape(ARTIST_AWARD_DISCLAIMER)}
         </p>
     </div>
     """

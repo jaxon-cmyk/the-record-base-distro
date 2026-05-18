@@ -5,6 +5,8 @@ import { publicAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 
+const awardDisclaimer = 'TRB Awards are independent certifications issued by The Record Base. TRB Awards are not affiliated with RIAA, Spotify, Apple Music, YouTube, Billboard, or any other third-party platform.';
+
 function formatNumber(value) {
   const number = Number(value || 0);
   return number > 0 ? number.toLocaleString() : 'TRB verified';
@@ -129,6 +131,9 @@ export default function AwardDisplay() {
               </div>
               <p className="text-xs leading-6 text-white/40">
                 Public award displays do not include downloads. Download access is only available from the original emailed award link.
+              </p>
+              <p className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs leading-6 text-white/45">
+                {awardDisclaimer}
               </p>
             </aside>
 

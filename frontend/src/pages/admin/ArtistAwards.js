@@ -9,6 +9,8 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
 
+const awardDisclaimer = 'TRB Awards are independent certifications issued by The Record Base. TRB Awards are not affiliated with RIAA, Spotify, Apple Music, YouTube, Billboard, or any other third-party platform.';
+
 const statusStyles = {
   sent: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
   eligible: 'border-sky-400/30 bg-sky-400/10 text-sky-200',
@@ -263,6 +265,9 @@ export default function AdminArtistAwards() {
           <h1 className="mt-4 font-unbounded text-3xl font-bold text-white">Artist Awards</h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-white/60">
             Manage TRB award requirements, manual editorial awards, and the stream-triggered Spotify certification emails.
+          </p>
+          <p className="mt-2 max-w-3xl text-xs leading-6 text-white/45">
+            {awardDisclaimer}
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
