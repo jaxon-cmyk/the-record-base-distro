@@ -16782,6 +16782,7 @@ class ArtistAwardUpdateRequest(BaseModel):
     recipient_email: Optional[EmailStr] = None
     release_title: Optional[str] = Field(default=None, max_length=200)
     spotify_streams: Optional[int] = None
+    public_visible: Optional[bool] = None
     status: Optional[str] = Field(default=None, max_length=40)
     email_subject: Optional[str] = Field(default=None, max_length=160)
     email_body: Optional[str] = Field(default=None, max_length=10000)
@@ -30037,6 +30038,10 @@ async def update_artist_award_admin(award_id: str, payload: ArtistAwardUpdateReq
         update_fields["recipient_email"] = str(payload.recipient_email).strip().lower()
     if payload.spotify_streams is not None:
         update_fields["spotify_streams"] = max(0, int(payload.spotify_streams))
+    if payload.public_visible is not None:
+        update_fields["public_visible"] = bool(payload.public_visible)
+        update_fields["public_visibility_updated_at"] = datetime.now(timezone.utc).isoformat()
+        update_fields["public_visibility_updated_by"] = str(user.get("_id") or "")
     if payload.status is not None:
         status = payload.status.strip().lower()
         if status not in allowed_statuses:
