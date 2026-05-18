@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign
+  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -144,6 +144,9 @@ export default function AdminUsers() {
   const [banDuration, setBanDuration] = useState('30');
   const [banReason, setBanReason] = useState('');
   const [banSaving, setBanSaving] = useState(false);
+  const [deleteUserRecord, setDeleteUserRecord] = useState(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteSaving, setDeleteSaving] = useState(false);
   const [cancelSaving, setCancelSaving] = useState(false);
 
   useEffect(() => {
@@ -254,6 +257,28 @@ export default function AdminUsers() {
       console.error('Failed to unban user:', err);
     } finally {
       setBanSaving(false);
+    }
+  };
+
+  const openDeleteDialog = (user) => {
+    setDeleteUserRecord(user);
+    setDeleteReason('');
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deleteUserRecord) return;
+    setDeleteSaving(true);
+    try {
+      await adminAPI.deleteUser(deleteUserRecord.id, {
+        reason: deleteReason || undefined,
+      });
+      setDeleteUserRecord(null);
+      setDeleteReason('');
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to delete user:', err);
+    } finally {
+      setDeleteSaving(false);
     }
   };
 
@@ -484,6 +509,15 @@ export default function AdminUsers() {
                               Ban
                             </Button>
                           )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openDeleteDialog(u)}
+                            className="text-red-400 hover:bg-red-500/10"
+                            title="Delete account"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
                         </div>
                       </td>
                     </motion.tr>
@@ -790,6 +824,41 @@ export default function AdminUsers() {
                   className="w-full bg-red-500 hover:bg-red-600 text-white"
                 >
                   {banSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Ban className="w-4 h-4 mr-2" /> Ban Account</>}
+                </Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!deleteUserRecord} onOpenChange={(open) => !open && setDeleteUserRecord(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">Delete Account</DialogTitle>
+            </DialogHeader>
+            {deleteUserRecord && (
+              <div className="space-y-5 mt-2">
+                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20">
+                  <p className="text-white font-medium">{deleteUserRecord.name || deleteUserRecord.email}</p>
+                  <p className="text-gray-400 text-sm">{deleteUserRecord.email}</p>
+                  <p className="text-red-200 text-xs mt-2">This permanently removes their login account.</p>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Internal reason</label>
+                  <Input
+                    value={deleteReason}
+                    onChange={(e) => setDeleteReason(e.target.value)}
+                    placeholder="Spam account, requested deletion..."
+                    className="bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+
+                <Button
+                  onClick={handleDeleteUser}
+                  disabled={deleteSaving}
+                  className="w-full bg-red-600 hover:bg-red-500 text-white"
+                >
+                  {deleteSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Deleting...</> : <><Trash2 className="w-4 h-4 mr-2" /> Delete Account</>}
                 </Button>
               </div>
             )}

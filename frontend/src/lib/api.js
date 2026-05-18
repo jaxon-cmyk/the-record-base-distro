@@ -702,6 +702,7 @@ export const adminAPI = {
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
   banUser: (id, data) => api.post(`/admin/users/${id}/ban`, data),
   unbanUser: (id) => api.post(`/admin/users/${id}/unban`),
+  deleteUser: (id, data = {}) => api.delete(`/admin/users/${id}`, { data }),
   getLyrics: (status) => api.get('/admin/lyrics', { params: { status } }),
   updateLyrics: (id, data) => api.patch(`/admin/lyrics/${id}`, data),
   getHelpArticles: () => api.get('/admin/help-articles'),

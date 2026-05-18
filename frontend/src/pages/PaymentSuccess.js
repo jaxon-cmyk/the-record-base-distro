@@ -33,18 +33,20 @@ export default function PaymentSuccess() {
     const poll = async () => {
       try {
         const { data } = await paymentsAPI.checkStatus(sessionId);
-        if (data.payment_status === 'paid') {
+        const isSignupCardCheck = (searchParams.get('flow') || '') === 'signup_card_check' || data.purpose === 'signup_card_check';
+        const signupCardCheckVerified = isSignupCardCheck && (data.card_check_status === 'verified' || data.payment_status === 'verified' || data.status === 'complete');
+        if (data.payment_status === 'paid' || signupCardCheckVerified) {
           setPlan(data.plan || 'label');
           setReleaseId(data.release_id || '');
           setDistributionMode(data.distribution_mode || 'music');
           await refreshUser();
           setStatus('success');
-          if ((searchParams.get('flow') || '') === 'signup_card_check' || data.purpose === 'signup_card_check') {
+          if (isSignupCardCheck) {
             setTimeout(() => {
               navigate(signupNextPath, {
                 replace: true,
                 state: {
-                  successMessage: 'Card check complete. The $1 hold has been refunded.',
+                  successMessage: 'Card check complete. No charge was created.',
                 },
               });
             }, 1200);
@@ -201,12 +203,12 @@ export default function PaymentSuccess() {
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Card Check Complete</h1>
                 <p className="text-gray-400 mb-8">
-                  Your card was verified and the $1 check has been refunded. We’re sending you into onboarding now.
+                  Your card was verified without a charge. We’re sending you into onboarding now.
                 </p>
                 <Link
                   to={signupNextPath}
                   state={{
-                    successMessage: 'Card check complete. The $1 hold has been refunded.',
+                    successMessage: 'Card check complete. No charge was created.',
                   }}
                 >
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-onboarding">

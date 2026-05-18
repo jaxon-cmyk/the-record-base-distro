@@ -2065,7 +2065,7 @@ def test_create_checkout_applies_trial_offer_to_subscription_session(monkeypatch
     assert server.db.payment_transactions.docs[0]["trial_offer_applied"] is True
 
 
-def test_create_signup_card_check_checkout_uses_configured_price(monkeypatch):
+def test_create_signup_card_check_checkout_uses_setup_mode(monkeypatch):
     class InsertCollection:
         def __init__(self):
             self.docs = []
@@ -2091,11 +2091,15 @@ def test_create_signup_card_check_checkout_uses_configured_price(monkeypatch):
     async def fake_current_user(_request):
         return {"_id": "user-1", "email": "new@example.com"}
 
+    async def fake_ensure_stripe_customer(_user):
+        return "cus_signup_check"
+
     def fake_create_checkout_session(**kwargs):
         captured.update(kwargs)
         return FakeSession()
 
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "ensure_stripe_customer_for_user", fake_ensure_stripe_customer)
     monkeypatch.setattr(server, "STRIPE_API_KEY", "test-key")
     monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create_checkout_session)
     monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=InsertCollection(), users=UsersCollection()))
@@ -2107,16 +2111,19 @@ def test_create_signup_card_check_checkout_uses_configured_price(monkeypatch):
     result = asyncio.run(server.create_signup_card_check_checkout(FakeRequest()))
 
     assert result["session_id"] == "cs_signup_check"
-    assert captured["mode"] == "payment"
-    assert captured["line_items"][0]["price"] == "price_1TYWssFsKFZProJ1cNbYS08o"
+    assert captured["mode"] == "setup"
+    assert captured["customer"] == "cus_signup_check"
+    assert "line_items" not in captured
     assert captured["metadata"]["purpose"] == "signup_card_check"
+    assert captured["setup_intent_data"]["metadata"]["purpose"] == "signup_card_check"
     assert "flow=signup_card_check" in captured["success_url"]
     assert server.db.payment_transactions.docs[0]["purpose"] == "signup_card_check"
-    assert server.db.payment_transactions.docs[0]["refund_status"] == "pending"
+    assert server.db.payment_transactions.docs[0]["amount"] == 0
+    assert server.db.payment_transactions.docs[0]["signup_card_check_status"] == "pending"
     assert server.db.users.updated[0][1]["$set"]["signup_card_check_status"] == "pending"
 
 
-def test_signup_card_check_refund_is_idempotent(monkeypatch):
+def test_signup_card_check_verification_is_idempotent(monkeypatch):
     class PaymentTransactionsCollection:
         def __init__(self):
             self.updated = []
@@ -2141,13 +2148,6 @@ def test_signup_card_check_refund_is_idempotent(monkeypatch):
             self.updated.append((query, update))
             return SimpleNamespace(matched_count=1, modified_count=1)
 
-    refunds = []
-
-    def fake_refund_create(**kwargs):
-        refunds.append(kwargs)
-        return SimpleNamespace(id="re_signup_check", amount=100, currency="usd")
-
-    monkeypatch.setattr(server.stripe.Refund, "create", fake_refund_create)
     monkeypatch.setattr(server, "db", SimpleNamespace(payment_transactions=PaymentTransactionsCollection(), users=UsersCollection()))
 
     txn = {
@@ -2155,21 +2155,18 @@ def test_signup_card_check_refund_is_idempotent(monkeypatch):
         "session_id": "cs_signup_check",
         "user_id": "user-1",
         "purpose": "signup_card_check",
-        "amount_total": 100,
-        "currency": "usd",
-        "payment_intent": "pi_signup_check",
+        "setup_intent": "seti_signup_check",
+        "payment_method": "pm_signup_check",
     }
 
-    first = asyncio.run(server.apply_signup_card_check_checkout(txn, amount_total=100, currency="usd", session_id="cs_signup_check", payment_intent_id="pi_signup_check"))
-    second = asyncio.run(server.apply_signup_card_check_checkout(txn, amount_total=100, currency="usd", session_id="cs_signup_check", payment_intent_id="pi_signup_check"))
+    first = asyncio.run(server.apply_signup_card_check_checkout(txn, session_id="cs_signup_check", setup_intent_id="seti_signup_check", payment_method_id="pm_signup_check"))
+    second = asyncio.run(server.apply_signup_card_check_checkout(txn, session_id="cs_signup_check", setup_intent_id="seti_signup_check", payment_method_id="pm_signup_check"))
 
-    assert first["refund_status"] == "refunded"
+    assert first["signup_card_check_status"] == "verified"
     assert second["id"] == "txn-card-check"
-    assert len(refunds) == 1
-    assert refunds[0]["payment_intent"] == "pi_signup_check"
-    assert refunds[0]["amount"] == 100
     assert server.db.users.updated[0][1]["$set"]["signup_card_check_status"] == "verified"
-    assert any(update[1]["$set"].get("refund_status") == "refunded" for update in server.db.payment_transactions.updated)
+    assert server.db.users.updated[0][1]["$set"]["signup_card_check_payment_method_id"] == "pm_signup_check"
+    assert any(update[1]["$set"].get("signup_card_check_status") == "verified" for update in server.db.payment_transactions.updated)
 
 
 def test_create_checkout_supports_enterprise_plan(monkeypatch):
