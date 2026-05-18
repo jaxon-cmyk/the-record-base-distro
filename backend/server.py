@@ -12696,6 +12696,108 @@ async def evaluate_stream_awards_for_release(release: dict, owner: dict, *, sour
     return created_awards
 
 
+def build_artist_award_progress(requirement_key: str, requirement: dict, releases: list[dict], earned_keys: set[str]) -> Optional[dict]:
+    if requirement.get("category") != "stream":
+        return None
+    minimum_streams = int(requirement.get("minimum_spotify_streams") or 0)
+    if minimum_streams <= 0:
+        return None
+    matching_releases = [
+        release for release in releases
+        if release_matches_award_kind(release, requirement.get("release_kind"))
+    ]
+    best_release = None
+    best_streams = 0
+    for release in matching_releases:
+        try:
+            streams = int(float(release.get("streams") or 0) or 0)
+        except (TypeError, ValueError):
+            streams = 0
+        if streams > best_streams:
+            best_streams = streams
+            best_release = release
+    return {
+        "key": requirement_key,
+        "label": requirement["label"],
+        "category": requirement.get("category"),
+        "automatic": bool(requirement.get("automatic")),
+        "requirement": format_artist_award_requirement(requirement),
+        "minimum_spotify_streams": minimum_streams,
+        "current_spotify_streams": best_streams,
+        "remaining_spotify_streams": max(0, minimum_streams - best_streams),
+        "progress_percent": min(100, round((best_streams / minimum_streams) * 100, 1)) if minimum_streams else 0,
+        "release_id": (best_release or {}).get("id"),
+        "release_title": (best_release or {}).get("title"),
+        "earned": requirement_key in earned_keys,
+    }
+
+
+async def build_artist_awards_center_for_user(user: dict) -> dict:
+    user_id = str(user.get("_id") or "")
+    user_id_values: list[Any] = [user_id]
+    try:
+        user_id_values.append(ObjectId(user_id))
+    except Exception:
+        pass
+    awards = await db.artist_awards.find(
+        {
+            "$or": [
+                {"user_id": {"$in": user_id_values}},
+                {"recipient_email": (user.get("email") or "").strip().lower()},
+            ],
+            "status": {"$ne": "archived"},
+        },
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(500)
+    releases = await db.releases.find(
+        {
+            "user_id": {"$in": user_id_values},
+            "status": {"$nin": ["deleted", "draft"]},
+        },
+        {"_id": 0, "id": 1, "title": 1, "status": 1, "streams": 1, "tracks": 1, "created_at": 1, "exported_at": 1, "distributed_at": 1},
+    ).to_list(1000)
+    earned_keys = {
+        (award.get("award_key") or "").strip().lower()
+        for award in awards
+        if (award.get("status") or "").strip().lower() in {"eligible", "sent", "accepted", "posted"}
+    }
+    serialized_awards = [serialize_artist_award(award) for award in awards]
+    automatic_progress = [
+        progress for key, requirement in ARTIST_AWARD_REQUIREMENTS.items()
+        if requirement.get("automatic")
+        for progress in [build_artist_award_progress(key, requirement, releases, earned_keys)]
+        if progress
+    ]
+    first_release_requirement = ARTIST_AWARD_REQUIREMENTS.get("first_release_award") or {}
+    has_distribution_release = any((release.get("status") or "").strip().lower() in {"pending_distribution", "distributed"} for release in releases)
+    automatic_progress.insert(0, {
+        "key": "first_release_award",
+        "label": first_release_requirement.get("label", "First Release Award"),
+        "category": "milestone",
+        "automatic": True,
+        "requirement": format_artist_award_requirement(first_release_requirement),
+        "progress_percent": 100 if has_distribution_release or "first_release_award" in earned_keys else 0,
+        "earned": "first_release_award" in earned_keys,
+        "ready": has_distribution_release,
+        "release_title": next((release.get("title") for release in releases if (release.get("status") or "").strip().lower() in {"pending_distribution", "distributed"}), None),
+    })
+    return {
+        "items": serialized_awards,
+        "requirements": [
+            {"key": key, **value, "requirement": format_artist_award_requirement(value)}
+            for key, value in ARTIST_AWARD_REQUIREMENTS.items()
+        ],
+        "progress": automatic_progress,
+        "stats": {
+            "earned_count": len(serialized_awards),
+            "sent_count": len([award for award in serialized_awards if (award.get("email_status") or "").lower() == "sent"]),
+            "posted_count": len([award for award in serialized_awards if (award.get("status") or "").lower() == "posted"]),
+            "release_count": len(releases),
+        },
+        "disclaimer": ARTIST_AWARD_DISCLAIMER,
+    }
+
+
 def normalize_seat_limit(value: Any) -> Optional[int]:
     if value is None or value == "":
         return None
@@ -29815,6 +29917,12 @@ async def scan_first_release_awards_admin(request: Request, limit: int = Query(F
         "message": "First release award scan completed",
         **summary,
     }
+
+
+@api_router.get("/artist-awards/me")
+async def get_my_artist_awards(request: Request):
+    user = await get_current_user(request)
+    return await build_artist_awards_center_for_user(user)
 
 
 @api_router.get("/public/artist-awards/summary")

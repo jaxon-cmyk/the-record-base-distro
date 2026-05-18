@@ -363,6 +363,10 @@ export const dashboardAPI = {
   getStats: (ownedOnly = true) => api.get('/dashboard/stats', { params: { owned_only: ownedOnly } }),
 };
 
+export const awardsAPI = {
+  getMine: () => api.get('/artist-awards/me'),
+};
+
 export const audienceAPI = {
   getPreSaves: (releaseId) => api.get('/audience/pre-saves', { params: { release_id: releaseId } }),
   updatePreSave: (signupId, data) => api.patch(`/audience/pre-saves/${signupId}`, data),
