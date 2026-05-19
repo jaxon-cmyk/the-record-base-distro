@@ -33,11 +33,13 @@ function getDerivedPublicOrigin() {
 }
 
 export function getBackendBaseUrl() {
-  const adminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
+  const appHost =
+    typeof window !== 'undefined' &&
+    ['admin.', 'store.'].some((prefix) => window.location.hostname.toLowerCase().startsWith(prefix));
   const adminBackendUrl = (process.env.REACT_APP_ADMIN_BACKEND_URL || '').trim().replace(/\/$/, '');
   const backendUrl = (process.env.REACT_APP_BACKEND_URL || '').trim().replace(/\/$/, '');
 
-  if (adminHost) {
+  if (appHost) {
     return adminBackendUrl || getWindowLocationOrigin();
   }
 
