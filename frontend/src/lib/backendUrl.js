@@ -21,7 +21,7 @@ function getDerivedPublicOrigin() {
     return getWindowLocationOrigin();
   }
 
-  const appSubdomains = ['admin.', 'portal.', 'support.', 'status.'];
+  const appSubdomains = ['admin.', 'portal.', 'support.', 'status.', 'store.'];
   const matchingSubdomain = appSubdomains.find((prefix) => lowerHost.startsWith(prefix));
   if (!matchingSubdomain) {
     return getWindowLocationOrigin();

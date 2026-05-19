@@ -24,6 +24,7 @@ const statusConfig = {
   owner_review: { label: 'Owner Review', color: 'badge-pending', icon: Clock },
   pending: { label: 'Pending', color: 'badge-pending', icon: Clock },
   approved: { label: 'Approved', color: 'badge-approved', icon: CheckCircle2 },
+  dummy_store_accepted: { label: 'Internal Store Accepted', color: 'badge-pending', icon: Clock },
   pending_distribution: { label: 'Delivered', color: 'badge-pending', icon: Clock },
   distributed: { label: 'Delivered', color: 'badge-approved', icon: CheckCircle2 },
   store_rejected: { label: 'Rejected by Stores', color: 'badge-rejected', icon: XCircle },

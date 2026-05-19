@@ -345,6 +345,7 @@ DEFAULT_CORS_ORIGINS = (
     "https://portal.therecordbase.com",
     "https://support.therecordbase.com",
     "https://status.therecordbase.com",
+    "https://store.therecordbase.com",
     "https://admin.therecordbase.com",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -3213,6 +3214,423 @@ def sanitize_export_code(value: Optional[str]) -> str:
 def sanitize_display_code(value: Optional[str]) -> Optional[str]:
     code = sanitize_export_code(value)
     return code or "Not Assigned"
+
+
+DDEX_PROFILE_NAME = "Generic ERN Readiness"
+DDEX_PACKAGE_PROFILE = "generic_ern_readiness"
+
+
+def _ddex_safe_filename(value: Optional[str], fallback: str = "asset") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "").strip()).strip("-._")
+    return cleaned[:120] or fallback
+
+
+def _ddex_artist_names(release: dict, key: str = "primary_artists") -> list[str]:
+    names: list[str] = []
+    for artist in release.get(f"{key}_full") or []:
+        name = str((artist or {}).get("name") or "").strip()
+        if name:
+            names.append(name)
+    for artist in release.get(key) or []:
+        if isinstance(artist, dict):
+            name = str(artist.get("name") or "").strip()
+        else:
+            name = str(artist or "").strip()
+        if name:
+            names.append(name)
+    return list(dict.fromkeys(names))
+
+
+def _ddex_tracks(release: dict) -> list[dict]:
+    release_title = str(release.get("title") or "Untitled Release").strip()
+    tracks = release.get("tracks") or []
+    if tracks:
+        return tracks
+    return [{
+        "track_number": 1,
+        "title": release_title,
+        "isrc": release.get("isrc"),
+        "audio_path": release.get("audio_path"),
+        "audio_url": release.get("audio_url") or release.get("download_audio_url"),
+        "genre": release.get("genre"),
+        "language": release.get("language"),
+        "explicit": release.get("explicit"),
+        "is_explicit": release.get("is_explicit"),
+    }]
+
+
+def _ddex_track_audio_url(track: dict, release: dict) -> str:
+    existing = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
+    if existing:
+        return existing
+    resolved_track_path = resolve_track_audio_path(str(release.get("id") or ""), track)
+    if resolved_track_path:
+        return build_public_upload_url(resolved_track_path)
+    tracks = release.get("tracks") or []
+    if tracks and track == tracks[0] and resolve_release_audio_path(release):
+        return build_export_audio_url(release)
+    if not tracks and resolve_release_audio_path(release):
+        return build_export_audio_url(release)
+    return ""
+
+
+def _ddex_track_audio_path(track: dict, release: dict) -> Optional[str]:
+    direct = str(track.get("audio_path") or "").strip()
+    if direct and Path(direct).exists():
+        return direct
+    return resolve_track_audio_path(str(release.get("id") or ""), track)
+
+
+def _ddex_track_has_audio(track: dict, release: dict) -> bool:
+    if str(track.get("audio_url") or track.get("download_audio_url") or "").strip():
+        return True
+    return bool(_ddex_track_audio_path(track, release))
+
+
+def _ddex_artwork_url(release: dict) -> str:
+    existing = str(release.get("artwork_url") or release.get("artwork_external_url") or "").strip()
+    if existing:
+        return existing
+    artwork_path = _ddex_artwork_path(release)
+    if artwork_path and Path(artwork_path).exists():
+        return build_export_artwork_url(release)
+    release_id = str(release.get("id") or "").strip()
+    if release_id and get_artwork_file_candidates(release_id):
+        return build_export_artwork_url(release)
+    return ""
+
+
+def _ddex_artwork_path(release: dict) -> Optional[str]:
+    artwork_path = str(release.get("artwork_path") or "").strip()
+    if artwork_path and Path(artwork_path).exists():
+        return artwork_path
+    release_id = str(release.get("id") or "").strip()
+    if not release_id:
+        return None
+    for candidate in get_artwork_file_candidates(release_id):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def build_ddex_readiness(release: dict) -> dict:
+    tracks = _ddex_tracks(release)
+    missing_metadata: list[str] = []
+    missing_assets: list[str] = []
+    missing_codes: list[str] = []
+    blockers: list[str] = []
+    warnings: list[str] = []
+    checklist: list[dict] = []
+
+    def add_check(group: str, key: str, label: str, passed: bool, reason: str = ""):
+        checklist.append({
+            "group": group,
+            "key": key,
+            "label": label,
+            "status": "pass" if passed else "fail",
+            "reason": reason,
+        })
+
+    title = str(release.get("title") or "").strip()
+    primary_artists = _ddex_artist_names(release, "primary_artists")
+    label_name = str(get_release_display_label(release) or "").strip()
+    release_date = str(release.get("release_date") or "").strip()
+    genre = str(release.get("genre") or "").strip()
+    language = str(release.get("language") or "").strip()
+    upc = sanitize_export_code(release.get("upc"))
+    p_line = str(release.get("p_line") or "").strip()
+    c_line = str(release.get("c_line") or "").strip()
+    explicit_value = release.get("is_explicit") if release.get("is_explicit") is not None else release.get("explicit")
+    artwork_path = str(release.get("artwork_path") or "").strip()
+    artwork_url = _ddex_artwork_url(release)
+    moderation_status = str(release.get("moderation_status") or "PENDING").upper()
+
+    metadata_requirements = [
+        ("title", "Release title", bool(title)),
+        ("primary_artist", "Primary artist", bool(primary_artists)),
+        ("genre", "Genre", bool(genre)),
+        ("language", "Language", bool(language)),
+        ("release_date", "Release date", bool(release_date)),
+        ("label_name", "Label name", bool(label_name)),
+        ("p_line", "P-line", bool(p_line)),
+        ("c_line", "C-line", bool(c_line)),
+        ("explicit", "Explicit content flag", explicit_value is not None),
+    ]
+    for key, label, passed in metadata_requirements:
+        add_check("metadata", key, label, passed)
+        if not passed:
+            missing_metadata.append(label)
+
+    add_check("codes", "upc", "UPC", bool(upc))
+    if not upc:
+        missing_codes.append("UPC")
+
+    add_check("assets", "artwork", "Artwork file or URL", bool(artwork_path or artwork_url))
+    if not (artwork_path or artwork_url):
+        missing_assets.append("Artwork")
+
+    for index, track in enumerate(tracks, start=1):
+        track_number = int(track.get("track_number") or index)
+        track_title = str(track.get("title") or "").strip()
+        track_isrc = sanitize_export_code(track.get("isrc") or (release.get("isrc") if len(tracks) == 1 else ""))
+        track_has_audio = _ddex_track_has_audio(track, release)
+        title_key = f"track_{track_number}_title"
+        isrc_key = f"track_{track_number}_isrc"
+        audio_key = f"track_{track_number}_audio"
+        add_check("tracks", title_key, f"Track {track_number} title", bool(track_title))
+        add_check("codes", isrc_key, f"Track {track_number} ISRC", bool(track_isrc))
+        add_check("assets", audio_key, f"Track {track_number} audio", track_has_audio)
+        if not track_title:
+            missing_metadata.append(f"Track {track_number} title")
+        if not track_isrc:
+            missing_codes.append(f"Track {track_number} ISRC")
+        if not track_has_audio:
+            missing_assets.append(f"Track {track_number} audio")
+
+    if moderation_status in {"FLAGGED", "FAILED"}:
+        blockers.append(release.get("moderation_reason") or "Release moderation has not cleared.")
+    elif moderation_status not in {"CLEARED", "APPROVED"}:
+        warnings.append("Moderation has not fully cleared yet.")
+
+    status = "ready"
+    if blockers:
+        status = "blocked_by_qc"
+    elif missing_assets:
+        status = "missing_assets"
+    elif missing_codes:
+        status = "needs_codes"
+    elif missing_metadata:
+        status = "missing_metadata"
+
+    return {
+        "status": status,
+        "profile": DDEX_PROFILE_NAME,
+        "package_eligible": status == "ready",
+        "missing_metadata": list(dict.fromkeys(missing_metadata)),
+        "missing_assets": list(dict.fromkeys(missing_assets)),
+        "missing_codes": list(dict.fromkeys(missing_codes)),
+        "blockers": blockers,
+        "warnings": warnings,
+        "checklist": checklist,
+        "summary": {
+            "track_count": len(tracks),
+            "isrc_count": len([
+                track
+                for track in tracks
+                if sanitize_export_code(track.get("isrc") or (release.get("isrc") if len(tracks) == 1 else ""))
+            ]),
+            "moderation_status": moderation_status,
+        },
+    }
+
+
+def build_ddex_preview_payload(release: dict, readiness: Optional[dict] = None) -> dict:
+    readiness = readiness or build_ddex_readiness(release)
+    tracks = _ddex_tracks(release)
+    label_name = str(get_release_display_label(release) or "The Record Base").strip()
+    primary_artists = _ddex_artist_names(release, "primary_artists")
+    featured_artists = _ddex_artist_names(release, "featured_artists")
+    resources = []
+    for index, track in enumerate(tracks, start=1):
+        track_number = int(track.get("track_number") or index)
+        resources.append({
+            "resource_reference": f"A{track_number}",
+            "track_number": track_number,
+            "title": str(track.get("title") or release.get("title") or "").strip(),
+            "isrc": sanitize_export_code(track.get("isrc") or (release.get("isrc") if len(tracks) == 1 else "")),
+            "audio_url": _ddex_track_audio_url(track, release),
+            "artists": _ddex_artist_names(track, "artists") or primary_artists,
+            "featured_artists": _ddex_artist_names(track, "featured_artists") or featured_artists,
+            "genre": str(track.get("genre") or release.get("genre") or "").strip(),
+            "language": str(track.get("language") or release.get("language") or "").strip(),
+            "explicit": bool(track.get("is_explicit") if track.get("is_explicit") is not None else track.get("explicit") if track.get("explicit") is not None else release.get("is_explicit") or release.get("explicit")),
+        })
+    return {
+        "profile": DDEX_PROFILE_NAME,
+        "profile_key": DDEX_PACKAGE_PROFILE,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "readiness": readiness,
+        "release": {
+            "id": release.get("id"),
+            "title": str(release.get("title") or "").strip(),
+            "upc": sanitize_export_code(release.get("upc")),
+            "release_date": release.get("release_date"),
+            "label_name": label_name,
+            "p_line": release.get("p_line"),
+            "c_line": release.get("c_line"),
+            "primary_artists": primary_artists,
+            "featured_artists": featured_artists,
+            "genre": release.get("genre"),
+            "language": release.get("language"),
+            "explicit": bool(release.get("is_explicit") if release.get("is_explicit") is not None else release.get("explicit")),
+            "artwork_url": _ddex_artwork_url(release),
+            "resources": resources,
+            "deal": {
+                "territories": str(release.get("territories") or "Worldwide").strip() or "Worldwide",
+                "commercial_model": "SubscriptionModelAndPayAsYouGoModel",
+                "usage": "OnDemandStream",
+                "note": "Internal readiness placeholder. Partner-specific deal terms must be configured before live delivery.",
+            },
+        },
+    }
+
+
+def build_ddex_xml(release: dict, preview: Optional[dict] = None) -> str:
+    preview = preview or build_ddex_preview_payload(release)
+    release_payload = preview["release"]
+    root = ET.Element("NewReleaseMessage", {
+        "xmlns": "http://ddex.net/xml/ern/43",
+        "MessageSchemaVersionId": "ern/43",
+        "LanguageAndScriptCode": "en",
+    })
+    header = ET.SubElement(root, "MessageHeader")
+    ET.SubElement(header, "MessageThreadId").text = str(release.get("id") or "")
+    ET.SubElement(header, "MessageId").text = f"TRB-{uuid.uuid4()}"
+    ET.SubElement(header, "MessageCreatedDateTime").text = preview["generated_at"]
+    sender = ET.SubElement(header, "MessageSender")
+    ET.SubElement(sender, "PartyName").text = "The Record Base"
+    recipient = ET.SubElement(header, "MessageRecipient")
+    ET.SubElement(recipient, "PartyName").text = DDEX_PROFILE_NAME
+
+    resource_list = ET.SubElement(root, "ResourceList")
+    for resource in release_payload["resources"]:
+        sound_recording = ET.SubElement(resource_list, "SoundRecording")
+        ET.SubElement(sound_recording, "ResourceReference").text = resource["resource_reference"]
+        ET.SubElement(sound_recording, "ISRC").text = resource["isrc"]
+        title = ET.SubElement(sound_recording, "ReferenceTitle")
+        ET.SubElement(title, "TitleText").text = resource["title"]
+        ET.SubElement(sound_recording, "Duration").text = ""
+        ET.SubElement(sound_recording, "ParentalWarningType").text = "Explicit" if resource["explicit"] else "NotExplicit"
+        for artist_name in resource["artists"]:
+            artist = ET.SubElement(sound_recording, "DisplayArtist")
+            ET.SubElement(artist, "PartyName").text = artist_name
+            ET.SubElement(artist, "ArtistRole").text = "MainArtist"
+        technical = ET.SubElement(sound_recording, "TechnicalDetails")
+        ET.SubElement(technical, "File").text = resource["audio_url"]
+
+    release_list = ET.SubElement(root, "ReleaseList")
+    release_el = ET.SubElement(release_list, "Release")
+    ET.SubElement(release_el, "ReleaseReference").text = "R0"
+    ET.SubElement(release_el, "ICPN").text = release_payload["upc"]
+    title = ET.SubElement(release_el, "ReferenceTitle")
+    ET.SubElement(title, "TitleText").text = release_payload["title"]
+    ET.SubElement(release_el, "ReleaseType").text = "Single" if len(release_payload["resources"]) == 1 else "Album"
+    ET.SubElement(release_el, "OriginalReleaseDate").text = str(release_payload.get("release_date") or "")
+    for artist_name in release_payload["primary_artists"]:
+        artist = ET.SubElement(release_el, "DisplayArtist")
+        ET.SubElement(artist, "PartyName").text = artist_name
+        ET.SubElement(artist, "ArtistRole").text = "MainArtist"
+    ET.SubElement(release_el, "LabelName").text = release_payload["label_name"]
+    ET.SubElement(release_el, "PLine").text = str(release_payload.get("p_line") or "")
+    ET.SubElement(release_el, "CLine").text = str(release_payload.get("c_line") or "")
+    resource_group = ET.SubElement(release_el, "ResourceGroup")
+    for resource in release_payload["resources"]:
+        resource_ref = ET.SubElement(resource_group, "ResourceGroupContentItem")
+        ET.SubElement(resource_ref, "ReleaseResourceReference").text = resource["resource_reference"]
+
+    deal_list = ET.SubElement(root, "DealList")
+    release_deal = ET.SubElement(deal_list, "ReleaseDeal")
+    ET.SubElement(release_deal, "DealReleaseReference").text = "R0"
+    deal = ET.SubElement(release_deal, "Deal")
+    terms = ET.SubElement(deal, "DealTerms")
+    ET.SubElement(terms, "TerritoryCode").text = release_payload["deal"]["territories"]
+    ET.SubElement(terms, "CommercialModelType").text = release_payload["deal"]["commercial_model"]
+    ET.SubElement(terms, "UseType").text = release_payload["deal"]["usage"]
+    ET.SubElement(terms, "ValidityPeriod").text = "Partner-specific delivery terms pending."
+
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
+
+
+def build_ddex_manifest(release: dict, preview: dict, xml_filename: str = "release.xml") -> dict:
+    files = [{"path": xml_filename, "type": "xml", "available": True}]
+    artwork_path = _ddex_artwork_path(release)
+    if artwork_path:
+        artwork_file = Path(artwork_path)
+        files.append({
+            "path": f"assets/artwork/{_ddex_safe_filename(artwork_file.name, 'artwork')}",
+            "type": "artwork",
+            "available": artwork_file.exists(),
+        })
+    for index, track in enumerate(_ddex_tracks(release), start=1):
+        track_path = _ddex_track_audio_path(track, release)
+        track_title = str(track.get("title") or release.get("title") or f"track-{index}")
+        if track_path:
+            source = Path(track_path)
+            ext = source.suffix or ".wav"
+            files.append({
+                "path": f"assets/audio/{index:02d}-{_ddex_safe_filename(track_title, f'track-{index}')}{ext}",
+                "type": "audio",
+                "available": source.exists(),
+            })
+    return {
+        "profile": DDEX_PROFILE_NAME,
+        "generated_at": preview["generated_at"],
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "readiness_status": preview["readiness"]["status"],
+        "delivery_destination": None,
+        "files": files,
+    }
+
+
+async def log_ddex_generation(release: dict, user: dict, artifact_type: str, readiness: dict):
+    now = datetime.now(timezone.utc).isoformat()
+    await db.ddex_package_logs.insert_one({
+        "id": str(uuid.uuid4()),
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "generated_by_user_id": str(user.get("_id") or ""),
+        "generated_by": user.get("name") or user.get("email") or "Admin",
+        "generated_at": now,
+        "profile": DDEX_PROFILE_NAME,
+        "profile_key": DDEX_PACKAGE_PROFILE,
+        "artifact_type": artifact_type,
+        "validation_status": readiness.get("status"),
+        "error_count": len(readiness.get("blockers") or []) + len(readiness.get("missing_metadata") or []) + len(readiness.get("missing_assets") or []) + len(readiness.get("missing_codes") or []),
+        "warning_count": len(readiness.get("warnings") or []),
+        "delivery_destination": None,
+    })
+
+
+def build_dummy_store_delivery_doc(release: dict, user: dict, preview: dict) -> dict:
+    readiness = preview.get("readiness") or build_ddex_readiness(release)
+    manifest = preview.get("manifest") or build_ddex_manifest(release, preview)
+    xml_snapshot = preview.get("xml") or build_ddex_xml(release, preview)
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "id": str(uuid.uuid4()),
+        "release_id": release.get("id"),
+        "release_title": release.get("title") or "Untitled Release",
+        "artist_name": ", ".join(_ddex_artist_names(release, "primary_artists")) or "Artist not set",
+        "upc": sanitize_export_code(release.get("upc")),
+        "isrc_count": readiness.get("summary", {}).get("isrc_count", 0),
+        "track_count": readiness.get("summary", {}).get("track_count", len(_ddex_tracks(release))),
+        "ddex_profile": DDEX_PROFILE_NAME,
+        "xml_snapshot": xml_snapshot,
+        "manifest_snapshot": manifest,
+        "readiness_snapshot": readiness,
+        "release_snapshot": preview.get("release") or {},
+        "status": "received",
+        "rejection_reason": None,
+        "created_at": now,
+        "updated_at": now,
+        "reviewed_at": None,
+        "reviewed_by": None,
+        "sent_by_user_id": str(user.get("_id") or ""),
+        "sent_by": user.get("name") or user.get("email") or "Admin",
+    }
+
+
+def serialize_dummy_store_delivery(delivery: dict, include_snapshots: bool = False) -> dict:
+    serialized = _json_safe_value(dict(delivery))
+    serialized.pop("_id", None)
+    if not include_snapshots:
+        serialized.pop("xml_snapshot", None)
+        serialized.pop("manifest_snapshot", None)
+        serialized.pop("readiness_snapshot", None)
+        serialized.pop("release_snapshot", None)
+    return serialized
 
 
 def get_release_display_label(release: dict) -> str:
@@ -31054,6 +31472,359 @@ async def export_pending_releases(request: Request):
             }
         serialized.append(item)
     return serialized
+
+
+@api_router.get("/admin/ddex/releases")
+async def admin_ddex_releases(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    releases = await db.releases.find(
+        {"status": {"$in": ["pending", "approved", "dummy_store_accepted", "store_rejected"]}, "distribution_mode": {"$ne": "video"}},
+        {"_id": 0},
+    ).sort([("updated_at", -1), ("created_at", -1)]).to_list(1000)
+    logs = await db.ddex_package_logs.find({}, {"_id": 0}).sort("generated_at", -1).to_list(2000)
+    dummy_deliveries = await db.dummy_store_deliveries.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    latest_log_by_release: dict[str, dict] = {}
+    for log in logs:
+        release_id = str(log.get("release_id") or "")
+        if release_id and release_id not in latest_log_by_release:
+            latest_log_by_release[release_id] = log
+    latest_dummy_delivery_by_release: dict[str, dict] = {}
+    for delivery in dummy_deliveries:
+        release_id = str(delivery.get("release_id") or "")
+        if release_id and release_id not in latest_dummy_delivery_by_release:
+            latest_dummy_delivery_by_release[release_id] = serialize_dummy_store_delivery(delivery)
+
+    items = []
+    status_counts = {
+        "ready": 0,
+        "missing_metadata": 0,
+        "missing_assets": 0,
+        "blocked_by_qc": 0,
+        "needs_codes": 0,
+    }
+    for release in releases:
+        release = await reclaim_release_audio_links(release)
+        readiness = build_ddex_readiness(release)
+        status_counts[readiness["status"]] = status_counts.get(readiness["status"], 0) + 1
+        serialized = serialize_release(release)
+        tracks = _ddex_tracks(release)
+        items.append({
+            "id": serialized.get("id"),
+            "title": serialized.get("title"),
+            "artist": ", ".join(_ddex_artist_names(release, "primary_artists")) or "Artist not set",
+            "release_date": serialized.get("release_date"),
+            "status": serialized.get("status"),
+            "upc": sanitize_display_code(release.get("upc")),
+            "isrc_count": readiness.get("summary", {}).get("isrc_count", 0),
+            "track_count": len(tracks),
+            "moderation_status": release.get("moderation_status") or "PENDING",
+            "readiness": readiness,
+            "latest_package_log": latest_log_by_release.get(str(release.get("id") or "")),
+            "latest_dummy_store_delivery": latest_dummy_delivery_by_release.get(str(release.get("id") or "")),
+        })
+
+    return {
+        "profile": DDEX_PROFILE_NAME,
+        "summary": {
+            "total": len(items),
+            "ready": status_counts.get("ready", 0),
+            "missing_metadata": status_counts.get("missing_metadata", 0),
+            "missing_assets": status_counts.get("missing_assets", 0),
+            "blocked_by_qc": status_counts.get("blocked_by_qc", 0),
+            "needs_codes": status_counts.get("needs_codes", 0),
+            "packages_generated": len(logs),
+            "dummy_store_deliveries": len(dummy_deliveries),
+        },
+        "releases": items,
+    }
+
+
+@api_router.get("/admin/ddex/releases/{release_id}/readiness")
+async def admin_ddex_release_readiness(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = await reclaim_release_audio_links(release)
+    return {
+        "release": serialize_release(release),
+        "readiness": build_ddex_readiness(release),
+    }
+
+
+@api_router.post("/admin/ddex/releases/{release_id}/send-dummy-store")
+async def admin_ddex_send_dummy_store(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = await reclaim_release_audio_links(release)
+    readiness = build_ddex_readiness(release)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail="This release is not DDEX package-ready yet.")
+
+    preview = build_ddex_preview_payload(release, readiness)
+    preview["xml"] = build_ddex_xml(release, preview)
+    preview["manifest"] = build_ddex_manifest(release, preview)
+    delivery_doc = build_dummy_store_delivery_doc(release, user, preview)
+    await db.dummy_store_deliveries.insert_one(delivery_doc)
+    await log_ddex_generation(release, user, "dummy_store_delivery", readiness)
+    await log_activity_event(
+        action="dummy_store_delivery_created",
+        message=f'Sent "{release.get("title", "Untitled Release")}" to TRB Dummy Store.',
+        actor=user,
+        release=release,
+        metadata={"delivery_id": delivery_doc["id"], "status": "received"},
+    )
+    return {
+        "message": "Release sent to TRB Dummy Store",
+        "delivery": serialize_dummy_store_delivery(delivery_doc, include_snapshots=True),
+    }
+
+
+@api_router.post("/admin/ddex/releases/{release_id}/preview")
+async def admin_ddex_release_preview(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = await reclaim_release_audio_links(release)
+    readiness = build_ddex_readiness(release)
+    preview = build_ddex_preview_payload(release, readiness)
+    preview["xml"] = build_ddex_xml(release, preview)
+    preview["manifest"] = build_ddex_manifest(release, preview)
+    await log_ddex_generation(release, user, "preview", readiness)
+    return preview
+
+
+@api_router.get("/admin/ddex/releases/{release_id}/xml")
+async def admin_ddex_release_xml(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = await reclaim_release_audio_links(release)
+    readiness = build_ddex_readiness(release)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail="This release is not DDEX package-ready yet. Generate a preview to review validation issues.")
+    preview = build_ddex_preview_payload(release, readiness)
+    xml_content = build_ddex_xml(release, preview)
+    await log_ddex_generation(release, user, "xml", readiness)
+    filename = f"{_ddex_safe_filename(release.get('title'), 'release')}-ddex.xml"
+    return Response(
+        content=xml_content,
+        media_type="application/xml",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@api_router.get("/admin/ddex/releases/{release_id}/package.zip")
+async def admin_ddex_release_package(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = await reclaim_release_audio_links(release)
+    readiness = build_ddex_readiness(release)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail="This release is not DDEX package-ready yet. Generate a preview to review validation issues.")
+    preview = build_ddex_preview_payload(release, readiness)
+    xml_content = build_ddex_xml(release, preview)
+    manifest = build_ddex_manifest(release, preview)
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("release.xml", xml_content)
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+        artwork_path = _ddex_artwork_path(release)
+        if artwork_path and Path(artwork_path).exists():
+            artwork_file = Path(artwork_path)
+            archive.write(artwork_file, arcname=f"assets/artwork/{_ddex_safe_filename(artwork_file.name, 'artwork')}")
+
+        for index, track in enumerate(_ddex_tracks(release), start=1):
+            track_path = _ddex_track_audio_path(track, release)
+            if not track_path or not Path(track_path).exists():
+                continue
+            source = Path(track_path)
+            track_title = str(track.get("title") or release.get("title") or f"track-{index}")
+            archive.write(
+                source,
+                arcname=f"assets/audio/{index:02d}-{_ddex_safe_filename(track_title, f'track-{index}')}{source.suffix or '.wav'}",
+            )
+
+    await log_ddex_generation(release, user, "package_zip", readiness)
+    filename = f"{_ddex_safe_filename(release.get('title'), 'release')}-ddex-package.zip"
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@api_router.get("/dummy-store/deliveries")
+async def dummy_store_deliveries(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    deliveries = await db.dummy_store_deliveries.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    status_counts = {"received": 0, "reviewing": 0, "accepted": 0, "rejected": 0}
+    items = []
+    for delivery in deliveries:
+        status = str(delivery.get("status") or "received")
+        status_counts[status] = status_counts.get(status, 0) + 1
+        items.append(serialize_dummy_store_delivery(delivery))
+    return {
+        "summary": {
+            "total": len(items),
+            **status_counts,
+        },
+        "deliveries": items,
+    }
+
+
+@api_router.get("/dummy-store/deliveries/{delivery_id}")
+async def dummy_store_delivery_detail(delivery_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Dummy store delivery not found")
+    return serialize_dummy_store_delivery(delivery, include_snapshots=True)
+
+
+@api_router.post("/dummy-store/deliveries/{delivery_id}/reviewing")
+async def dummy_store_mark_delivery_reviewing(delivery_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Dummy store delivery not found")
+    if delivery.get("status") not in {None, "received", "reviewing"}:
+        return {"message": "Dummy store delivery already reviewed", "delivery": serialize_dummy_store_delivery(delivery, include_snapshots=True)}
+
+    now = datetime.now(timezone.utc).isoformat()
+    reviewed_by = user.get("name") or user.get("email") or "Admin"
+    update_fields = {
+        "status": "reviewing",
+        "reviewed_by": delivery.get("reviewed_by") or reviewed_by,
+        "updated_at": now,
+    }
+    await db.dummy_store_deliveries.update_one({"id": delivery_id}, {"$set": update_fields})
+    return {
+        "message": "Dummy store delivery marked reviewing",
+        "delivery": serialize_dummy_store_delivery({**delivery, **update_fields}, include_snapshots=True),
+    }
+
+
+@api_router.post("/dummy-store/deliveries/{delivery_id}/accept")
+async def dummy_store_accept_delivery(delivery_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Dummy store delivery not found")
+    if delivery.get("status") == "accepted":
+        return {"message": "Dummy store delivery already accepted", "delivery": serialize_dummy_store_delivery(delivery, include_snapshots=True)}
+
+    now = datetime.now(timezone.utc).isoformat()
+    reviewed_by = user.get("name") or user.get("email") or "Admin"
+    update_fields = {
+        "status": "accepted",
+        "rejection_reason": None,
+        "reviewed_at": now,
+        "reviewed_by": reviewed_by,
+        "updated_at": now,
+    }
+    await db.dummy_store_deliveries.update_one({"id": delivery_id}, {"$set": update_fields})
+    release_id = delivery.get("release_id")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0}) if release_id else None
+    if release:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "status": "dummy_store_accepted",
+                "dummy_store_delivery_id": delivery_id,
+                "dummy_store_accepted_at": now,
+                "dummy_store_accepted_by": reviewed_by,
+                "updated_at": now,
+            }},
+        )
+        await log_activity_event(
+            action="dummy_store_delivery_accepted",
+            message=f'TRB Dummy Store accepted "{release.get("title", "Untitled Release")}".',
+            actor=user,
+            release={**release, "status": "dummy_store_accepted"},
+            metadata={"delivery_id": delivery_id, "status": "accepted"},
+        )
+
+    updated_delivery = {**delivery, **update_fields}
+    return {"message": "Dummy store delivery accepted", "delivery": serialize_dummy_store_delivery(updated_delivery, include_snapshots=True)}
+
+
+@api_router.post("/dummy-store/deliveries/{delivery_id}/reject")
+async def dummy_store_reject_delivery(delivery_id: str, payload: RejectReleaseRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
+    if not delivery:
+        raise HTTPException(status_code=404, detail="Dummy store delivery not found")
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Rejection reason is required")
+
+    now = datetime.now(timezone.utc).isoformat()
+    reviewed_by = user.get("name") or user.get("email") or "Admin"
+    update_fields = {
+        "status": "rejected",
+        "rejection_reason": reason,
+        "reviewed_at": now,
+        "reviewed_by": reviewed_by,
+        "updated_at": now,
+    }
+    await db.dummy_store_deliveries.update_one({"id": delivery_id}, {"$set": update_fields})
+    release_id = delivery.get("release_id")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0}) if release_id else None
+    if release:
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "status": "store_rejected",
+                "store_rejection_reason": reason,
+                "store_rejected_at": now,
+                "store_rejected_by": user.get("_id"),
+                "dummy_store_delivery_id": delivery_id,
+                "updated_at": now,
+            }},
+        )
+        await _delete_internal_approved_catalog_entries(release_id)
+        await _delete_chromaprint_catalog_entries(release_id)
+        await log_activity_event(
+            action="dummy_store_delivery_rejected",
+            message=f'TRB Dummy Store rejected "{release.get("title", "Untitled Release")}".',
+            actor=user,
+            release={**release, "status": "store_rejected", "store_rejection_reason": reason},
+            metadata={"delivery_id": delivery_id, "status": "rejected", "reason": reason},
+        )
+
+    updated_delivery = {**delivery, **update_fields}
+    return {"message": "Dummy store delivery rejected", "delivery": serialize_dummy_store_delivery(updated_delivery, include_snapshots=True)}
 
 
 @api_router.post("/admin/releases/{release_id}/mark-distributed")

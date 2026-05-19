@@ -90,6 +90,7 @@ import ArtistWebsite from "./pages/ArtistWebsite";
 import ArtistSolutions from "./pages/solutions/Artist";
 import LabelSolutions from "./pages/solutions/Label";
 import ManagerSolutions from "./pages/solutions/Manager";
+import DummyStoreDashboard from "./pages/DummyStoreDashboard";
 
 // Admin Pages
 import AdminQueue from "./pages/admin/Queue";
@@ -102,6 +103,7 @@ import AdminPartners from "./pages/admin/Partners";
 import AdminTickets from "./pages/admin/Tickets";
 import AdminHelpArticles from "./pages/admin/HelpArticles";
 import AdminExport from "./pages/admin/Export";
+import AdminDDEX from "./pages/admin/DDEX";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
 import AdminSiteStaff from "./pages/admin/SiteStaff";
@@ -146,10 +148,14 @@ function HomeRoute() {
   const isStatusHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('status.');
+  const isStoreHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('store.');
 
   if (isPortalHost) return <Navigate to="/overview" replace />;
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
+  if (isStoreHost) return <Navigate to="/dummy-store" replace />;
   return <Home />;
 }
 
@@ -158,6 +164,9 @@ function HostGate({ children }) {
   const isAdminHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('admin.');
+  const isStoreHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('store.');
 
   if (isAdminHost) {
     const allowed =
@@ -169,6 +178,20 @@ function HostGate({ children }) {
 
     if (!allowed) {
       return <Navigate to="/login" replace />;
+    }
+  }
+
+  if (isStoreHost) {
+    const allowed =
+      location.pathname === '/login' ||
+      location.pathname === '/forgot-password' ||
+      location.pathname === '/reset-password' ||
+      location.pathname === '/dummy-store' ||
+      location.pathname === '/store' ||
+      location.pathname === '/';
+
+    if (!allowed) {
+      return <Navigate to="/dummy-store" replace />;
     }
   }
 
@@ -288,6 +311,12 @@ function App() {
           <Route path="/product-suite" element={<ProductSuite />} />
           <Route path="/roadmap" element={<Roadmap />} />
           <Route path="/stores" element={<Stores />} />
+          <Route path="/store" element={<Navigate to="/dummy-store" replace />} />
+          <Route path="/dummy-store" element={
+            <AdminRoute requiredRoles={adminPanelRoles.ddex}>
+              <DummyStoreDashboard />
+            </AdminRoute>
+          } />
           <Route path="/delivery" element={<Navigate to="/stores" replace />} />
           <Route path="/dsp-delivery" element={<Navigate to="/stores" replace />} />
           <Route path="/demo" element={<PublicDemo />} />
@@ -577,6 +606,11 @@ function App() {
           <Route path="/admin/export" element={
             <AdminRoute requiredRoles={adminPanelRoles.export}>
               <AdminExport />
+            </AdminRoute>
+          } />
+          <Route path="/admin/ddex" element={
+            <AdminRoute requiredRoles={adminPanelRoles.ddex}>
+              <AdminDDEX />
             </AdminRoute>
           } />
           <Route path="/admin/special-access" element={

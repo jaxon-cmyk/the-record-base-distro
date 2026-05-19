@@ -48,6 +48,7 @@ const adminNavItems = [
   { path: '/admin/billing', label: 'Billing', roles: adminPanelRoles.billing, icon: CreditCard, group: 'Finance' },
   { path: '/admin/takedowns', label: 'Takedowns', roles: adminPanelRoles.takedowns, group: 'Operations' },
   { path: '/admin/export', label: 'Export', roles: adminPanelRoles.export, group: 'Operations' },
+  { path: '/admin/ddex', label: 'DDEX', roles: adminPanelRoles.ddex, icon: FileText, group: 'Operations' },
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess, group: 'Operations' },
   { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics, group: 'Operations' },
   { path: '/admin/partners', label: 'Plans', roles: adminPanelRoles.partners, group: 'Publishing' },

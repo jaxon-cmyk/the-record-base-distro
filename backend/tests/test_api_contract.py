@@ -87,6 +87,139 @@ def test_sanitize_export_code_treats_placeholders_as_missing():
     assert server.sanitize_display_code("Not Assigned") == "Not Assigned"
 
 
+def test_ddex_readiness_returns_ready_for_complete_release():
+    release = {
+        "id": "release-ready",
+        "title": "Ready Song",
+        "primary_artists": ["TRB Artist"],
+        "genre": "Christian",
+        "language": "EN",
+        "release_date": "2026-05-18",
+        "label_name": "The Record Base",
+        "p_line": "2026 The Record Base",
+        "c_line": "2026 The Record Base",
+        "explicit": False,
+        "upc": "123456789012",
+        "moderation_status": "CLEARED",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Ready Song",
+                "isrc": "QZTB32668768",
+                "audio_url": "https://cdn.example.com/audio.wav",
+            }
+        ],
+    }
+
+    readiness = server.build_ddex_readiness(release)
+
+    assert readiness["status"] == "ready"
+    assert readiness["package_eligible"] is True
+    assert readiness["missing_metadata"] == []
+    assert readiness["missing_assets"] == []
+    assert readiness["missing_codes"] == []
+
+
+def test_ddex_readiness_prioritizes_missing_assets_and_codes():
+    release = {
+        "id": "release-missing",
+        "title": "Missing Song",
+        "primary_artists": ["TRB Artist"],
+        "genre": "Christian",
+        "language": "EN",
+        "release_date": "2026-05-18",
+        "label_name": "The Record Base",
+        "p_line": "2026 The Record Base",
+        "c_line": "2026 The Record Base",
+        "explicit": False,
+        "moderation_status": "CLEARED",
+        "tracks": [{"track_number": 1, "title": "Missing Song"}],
+    }
+
+    readiness = server.build_ddex_readiness(release)
+
+    assert readiness["status"] == "missing_assets"
+    assert "Artwork" in readiness["missing_assets"]
+    assert "Track 1 audio" in readiness["missing_assets"]
+    assert "UPC" in readiness["missing_codes"]
+    assert "Track 1 ISRC" in readiness["missing_codes"]
+
+
+def test_ddex_xml_generation_does_not_mutate_release_status():
+    release = {
+        "id": "release-xml",
+        "title": "XML Song",
+        "status": "approved",
+        "primary_artists": ["TRB Artist"],
+        "genre": "Christian",
+        "language": "EN",
+        "release_date": "2026-05-18",
+        "label_name": "The Record Base",
+        "p_line": "2026 The Record Base",
+        "c_line": "2026 The Record Base",
+        "explicit": False,
+        "upc": "123456789012",
+        "moderation_status": "CLEARED",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "XML Song",
+                "isrc": "QZTB32668768",
+                "audio_url": "https://cdn.example.com/audio.wav",
+            }
+        ],
+    }
+
+    xml = server.build_ddex_xml(release)
+
+    assert release["status"] == "approved"
+    assert "NewReleaseMessage" in xml
+    assert "XML Song" in xml
+
+
+def test_dummy_store_delivery_doc_keeps_release_export_state_untouched():
+    release = {
+        "id": "release-dummy",
+        "title": "Dummy Store Song",
+        "status": "approved",
+        "is_exported": False,
+        "primary_artists": ["TRB Artist"],
+        "genre": "Christian",
+        "language": "EN",
+        "release_date": "2026-05-18",
+        "label_name": "The Record Base",
+        "p_line": "2026 The Record Base",
+        "c_line": "2026 The Record Base",
+        "explicit": False,
+        "upc": "123456789012",
+        "moderation_status": "CLEARED",
+        "artwork_url": "https://cdn.example.com/artwork.jpg",
+        "tracks": [
+            {
+                "track_number": 1,
+                "title": "Dummy Store Song",
+                "isrc": "QZTB32668768",
+                "audio_url": "https://cdn.example.com/audio.wav",
+            }
+        ],
+    }
+    readiness = server.build_ddex_readiness(release)
+    preview = server.build_ddex_preview_payload(release, readiness)
+    preview["xml"] = server.build_ddex_xml(release, preview)
+    preview["manifest"] = server.build_ddex_manifest(release, preview)
+
+    delivery = server.build_dummy_store_delivery_doc(release, {"_id": "admin-1", "name": "Admin"}, preview)
+
+    assert delivery["status"] == "received"
+    assert delivery["release_id"] == "release-dummy"
+    assert delivery["xml_snapshot"]
+    assert delivery["manifest_snapshot"]["files"][0]["path"] == "release.xml"
+    assert release["status"] == "approved"
+    assert release["is_exported"] is False
+
+
 def test_song_metadata_import_keeps_not_assigned_rows_from_overwriting_isrc(monkeypatch):
     class FakeCursor:
         def __init__(self, items):

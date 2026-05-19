@@ -35,6 +35,7 @@ const statusLabels = {
   owner_review: 'Owner Review',
   pending: 'Pending',
   approved: 'Approved',
+  dummy_store_accepted: 'Dummy Store Accepted',
   pending_distribution: 'Pending Distribution',
   distributed: 'Distributed',
   store_rejected: 'Rejected by Stores',
