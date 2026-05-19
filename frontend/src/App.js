@@ -155,8 +155,24 @@ function HomeRoute() {
   if (isPortalHost) return <Navigate to="/overview" replace />;
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
-  if (isStoreHost) return <Navigate to="/dummy-store" replace />;
+  if (isStoreHost) return <Navigate to="/stores" replace />;
   return <Home />;
+}
+
+function StoreRoute() {
+  const isStoreHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('store.');
+
+  if (isStoreHost) {
+    return (
+      <AdminRoute requiredRoles={adminPanelRoles.ddex}>
+        <DummyStoreDashboard />
+      </AdminRoute>
+    );
+  }
+
+  return <Stores />;
 }
 
 function HostGate({ children }) {
@@ -188,10 +204,11 @@ function HostGate({ children }) {
       location.pathname === '/reset-password' ||
       location.pathname === '/dummy-store' ||
       location.pathname === '/store' ||
+      location.pathname === '/stores' ||
       location.pathname === '/';
 
     if (!allowed) {
-      return <Navigate to="/dummy-store" replace />;
+      return <Navigate to="/stores" replace />;
     }
   }
 
@@ -310,8 +327,8 @@ function App() {
           <Route path="/contact" element={<Contact />} />
           <Route path="/product-suite" element={<ProductSuite />} />
           <Route path="/roadmap" element={<Roadmap />} />
-          <Route path="/stores" element={<Stores />} />
-          <Route path="/store" element={<Navigate to="/dummy-store" replace />} />
+          <Route path="/stores" element={<StoreRoute />} />
+          <Route path="/store" element={<Navigate to="/stores" replace />} />
           <Route path="/dummy-store" element={
             <AdminRoute requiredRoles={adminPanelRoles.ddex}>
               <DummyStoreDashboard />
