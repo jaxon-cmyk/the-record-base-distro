@@ -104,6 +104,7 @@ import AdminTickets from "./pages/admin/Tickets";
 import AdminHelpArticles from "./pages/admin/HelpArticles";
 import AdminExport from "./pages/admin/Export";
 import AdminDDEX from "./pages/admin/DDEX";
+import AdminDDEXTestCreator from "./pages/admin/DDEXTestCreator";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
 import AdminSiteStaff from "./pages/admin/SiteStaff";
@@ -166,7 +167,7 @@ function StoreRoute() {
 
   if (isStoreHost) {
     return (
-      <AdminRoute requiredRoles={adminPanelRoles.ddex}>
+      <AdminRoute requiredRoles={adminPanelRoles.dummyStore}>
         <DummyStoreDashboard />
       </AdminRoute>
     );
@@ -330,7 +331,7 @@ function App() {
           <Route path="/stores" element={<StoreRoute />} />
           <Route path="/store" element={<Navigate to="/stores" replace />} />
           <Route path="/dummy-store" element={
-            <AdminRoute requiredRoles={adminPanelRoles.ddex}>
+            <AdminRoute requiredRoles={adminPanelRoles.dummyStore}>
               <DummyStoreDashboard />
             </AdminRoute>
           } />
@@ -628,6 +629,11 @@ function App() {
           <Route path="/admin/ddex" element={
             <AdminRoute requiredRoles={adminPanelRoles.ddex}>
               <AdminDDEX />
+            </AdminRoute>
+          } />
+          <Route path="/admin/ddex-test-creator" element={
+            <AdminRoute requiredRoles={adminPanelRoles.ddex}>
+              <AdminDDEXTestCreator />
             </AdminRoute>
           } />
           <Route path="/admin/special-access" element={

@@ -586,6 +586,7 @@ export const adminAPI = {
   getPendingSubmissions: () => api.get('/admin/export/pending'),
   getTooLostTestExport: () => api.get('/admin/export/toolost-test.csv', { responseType: 'blob' }),
   getDdexReleases: () => api.get('/admin/ddex/releases'),
+  createDdexTestRelease: (data) => api.post('/admin/ddex/test-releases', data),
   getDdexReadiness: (id) => api.get(`/admin/ddex/releases/${id}/readiness`),
   previewDdexPackage: (id) => api.post(`/admin/ddex/releases/${id}/preview`),
   downloadDdexXml: (id) => api.get(`/admin/ddex/releases/${id}/xml`, { responseType: 'blob' }),

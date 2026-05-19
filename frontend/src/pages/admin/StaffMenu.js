@@ -44,6 +44,7 @@ const sections = [
       { label: 'Takedowns', href: '/admin/takedowns', icon: BellRing, tone: 'from-rose-500/20 to-red-400/10', roles: adminPanelRoles.takedowns },
       { label: 'Export', href: '/admin/export', icon: BarChart3, tone: 'from-emerald-500/20 to-lime-400/10', roles: adminPanelRoles.export },
       { label: 'DDEX', href: '/admin/ddex', icon: FileCode2, tone: 'from-blue-500/20 to-cyan-400/10', roles: adminPanelRoles.ddex },
+      { label: 'DDEX Test Creator', href: '/admin/ddex-test-creator', icon: FileCode2, tone: 'from-sky-500/20 to-blue-400/10', roles: adminPanelRoles.ddex },
       { label: 'Special Access', href: '/admin/special-access', icon: KeyRound, tone: 'from-amber-500/20 to-orange-400/10', roles: adminPanelRoles.specialAccess },
     ],
   },

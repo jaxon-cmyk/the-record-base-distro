@@ -15288,6 +15288,7 @@ def has_branding_access(user: dict) -> bool:
 ADMIN_PANEL_ROLE_ACCESS = {
     "queue": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
     "release_manager": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
+    "dummy_store": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "takedowns": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
     "partners": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "careers": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
@@ -15330,6 +15331,11 @@ def require_admin_panel_access(user: dict, panel: str) -> None:
 def require_owner_vault_role(user: dict) -> None:
     if not has_admin_panel_access(user, "owner_vault"):
         raise HTTPException(status_code=403, detail="Owner access required")
+
+
+def require_dummy_store_admin_access(user: dict) -> None:
+    if not has_admin_panel_access(user, "dummy_store"):
+        raise HTTPException(status_code=403, detail="Admin access required for TRB Dummy Store")
 
 
 def classify_release_admin_bucket(owner: dict, release: dict) -> tuple[str, str]:
@@ -17323,6 +17329,31 @@ class RejectReleaseRequest(BaseModel):
 
 class MarkStoreRejectedRequest(BaseModel):
     reason: Optional[str] = None
+
+
+class AdminDdexTestTrackCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    isrc: str = Field(min_length=5, max_length=40)
+    audio_url: str = Field(min_length=5, max_length=1000)
+    genre: Optional[str] = Field(default=None, max_length=80)
+    language: Optional[str] = Field(default=None, max_length=40)
+    explicit: Optional[bool] = False
+
+
+class AdminDdexTestReleaseCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    artist_name: str = Field(min_length=1, max_length=160)
+    featured_artist_name: Optional[str] = Field(default=None, max_length=160)
+    genre: str = Field(min_length=1, max_length=80)
+    language: str = Field(default="EN", max_length=40)
+    release_date: str = Field(min_length=4, max_length=40)
+    upc: str = Field(min_length=5, max_length=40)
+    artwork_url: str = Field(min_length=5, max_length=1000)
+    label_name: Optional[str] = Field(default="The Record Base", max_length=160)
+    p_line: Optional[str] = Field(default=None, max_length=240)
+    c_line: Optional[str] = Field(default=None, max_length=240)
+    explicit: Optional[bool] = False
+    tracks: List[AdminDdexTestTrackCreate] = []
 
 
 class PreSaveSignupCreate(BaseModel):
@@ -31435,7 +31466,7 @@ async def unban_user(user_id: str, request: Request):
 async def export_pending_count(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
-    count = await db.releases.count_documents({"status": "approved", "is_exported": {"$ne": True}})
+    count = await db.releases.count_documents({"status": "approved", "is_exported": {"$ne": True}, "ddex_test_release": {"$ne": True}})
     return {"pending_count": count}
 
 
@@ -31445,7 +31476,7 @@ async def export_pending_releases(request: Request):
     require_admin_panel_access(user, "export")
 
     releases = await db.releases.find(
-        {"status": "approved", "is_exported": {"$ne": True}}
+        {"status": "approved", "is_exported": {"$ne": True}, "ddex_test_release": {"$ne": True}}
     ).sort("created_at", 1).to_list(500)
     owner_ids = [release.get("user_id") for release in releases if release.get("user_id")]
     owners = []
@@ -31553,6 +31584,159 @@ async def admin_ddex_release_readiness(release_id: str, request: Request):
     return {
         "release": serialize_release(release),
         "readiness": build_ddex_readiness(release),
+    }
+
+
+@api_router.post("/admin/ddex/test-releases")
+async def admin_create_ddex_test_release(payload: AdminDdexTestReleaseCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    normalized_upc = sanitize_export_code(payload.upc)
+    if not normalized_upc:
+        raise HTTPException(status_code=400, detail="Enter a real UPC value for the DDEX test release.")
+
+    tracks_payload = payload.tracks or []
+    if not tracks_payload:
+        raise HTTPException(status_code=400, detail="Add at least one test track.")
+
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    label_name = (payload.label_name or "The Record Base").strip() or "The Record Base"
+    release_id = str(uuid.uuid4())
+    primary_artist = {"name": payload.artist_name.strip(), "isNewArtist": False}
+    featured_artists_full = []
+    if (payload.featured_artist_name or "").strip():
+        featured_artists_full.append({"name": payload.featured_artist_name.strip(), "isNewArtist": False})
+
+    tracks = []
+    for index, track in enumerate(tracks_payload, start=1):
+        normalized_isrc = sanitize_export_code(track.isrc)
+        if not normalized_isrc:
+            raise HTTPException(status_code=400, detail=f"Track {index} needs a real ISRC value.")
+        audio_url = (track.audio_url or "").strip()
+        if not audio_url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail=f"Track {index} needs an http or https audio URL.")
+        tracks.append({
+            "id": str(uuid.uuid4()),
+            "track_number": index,
+            "title": track.title.strip(),
+            "version": None,
+            "artists": [primary_artist["name"]],
+            "artists_full": [primary_artist],
+            "featured_artists": [artist["name"] for artist in featured_artists_full],
+            "featured_artists_full": featured_artists_full,
+            "genre": (track.genre or payload.genre).strip(),
+            "language": (track.language or payload.language).strip(),
+            "isrc": normalized_isrc,
+            "audio_url": audio_url,
+            "explicit": bool(track.explicit if track.explicit is not None else payload.explicit),
+            "is_explicit": bool(track.explicit if track.explicit is not None else payload.explicit),
+            "credits": [],
+            "songwriter_names": [],
+        })
+
+    artwork_url = (payload.artwork_url or "").strip()
+    if not artwork_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Artwork URL must start with http or https.")
+
+    release_doc = {
+        "id": release_id,
+        "user_id": resolve_label_finance_owner_id(user),
+        "team_id": get_effective_team_id(user),
+        "parent_label_name": None,
+        "sublabel_name": label_name,
+        "label_name": label_name,
+        "title": payload.title.strip(),
+        "distribution_mode": "ddex_test",
+        "ddex_test_release": True,
+        "ddex_test_created_by": str(user.get("_id") or ""),
+        "ddex_test_created_at": now_iso,
+        "genre": payload.genre.strip(),
+        "language": payload.language.strip(),
+        "release_date": payload.release_date.strip(),
+        "release_time": "00:00",
+        "primary_artists": [primary_artist["name"]],
+        "primary_artists_full": [primary_artist],
+        "featured_artists": [artist["name"] for artist in featured_artists_full],
+        "featured_artists_full": featured_artists_full,
+        "producers": [],
+        "remixers": [],
+        "spotify_uri": None,
+        "apple_uri": None,
+        "is_transfer": False,
+        "original_release_date": None,
+        "original_upc": None,
+        "original_isrc": None,
+        "upc": normalized_upc,
+        "isrc": tracks[0]["isrc"],
+        "tracks": tracks,
+        "collaborator_splits": [],
+        "owner_split_percent": 100.0,
+        "credits": [],
+        "songwriter_names": [],
+        "is_new_artist": False,
+        "instagram_handle": None,
+        "tiktok_handle": None,
+        "explicit": bool(payload.explicit),
+        "is_explicit": bool(payload.explicit),
+        "is_cover_song": False,
+        "cover_song_license_requested": False,
+        "rights_certified": True,
+        "ai_usage": "none",
+        "ai_tools": [],
+        "ai_plans": [],
+        "ai_generated_vocals": False,
+        "ai_generated_instrumental": False,
+        "ai_track_count": 0,
+        "social_media_sound_pack": False,
+        "social_media_sound_pack_rights_confirmed": False,
+        "assigned_artist_key": None,
+        "assigned_artist_name": None,
+        "internal_notes": "DDEX Test Creator release. Internal sandbox release only; do not export to real stores.",
+        "admin_priority": "normal",
+        "admin_internal_notes": "Created from DDEX Test Creator.",
+        "marketing_settings": normalize_marketing_settings(None),
+        "owner_approval_required": False,
+        "rights_certified_at": now_iso,
+        "rights_certified_ip": request.client.host if request.client else None,
+        "artwork_path": None,
+        "artwork_url": artwork_url,
+        "artwork_external_url": artwork_url,
+        "audio_path": None,
+        "agreement_document_path": None,
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "moderation_reason": None,
+        "moderation_checked_at": now_iso,
+        "moderation_details": {"source": "ddex_test_creator", "manual_clear": True},
+        "verification_status": None,
+        "is_exported": False,
+        "exported_at": None,
+        "p_line": (payload.p_line or f"{now.year} {label_name}").strip(),
+        "c_line": (payload.c_line or f"{now.year} {label_name}").strip(),
+        "streams": 0,
+        "revenue": 0.0,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    release_doc["promo_slug"] = await build_release_slug(release_doc["title"], release_doc["primary_artists"], release_id)
+    readiness = build_ddex_readiness(release_doc)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail={"message": "DDEX test release is not package-ready.", "readiness": readiness})
+
+    await db.releases.insert_one(release_doc)
+    await log_activity_event(
+        action="ddex_test_release_created",
+        message=f'Created DDEX test release "{release_doc["title"]}".',
+        actor=user,
+        release=release_doc,
+        metadata={"status": "approved", "ddex_test_release": True},
+    )
+    return {
+        "message": "DDEX test release created",
+        "release": serialize_release(release_doc),
+        "readiness": readiness,
     }
 
 
@@ -31677,7 +31861,7 @@ async def admin_ddex_release_package(release_id: str, request: Request):
 @api_router.get("/dummy-store/deliveries")
 async def dummy_store_deliveries(request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_dummy_store_admin_access(user)
 
     deliveries = await db.dummy_store_deliveries.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
     status_counts = {"received": 0, "reviewing": 0, "accepted": 0, "rejected": 0}
@@ -31698,7 +31882,7 @@ async def dummy_store_deliveries(request: Request):
 @api_router.get("/dummy-store/deliveries/{delivery_id}")
 async def dummy_store_delivery_detail(delivery_id: str, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_dummy_store_admin_access(user)
 
     delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
     if not delivery:
@@ -31709,7 +31893,7 @@ async def dummy_store_delivery_detail(delivery_id: str, request: Request):
 @api_router.post("/dummy-store/deliveries/{delivery_id}/reviewing")
 async def dummy_store_mark_delivery_reviewing(delivery_id: str, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_dummy_store_admin_access(user)
 
     delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
     if not delivery:
@@ -31734,7 +31918,7 @@ async def dummy_store_mark_delivery_reviewing(delivery_id: str, request: Request
 @api_router.post("/dummy-store/deliveries/{delivery_id}/accept")
 async def dummy_store_accept_delivery(delivery_id: str, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_dummy_store_admin_access(user)
 
     delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
     if not delivery:
@@ -31780,7 +31964,7 @@ async def dummy_store_accept_delivery(delivery_id: str, request: Request):
 @api_router.post("/dummy-store/deliveries/{delivery_id}/reject")
 async def dummy_store_reject_delivery(delivery_id: str, payload: RejectReleaseRequest, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_dummy_store_admin_access(user)
 
     delivery = await db.dummy_store_deliveries.find_one({"id": delivery_id}, {"_id": 0})
     if not delivery:
@@ -32728,7 +32912,7 @@ async def export_csv(request: Request):
     
     # Only pull approved, non-exported releases
     releases = await db.releases.find(
-        {"status": "approved", "is_exported": {"$ne": True}}
+        {"status": "approved", "is_exported": {"$ne": True}, "ddex_test_release": {"$ne": True}}
     ).to_list(1000)
     
     output = io.StringIO()
@@ -33053,7 +33237,7 @@ async def export_toolost_test_csv(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "export")
 
-    releases = await db.releases.find({}).to_list(5000)
+    releases = await db.releases.find({"ddex_test_release": {"$ne": True}}).to_list(5000)
 
     hydrated_releases = []
     for release in releases:

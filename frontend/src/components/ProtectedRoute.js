@@ -95,6 +95,7 @@ export const adminPanelRoles = {
   queue: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
   releaseManager: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
   ddex: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'admin', 'qc_officer'],
+  dummyStore: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   bank: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo'],
   billing: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
   takedowns: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'qc_officer'],
