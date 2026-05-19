@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, FileCode2, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileCode2, ImageIcon, Loader2, Music2, Plus, Trash2, UploadCloud } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Badge } from '../../components/ui/badge';
@@ -54,7 +54,9 @@ function ReadinessList({ title, items }) {
 
 export default function AdminDDEXTestCreator() {
   const [form, setForm] = useState(initialForm);
+  const [artworkFile, setArtworkFile] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [createdRelease, setCreatedRelease] = useState(null);
   const [readiness, setReadiness] = useState(null);
@@ -72,6 +74,10 @@ export default function AdminDDEXTestCreator() {
     }));
   };
 
+  const updateTrackFile = (index, file) => {
+    updateTrack(index, 'audioFile', file || null);
+  };
+
   const addTrack = () => {
     setForm((current) => ({
       ...current,
@@ -81,6 +87,7 @@ export default function AdminDDEXTestCreator() {
           ...defaultTrack,
           title: `DDEX Test Track ${current.tracks.length + 1}`,
           isrc: '',
+          audioFile: null,
         },
       ],
     }));
@@ -99,16 +106,22 @@ export default function AdminDDEXTestCreator() {
     setErrorMessage('');
     setCreatedRelease(null);
     setReadiness(null);
+    setUploadProgress(0);
     try {
       const payload = {
         ...form,
         explicit: Boolean(form.explicit),
         tracks: form.tracks.map((track) => ({
-          ...track,
+          title: track.title,
+          isrc: track.isrc,
+          audio_url: track.audio_url,
+          genre: track.genre,
+          language: track.language,
           explicit: Boolean(track.explicit),
         })),
       };
-      const { data } = await adminAPI.createDdexTestRelease(payload);
+      const trackAudioFiles = form.tracks.map((track) => track.audioFile || null);
+      const { data } = await adminAPI.createFullDdexTestRelease(payload, artworkFile, trackAudioFiles, setUploadProgress);
       setCreatedRelease(data.release);
       setReadiness(data.readiness);
     } catch (err) {
@@ -194,9 +207,28 @@ export default function AdminDDEXTestCreator() {
                 </Field>
               </div>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
-                <Field label="Artwork URL" helper="Use a public JPG/PNG URL for the test package.">
-                  <Input value={form.artwork_url} onChange={(event) => updateField('artwork_url', event.target.value)} className="border-white/10 bg-black/30 text-white" required />
+                <Field label="Artwork file" helper="Upload JPG, PNG, or WEBP artwork. URL fallback is still available below.">
+                  <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-4">
+                    <div className="flex items-center gap-3">
+                      <ImageIcon className="h-5 w-5 text-blue-200" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-white">{artworkFile?.name || 'No artwork file selected'}</p>
+                        <p className="text-xs text-white/40">Recommended: 3000x3000 JPG or PNG</p>
+                      </div>
+                    </div>
+                    <Input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(event) => setArtworkFile(event.target.files?.[0] || null)}
+                      className="mt-3 border-white/10 bg-black/30 text-white"
+                    />
+                  </div>
                 </Field>
+                <Field label="Artwork URL fallback" helper="Used only when no artwork file is attached.">
+                  <Input value={form.artwork_url} onChange={(event) => updateField('artwork_url', event.target.value)} className="border-white/10 bg-black/30 text-white" />
+                </Field>
+              </div>
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <Field label="Explicit">
                   <select
                     value={form.explicit ? 'yes' : 'no'}
@@ -222,7 +254,7 @@ export default function AdminDDEXTestCreator() {
               <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-unbounded text-lg font-semibold text-white">Tracks</h2>
-                  <p className="mt-1 text-sm text-white/50">Use public test audio URLs so DDEX can package the release without uploading files.</p>
+                  <p className="mt-1 text-sm text-white/50">Attach audio files for a real DDEX test package, or use public test URLs for quick sandbox runs.</p>
                 </div>
                 <Button type="button" onClick={addTrack} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
                   <Plus className="mr-2 h-4 w-4" />
@@ -249,8 +281,27 @@ export default function AdminDDEXTestCreator() {
                       </Field>
                     </div>
                     <div className="mt-4">
-                      <Field label="Audio URL">
-                        <Textarea value={track.audio_url} onChange={(event) => updateTrack(index, 'audio_url', event.target.value)} className="min-h-[76px] border-white/10 bg-black/30 text-white" required />
+                      <Field label="Audio file" helper="Upload WAV, MP3, FLAC, or M4A. This is what the DDEX ZIP will package.">
+                        <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-4">
+                          <div className="flex items-center gap-3">
+                            <Music2 className="h-5 w-5 text-blue-200" />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-medium text-white">{track.audioFile?.name || `No audio file selected for track ${index + 1}`}</p>
+                              <p className="text-xs text-white/40">Max 200MB per track</p>
+                            </div>
+                          </div>
+                          <Input
+                            type="file"
+                            accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,audio/mp4,.wav,.mp3,.flac,.m4a"
+                            onChange={(event) => updateTrackFile(index, event.target.files?.[0] || null)}
+                            className="mt-3 border-white/10 bg-black/30 text-white"
+                          />
+                        </div>
+                      </Field>
+                    </div>
+                    <div className="mt-4">
+                      <Field label="Audio URL fallback">
+                        <Textarea value={track.audio_url} onChange={(event) => updateTrack(index, 'audio_url', event.target.value)} className="min-h-[76px] border-white/10 bg-black/30 text-white" />
                       </Field>
                     </div>
                   </div>
@@ -268,9 +319,17 @@ export default function AdminDDEXTestCreator() {
                 <p>After creating it, open DDEX and send it to TRB Dummy Store.</p>
               </div>
               <Button type="submit" disabled={loading} className="mt-5 w-full bg-blue-600 text-white hover:bg-blue-500">
-                {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCode2 className="mr-2 h-4 w-4" />}
+                {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UploadCloud className="mr-2 h-4 w-4" />}
                 Create DDEX Test Release
               </Button>
+              {loading && (
+                <div className="mt-4">
+                  <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full rounded-full bg-blue-400 transition-all" style={{ width: `${uploadProgress}%` }} />
+                  </div>
+                  <p className="mt-2 text-xs text-white/45">{uploadProgress}% uploaded</p>
+                </div>
+              )}
             </section>
 
             {readiness && (

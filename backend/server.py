@@ -3218,6 +3218,8 @@ def sanitize_display_code(value: Optional[str]) -> Optional[str]:
 
 DDEX_PROFILE_NAME = "Generic ERN Readiness"
 DDEX_PACKAGE_PROFILE = "generic_ern_readiness"
+DDEX_SENDER_PARTY_ID = (os.environ.get("DDEX_SENDER_PARTY_ID") or "PA-DPIDA-2026041201-E").strip()
+DDEX_SENDER_PARTY_NAME = (os.environ.get("DDEX_SENDER_PARTY_NAME") or "The Record Base").strip()
 
 
 def _ddex_safe_filename(value: Optional[str], fallback: str = "asset") -> str:
@@ -3447,6 +3449,8 @@ def build_ddex_preview_payload(release: dict, readiness: Optional[dict] = None) 
         })
     return {
         "profile": DDEX_PROFILE_NAME,
+        "sender_party_id": DDEX_SENDER_PARTY_ID,
+        "sender_party_name": DDEX_SENDER_PARTY_NAME,
         "profile_key": DDEX_PACKAGE_PROFILE,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "readiness": readiness,
@@ -3488,7 +3492,8 @@ def build_ddex_xml(release: dict, preview: Optional[dict] = None) -> str:
     ET.SubElement(header, "MessageId").text = f"TRB-{uuid.uuid4()}"
     ET.SubElement(header, "MessageCreatedDateTime").text = preview["generated_at"]
     sender = ET.SubElement(header, "MessageSender")
-    ET.SubElement(sender, "PartyName").text = "The Record Base"
+    ET.SubElement(sender, "PartyId").text = DDEX_SENDER_PARTY_ID
+    ET.SubElement(sender, "PartyName").text = DDEX_SENDER_PARTY_NAME
     recipient = ET.SubElement(header, "MessageRecipient")
     ET.SubElement(recipient, "PartyName").text = DDEX_PROFILE_NAME
 
@@ -3565,6 +3570,8 @@ def build_ddex_manifest(release: dict, preview: dict, xml_filename: str = "relea
             })
     return {
         "profile": DDEX_PROFILE_NAME,
+        "sender_party_id": DDEX_SENDER_PARTY_ID,
+        "sender_party_name": DDEX_SENDER_PARTY_NAME,
         "generated_at": preview["generated_at"],
         "release_id": release.get("id"),
         "release_title": release.get("title"),
@@ -3585,6 +3592,8 @@ async def log_ddex_generation(release: dict, user: dict, artifact_type: str, rea
         "generated_at": now,
         "profile": DDEX_PROFILE_NAME,
         "profile_key": DDEX_PACKAGE_PROFILE,
+        "sender_party_id": DDEX_SENDER_PARTY_ID,
+        "sender_party_name": DDEX_SENDER_PARTY_NAME,
         "artifact_type": artifact_type,
         "validation_status": readiness.get("status"),
         "error_count": len(readiness.get("blockers") or []) + len(readiness.get("missing_metadata") or []) + len(readiness.get("missing_assets") or []) + len(readiness.get("missing_codes") or []),
@@ -3607,6 +3616,8 @@ def build_dummy_store_delivery_doc(release: dict, user: dict, preview: dict) -> 
         "isrc_count": readiness.get("summary", {}).get("isrc_count", 0),
         "track_count": readiness.get("summary", {}).get("track_count", len(_ddex_tracks(release))),
         "ddex_profile": DDEX_PROFILE_NAME,
+        "sender_party_id": DDEX_SENDER_PARTY_ID,
+        "sender_party_name": DDEX_SENDER_PARTY_NAME,
         "xml_snapshot": xml_snapshot,
         "manifest_snapshot": manifest,
         "readiness_snapshot": readiness,
@@ -17334,7 +17345,7 @@ class MarkStoreRejectedRequest(BaseModel):
 class AdminDdexTestTrackCreate(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     isrc: str = Field(min_length=5, max_length=40)
-    audio_url: str = Field(min_length=5, max_length=1000)
+    audio_url: Optional[str] = Field(default=None, max_length=1000)
     genre: Optional[str] = Field(default=None, max_length=80)
     language: Optional[str] = Field(default=None, max_length=40)
     explicit: Optional[bool] = False
@@ -17348,7 +17359,7 @@ class AdminDdexTestReleaseCreate(BaseModel):
     language: str = Field(default="EN", max_length=40)
     release_date: str = Field(min_length=4, max_length=40)
     upc: str = Field(min_length=5, max_length=40)
-    artwork_url: str = Field(min_length=5, max_length=1000)
+    artwork_url: Optional[str] = Field(default=None, max_length=1000)
     label_name: Optional[str] = Field(default="The Record Base", max_length=160)
     p_line: Optional[str] = Field(default=None, max_length=240)
     c_line: Optional[str] = Field(default=None, max_length=240)
@@ -31558,6 +31569,8 @@ async def admin_ddex_releases(request: Request):
 
     return {
         "profile": DDEX_PROFILE_NAME,
+        "sender_party_id": DDEX_SENDER_PARTY_ID,
+        "sender_party_name": DDEX_SENDER_PARTY_NAME,
         "summary": {
             "total": len(items),
             "ready": status_counts.get("ready", 0),
@@ -31735,6 +31748,231 @@ async def admin_create_ddex_test_release(payload: AdminDdexTestReleaseCreate, re
     )
     return {
         "message": "DDEX test release created",
+        "release": serialize_release(release_doc),
+        "readiness": readiness,
+    }
+
+
+@api_router.post("/admin/ddex/test-releases/full")
+async def admin_create_full_ddex_test_release(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    form = await request.form()
+    metadata_raw = str(form.get("metadata") or "").strip()
+    if not metadata_raw:
+        raise HTTPException(status_code=400, detail="Missing DDEX test release metadata.")
+    try:
+        payload = AdminDdexTestReleaseCreate(**json.loads(metadata_raw))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"DDEX test metadata is invalid: {exc}")
+
+    normalized_upc = sanitize_export_code(payload.upc)
+    if not normalized_upc:
+        raise HTTPException(status_code=400, detail="Enter a real UPC value for the DDEX test release.")
+
+    tracks_payload = payload.tracks or []
+    if not tracks_payload:
+        raise HTTPException(status_code=400, detail="Add at least one test track.")
+
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    label_name = (payload.label_name or "The Record Base").strip() or "The Record Base"
+    release_id = str(uuid.uuid4())
+    primary_artist = {"name": payload.artist_name.strip(), "isNewArtist": False}
+    featured_artists_full = []
+    if (payload.featured_artist_name or "").strip():
+        featured_artists_full.append({"name": payload.featured_artist_name.strip(), "isNewArtist": False})
+
+    artwork_file = form.get("artwork_file")
+    artwork_path = None
+    artwork_url = (payload.artwork_url or "").strip()
+    if artwork_file is not None and getattr(artwork_file, "filename", ""):
+        ext = validate_upload_file(
+            artwork_file,
+            allowed_extensions={"jpg", "jpeg", "png", "webp"},
+            max_bytes=15 * 1024 * 1024,
+            label="Artwork",
+        )
+        content = await artwork_file.read()
+        if len(content) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Artwork exceeds the 15MB upload limit")
+        path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.{ext}"
+        path.write_bytes(content)
+        artwork_path = str(path)
+        artwork_url = build_public_upload_url(artwork_path)
+    elif not artwork_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Add an artwork file or a public artwork URL.")
+
+    tracks = []
+    first_audio_path = None
+    for index, track in enumerate(tracks_payload, start=1):
+        normalized_isrc = sanitize_export_code(track.isrc)
+        if not normalized_isrc:
+            raise HTTPException(status_code=400, detail=f"Track {index} needs a real ISRC value.")
+
+        audio_path = None
+        audio_original_filename = None
+        audio_size_bytes = None
+        audio_uploaded_at = None
+        audio_file = form.get(f"audio_file_{index}")
+        audio_url = (track.audio_url or "").strip()
+        if audio_file is not None and getattr(audio_file, "filename", ""):
+            extension = validate_upload_file(
+                audio_file,
+                allowed_extensions={"wav", "mp3", "flac", "m4a"},
+                max_bytes=200 * 1024 * 1024,
+                label=f"Track {index} audio file",
+            )
+            path = get_track_audio_file_path(release_id, index, extension)
+            temp_path = path.with_name(f"{path.name}.part")
+            try:
+                bytes_written = await stream_upload_file_to_path(
+                    audio_file,
+                    temp_path,
+                    max_bytes=200 * 1024 * 1024,
+                    chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+                    size_error_detail=f"Track {index} audio file exceeds the 200MB upload limit",
+                )
+                os.replace(temp_path, path)
+            except Exception:
+                remove_file_if_exists(temp_path)
+                raise
+            audio_path = str(path)
+            audio_url = build_public_upload_url(audio_path)
+            audio_original_filename = audio_file.filename
+            audio_size_bytes = bytes_written
+            audio_uploaded_at = now_iso
+            if index == 1:
+                first_audio_path = audio_path
+        elif not audio_url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail=f"Track {index} needs an audio file or an http/https audio URL.")
+
+        track_doc = {
+            "id": str(uuid.uuid4()),
+            "track_number": index,
+            "title": track.title.strip(),
+            "version": None,
+            "artists": [primary_artist["name"]],
+            "artists_full": [primary_artist],
+            "featured_artists": [artist["name"] for artist in featured_artists_full],
+            "featured_artists_full": featured_artists_full,
+            "genre": (track.genre or payload.genre).strip(),
+            "language": (track.language or payload.language).strip(),
+            "isrc": normalized_isrc,
+            "audio_path": audio_path,
+            "audio_url": audio_url,
+            "audio_uploaded": bool(audio_path),
+            "audio_original_filename": audio_original_filename,
+            "audio_size_bytes": audio_size_bytes,
+            "audio_uploaded_at": audio_uploaded_at,
+            "explicit": bool(track.explicit if track.explicit is not None else payload.explicit),
+            "is_explicit": bool(track.explicit if track.explicit is not None else payload.explicit),
+            "credits": [],
+            "songwriter_names": [],
+        }
+        tracks.append(track_doc)
+
+    release_doc = {
+        "id": release_id,
+        "user_id": resolve_label_finance_owner_id(user),
+        "team_id": get_effective_team_id(user),
+        "parent_label_name": None,
+        "sublabel_name": label_name,
+        "label_name": label_name,
+        "title": payload.title.strip(),
+        "distribution_mode": "ddex_test",
+        "ddex_test_release": True,
+        "ddex_test_created_by": str(user.get("_id") or ""),
+        "ddex_test_created_at": now_iso,
+        "genre": payload.genre.strip(),
+        "language": payload.language.strip(),
+        "release_date": payload.release_date.strip(),
+        "release_time": "00:00",
+        "primary_artists": [primary_artist["name"]],
+        "primary_artists_full": [primary_artist],
+        "featured_artists": [artist["name"] for artist in featured_artists_full],
+        "featured_artists_full": featured_artists_full,
+        "producers": [],
+        "remixers": [],
+        "spotify_uri": None,
+        "apple_uri": None,
+        "is_transfer": False,
+        "original_release_date": None,
+        "original_upc": None,
+        "original_isrc": None,
+        "upc": normalized_upc,
+        "isrc": tracks[0]["isrc"],
+        "tracks": tracks,
+        "collaborator_splits": [],
+        "owner_split_percent": 100.0,
+        "credits": [],
+        "songwriter_names": [],
+        "is_new_artist": False,
+        "instagram_handle": None,
+        "tiktok_handle": None,
+        "explicit": bool(payload.explicit),
+        "is_explicit": bool(payload.explicit),
+        "is_cover_song": False,
+        "cover_song_license_requested": False,
+        "rights_certified": True,
+        "ai_usage": "none",
+        "ai_tools": [],
+        "ai_plans": [],
+        "ai_generated_vocals": False,
+        "ai_generated_instrumental": False,
+        "ai_track_count": 0,
+        "social_media_sound_pack": False,
+        "social_media_sound_pack_rights_confirmed": False,
+        "assigned_artist_key": None,
+        "assigned_artist_name": None,
+        "internal_notes": "DDEX Test Creator release. Internal sandbox release only; do not export to real stores.",
+        "admin_priority": "normal",
+        "admin_internal_notes": "Created from full DDEX Test Creator with package assets.",
+        "marketing_settings": normalize_marketing_settings(None),
+        "owner_approval_required": False,
+        "rights_certified_at": now_iso,
+        "rights_certified_ip": request.client.host if request.client else None,
+        "artwork_path": artwork_path,
+        "artwork_url": artwork_url,
+        "artwork_external_url": None if artwork_path else artwork_url,
+        "artwork_original_filename": getattr(artwork_file, "filename", None) if artwork_path else None,
+        "artwork_uploaded_at": now_iso if artwork_path else None,
+        "audio_path": first_audio_path,
+        "agreement_document_path": None,
+        "status": "approved",
+        "moderation_status": "CLEARED",
+        "moderation_reason": None,
+        "moderation_checked_at": now_iso,
+        "moderation_details": {"source": "ddex_test_creator", "manual_clear": True, "assets_uploaded": True},
+        "verification_status": None,
+        "is_exported": False,
+        "exported_at": None,
+        "p_line": (payload.p_line or f"{now.year} {label_name}").strip(),
+        "c_line": (payload.c_line or f"{now.year} {label_name}").strip(),
+        "streams": 0,
+        "revenue": 0.0,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+    readiness = build_ddex_readiness(release_doc)
+    if not readiness.get("package_eligible"):
+        raise HTTPException(status_code=400, detail={
+            "message": "DDEX test release is not package-ready.",
+            "readiness": readiness,
+        })
+
+    await db.releases.insert_one(release_doc)
+    await log_activity_event(
+        action="ddex_test_release_created",
+        message=f'Created DDEX test release "{release_doc["title"]}" with package assets.',
+        actor=user,
+        release=release_doc,
+        metadata={"status": "approved", "ddex_test_release": True, "asset_mode": "uploaded"},
+    )
+    return {
+        "message": "DDEX test release created with artwork and audio assets",
         "release": serialize_release(release_doc),
         "readiness": readiness,
     }

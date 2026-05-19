@@ -130,7 +130,12 @@ export default function AdminDDEX() {
   const [actionLoading, setActionLoading] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
-  const [data, setData] = useState({ summary: {}, releases: [], profile: 'Generic ERN Readiness' });
+  const [data, setData] = useState({
+    summary: {},
+    releases: [],
+    profile: 'Generic ERN Readiness',
+    sender_party_id: 'PA-DPIDA-2026041201-E',
+  });
   const [selectedRelease, setSelectedRelease] = useState(null);
   const [preview, setPreview] = useState(null);
 
@@ -232,6 +237,11 @@ export default function AdminDDEX() {
             <Badge className="border-blue-400/30 bg-blue-400/10 text-blue-200">
               {data.profile || 'Generic ERN Readiness'}
             </Badge>
+            {data.sender_party_id && (
+              <Badge className="ml-2 border-emerald-400/30 bg-emerald-400/10 text-emerald-200">
+                DPID {data.sender_party_id}
+              </Badge>
+            )}
             <h1 className="mt-4 font-unbounded text-3xl font-bold text-white">DDEX Readiness</h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-white/60">
               Prepare releases for future store partnerships with ERN-style package checks, XML previews, and downloadable internal packages. Nothing here sends to a store or marks a release exported.

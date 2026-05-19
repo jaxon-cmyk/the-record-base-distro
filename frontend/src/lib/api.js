@@ -587,6 +587,18 @@ export const adminAPI = {
   getTooLostTestExport: () => api.get('/admin/export/toolost-test.csv', { responseType: 'blob' }),
   getDdexReleases: () => api.get('/admin/ddex/releases'),
   createDdexTestRelease: (data) => api.post('/admin/ddex/test-releases', data),
+  createFullDdexTestRelease: (metadata, artworkFile, trackAudioFiles, onProgress) => {
+    const formData = new FormData();
+    formData.append('metadata', JSON.stringify(metadata));
+    if (artworkFile) formData.append('artwork_file', artworkFile);
+    trackAudioFiles.forEach((file, index) => {
+      if (file) formData.append(`audio_file_${index + 1}`, file);
+    });
+    return api.post('/admin/ddex/test-releases/full', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
   getDdexReadiness: (id) => api.get(`/admin/ddex/releases/${id}/readiness`),
   previewDdexPackage: (id) => api.post(`/admin/ddex/releases/${id}/preview`),
   downloadDdexXml: (id) => api.get(`/admin/ddex/releases/${id}/xml`, { responseType: 'blob' }),
