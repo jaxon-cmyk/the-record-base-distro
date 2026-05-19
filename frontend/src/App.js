@@ -146,10 +146,14 @@ function HomeRoute() {
   const isStatusHost =
     typeof window !== 'undefined' &&
     window.location.hostname.toLowerCase().startsWith('status.');
+  const isStoreHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('store.');
 
   if (isPortalHost) return <Navigate to="/overview" replace />;
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
+  if (isStoreHost) return <Navigate to="/stores" replace />;
   return <Home />;
 }
 
