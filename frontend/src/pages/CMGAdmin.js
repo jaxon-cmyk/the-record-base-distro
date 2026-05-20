@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, CheckCircle2, Edit3, Eye, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Upload, Users } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Edit3, Eye, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
 
 const tabs = [
@@ -127,6 +127,9 @@ export default function CMGAdmin() {
   const [releaseDraft, setReleaseDraft] = useState({ release_id: '', label_id: '', artist_id: '', public: true, featured: false });
   const [labelSearch, setLabelSearch] = useState('');
   const [artistSearch, setArtistSearch] = useState('');
+  const [platformArtistSearch, setPlatformArtistSearch] = useState('');
+  const [platformArtists, setPlatformArtists] = useState([]);
+  const [platformArtistLoading, setPlatformArtistLoading] = useState(false);
   const [releaseSearch, setReleaseSearch] = useState('');
   const [releaseListSearch, setReleaseListSearch] = useState('');
   const [releaseLoading, setReleaseLoading] = useState(false);
@@ -181,6 +184,9 @@ export default function CMGAdmin() {
     if (!query) return artists;
     return artists.filter((artist) => [artist.name, artist.genre, artist.city, artist.bio].some((value) => String(value || '').toLowerCase().includes(query)));
   }, [artists, artistSearch]);
+  const cmgArtistNames = useMemo(() => (
+    new Set(artists.map((artist) => String(artist.name || '').trim().toLowerCase()).filter(Boolean))
+  ), [artists]);
   const filteredCMGReleases = useMemo(() => {
     const query = releaseListSearch.trim().toLowerCase();
     const rows = releaseData.releases || [];
@@ -204,6 +210,48 @@ export default function CMGAdmin() {
       setError(err.response?.data?.detail || 'Unable to search releases.');
     } finally {
       setReleaseLoading(false);
+    }
+  };
+
+  const searchPlatformArtists = async () => {
+    const query = platformArtistSearch.trim();
+    if (query.length < 2) {
+      setPlatformArtists([]);
+      return;
+    }
+    setPlatformArtistLoading(true);
+    setError('');
+    try {
+      const { data } = await cmgAPI.searchPlatformArtists(query);
+      setPlatformArtists(data || []);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to search platform artists.');
+    } finally {
+      setPlatformArtistLoading(false);
+    }
+  };
+
+  const addPlatformArtistToCMG = async (artist) => {
+    if (!rosterEditable || !artist?.name) return;
+    setSaving(true);
+    setError('');
+    try {
+      await cmgAPI.createArtist({
+        name: artist.name,
+        label_id: '',
+        bio: artist.bio || '',
+        genre: artist.genre || '',
+        city: artist.city || '',
+        image_url: artist.image_url || '',
+        active: true,
+        featured: false,
+      });
+      setMessage(`${artist.name} added to CMG artists.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to add platform artist.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -311,6 +359,35 @@ export default function CMGAdmin() {
     if (!siteEditable || member.id === 'cmg-owner') return;
     await cmgAPI.updateTeamMember(member.id, patch);
     await loadAll();
+  };
+
+  const updateCMGRelease = async (release, patch) => {
+    if (!rosterEditable) return;
+    setError('');
+    try {
+      await cmgAPI.updateRelease({
+        release_id: release.release_id,
+        label_id: patch.label_id !== undefined ? patch.label_id : release.label_id,
+        artist_id: patch.artist_id !== undefined ? patch.artist_id : release.artist_id,
+        public: patch.public !== undefined ? patch.public : release.public,
+        featured: patch.featured !== undefined ? patch.featured : release.featured,
+      });
+      await loadReleaseSearch(releaseSearch);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to update CMG release.');
+    }
+  };
+
+  const removeCMGRelease = async (release) => {
+    if (!rosterEditable || !release?.release_id) return;
+    setError('');
+    try {
+      await cmgAPI.deleteRelease(release.release_id);
+      setMessage(`${release.title} removed from the CMG site.`);
+      await loadReleaseSearch(releaseSearch);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to remove CMG release.');
+    }
   };
 
   if (loading) {
@@ -509,6 +586,57 @@ export default function CMGAdmin() {
                 </div>
               </div>
             </CMGPanel>
+            <CMGPanel title="Search Platform Artists" icon={Search}>
+              <div className="space-y-4">
+                <div className="flex flex-col gap-3 lg:flex-row">
+                  <label className="relative block flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
+                    <input
+                      value={platformArtistSearch}
+                      onChange={(event) => setPlatformArtistSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') searchPlatformArtists();
+                      }}
+                      placeholder="Search every artist/person on the platform..."
+                      className="w-full rounded-lg border border-white/10 bg-black/30 py-3 pl-10 pr-4 text-white outline-none focus:border-[#f4a100]"
+                    />
+                  </label>
+                  <button onClick={searchPlatformArtists} disabled={!rosterEditable || platformArtistLoading} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#348cff] px-5 font-bold text-white disabled:opacity-50">
+                    {platformArtistLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                    Search Artists
+                  </button>
+                </div>
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {platformArtists.map((artist) => {
+                    const alreadyAdded = cmgArtistNames.has(String(artist.name || '').trim().toLowerCase());
+                    return (
+                      <div key={artist.id} className="flex flex-col gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-center gap-4">
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-[#f4a100]">
+                            {artist.image_url ? <img src={artist.image_url} alt="" className="h-full w-full object-cover" /> : <Users className="h-6 w-6" />}
+                          </div>
+                          <div>
+                            <p className="font-bold text-white">{artist.name}</p>
+                            <p className="text-sm text-white/60">{artist.email || artist.bio || artist.source}</p>
+                            <p className="mt-1 text-xs uppercase tracking-[0.18em] text-[#f4a100]">{artist.source?.replace('_', ' ') || 'platform'}</p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => addPlatformArtistToCMG(artist)}
+                          disabled={!rosterEditable || saving || alreadyAdded}
+                          className="min-h-10 rounded-lg border border-white/10 px-4 text-sm font-bold text-white hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {alreadyAdded ? 'Already Added' : 'Add To CMG'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {platformArtists.length === 0 ? (
+                    <p className="text-white/60">Search by artist name, user name, email, label, or release artist.</p>
+                  ) : null}
+                </div>
+              </div>
+            </CMGPanel>
             <div className="flex flex-col gap-3 rounded-lg border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="font-bold text-white">Organize Artists</p>
@@ -656,17 +784,51 @@ export default function CMGAdmin() {
             >
               <div className="space-y-3">
                 {filteredCMGReleases.map((release) => (
-                  <div key={release.release_id} className="flex flex-col gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
+                  <div key={release.release_id} className="grid gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 xl:grid-cols-[1fr_0.9fr_auto] xl:items-center">
+                    <div className="min-w-0">
                       <p className="text-lg font-bold">{release.title}</p>
                       <p className="text-white/60">{release.artist} / {release.status || 'status unknown'}</p>
                       <p className="mt-1 text-sm text-white/40">
                         {release.label_name || 'No CMG label'} / {release.artist_roster_name || 'No roster artist'}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Toggle label={release.public ? 'Public' : 'Private'} checked={release.public} disabled={!rosterEditable} onChange={(value) => cmgAPI.updateRelease({ ...release, public: value }).then(() => loadReleaseSearch(releaseSearch))} />
-                      <Toggle label={release.featured ? 'Featured' : 'Feature'} checked={release.featured} disabled={!rosterEditable} onChange={(value) => cmgAPI.updateRelease({ ...release, featured: value }).then(() => loadReleaseSearch(releaseSearch))} />
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/40">Label</span>
+                        <select
+                          value={release.label_id || ''}
+                          disabled={!rosterEditable}
+                          onChange={(event) => updateCMGRelease(release, { label_id: event.target.value || null })}
+                          className="mt-2 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white"
+                        >
+                          <option value="">Unassigned</option>
+                          {labels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/40">Artist</span>
+                        <select
+                          value={release.artist_id || ''}
+                          disabled={!rosterEditable}
+                          onChange={(event) => updateCMGRelease(release, { artist_id: event.target.value || null })}
+                          className="mt-2 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white"
+                        >
+                          <option value="">Unassigned</option>
+                          {artists.map((artist) => <option key={artist.id} value={artist.id}>{artist.name}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-2 xl:justify-end">
+                      <Toggle label={release.public ? 'Public' : 'Private'} checked={release.public} disabled={!rosterEditable} onChange={(value) => updateCMGRelease(release, { public: value })} />
+                      <Toggle label={release.featured ? 'Featured' : 'Feature'} checked={release.featured} disabled={!rosterEditable} onChange={(value) => updateCMGRelease(release, { featured: value })} />
+                      <button
+                        onClick={() => removeCMGRelease(release)}
+                        disabled={!rosterEditable}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-red-500/30 px-4 text-sm font-bold text-red-200 hover:bg-red-500/10 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Remove
+                      </button>
                     </div>
                   </div>
                 ))}

@@ -26694,6 +26694,127 @@ async def get_cmg_artists(request: Request):
     return await db.cmg_artists.find({}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(500)
 
 
+@api_router.get("/cmg/admin/platform-artists")
+async def search_cmg_platform_artists(request: Request, q: Optional[str] = Query(None)):
+    await require_cmg_access(request)
+    search_text = (q or "").strip()
+    if len(search_text) < 2:
+        return []
+
+    search_regex = {"$regex": re.escape(search_text), "$options": "i"}
+    results: list[dict] = []
+    seen_names: set[str] = set()
+
+    def add_result(item: dict) -> None:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            return
+        key = name.lower()
+        if key in seen_names:
+            return
+        seen_names.add(key)
+        results.append(item)
+
+    users = await db.users.find(
+        {
+            "role": {"$nin": INTERNAL_ROLES},
+            "$or": [
+                {"name": search_regex},
+                {"artist_name": search_regex},
+                {"label_name": search_regex},
+                {"email": search_regex},
+            ],
+        },
+        {"_id": 1, "name": 1, "email": 1, "artist_name": 1, "label_name": 1, "role": 1},
+    ).sort("created_at", -1).to_list(50)
+    for user_doc in users:
+        display_name = (
+            str(user_doc.get("artist_name") or "").strip()
+            or str(user_doc.get("name") or "").strip()
+            or str(user_doc.get("email") or "").strip()
+        )
+        add_result({
+            "id": f"user:{str(user_doc.get('_id'))}",
+            "source": "user",
+            "source_id": str(user_doc.get("_id")),
+            "name": display_name,
+            "email": user_doc.get("email"),
+            "role": user_doc.get("role"),
+            "label_name": user_doc.get("label_name"),
+            "bio": f"Platform account: {user_doc.get('email')}" if user_doc.get("email") else "",
+            "genre": "",
+            "city": "",
+            "image_url": "",
+        })
+
+    profiles = await db.artist_profiles.find(
+        {
+            "$or": [
+                {"name": search_regex},
+                {"key": search_regex},
+                {"genre": search_regex},
+                {"location": search_regex},
+            ],
+        },
+        {"_id": 0, "id": 1, "name": 1, "bio": 1, "genre": 1, "location": 1, "image_url": 1, "photo_url": 1, "public_slug": 1},
+    ).sort("updated_at", -1).to_list(50)
+    for profile in profiles:
+        add_result({
+            "id": f"profile:{profile.get('id')}",
+            "source": "artist_profile",
+            "source_id": profile.get("id"),
+            "name": profile.get("name"),
+            "email": None,
+            "role": "artist_profile",
+            "label_name": None,
+            "bio": profile.get("bio") or "",
+            "genre": profile.get("genre") or "",
+            "city": profile.get("location") or "",
+            "image_url": profile.get("image_url") or profile.get("photo_url") or "",
+        })
+
+    release_docs = await db.releases.find(
+        {
+            "$or": [
+                {"assigned_artist_name": search_regex},
+                {"primary_artists": search_regex},
+                {"primary_artists_full.name": search_regex},
+                {"featured_artists_full.name": search_regex},
+            ],
+        },
+        {"_id": 0, "id": 1, "title": 1, "assigned_artist_name": 1, "primary_artists": 1, "primary_artists_full": 1, "featured_artists_full": 1, "genre": 1},
+    ).sort("created_at", -1).to_list(100)
+    lowered_query = search_text.lower()
+    for release in release_docs:
+        names = []
+        if release.get("assigned_artist_name"):
+            names.append(release.get("assigned_artist_name"))
+        for value in release.get("primary_artists") or []:
+            names.append(value)
+        for artist in (release.get("primary_artists_full") or []) + (release.get("featured_artists_full") or []):
+            if isinstance(artist, dict):
+                names.append(artist.get("name"))
+        for name in names:
+            name_text = str(name or "").strip()
+            if lowered_query not in name_text.lower():
+                continue
+            add_result({
+                "id": f"release-artist:{name_text.lower()}",
+                "source": "release_artist",
+                "source_id": release.get("id"),
+                "name": name_text,
+                "email": None,
+                "role": "release_artist",
+                "label_name": None,
+                "bio": f"Found on release: {release.get('title') or 'Untitled Release'}",
+                "genre": release.get("genre") or "",
+                "city": "",
+                "image_url": "",
+            })
+
+    return results[:100]
+
+
 @api_router.post("/cmg/admin/artists")
 async def create_cmg_artist(payload: CMGArtistCreate, request: Request):
     user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
@@ -26836,6 +26957,22 @@ async def update_cmg_release_association(payload: CMGReleaseAssociationUpdate, r
     await db.cmg_release_associations.update_one({"release_id": payload.release_id}, {"$set": update}, upsert=True)
     await log_cmg_activity(user, "release_updated", f"Updated CMG release {release.get('title') or payload.release_id}.", {"release_id": payload.release_id})
     return await db.cmg_release_associations.find_one({"release_id": payload.release_id}, {"_id": 0})
+
+
+@api_router.delete("/cmg/admin/releases/{release_id}")
+async def delete_cmg_release_association(release_id: str, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    existing = await db.cmg_release_associations.find_one({"release_id": release_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="CMG release association not found")
+    await db.cmg_release_associations.delete_one({"release_id": release_id})
+    await log_cmg_activity(
+        user,
+        "release_removed",
+        "Removed a release from the CMG site.",
+        {"release_id": release_id},
+    )
+    return {"message": "Release removed from CMG", "release_id": release_id}
 
 
 @api_router.get("/cmg/admin/team")
