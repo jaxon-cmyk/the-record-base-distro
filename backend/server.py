@@ -382,7 +382,7 @@ def is_allowed_request_origin(origin: str) -> bool:
         return False
     if normalized_origin in build_cors_allow_origins():
         return True
-    return bool(re.fullmatch(r"^https://([a-z0-9-]+\.)?therecordbase\.com$", normalized_origin))
+    return bool(re.fullmatch(r"^https://([a-z0-9-]+\.)?(therecordbase\.com|base44\.app)$", normalized_origin))
 
 
 def ensure_upload_dirs() -> None:
@@ -36162,7 +36162,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=build_cors_allow_origins(),
-    allow_origin_regex=r"^https://([a-z0-9-]+\.)?therecordbase\.com$",
+    allow_origin_regex=r"^https://([a-z0-9-]+\.)?(therecordbase\.com|base44\.app)$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
