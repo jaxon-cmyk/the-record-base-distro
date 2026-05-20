@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, CheckCircle2, Edit3, Eye, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { ArrowUpRight, CheckCircle2, Edit3, Eye, GripVertical, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
 
 const tabs = [
@@ -109,12 +109,21 @@ function canEditRoster(role) {
   return role === 'cmg_owner' || role === 'cmg_admin' || role === 'cmg_manager';
 }
 
+function moveListItem(items, fromIndex, toIndex) {
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return items;
+  const next = [...items];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
 export default function CMGAdmin() {
+  const location = useLocation();
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(location.state?.successMessage || '');
   const [summary, setSummary] = useState(null);
   const [site, setSite] = useState(null);
   const [labels, setLabels] = useState([]);
@@ -133,6 +142,7 @@ export default function CMGAdmin() {
   const [releaseSearch, setReleaseSearch] = useState('');
   const [releaseListSearch, setReleaseListSearch] = useState('');
   const [releaseLoading, setReleaseLoading] = useState(false);
+  const [dragState, setDragState] = useState(null);
 
   const viewerRole = summary?.viewer?.role;
   const siteEditable = canEditSite(viewerRole);
@@ -191,7 +201,7 @@ export default function CMGAdmin() {
     const query = releaseListSearch.trim().toLowerCase();
     const rows = releaseData.releases || [];
     if (!query) return rows;
-    return rows.filter((release) => [release.title, release.artist, release.status, release.upc, release.label_name, release.artist_roster_name].some((value) => String(value || '').toLowerCase().includes(query)));
+    return rows.filter((release) => [release.title, release.artist, release.status, release.upc, release.label_name, release.artist_roster_name, release.source_label].some((value) => String(value || '').toLowerCase().includes(query)));
   }, [releaseData.releases, releaseListSearch]);
 
   const getReleaseArtistText = (release) => {
@@ -361,6 +371,45 @@ export default function CMGAdmin() {
     await loadAll();
   };
 
+  const reorderItems = async (type, orderedItems) => {
+    const payload = orderedItems.map((item, index) => ({
+      id: type === 'releases' ? item.release_id : item.id,
+      sort_order: index,
+    }));
+    if (type === 'labels') {
+      setLabels(orderedItems);
+      await cmgAPI.reorderLabels(payload);
+    } else if (type === 'artists') {
+      setArtists(orderedItems);
+      await cmgAPI.reorderArtists(payload);
+    } else if (type === 'releases') {
+      setReleaseData((current) => ({ ...current, releases: orderedItems }));
+      await cmgAPI.reorderReleases(payload);
+    }
+  };
+
+  const handleDragStart = (type, index) => {
+    setDragState({ type, index });
+  };
+
+  const handleDragOver = (event) => {
+    event.preventDefault();
+  };
+
+  const handleDrop = async (type, toIndex, sourceItems) => {
+    if (!dragState || dragState.type !== type) return;
+    setDragState(null);
+    const ordered = moveListItem(sourceItems, dragState.index, toIndex);
+    if (ordered === sourceItems) return;
+    try {
+      await reorderItems(type, ordered);
+      setMessage(`${type[0].toUpperCase()}${type.slice(1)} reordered.`);
+    } catch (err) {
+      setError(err.response?.data?.detail || `Unable to reorder ${type}.`);
+      await loadAll();
+    }
+  };
+
   const updateCMGRelease = async (release, patch) => {
     if (!rosterEditable) return;
     setError('');
@@ -431,6 +480,12 @@ export default function CMGAdmin() {
               View Site
               <ArrowUpRight className="h-4 w-4" />
             </Link>
+            {rosterEditable ? (
+              <Link to="/cmgadmin/upload" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#348cff] px-4 text-sm font-bold text-white hover:bg-[#5da2ff]">
+                <Upload className="h-4 w-4" />
+                Upload Release
+              </Link>
+            ) : null}
           </div>
         </div>
         <nav className="mx-auto flex max-w-7xl gap-2 overflow-x-auto px-5 pb-5">
@@ -542,8 +597,22 @@ export default function CMGAdmin() {
               </label>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              {filteredLabels.map((label) => (
-                <div key={label.id} className="rounded-lg border border-white/10 bg-[#07111f] p-5">
+              {filteredLabels.map((label, index) => (
+                <div
+                  key={label.id}
+                  draggable={siteEditable && !labelSearch.trim()}
+                  onDragStart={() => handleDragStart('labels', labels.findIndex((item) => item.id === label.id))}
+                  onDragOver={handleDragOver}
+                  onDrop={() => handleDrop('labels', labels.findIndex((item) => item.id === label.id), labels)}
+                  className="rounded-lg border border-white/10 bg-[#07111f] p-5"
+                >
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-bold uppercase tracking-[0.16em] text-white/50">
+                      <GripVertical className="h-4 w-4" />
+                      Drag
+                    </span>
+                    <span className="text-sm text-white/40">#{index + 1}</span>
+                  </div>
                   {label.image_url ? <img src={label.image_url} alt="" className="mb-4 h-40 w-full rounded-lg object-cover" /> : null}
                   <p className="text-xl font-bold">{label.name}</p>
                   <p className="mt-2 text-white/60">{label.description || 'No description yet.'}</p>
@@ -653,8 +722,22 @@ export default function CMGAdmin() {
               </label>
             </div>
             <div className="grid gap-4 md:grid-cols-3">
-              {filteredArtists.map((artist) => (
-                <div key={artist.id} className="rounded-lg border border-white/10 bg-[#07111f] p-5">
+              {filteredArtists.map((artist, index) => (
+                <div
+                  key={artist.id}
+                  draggable={rosterEditable && !artistSearch.trim()}
+                  onDragStart={() => handleDragStart('artists', artists.findIndex((item) => item.id === artist.id))}
+                  onDragOver={handleDragOver}
+                  onDrop={() => handleDrop('artists', artists.findIndex((item) => item.id === artist.id), artists)}
+                  className="rounded-lg border border-white/10 bg-[#07111f] p-5"
+                >
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-bold uppercase tracking-[0.16em] text-white/50">
+                      <GripVertical className="h-4 w-4" />
+                      Drag
+                    </span>
+                    <span className="text-sm text-white/40">#{index + 1}</span>
+                  </div>
                   {artist.image_url ? <img src={artist.image_url} alt="" className="mb-4 h-48 w-full rounded-lg object-cover" /> : null}
                   <p className="text-xl font-bold">{artist.name}</p>
                   <p className="mt-2 text-white/60">{artist.bio || artist.genre || 'No artist bio yet.'}</p>
@@ -771,25 +854,47 @@ export default function CMGAdmin() {
               title="CMG Releases"
               icon={Eye}
               action={
-                <label className="relative block sm:w-80">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
-                  <input
-                    value={releaseListSearch}
-                    onChange={(event) => setReleaseListSearch(event.target.value)}
-                    placeholder="Filter CMG releases..."
-                    className="w-full rounded-lg border border-white/10 bg-black/30 py-3 pl-10 pr-4 text-white outline-none focus:border-[#f4a100]"
-                  />
-                </label>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  {rosterEditable ? (
+                    <Link to="/cmgadmin/upload" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#348cff] px-4 text-sm font-bold text-white hover:bg-[#5da2ff]">
+                      <Upload className="h-4 w-4" />
+                      Upload Release
+                    </Link>
+                  ) : null}
+                  <label className="relative block sm:w-80">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
+                    <input
+                      value={releaseListSearch}
+                      onChange={(event) => setReleaseListSearch(event.target.value)}
+                      placeholder="Filter CMG releases..."
+                      className="w-full rounded-lg border border-white/10 bg-black/30 py-3 pl-10 pr-4 text-white outline-none focus:border-[#f4a100]"
+                    />
+                  </label>
+                </div>
               }
             >
               <div className="space-y-3">
-                {filteredCMGReleases.map((release) => (
-                  <div key={release.release_id} className="grid gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 xl:grid-cols-[1fr_0.9fr_auto] xl:items-center">
+                {filteredCMGReleases.map((release, index) => (
+                  <div
+                    key={release.release_id}
+                    draggable={rosterEditable && !releaseListSearch.trim()}
+                    onDragStart={() => handleDragStart('releases', (releaseData.releases || []).findIndex((item) => item.release_id === release.release_id))}
+                    onDragOver={handleDragOver}
+                    onDrop={() => handleDrop('releases', (releaseData.releases || []).findIndex((item) => item.release_id === release.release_id), releaseData.releases || [])}
+                    className="grid gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 xl:grid-cols-[auto_1fr_0.9fr_auto] xl:items-center"
+                  >
+                    <div className="flex items-center gap-2 text-white/45">
+                      <GripVertical className="h-5 w-5" />
+                      <span className="text-sm font-bold">#{index + 1}</span>
+                    </div>
                     <div className="min-w-0">
                       <p className="text-lg font-bold">{release.title}</p>
                       <p className="text-white/60">{release.artist} / {release.status || 'status unknown'}</p>
                       <p className="mt-1 text-sm text-white/40">
                         {release.label_name || 'No CMG label'} / {release.artist_roster_name || 'No roster artist'}
+                      </p>
+                      <p className="mt-2 inline-flex rounded-full border border-white/10 px-2.5 py-1 text-xs font-bold uppercase tracking-[0.12em] text-white/45">
+                        {release.source_label || 'Manual pull'}
                       </p>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">

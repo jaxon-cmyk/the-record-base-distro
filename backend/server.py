@@ -18946,6 +18946,22 @@ class CMGReleaseAssociationUpdate(BaseModel):
     featured: Optional[bool] = None
 
 
+class CMGUploadReleaseCreate(BaseModel):
+    release: ReleaseCreate
+    label_id: Optional[str] = None
+    artist_id: Optional[str] = None
+    internal_notes: Optional[str] = None
+
+
+class CMGOrderItem(BaseModel):
+    id: str
+    sort_order: int
+
+
+class CMGReorderRequest(BaseModel):
+    items: List[CMGOrderItem]
+
+
 class CMGTeamInviteCreate(BaseModel):
     email: EmailStr
     name: str
@@ -22940,9 +22956,13 @@ async def update_admin_career_application(application_id: str, update_data: Care
     return {"message": "Application updated", "application": updated}
 
 # Release/Music routes
-@api_router.post("/releases")
-async def create_release(release_data: ReleaseCreate, request: Request):
-    user = await get_current_user(request)
+async def create_release_for_user(
+    release_data: ReleaseCreate,
+    request: Request,
+    user: dict,
+    label_context: Optional[dict] = None,
+    extra_fields: Optional[dict] = None,
+):
     require_non_viewer(user, "Viewer accounts cannot create releases")
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
     vevo_channel_action = (release_data.vevo_channel_action or "").strip().lower() or None
@@ -22961,9 +22981,13 @@ async def create_release(release_data: ReleaseCreate, request: Request):
             raise HTTPException(status_code=400, detail="An existing YouTube/OAC channel ID or URL is required")
         if vevo_channel_action == "create" and vevo_channel_review_status not in {None, "pending"}:
             raise HTTPException(status_code=400, detail="New TRB Managed Channel requests start as pending")
-    parent_label_name = get_release_brand_name(user)
-    sublabel_name = (release_data.sublabel_name or "").strip() or None
-    brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
+    label_context = label_context or {}
+    parent_label_name = (label_context.get("parent_label_name") or get_release_brand_name(user) or "").strip()
+    sublabel_name = (label_context.get("sublabel_name") or release_data.sublabel_name or "").strip() or None
+    if label_context.get("brand_name"):
+        brand_name = str(label_context.get("brand_name")).strip()
+    else:
+        brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
     plan_rules = get_plan_compliance_rules(get_user_plan(user))
     
@@ -23116,6 +23140,8 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    if extra_fields:
+        release_doc.update(extra_fields)
     if plan_rules["custom_pline_cline"]:
         release_doc["p_line"] = release_doc["p_line"] or f"℗ {datetime.now().year} {brand_name}"
         release_doc["c_line"] = release_doc["c_line"] or f"© {datetime.now().year} {brand_name}"
@@ -23133,6 +23159,12 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     if user.get("email"):
         await send_release_share_link_email(user["email"], release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": release_doc["isrc"]}
+
+
+@api_router.post("/releases")
+async def create_release(release_data: ReleaseCreate, request: Request):
+    user = await get_current_user(request)
+    return await create_release_for_user(release_data, request, user)
 
 
 @api_router.post("/mobile/releases")
@@ -26521,9 +26553,9 @@ async def load_cmg_site_settings() -> dict:
 
 async def load_cmg_public_payload() -> dict:
     settings = await load_cmg_site_settings()
-    labels = await db.cmg_labels.find({"active": True}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(50)
-    artists = await db.cmg_artists.find({"active": True}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(50)
-    associations = await db.cmg_release_associations.find({"public": True}, {"_id": 0}).sort([("featured", -1), ("updated_at", -1)]).to_list(50)
+    labels = await db.cmg_labels.find({"active": True}, {"_id": 0}).sort([("sort_order", 1), ("featured", -1), ("name", 1)]).to_list(50)
+    artists = await db.cmg_artists.find({"active": True}, {"_id": 0}).sort([("sort_order", 1), ("featured", -1), ("name", 1)]).to_list(50)
+    associations = await db.cmg_release_associations.find({"public": True}, {"_id": 0}).sort([("sort_order", 1), ("featured", -1), ("updated_at", -1)]).to_list(50)
     release_ids = [item.get("release_id") for item in associations if item.get("release_id")]
     release_map = {}
     if release_ids:
@@ -26647,7 +26679,7 @@ async def upload_cmg_image(request: Request, file: UploadFile = File(...)):
 @api_router.get("/cmg/admin/labels")
 async def get_cmg_labels(request: Request):
     await require_cmg_access(request)
-    return await db.cmg_labels.find({}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(200)
+    return await db.cmg_labels.find({}, {"_id": 0}).sort([("sort_order", 1), ("featured", -1), ("name", 1)]).to_list(200)
 
 
 @api_router.post("/cmg/admin/labels")
@@ -26663,6 +26695,7 @@ async def create_cmg_label(payload: CMGLabelCreate, request: Request):
         "description": (payload.description or "").strip(),
         "city": (payload.city or "").strip(),
         "image_url": (payload.image_url or "").strip(),
+        "sort_order": await db.cmg_labels.count_documents({}),
         "active": bool(payload.active),
         "featured": bool(payload.featured),
         "created_at": now,
@@ -26688,10 +26721,30 @@ async def update_cmg_label(label_id: str, payload: CMGLabelUpdate, request: Requ
     return await db.cmg_labels.find_one({"id": label_id}, {"_id": 0})
 
 
+async def reorder_cmg_collection(collection_name: str, id_field: str, payload: CMGReorderRequest) -> int:
+    collection = getattr(db, collection_name)
+    updated = 0
+    for index, item in enumerate(payload.items):
+        item_id = (item.id or "").strip()
+        if not item_id:
+            continue
+        result = await collection.update_one({id_field: item_id}, {"$set": {"sort_order": index, "updated_at": datetime.now(timezone.utc).isoformat()}})
+        updated += result.modified_count
+    return updated
+
+
+@api_router.post("/cmg/admin/labels/reorder")
+async def reorder_cmg_labels(payload: CMGReorderRequest, request: Request):
+    user, _access = await require_cmg_access(request, CMG_ADMIN_ROLES)
+    updated = await reorder_cmg_collection("cmg_labels", "id", payload)
+    await log_cmg_activity(user, "labels_reordered", "Reordered CMG labels.", {"updated": updated})
+    return {"message": "Labels reordered", "updated": updated}
+
+
 @api_router.get("/cmg/admin/artists")
 async def get_cmg_artists(request: Request):
     await require_cmg_access(request)
-    return await db.cmg_artists.find({}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(500)
+    return await db.cmg_artists.find({}, {"_id": 0}).sort([("sort_order", 1), ("featured", -1), ("name", 1)]).to_list(500)
 
 
 @api_router.get("/cmg/admin/platform-artists")
@@ -26830,6 +26883,7 @@ async def create_cmg_artist(payload: CMGArtistCreate, request: Request):
         "genre": (payload.genre or "").strip(),
         "city": (payload.city or "").strip(),
         "image_url": (payload.image_url or "").strip(),
+        "sort_order": await db.cmg_artists.count_documents({}),
         "featured": bool(payload.featured),
         "active": bool(payload.active),
         "created_at": now,
@@ -26855,6 +26909,14 @@ async def update_cmg_artist(artist_id: str, payload: CMGArtistUpdate, request: R
     return await db.cmg_artists.find_one({"id": artist_id}, {"_id": 0})
 
 
+@api_router.post("/cmg/admin/artists/reorder")
+async def reorder_cmg_artists(payload: CMGReorderRequest, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    updated = await reorder_cmg_collection("cmg_artists", "id", payload)
+    await log_cmg_activity(user, "artists_reordered", "Reordered CMG artists.", {"updated": updated})
+    return {"message": "Artists reordered", "updated": updated}
+
+
 def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id: dict, artists_by_id: dict) -> dict:
     release = release or {}
     primary_artists = release.get("primary_artists")
@@ -26877,7 +26939,90 @@ def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id
         "artist_roster_name": (artists_by_id.get(assoc.get("artist_id")) or {}).get("name"),
         "public": bool(assoc.get("public", True)),
         "featured": bool(assoc.get("featured")),
+        "source": assoc.get("source") or "manual_pull",
+        "source_label": "CMG upload" if assoc.get("source") == "cmg_upload" else "Manual pull",
+        "sort_order": assoc.get("sort_order"),
         "updated_at": assoc.get("updated_at"),
+    }
+
+
+@api_router.post("/cmg/admin/uploads/releases")
+async def create_cmg_upload_release(payload: CMGUploadReleaseCreate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    label = None
+    artist = None
+    if payload.label_id:
+        label = await db.cmg_labels.find_one({"id": payload.label_id}, {"_id": 0})
+        if not label:
+            raise HTTPException(status_code=404, detail="CMG label not found")
+    if payload.artist_id:
+        artist = await db.cmg_artists.find_one({"id": payload.artist_id}, {"_id": 0})
+        if not artist:
+            raise HTTPException(status_code=404, detail="CMG artist not found")
+
+    label_name = (label or {}).get("name") or "Christian Music Group"
+    release_payload = payload.release.model_copy(update={
+        "sublabel_name": label_name,
+        "internal_notes": "\n\n".join([
+            text for text in [
+                (payload.release.internal_notes or "").strip(),
+                (payload.internal_notes or "").strip(),
+            ] if text
+        ]) or None,
+    })
+    release_result = await create_release_for_user(
+        release_payload,
+        request,
+        user,
+        label_context={
+            "parent_label_name": "Christian Music Group",
+            "sublabel_name": label_name,
+            "brand_name": label_name,
+        },
+        extra_fields={
+            "cmg_upload": True,
+            "cmg_uploaded_by": str(user.get("_id") or ""),
+            "cmg_uploaded_by_email": user.get("email"),
+            "cmg_label_id": payload.label_id,
+            "cmg_artist_id": payload.artist_id,
+            "p_line": (payload.release.p_line or "").strip() or f"℗ {datetime.now().year} {label_name}",
+            "c_line": (payload.release.c_line or "").strip() or f"© {datetime.now().year} {label_name}",
+        },
+    )
+    release_id = release_result.get("id")
+    now = datetime.now(timezone.utc).isoformat()
+    assoc = {
+        "release_id": release_id,
+        "label_id": payload.label_id,
+        "artist_id": payload.artist_id,
+        "public": False,
+        "featured": False,
+        "source": "cmg_upload",
+        "updated_at": now,
+    }
+    existing = await db.cmg_release_associations.find_one({"release_id": release_id}, {"_id": 0})
+    if existing:
+        assoc = {**existing, **{key: value for key, value in assoc.items() if value is not None}, "updated_at": now}
+    else:
+        assoc["id"] = str(uuid.uuid4())
+        assoc["sort_order"] = await db.cmg_release_associations.count_documents({})
+        assoc["created_at"] = now
+    await db.cmg_release_associations.update_one({"release_id": release_id}, {"$set": assoc}, upsert=True)
+    await log_cmg_activity(
+        user,
+        "release_uploaded",
+        f"Uploaded CMG release {payload.release.title}.",
+        {
+            "release_id": release_id,
+            "label_id": payload.label_id,
+            "artist_id": payload.artist_id,
+            "label_name": label_name,
+            "artist_name": (artist or {}).get("name"),
+        },
+    )
+    return {
+        **release_result,
+        "cmg_association": await db.cmg_release_associations.find_one({"release_id": release_id}, {"_id": 0}),
     }
 
 
@@ -26888,7 +27033,7 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
     artists = await db.cmg_artists.find({}, {"_id": 0}).to_list(500)
     labels_by_id = {label.get("id"): label for label in labels}
     artists_by_id = {artist.get("id"): artist for artist in artists}
-    associations = await db.cmg_release_associations.find({}, {"_id": 0}).sort("updated_at", -1).to_list(500)
+    associations = await db.cmg_release_associations.find({}, {"_id": 0}).sort([("sort_order", 1), ("updated_at", -1)]).to_list(500)
     release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
     release_map = {}
     if release_ids:
@@ -26953,10 +27098,19 @@ async def update_cmg_release_association(payload: CMGReleaseAssociationUpdate, r
         update = {**existing, **{key: value for key, value in update.items() if value is not None}, "updated_at": now}
     else:
         update["id"] = str(uuid.uuid4())
+        update["sort_order"] = await db.cmg_release_associations.count_documents({})
         update["created_at"] = now
     await db.cmg_release_associations.update_one({"release_id": payload.release_id}, {"$set": update}, upsert=True)
     await log_cmg_activity(user, "release_updated", f"Updated CMG release {release.get('title') or payload.release_id}.", {"release_id": payload.release_id})
     return await db.cmg_release_associations.find_one({"release_id": payload.release_id}, {"_id": 0})
+
+
+@api_router.post("/cmg/admin/releases/reorder")
+async def reorder_cmg_releases(payload: CMGReorderRequest, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    updated = await reorder_cmg_collection("cmg_release_associations", "release_id", payload)
+    await log_cmg_activity(user, "releases_reordered", "Reordered CMG releases.", {"updated": updated})
+    return {"message": "Releases reordered", "updated": updated}
 
 
 @api_router.delete("/cmg/admin/releases/{release_id}")

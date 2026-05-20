@@ -592,6 +592,11 @@ function App() {
               <CMGAdmin />
             </ProtectedRoute>
           } />
+          <Route path="/cmgadmin/upload" element={
+            <ProtectedRoute>
+              <Upload cmgMode />
+            </ProtectedRoute>
+          } />
 
           {/* Admin Routes */}
           <Route path="/admin" element={

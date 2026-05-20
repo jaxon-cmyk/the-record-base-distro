@@ -27,10 +27,10 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { paymentsAPI, releasesAPI } from '../lib/api';
+import { cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
@@ -117,6 +117,33 @@ const steps = [
   { id: 5, name: 'Tracks', description: 'Tracklist & audio uploads' },
   { id: 6, name: 'Review', description: 'Final details' }
 ];
+
+function CMGUploadShell({ children }) {
+  return (
+    <main className="min-h-screen bg-[#050914] text-white">
+      <header className="border-b border-white/10 bg-[#091222]">
+        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <Link to="/cmg" className="text-4xl font-black tracking-[-0.02em] text-white">
+              CMG<span className="text-[#f4a100]">.</span>
+            </Link>
+            <p className="mt-2 text-sm font-semibold uppercase tracking-[0.22em] text-white/50">Upload Portal</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link to="/cmgadmin" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/10 px-4 text-sm font-bold text-white hover:bg-white/5">
+              <Shield className="h-4 w-4" />
+              CMG Admin
+            </Link>
+            <Link to="/cmg" className="inline-flex min-h-10 items-center rounded-lg border border-[#8a641d] px-4 text-sm font-bold text-[#f8c766] hover:bg-[#f4a100]/10">
+              View Site
+            </Link>
+          </div>
+        </div>
+      </header>
+      {children}
+    </main>
+  );
+}
 
 const getReviewQueueDetails = (accountPriorityLevel, hasPriorityRelease) => {
   const accountLevel = (accountPriorityLevel || 'default').trim().toLowerCase();
@@ -472,7 +499,7 @@ const buildReadinessScore = ({
   };
 };
 
-export default function Upload({ enterpriseMode = false }) {
+export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -488,8 +515,8 @@ export default function Upload({ enterpriseMode = false }) {
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
-  const isEnterprisePortal = enterpriseMode || hasEnterprisePortalAccess(user);
-  const Shell = isEnterprisePortal ? EnterpriseShell : Layout;
+  const isEnterprisePortal = !cmgMode && (enterpriseMode || hasEnterprisePortalAccess(user));
+  const Shell = cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout;
   const selectedMode = (
     searchParams.get('mode') === 'video'
     || (isEditMode && (existingRelease?.distribution_mode || '').toLowerCase() === 'video')
@@ -524,10 +551,16 @@ export default function Upload({ enterpriseMode = false }) {
   } : {};
   const videoDistributionPaid = (existingRelease?.video_distribution_payment_status || '').trim().toLowerCase() === 'paid';
   const videoSubmitButtonLabel = 'Submit Video';
-  const pageTitle = isEnterprisePortal
+  const pageTitle = cmgMode
+    ? (isEditMode ? 'Edit CMG Release' : 'CMG Release Upload')
+    : isEnterprisePortal
     ? (isEditMode ? 'Edit Enterprise Release' : isVideoDistribution ? 'Enterprise Video Upload' : 'Enterprise Release Upload')
     : (isEditMode ? 'Edit Release' : isVideoDistribution ? 'New Video Distribution' : 'New Release');
-  const pageSubtitle = isEnterprisePortal
+  const pageSubtitle = cmgMode
+    ? (isEditMode
+      ? 'Update this Christian Music Group release before it returns to review.'
+      : 'Create a private CMG release draft, attach it to the CMG catalogue, and send it through the normal TRB review flow.')
+    : isEnterprisePortal
     ? (isEditMode
       ? 'Update release metadata, artists, and assets inside the private portal.'
       : isVideoDistribution
@@ -538,7 +571,7 @@ export default function Upload({ enterpriseMode = false }) {
       : isVideoDistribution
         ? 'Prepare a TRB video delivery request'
         : 'Distribute your music to 450+ platforms');
-  const modeMusicLabel = isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
+  const modeMusicLabel = cmgMode ? 'CMG Music' : isEnterprisePortal ? 'Enterprise Release' : 'Upload Music';
   const modeVideoLabel = isEnterprisePortal ? 'Enterprise Video' : 'Upload TRB Video';
   const bulkUploadLabel = isEnterprisePortal ? 'Enterprise Bulk Import' : 'Bulk Upload';
 
@@ -551,6 +584,12 @@ export default function Upload({ enterpriseMode = false }) {
   const [releaseTime, setReleaseTime] = useState('00:00');
   const [explicit, setExplicit] = useState(false);
   const [sublabelName, setSublabelName] = useState('');
+  const [cmgLabels, setCmgLabels] = useState([]);
+  const [cmgArtists, setCmgArtists] = useState([]);
+  const [cmgLabelId, setCmgLabelId] = useState('');
+  const [cmgArtistId, setCmgArtistId] = useState('');
+  const [cmgInternalNotes, setCmgInternalNotes] = useState('');
+  const [cmgRole, setCmgRole] = useState('');
   const [isTransfer, setIsTransfer] = useState(false);
   const [originalReleaseDate, setOriginalReleaseDate] = useState('');
   const [originalUpc, setOriginalUpc] = useState('');
@@ -593,12 +632,15 @@ export default function Upload({ enterpriseMode = false }) {
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
   
   const [artistLibrary, setArtistLibrary] = useState([]);
-  const canUseReleaseBranding = hasBrandingAccess(user);
+  const canUseReleaseBranding = cmgMode || hasBrandingAccess(user);
   const hasArtistRosterAccess = hasRosterAccess(user);
   const planRules = getPlanComplianceRules(user);
   const canCustomizePlines = planRules.customPlines;
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
-  const activeBrandName = canUseReleaseBranding && sublabelName.trim()
+  const selectedCMGLabel = cmgLabels.find((label) => label.id === cmgLabelId) || null;
+  const activeBrandName = cmgMode
+    ? (selectedCMGLabel?.name || 'Christian Music Group')
+    : canUseReleaseBranding && sublabelName.trim()
     ? sublabelName.trim()
     : (user?.label_name || user?.artist_name);
   const [rightsCertified, setRightsCertified] = useState(false);
@@ -647,6 +689,38 @@ export default function Upload({ enterpriseMode = false }) {
     : 'Each video upload unlocks after the $5 checkout is complete. Finish the draft, then return from the TRB Video dashboard to attach the master file.';
   const [videoFile, setVideoFile] = useState(null);
   const [videoUploadStatus, setVideoUploadStatus] = useState({ state: 'idle', message: '' });
+
+  useEffect(() => {
+    if (cmgMode && isVideoDistribution) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('mode', 'music');
+      setSearchParams(nextParams, { replace: true });
+      setCurrentStep(1);
+    }
+  }, [cmgMode, isVideoDistribution, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!cmgMode) return;
+    const loadCMGUploadContext = async () => {
+      try {
+        const [labelsRes, artistsRes, summaryRes] = await Promise.all([
+          cmgAPI.getLabels(),
+          cmgAPI.getArtists(),
+          cmgAPI.getSummary(),
+        ]);
+        const nextLabels = labelsRes.data || [];
+        const nextArtists = artistsRes.data || [];
+        setCmgRole(summaryRes.data?.viewer?.role || '');
+        setCmgLabels(nextLabels);
+        setCmgArtists(nextArtists);
+        setCmgLabelId((current) => current || nextLabels[0]?.id || '');
+        setCmgArtistId((current) => current || '');
+      } catch (err) {
+        setError(err.response?.data?.detail || 'Unable to load CMG upload settings.');
+      }
+    };
+    loadCMGUploadContext();
+  }, [cmgMode]);
 
   useEffect(() => {
     if (!isVideoDistribution || canAccessVideoDistribution) return;
@@ -1596,6 +1670,25 @@ export default function Upload({ enterpriseMode = false }) {
       const hasNewArtist = primaryData.some(a => a.isNewArtist);
       const primarySpotifyUri = primaryData.find(a => a.spotifyUri)?.spotifyUri || null;
       const primaryAppleId = primaryData.find(a => a.appleId)?.appleId || null;
+      let cmgArtistIdForAssociation = cmgArtistId;
+      if (cmgMode && cmgArtistId === '__create_primary__') {
+        const primaryName = (primaryData[0]?.name || '').trim();
+        if (!primaryName) {
+          throw new Error('Add a primary artist before creating a CMG roster artist from this upload.');
+        }
+        const { data: createdCMGArtist } = await cmgAPI.createArtist({
+          name: primaryName,
+          label_id: cmgLabelId || null,
+          bio: '',
+          genre: effectiveGenre,
+          city: '',
+          image_url: '',
+          active: true,
+          featured: false,
+        });
+        cmgArtistIdForAssociation = createdCMGArtist?.id || '';
+        setCmgArtistId(cmgArtistIdForAssociation);
+      }
 
       const releaseData = {
         title,
@@ -1604,7 +1697,7 @@ export default function Upload({ enterpriseMode = false }) {
         language,
         release_date: format(releaseDate, 'yyyy-MM-dd'),
         release_time: releaseTime,
-        sublabel_name: canUseReleaseBranding ? (sublabelName.trim() || null) : null,
+        sublabel_name: cmgMode ? (selectedCMGLabel?.name || 'Christian Music Group') : canUseReleaseBranding ? (sublabelName.trim() || null) : null,
         is_transfer: isTransfer,
         original_release_date: isTransfer ? originalReleaseDate : null,
         original_upc: isTransfer ? (originalUpc.trim() || null) : null,
@@ -1646,7 +1739,14 @@ export default function Upload({ enterpriseMode = false }) {
         createdReleaseId = editingReleaseId;
         setReleaseId(editingReleaseId);
       } else {
-        const { data: release } = await releasesAPI.create(releaseData);
+        const { data: release } = cmgMode
+          ? await cmgAPI.createUploadRelease({
+              release: releaseData,
+              label_id: cmgLabelId || null,
+              artist_id: cmgArtistIdForAssociation && cmgArtistIdForAssociation !== '__create_primary__' ? cmgArtistIdForAssociation : null,
+              internal_notes: cmgInternalNotes.trim() || null,
+            })
+          : await releasesAPI.create(releaseData);
         createdReleaseId = release.id;
         releaseId = release.id;
         setReleaseId(release.id);
@@ -1807,12 +1907,16 @@ export default function Upload({ enterpriseMode = false }) {
       
       setUploadPhase('Submission successful');
       setUploadProgress(100);
-      setSuccessMessage('Successful submission. Your release is now in review and we will email you if action is required.');
+      setSuccessMessage(cmgMode
+        ? 'CMG release uploaded privately, attached to CMG, and sent into review.'
+        : 'Successful submission. Your release is now in review and we will email you if action is required.');
       
       setTimeout(() => {
-        navigate('/music', {
+        navigate(cmgMode ? '/cmgadmin' : '/music', {
           state: {
-            successMessage: 'Successful submission. Your release has been sent for review.'
+            successMessage: cmgMode
+              ? 'CMG release uploaded privately and sent for review.'
+              : 'Successful submission. Your release has been sent for review.'
           }
         });
       }, 1200);
@@ -1866,6 +1970,70 @@ export default function Upload({ enterpriseMode = false }) {
       case 1:
         return (
           <div className="space-y-6">
+            {cmgMode && (
+              <div className="rounded-lg border border-[#8a641d]/40 bg-[#f4a100]/10 p-5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#f8c766]">Christian Music Group</p>
+                    <h3 className="mt-2 text-lg font-bold text-white">CMG catalogue assignment</h3>
+                    <p className="mt-1 text-sm text-gray-300">
+                      This release will be created privately in CMG first. Toggle it public from CMG Admin after review.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-white/10 px-3 py-1 text-xs font-bold text-white/70">
+                    Private by default
+                  </span>
+                </div>
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label className="text-gray-300">CMG Label / Imprint *</Label>
+                    <Select value={cmgLabelId || 'none'} onValueChange={(value) => setCmgLabelId(value === 'none' ? '' : value)}>
+                      <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                        <SelectValue placeholder="Select CMG label" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        <SelectItem value="none" className="text-white">Christian Music Group</SelectItem>
+                        {cmgLabels.map((label) => (
+                          <SelectItem key={label.id} value={label.id} className="text-white">
+                            {label.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="mt-1 text-xs text-gray-500">Parent label is Christian Music Group. This sets the imprint/sublabel.</p>
+                  </div>
+                  <div>
+                    <Label className="text-gray-300">CMG Roster Artist</Label>
+                    <Select value={cmgArtistId || 'none'} onValueChange={(value) => setCmgArtistId(value === 'none' ? '' : value)}>
+                      <SelectTrigger className="mt-1 bg-surface border-white/10 text-white">
+                        <SelectValue placeholder="Optional CMG artist" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        <SelectItem value="none" className="text-white">No roster assignment yet</SelectItem>
+                        <SelectItem value="__create_primary__" className="text-white">Create from primary artist on submit</SelectItem>
+                        {cmgArtists.map((artist) => (
+                          <SelectItem key={artist.id} value={artist.id} className="text-white">
+                            {artist.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="mt-1 text-xs text-gray-500">Assign the release to the public CMG roster or create the artist from this upload.</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="cmgInternalNotes" className="text-gray-300">CMG Internal Notes</Label>
+                    <Textarea
+                      id="cmgInternalNotes"
+                      value={cmgInternalNotes}
+                      onChange={(e) => setCmgInternalNotes(e.target.value)}
+                      placeholder="Optional CMG-only handoff notes for this release"
+                      className="mt-1 h-[92px] bg-surface border-white/10 text-white resize-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div>
               <Label htmlFor="title" className="text-gray-300">{releaseModeTitleLabel}</Label>
               <Input
@@ -2003,7 +2171,7 @@ export default function Upload({ enterpriseMode = false }) {
               </div>
             )}
 
-            {canUseReleaseBranding && (
+            {!cmgMode && canUseReleaseBranding && (
               <div>
                 <Label htmlFor="sublabelName" className="text-gray-300">Sublabel / Imprint</Label>
                 <Input
@@ -3724,16 +3892,20 @@ export default function Upload({ enterpriseMode = false }) {
             <div className="p-6 rounded-lg bg-surface-elevated border border-white/10">
               <h3 className="font-semibold text-white mb-4">Branding Preview</h3>
               <div className="space-y-2 text-sm">
-                {canUseReleaseBranding && sublabelName.trim() && (
+                {cmgMode ? (
+                  <p className="text-gray-500 text-xs mb-3">
+                    Parent label: <span className="text-white">Christian Music Group</span>
+                  </p>
+                ) : canUseReleaseBranding && sublabelName.trim() && (
                   <p className="text-gray-500 text-xs mb-3">
                     Parent label: <span className="text-white">{user?.label_name}</span>
                   </p>
                 )}
                 <p className="text-gray-400">
-                  P-Line: <span className="text-white font-mono">{canCustomizePlines ? (pLine || `℗ ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `℗ ${new Date().getFullYear()} The Record Base`}</span>
+                  P-Line: <span className="text-white font-mono">{cmgMode ? `℗ ${new Date().getFullYear()} ${activeBrandName}` : canCustomizePlines ? (pLine || `℗ ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `℗ ${new Date().getFullYear()} The Record Base`}</span>
                 </p>
                 <p className="text-gray-400">
-                  C-Line: <span className="text-white font-mono">{canCustomizePlines ? (cLine || `© ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `© ${new Date().getFullYear()} The Record Base`}</span>
+                  C-Line: <span className="text-white font-mono">{cmgMode ? `© ${new Date().getFullYear()} ${activeBrandName}` : canCustomizePlines ? (cLine || `© ${new Date().getFullYear()} ${user?.label_name || 'Your Label'}`) : `© ${new Date().getFullYear()} The Record Base`}</span>
                 </p>
                 <p className="text-gray-400 mt-4 text-xs">
                   Your releases will show "Provided to YouTube by {activeBrandName}"
@@ -3817,6 +3989,25 @@ export default function Upload({ enterpriseMode = false }) {
     }
   };
 
+  if (cmgMode && cmgRole === 'cmg_viewer') {
+    return (
+      <Shell {...shellProps}>
+        <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-lg rounded-xl border border-white/10 bg-[#07111f] p-8 text-center">
+            <Shield className="mx-auto h-10 w-10 text-[#f4a100]" />
+            <h1 className="mt-4 font-unbounded text-2xl text-white">CMG Viewer Access</h1>
+            <p className="mt-3 text-gray-400">
+              CMG viewers can review catalogue information, but only CMG admins and managers can upload releases.
+            </p>
+            <Button asChild className="mt-6 bg-[#348cff] text-white hover:bg-[#5da2ff]">
+              <Link to="/cmgadmin">Back to CMG Admin</Link>
+            </Button>
+          </div>
+        </div>
+      </Shell>
+    );
+  }
+
   if (isViewer) {
     const viewerContent = (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -3852,7 +4043,7 @@ export default function Upload({ enterpriseMode = false }) {
               {pageSubtitle}
             </p>
           </div>
-          {!isEditMode && (
+          {!isEditMode && !cmgMode && (
             <div className="flex flex-col sm:items-end gap-3">
               <div className="flex gap-2">
                 <Button
@@ -4028,7 +4219,7 @@ export default function Upload({ enterpriseMode = false }) {
                   <>
                     {isVideoDistribution
                       ? videoSubmitButtonLabel
-                      : (isEditMode ? 'Save Changes' : 'Publish Release')}
+                      : (isEditMode ? 'Save Changes' : cmgMode ? 'Submit CMG Release' : 'Publish Release')}
                     <Check className="w-4 h-4 ml-2" />
                   </>
                 ) : (
@@ -4046,9 +4237,9 @@ export default function Upload({ enterpriseMode = false }) {
       <Dialog open={publishConfirmOpen} onOpenChange={(open) => !isSubmitting && setPublishConfirmOpen(open)}>
         <DialogContent className="border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-2xl">
           <DialogHeader className="space-y-3">
-            <DialogTitle className="font-unbounded text-2xl">Publish Release</DialogTitle>
+            <DialogTitle className="font-unbounded text-2xl">{cmgMode ? 'Submit CMG Release' : 'Publish Release'}</DialogTitle>
             <DialogDescription className="text-sm leading-7 text-gray-300">
-              Double-check your spelling, cover artwork, credits, and audio files before publishing. Once submitted, your release enters our review queue for quality control, rights checks, and store-readiness review. Most reviews are completed within {reviewQueueDetails.estimate.toLowerCase()} depending on release complexity and any issues we need you to fix.
+              Double-check your spelling, cover artwork, credits, and audio files before publishing. Once submitted, your release enters our review queue for quality control, rights checks, and store-readiness review. {cmgMode ? 'CMG releases are attached privately first, so they will not appear on the public CMG site until you toggle them public.' : ''} Most reviews are completed within {reviewQueueDetails.estimate.toLowerCase()} depending on release complexity and any issues we need you to fix.
             </DialogDescription>
           </DialogHeader>
 
@@ -4127,7 +4318,7 @@ export default function Upload({ enterpriseMode = false }) {
                 </>
               ) : (
                 <>
-                  Publish Release
+                  {cmgMode ? 'Submit CMG Release' : 'Publish Release'}
                   <Check className="ml-2 h-4 w-4" />
                 </>
               )}
