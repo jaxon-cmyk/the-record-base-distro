@@ -22394,16 +22394,26 @@ async def get_release(release_id: str, request: Request):
 async def mobile_get_releases(
     request: Request,
     status: Optional[str] = None,
-    owned_only: bool = Query(True),
     limit: int = Query(100, ge=1, le=5000),
 ):
-    releases = await get_releases(request, status=status, owned_only=owned_only, limit=limit)
+    user = await get_current_user(request)
+    query = get_release_scope_query(user)
+    if status:
+        query = {"$and": [query, {"status": status}]} if "$or" in query else {**query, "status": status}
+    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    releases = [serialize_release(release) for release in releases]
     return {"releases": releases, "items": releases, "count": len(releases)}
 
 
 @api_router.get("/mobile/releases/{release_id}")
 async def mobile_get_release(release_id: str, request: Request):
-    release = await get_release(release_id, request)
+    user = await get_current_user(request)
+    scope_query = get_release_scope_query(user)
+    query = {"$and": [{"id": release_id}, scope_query]} if "$or" in scope_query else {**scope_query, "id": release_id}
+    release_doc = await db.releases.find_one(query, {"_id": 0})
+    if not release_doc:
+        raise HTTPException(status_code=404, detail="Release not found")
+    release = serialize_release(release_doc)
     return {"release": release}
 
 
@@ -24848,7 +24858,8 @@ async def mobile_stream_analytics(request: Request):
 
 @api_router.get("/mobile/analytics/releases/{release_id}")
 async def mobile_release_analytics(release_id: str, request: Request):
-    release = await get_release(release_id, request)
+    release_response = await mobile_get_release(release_id, request)
+    release = release_response["release"]
     return {
         "release_id": release.get("id"),
         "release_title": release.get("title"),
