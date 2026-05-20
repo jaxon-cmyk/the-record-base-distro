@@ -217,13 +217,20 @@ export const cmgAPI = {
   getSummary: () => api.get('/cmg/admin/summary'),
   getSite: () => api.get('/cmg/admin/site'),
   saveSite: (data) => api.put('/cmg/admin/site', data),
+  uploadImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/cmg/admin/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getLabels: () => api.get('/cmg/admin/labels'),
   createLabel: (data) => api.post('/cmg/admin/labels', data),
   updateLabel: (id, data) => api.patch(`/cmg/admin/labels/${id}`, data),
   getArtists: () => api.get('/cmg/admin/artists'),
   createArtist: (data) => api.post('/cmg/admin/artists', data),
   updateArtist: (id, data) => api.patch(`/cmg/admin/artists/${id}`, data),
-  getReleases: () => api.get('/cmg/admin/releases'),
+  getReleases: (q = '') => api.get('/cmg/admin/releases', { params: q ? { q } : undefined }),
   updateRelease: (data) => api.patch('/cmg/admin/releases', data),
   getTeam: () => api.get('/cmg/admin/team'),
   inviteTeamMember: (data) => api.post('/cmg/admin/team/invite', data),

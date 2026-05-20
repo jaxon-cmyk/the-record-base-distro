@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Disc3, Mail, Shield, Sparkles, Users } from 'lucide-react';
+import { ArrowRight, Disc3, Mail, Sparkles, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
 
 const fallbackSite = {
@@ -24,7 +24,7 @@ const fallbackSite = {
 
 function CMGSection({ id, eyebrow, title, children }) {
   return (
-    <section id={id} className="border-t border-white/10 bg-[#060b14] px-5 py-16 sm:px-8 lg:px-12">
+    <section id={id} className="border-t border-white/10 bg-[#060b14] px-5 py-20 sm:px-8 lg:px-12 lg:py-24">
       <div className="mx-auto max-w-7xl">
         <p className="text-sm font-semibold uppercase tracking-[0.28em] text-[#f4a100]">{eyebrow}</p>
         <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">{title}</h2>
@@ -86,32 +86,31 @@ export default function CMGSite() {
   return (
     <main className="min-h-screen bg-[#050914] text-white">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#091222]/95 backdrop-blur">
-        <div className="mx-auto flex h-[86px] max-w-7xl items-center justify-between px-5 sm:px-8 lg:px-6">
+        <div className="mx-auto flex h-[76px] max-w-7xl items-center justify-between px-5 sm:px-8 lg:px-6">
           <Link to="/cmg" className="text-4xl font-black tracking-[-0.02em] text-white">
             CMG<span className="text-[#f4a100]">.</span>
           </Link>
-          <Link
-            to="/cmgadmin"
-            className="inline-flex min-h-12 items-center gap-3 rounded-2xl border border-[#8a641d] px-5 text-base font-bold text-white transition hover:border-[#f4a100] hover:bg-[#f4a100]/10"
-          >
-            <Shield className="h-5 w-5" />
-            Admin Panel
-          </Link>
+          <nav className="hidden items-center gap-8 text-sm font-bold uppercase tracking-[0.18em] text-white/60 md:flex">
+            <a className="transition hover:text-white" href="#catalogue">Catalogue</a>
+            <a className="transition hover:text-white" href="#labels">Labels</a>
+            <a className="transition hover:text-white" href="#artists">Artists</a>
+            <a className="transition hover:text-white" href="#contact">Contact</a>
+          </nav>
         </div>
       </header>
 
-      <section className="relative overflow-hidden bg-[radial-gradient(circle_at_18%_25%,rgba(0,86,190,0.45),transparent_34%),linear-gradient(125deg,#07172d_0%,#051024_45%,#15130a_100%)] px-5 py-20 sm:px-8 lg:px-12 lg:py-28">
-        <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[1.05fr_0.75fr] lg:items-end">
-          <div>
-            <div className="inline-flex items-center gap-3 rounded-full border border-[#2b5792] bg-[#0c2d5a]/55 px-5 py-3 text-lg font-semibold text-[#a8c7f6]">
+      <section className="relative overflow-hidden bg-[linear-gradient(130deg,#092a5b_0%,#061126_48%,#171408_100%)] px-5 py-16 sm:px-8 lg:px-12 lg:py-24">
+        <div className="mx-auto max-w-7xl">
+          <div className="max-w-5xl">
+            <div className="inline-flex max-w-full items-center gap-3 rounded-full border border-[#2b5792] bg-[#0c2d5a]/55 px-5 py-3 text-base font-semibold text-[#a8c7f6] sm:text-lg">
               <Sparkles className="h-5 w-5 text-[#f4a100]" />
-              {site.badge}
+              <span className="truncate">{site.badge}</span>
             </div>
-            <h1 className="mt-14 max-w-4xl text-6xl font-black leading-[0.96] tracking-normal text-white sm:text-7xl lg:text-8xl">
+            <h1 className="mt-14 text-6xl font-black leading-[0.96] tracking-normal text-white sm:text-7xl lg:text-8xl">
               {site.headline_prefix}
               <span className="block text-[#f4a100]">{site.headline_accent}</span>
             </h1>
-            <p className="mt-10 max-w-5xl text-2xl font-semibold leading-relaxed text-[#b7c1d2] lg:text-3xl">
+            <p className="mt-10 max-w-5xl text-2xl font-semibold leading-relaxed text-[#b7c1d2] lg:text-[2rem]">
               {site.description}
             </p>
             <div className="mt-14 flex flex-col gap-4 sm:flex-row">
@@ -124,10 +123,10 @@ export default function CMGSite() {
               </a>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-6 lg:block lg:space-y-12">
+          <div className="mt-20 grid gap-8 sm:grid-cols-3 lg:max-w-4xl">
             {stats.map((item) => (
-              <div key={item.label}>
-                <p className="text-5xl font-black text-[#a9c8f9] lg:text-6xl">{item.value}</p>
+              <div key={item.label} className="border-l border-white/15 pl-5">
+                <p className="text-5xl font-black text-[#a9c8f9] sm:text-6xl">{item.value}</p>
                 <p className="mt-3 text-sm font-semibold uppercase tracking-[0.24em] text-[#b7c1d2]">{item.label}</p>
               </div>
             ))}
@@ -139,9 +138,9 @@ export default function CMGSite() {
         {loading ? (
           <p className="text-[#b7c1d2]">Loading catalogue...</p>
         ) : releases.length ? (
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-6 lg:grid-cols-2">
             {releases.slice(0, 6).map((release) => (
-              <article key={release.id} className="flex items-center gap-5 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+              <article key={release.id} className="flex items-center gap-6 rounded-lg border border-white/10 bg-white/[0.03] p-5 transition hover:border-[#f4a100]/40 hover:bg-white/[0.05]">
                 <ReleaseArtwork release={release} />
                 <div>
                   <h3 className="text-xl font-bold text-white">{release.title}</h3>
@@ -159,12 +158,21 @@ export default function CMGSite() {
       </CMGSection>
 
       <CMGSection id="labels" eyebrow="Labels" title="Our Labels">
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-6 md:grid-cols-2">
           {labels.map((label) => (
-            <article key={label.id || label.name} className="rounded-lg border border-white/10 bg-[#0b1220] p-6">
-              <p className="text-2xl font-bold text-white">{label.name}</p>
-              <p className="mt-3 text-[#b7c1d2]">{label.description || 'A Christian Music Group label partner.'}</p>
-              <p className="mt-5 text-sm uppercase tracking-[0.22em] text-[#f4a100]">{label.city || 'Global'}</p>
+            <article key={label.id || label.name} className="overflow-hidden rounded-lg border border-white/10 bg-[#0b1220]">
+              {label.image_url ? (
+                <img src={label.image_url} alt="" className="h-52 w-full object-cover" loading="lazy" />
+              ) : (
+                <div className="flex h-52 w-full items-center justify-center bg-[linear-gradient(135deg,#0b2f63,#171408)] text-5xl font-black text-white/20">
+                  CMG
+                </div>
+              )}
+              <div className="p-6">
+                <p className="text-2xl font-bold text-white">{label.name}</p>
+                <p className="mt-3 leading-relaxed text-[#b7c1d2]">{label.description || 'A Christian Music Group label partner.'}</p>
+                <p className="mt-5 text-sm uppercase tracking-[0.22em] text-[#f4a100]">{label.city || 'Global'}</p>
+              </div>
             </article>
           ))}
         </div>
@@ -172,14 +180,20 @@ export default function CMGSite() {
 
       <CMGSection id="artists" eyebrow="Roster" title="Featured Artists">
         {artists.length ? (
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-6 md:grid-cols-3">
             {artists.slice(0, 6).map((artist) => (
-              <article key={artist.id} className="rounded-lg border border-white/10 bg-white/[0.03] p-5">
-                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#f4a100]/15 text-[#f4a100]">
-                  <Users className="h-6 w-6" />
+              <article key={artist.id} className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.03]">
+                {artist.image_url ? (
+                  <img src={artist.image_url} alt="" className="h-64 w-full object-cover" loading="lazy" />
+                ) : (
+                  <div className="flex h-64 w-full items-center justify-center bg-[#0b1220] text-[#f4a100]">
+                    <Users className="h-12 w-12" />
+                  </div>
+                )}
+                <div className="p-5">
+                  <p className="text-xl font-bold text-white">{artist.name}</p>
+                  <p className="mt-2 leading-relaxed text-[#b7c1d2]">{artist.bio || artist.genre || 'CMG artist'}</p>
                 </div>
-                <p className="mt-5 text-xl font-bold text-white">{artist.name}</p>
-                <p className="mt-2 text-[#b7c1d2]">{artist.bio || artist.genre || 'CMG artist'}</p>
               </article>
             ))}
           </div>
@@ -210,7 +224,7 @@ export default function CMGSite() {
         )}
       </CMGSection>
 
-      <CMGSection id="about" eyebrow="About" title={site.about_title}>
+      <CMGSection id="contact" eyebrow="About" title={site.about_title}>
         <div className="grid gap-8 lg:grid-cols-[1fr_0.7fr]">
           <p className="max-w-4xl text-2xl font-semibold leading-relaxed text-[#b7c1d2]">{site.about_body}</p>
           <div className="rounded-lg border border-[#8a641d] bg-[#f4a100]/10 p-6">

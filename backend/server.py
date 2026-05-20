@@ -258,6 +258,7 @@ RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
 ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
+CMG_UPLOAD_DIR = UPLOADS_ROOT / "cmg"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 ACCOUNT_MANAGER_UPLOAD_DIR = UPLOADS_ROOT / "account-managers"
@@ -357,6 +358,7 @@ PUBLIC_UPLOAD_DIRECTORIES = {
     "video": VIDEO_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
+    "cmg": CMG_UPLOAD_DIR,
     "site-staff": SITE_STAFF_UPLOAD_DIR,
     "affiliates": AFFILIATE_UPLOAD_DIR,
     "account-managers": ACCOUNT_MANAGER_UPLOAD_DIR,
@@ -393,6 +395,7 @@ def ensure_upload_dirs() -> None:
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     LABEL_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTIST_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    CMG_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ACCOUNT_MANAGER_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -18899,6 +18902,7 @@ class CMGLabelCreate(BaseModel):
     name: str
     description: Optional[str] = None
     city: Optional[str] = None
+    image_url: Optional[str] = None
     active: bool = True
     featured: bool = False
 
@@ -18907,6 +18911,7 @@ class CMGLabelUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     city: Optional[str] = None
+    image_url: Optional[str] = None
     active: Optional[bool] = None
     featured: Optional[bool] = None
 
@@ -26549,15 +26554,19 @@ async def load_cmg_public_payload() -> dict:
             "artist_id": assoc.get("artist_id"),
         })
 
+    visible_labels_count = len(labels)
+
     if not labels:
         labels = [{
             "id": "cmg-default-label",
             "name": "Christian Music Group",
             "description": "The flagship CMG label and release collective.",
             "city": "Global",
+            "image_url": "",
             "active": True,
             "featured": True,
         }]
+        visible_labels_count = 1
 
     return {
         "site": settings,
@@ -26566,8 +26575,8 @@ async def load_cmg_public_payload() -> dict:
         "releases": releases,
         "stats": {
             "streams": settings.get("streams_value"),
-            "active_labels": str(len(labels)) if labels else settings.get("active_labels_value"),
-            "releases": str(len(releases)) if releases else settings.get("releases_value"),
+            "active_labels": str(visible_labels_count),
+            "releases": str(len(releases)),
         },
     }
 
@@ -26629,6 +26638,12 @@ async def update_cmg_admin_site(payload: CMGSiteSettingsUpdate, request: Request
     return await load_cmg_site_settings()
 
 
+@api_router.post("/cmg/admin/upload-image")
+async def upload_cmg_image(request: Request, file: UploadFile = File(...)):
+    await require_cmg_access(request, CMG_EDIT_ROLES)
+    return await upload_image_file(file, upload_dir=CMG_UPLOAD_DIR, url_prefix="/uploads/cmg", label="CMG image")
+
+
 @api_router.get("/cmg/admin/labels")
 async def get_cmg_labels(request: Request):
     await require_cmg_access(request)
@@ -26647,6 +26662,7 @@ async def create_cmg_label(payload: CMGLabelCreate, request: Request):
         "name": name,
         "description": (payload.description or "").strip(),
         "city": (payload.city or "").strip(),
+        "image_url": (payload.image_url or "").strip(),
         "active": bool(payload.active),
         "featured": bool(payload.featured),
         "created_at": now,
@@ -26745,7 +26761,7 @@ def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id
 
 
 @api_router.get("/cmg/admin/releases")
-async def get_cmg_releases(request: Request):
+async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
     user, _access = await require_cmg_access(request)
     labels = await db.cmg_labels.find({}, {"_id": 0}).to_list(500)
     artists = await db.cmg_artists.find({}, {"_id": 0}).to_list(500)
@@ -26758,15 +26774,32 @@ async def get_cmg_releases(request: Request):
         release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
         release_map = {release.get("id"): release for release in release_docs}
     rows = [serialize_cmg_release_row(assoc, release_map.get(assoc.get("release_id")), labels_by_id, artists_by_id) for assoc in associations]
-    artist_names = [artist.get("name") for artist in artists if artist.get("name")]
-    candidate_or = [
-        {"label_name": {"$regex": "Christian Music Group|\\bCMG\\b", "$options": "i"}},
-        {"assigned_artist_name": {"$in": artist_names}},
-        {"primary_artists": {"$in": artist_names}},
-        {"primary_artists_full.name": {"$in": artist_names}},
-    ]
-    if user.get("email", "").strip().lower() == CMG_OWNER_EMAIL:
-        candidate_or.extend(build_release_user_id_clauses(user))
+    search_text = (q or "").strip()
+    if len(search_text) >= 2:
+        search_regex = {"$regex": re.escape(search_text), "$options": "i"}
+        candidate_or = [
+            {"title": search_regex},
+            {"artist": search_regex},
+            {"artist_name": search_regex},
+            {"assigned_artist_name": search_regex},
+            {"primary_artists": search_regex},
+            {"primary_artists_full.name": search_regex},
+            {"label_name": search_regex},
+            {"upc": search_regex},
+            {"upc_code": search_regex},
+            {"tracks.title": search_regex},
+            {"tracks.isrc": search_regex},
+        ]
+    else:
+        artist_names = [artist.get("name") for artist in artists if artist.get("name")]
+        candidate_or = [
+            {"label_name": {"$regex": "Christian Music Group|\\bCMG\\b", "$options": "i"}},
+            {"assigned_artist_name": {"$in": artist_names}},
+            {"primary_artists": {"$in": artist_names}},
+            {"primary_artists_full.name": {"$in": artist_names}},
+        ]
+        if user.get("email", "").strip().lower() == CMG_OWNER_EMAIL:
+            candidate_or.extend(build_release_user_id_clauses(user))
     candidates = await db.releases.find(
         {"$or": candidate_or},
         {"_id": 0, "id": 1, "title": 1, "primary_artists": 1, "artist": 1, "artist_name": 1, "assigned_artist_name": 1, "upc": 1, "upc_code": 1, "status": 1, "release_date": 1},
