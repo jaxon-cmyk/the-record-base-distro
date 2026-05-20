@@ -2,10 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Disc3,
   Eye,
   Inbox,
   Loader2,
+  Music2,
+  Pause,
+  Play,
   RefreshCw,
+  Search,
   Send,
   Store,
   XCircle,
@@ -71,14 +76,175 @@ function SnapshotBlock({ title, children }) {
   );
 }
 
+function getReleaseSnapshot(delivery) {
+  return delivery?.release_snapshot || {};
+}
+
+function getArtworkUrl(delivery) {
+  const release = getReleaseSnapshot(delivery);
+  return release.artwork_url || release.artwork_external_url || delivery?.artwork_url || '';
+}
+
+function getResources(delivery) {
+  const release = getReleaseSnapshot(delivery);
+  return Array.isArray(release.resources) ? release.resources : [];
+}
+
+function DeliveryTable({ loading, data, summary, actionLoading, openDelivery }) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
+      <div className="border-b border-white/10 px-5 py-4">
+        <h2 className="font-unbounded text-lg font-semibold">Deliveries</h2>
+        <p className="mt-1 text-sm text-white/50">{summary.total || 0} dummy deliveries received</p>
+      </div>
+      {loading ? (
+        <div className="flex items-center justify-center px-6 py-16 text-white/60">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+          Loading dummy store deliveries...
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[920px] text-left">
+            <thead className="border-b border-white/10 text-xs uppercase tracking-[0.18em] text-white/40">
+              <tr>
+                <th className="px-5 py-4 font-medium">Release</th>
+                <th className="px-5 py-4 font-medium">Artist</th>
+                <th className="px-5 py-4 font-medium">UPC</th>
+                <th className="px-5 py-4 font-medium">Tracks</th>
+                <th className="px-5 py-4 font-medium">Received</th>
+                <th className="px-5 py-4 font-medium">Status</th>
+                <th className="px-5 py-4 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {(data.deliveries || []).map((delivery) => (
+                <tr key={delivery.id}>
+                  <td className="px-5 py-4">
+                    <p className="font-medium text-white">{delivery.release_title}</p>
+                    <p className="mt-1 text-xs text-white/40">{delivery.ddex_profile}</p>
+                  </td>
+                  <td className="px-5 py-4 text-sm text-white/70">{delivery.artist_name}</td>
+                  <td className="px-5 py-4 text-sm text-white/70">{delivery.upc || 'Not Assigned'}</td>
+                  <td className="px-5 py-4 text-sm text-white/70">{delivery.isrc_count}/{delivery.track_count}</td>
+                  <td className="px-5 py-4 text-sm text-white/70">{formatDateTime(delivery.created_at)}</td>
+                  <td className="px-5 py-4"><StatusBadge status={delivery.status} /></td>
+                  <td className="px-5 py-4 text-right">
+                    <Button size="sm" onClick={() => openDelivery(delivery)} disabled={actionLoading === `open-${delivery.id}`} className="bg-white text-black hover:bg-white/90">
+                      {actionLoading === `open-${delivery.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
+                      Open
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+              {(!data.deliveries || data.deliveries.length === 0) && (
+                <tr>
+                  <td colSpan={7} className="px-5 py-12 text-center text-white/50">
+                    No dummy store deliveries yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StoreReleaseDialog({ delivery, playingTrackKey, onToggleTrack, onClose }) {
+  const release = getReleaseSnapshot(delivery);
+  const artworkUrl = getArtworkUrl(delivery);
+  const resources = getResources(delivery);
+
+  return (
+    <Dialog open={Boolean(delivery)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[88vh] max-w-5xl overflow-y-auto border-white/10 bg-[#111318] text-white">
+        {delivery && (
+          <>
+            <DialogHeader>
+              <DialogTitle className="font-unbounded text-2xl">{delivery.release_title}</DialogTitle>
+              <DialogDescription className="text-white/50">
+                {delivery.artist_name} • {release.label_name || 'The Record Base'} • Private dummy store playback
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="grid gap-6 md:grid-cols-[260px_1fr]">
+              <div>
+                <div className="aspect-square overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04]">
+                  {artworkUrl ? (
+                    <img src={artworkUrl} alt={`${delivery.release_title} artwork`} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center">
+                      <Music2 className="h-20 w-20 text-white/20" />
+                    </div>
+                  )}
+                </div>
+                <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/60">
+                  <p>UPC: <span className="text-white">{delivery.upc || 'Not Assigned'}</span></p>
+                  <p className="mt-2">Release date: <span className="text-white">{release.release_date || 'Not set'}</span></p>
+                  <p className="mt-2">DDEX profile: <span className="text-white">{delivery.ddex_profile}</span></p>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="font-unbounded text-lg text-white">Tracks</h3>
+                <div className="mt-4 divide-y divide-white/5 overflow-hidden rounded-2xl border border-white/10 bg-black/20">
+                  {resources.map((resource, index) => {
+                    const key = `${delivery.id}:${resource.resource_reference || resource.track_number || resource.title}`;
+                    const isPlaying = playingTrackKey === key;
+                    return (
+                      <div key={key} className="grid gap-3 px-4 py-4 md:grid-cols-[44px_1fr_auto] md:items-center">
+                        <button
+                          type="button"
+                          onClick={() => onToggleTrack(delivery, resource)}
+                          className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-black hover:bg-emerald-400"
+                        >
+                          {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                        </button>
+                        <div>
+                          <p className="font-medium text-white">{index + 1}. {resource.title || 'Untitled track'}</p>
+                          <p className="mt-1 text-xs text-white/45">{resource.isrc || 'No ISRC'} • {(resource.artists || []).join(', ') || delivery.artist_name}</p>
+                          {isPlaying && resource.audio_url && (
+                            <audio className="mt-3 w-full" src={resource.audio_url} controls autoPlay />
+                          )}
+                        </div>
+                        <Badge className="w-fit border-white/10 bg-white/[0.04] text-white/60">
+                          {resource.explicit ? 'Explicit' : 'Clean'}
+                        </Badge>
+                      </div>
+                    );
+                  })}
+                  {resources.length === 0 && (
+                    <div className="px-4 py-10 text-center text-white/45">
+                      This package does not include track resources.
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-sm text-emerald-100">
+                  This is sandbox playback only. It proves the accepted DDEX package can render like a store listing without sending anything to a real DSP.
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function DummyStoreDashboard() {
   const { user, logout } = useAuth();
+  const [activeView, setActiveView] = useState('store');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [data, setData] = useState({ summary: {}, deliveries: [] });
   const [selectedDelivery, setSelectedDelivery] = useState(null);
+  const [selectedStoreRelease, setSelectedStoreRelease] = useState(null);
+  const [playingTrackKey, setPlayingTrackKey] = useState('');
+  const [catalogSearch, setCatalogSearch] = useState('');
   const [rejectReason, setRejectReason] = useState('');
 
   const loadData = async () => {
@@ -155,6 +321,30 @@ export default function DummyStoreDashboard() {
   const manifestFiles = useMemo(() => selectedDelivery?.manifest_snapshot?.files || [], [selectedDelivery]);
   const readiness = selectedDelivery?.readiness_snapshot || {};
   const summary = data.summary || {};
+  const acceptedDeliveries = useMemo(
+    () => (data.deliveries || []).filter((delivery) => delivery.status === 'accepted'),
+    [data.deliveries]
+  );
+  const catalogDeliveries = useMemo(() => {
+    const query = catalogSearch.trim().toLowerCase();
+    if (!query) return acceptedDeliveries;
+    return acceptedDeliveries.filter((delivery) => [
+      delivery.release_title,
+      delivery.artist_name,
+      delivery.upc,
+      getReleaseSnapshot(delivery).label_name,
+    ].filter(Boolean).some((value) => String(value).toLowerCase().includes(query)));
+  }, [acceptedDeliveries, catalogSearch]);
+
+  const toggleTrack = (delivery, resource) => {
+    const audioUrl = resource?.audio_url;
+    if (!audioUrl) {
+      setErrorMessage('This test track does not have a streamable audio URL in the DDEX package.');
+      return;
+    }
+    const key = `${delivery.id}:${resource.resource_reference || resource.track_number || resource.title}`;
+    setPlayingTrackKey((current) => (current === key ? '' : key));
+  };
 
   return (
     <div className="min-h-screen bg-[#050505] text-white">
@@ -168,6 +358,22 @@ export default function DummyStoreDashboard() {
               <p className="font-unbounded text-lg font-semibold">TRB Dummy Store</p>
               <p className="text-xs text-white/45">Sandbox DSP intake portal</p>
             </div>
+          </div>
+          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] p-1">
+            <button
+              type="button"
+              onClick={() => setActiveView('store')}
+              className={`rounded-full px-4 py-2 text-sm font-medium transition ${activeView === 'store' ? 'bg-white text-black' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}
+            >
+              Store
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('review')}
+              className={`rounded-full px-4 py-2 text-sm font-medium transition ${activeView === 'review' ? 'bg-white text-black' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}
+            >
+              DDEX Review
+            </button>
           </div>
           <div className="flex items-center gap-3">
             <Badge className="border-white/10 bg-white/[0.04] text-white/70">{user?.name || user?.email || 'Staff'}</Badge>
@@ -183,84 +389,152 @@ export default function DummyStoreDashboard() {
       </header>
 
       <main className="mx-auto max-w-7xl px-5 py-8">
-        <div className="mb-8">
-          <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">Internal sandbox only</Badge>
-          <h1 className="mt-4 font-unbounded text-3xl font-bold">Store Delivery Inbox</h1>
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-white/60">
-            Review test DDEX deliveries sent from The Record Base. Accepting here marks the release as dummy_store_accepted, not live distributed.
-          </p>
-        </div>
-
         {(errorMessage || successMessage) && (
           <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${errorMessage ? 'border-red-500/30 bg-red-500/10 text-red-200' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'}`}>
             {errorMessage || successMessage}
           </div>
         )}
 
-        <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Received" value={summary.received || 0} icon={Inbox} tone="text-blue-200" />
-          <StatCard label="Reviewing" value={summary.reviewing || 0} icon={Eye} tone="text-amber-200" />
-          <StatCard label="Accepted" value={summary.accepted || 0} icon={CheckCircle2} tone="text-emerald-300" />
-          <StatCard label="Rejected" value={summary.rejected || 0} icon={XCircle} tone="text-red-300" />
-        </div>
+        {activeView === 'store' ? (
+          <>
+            <section className="mb-8 overflow-hidden rounded-[28px] border border-white/10 bg-[radial-gradient(circle_at_20%_10%,rgba(29,185,84,0.24),transparent_32%),linear-gradient(135deg,#111318,#050505_65%)] p-6 md:p-8">
+              <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+                <div>
+                  <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-200">TRB Dummy Store</Badge>
+                  <h1 className="mt-4 font-unbounded text-4xl font-bold md:text-5xl">Test the store like a real DSP.</h1>
+                  <p className="mt-4 max-w-3xl text-sm leading-6 text-white/65">
+                    Accepted DDEX packages appear here as a private streaming-style catalog so TRB can test artwork, metadata, tracks, and store review flow before real partner delivery.
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-3 text-center">
+                  <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
+                    <p className="text-2xl font-semibold">{acceptedDeliveries.length}</p>
+                    <p className="text-xs text-white/45">Live tests</p>
+                  </div>
+                  <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
+                    <p className="text-2xl font-semibold">{summary.received || 0}</p>
+                    <p className="text-xs text-white/45">Inbox</p>
+                  </div>
+                  <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
+                    <p className="text-2xl font-semibold">{summary.rejected || 0}</p>
+                    <p className="text-xs text-white/45">Rejected</p>
+                  </div>
+                </div>
+              </div>
+            </section>
 
-        <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
-          <div className="border-b border-white/10 px-5 py-4">
-            <h2 className="font-unbounded text-lg font-semibold">Deliveries</h2>
-            <p className="mt-1 text-sm text-white/50">{summary.total || 0} dummy deliveries received</p>
-          </div>
-          {loading ? (
-            <div className="flex items-center justify-center px-6 py-16 text-white/60">
-              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-              Loading dummy store deliveries...
+            <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div>
+                <h2 className="font-unbounded text-2xl font-semibold">Store Catalog</h2>
+                <p className="mt-1 text-sm text-white/50">Only accepted dummy store deliveries are playable here.</p>
+              </div>
+              <div className="relative w-full md:w-80">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+                <input
+                  value={catalogSearch}
+                  onChange={(event) => setCatalogSearch(event.target.value)}
+                  placeholder="Search releases..."
+                  className="h-11 w-full rounded-full border border-white/10 bg-white/[0.04] pl-10 pr-4 text-sm text-white outline-none transition focus:border-emerald-400/40"
+                />
+              </div>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[920px] text-left">
-                <thead className="border-b border-white/10 text-xs uppercase tracking-[0.18em] text-white/40">
-                  <tr>
-                    <th className="px-5 py-4 font-medium">Release</th>
-                    <th className="px-5 py-4 font-medium">Artist</th>
-                    <th className="px-5 py-4 font-medium">UPC</th>
-                    <th className="px-5 py-4 font-medium">Tracks</th>
-                    <th className="px-5 py-4 font-medium">Received</th>
-                    <th className="px-5 py-4 font-medium">Status</th>
-                    <th className="px-5 py-4 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {data.deliveries.map((delivery) => (
-                    <tr key={delivery.id}>
-                      <td className="px-5 py-4">
-                        <p className="font-medium text-white">{delivery.release_title}</p>
-                        <p className="mt-1 text-xs text-white/40">{delivery.ddex_profile}</p>
-                      </td>
-                      <td className="px-5 py-4 text-sm text-white/70">{delivery.artist_name}</td>
-                      <td className="px-5 py-4 text-sm text-white/70">{delivery.upc || 'Not Assigned'}</td>
-                      <td className="px-5 py-4 text-sm text-white/70">{delivery.isrc_count}/{delivery.track_count}</td>
-                      <td className="px-5 py-4 text-sm text-white/70">{formatDateTime(delivery.created_at)}</td>
-                      <td className="px-5 py-4"><StatusBadge status={delivery.status} /></td>
-                      <td className="px-5 py-4 text-right">
-                        <Button size="sm" onClick={() => openDelivery(delivery)} disabled={actionLoading === `open-${delivery.id}`} className="bg-white text-black hover:bg-white/90">
-                          {actionLoading === `open-${delivery.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
-                          Open
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                  {data.deliveries.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="px-5 py-12 text-center text-white/50">
-                        No dummy store deliveries yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+
+            {loading ? (
+              <div className="flex items-center justify-center px-6 py-16 text-white/60">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                Loading store catalog...
+              </div>
+            ) : catalogDeliveries.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.03] p-10 text-center text-white/50">
+                <Disc3 className="mx-auto mb-4 h-10 w-10 text-white/25" />
+                Accept a DDEX delivery in DDEX Review and it will show up in this test store catalog.
+              </div>
+            ) : (
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {catalogDeliveries.map((delivery) => {
+                  const release = getReleaseSnapshot(delivery);
+                  const artworkUrl = getArtworkUrl(delivery);
+                  const resources = getResources(delivery);
+                  const firstTrack = resources[0];
+                  return (
+                    <button
+                      key={delivery.id}
+                      type="button"
+                      onClick={() => setSelectedStoreRelease(delivery)}
+                      className="group overflow-hidden rounded-2xl border border-white/10 bg-white/[0.035] text-left transition hover:-translate-y-0.5 hover:border-emerald-400/35 hover:bg-white/[0.06]"
+                    >
+                      <div className="relative aspect-square bg-white/[0.04]">
+                        {artworkUrl ? (
+                          <img src={artworkUrl} alt={`${delivery.release_title} artwork`} className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <Music2 className="h-16 w-16 text-white/20" />
+                          </div>
+                        )}
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleTrack(delivery, firstTrack);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              toggleTrack(delivery, firstTrack);
+                            }
+                          }}
+                          className="absolute bottom-4 right-4 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500 text-black opacity-0 shadow-xl transition group-hover:opacity-100"
+                        >
+                          {playingTrackKey.startsWith(`${delivery.id}:`) ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current" />}
+                        </span>
+                      </div>
+                      <div className="p-4">
+                        <p className="truncate text-base font-semibold text-white">{delivery.release_title}</p>
+                        <p className="mt-1 truncate text-sm text-white/55">{delivery.artist_name}</p>
+                        <p className="mt-3 text-xs text-white/35">{resources.length || delivery.track_count || 0} tracks • {release.label_name || 'The Record Base'}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="mb-8">
+              <Badge className="border-amber-400/30 bg-amber-400/10 text-amber-200">Internal sandbox only</Badge>
+              <h1 className="mt-4 font-unbounded text-3xl font-bold">DDEX Review Inbox</h1>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-white/60">
+                Review test DDEX deliveries sent from The Record Base. Accepting here publishes the release into the private dummy store catalog and marks it dummy_store_accepted.
+              </p>
             </div>
-          )}
-        </div>
+
+            <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <StatCard label="Received" value={summary.received || 0} icon={Inbox} tone="text-blue-200" />
+              <StatCard label="Reviewing" value={summary.reviewing || 0} icon={Eye} tone="text-amber-200" />
+              <StatCard label="Accepted" value={summary.accepted || 0} icon={CheckCircle2} tone="text-emerald-300" />
+              <StatCard label="Rejected" value={summary.rejected || 0} icon={XCircle} tone="text-red-300" />
+            </div>
+
+            <DeliveryTable
+              loading={loading}
+              data={data}
+              summary={summary}
+              actionLoading={actionLoading}
+              openDelivery={openDelivery}
+            />
+          </>
+        )}
       </main>
+
+      <StoreReleaseDialog
+        delivery={selectedStoreRelease}
+        playingTrackKey={playingTrackKey}
+        onToggleTrack={toggleTrack}
+        onClose={() => setSelectedStoreRelease(null)}
+      />
 
       <Dialog open={Boolean(selectedDelivery)} onOpenChange={(open) => !open && setSelectedDelivery(null)}>
         <DialogContent className="max-h-[88vh] max-w-6xl overflow-y-auto border-white/10 bg-[#111318] text-white">

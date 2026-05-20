@@ -33,8 +33,13 @@ export default function AdminCompliance() {
 
   useEffect(() => {
     loadQueue();
-    loadEnforcement();
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'enforcement' || activeTab === 'appeals') {
+      loadEnforcement();
+    }
+  }, [activeTab]);
 
   const loadQueue = async () => {
     setLoading(true);

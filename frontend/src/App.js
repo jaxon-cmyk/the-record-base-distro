@@ -1,6 +1,6 @@
 import "@/index.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ProtectedRoute, AdminRoute, adminPanelRoles } from "./components/ProtectedRoute";
 import AgreementModal from "./components/AgreementModal";
@@ -8,8 +8,8 @@ import { Toaster } from "./components/ui/sonner";
 import { publicAPI } from "./lib/api";
 
 // Public Pages
-import Home from "./pages/Home";
-import Pricing from "./pages/Pricing";
+const Home = lazy(() => import("./pages/Home"));
+const Pricing = lazy(() => import("./pages/Pricing"));
 import MusicNoteBadge from "./pages/MusicNoteBadge";
 import Compare from "./pages/Compare";
 import Login from "./pages/Login";
@@ -24,7 +24,7 @@ import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
 import AwardDisplay from "./pages/AwardDisplay";
 import AwardWall from "./pages/AwardWall";
-import Careers from "./pages/Careers";
+const Careers = lazy(() => import("./pages/Careers"));
 import News from "./pages/News";
 import NewsArticle from "./pages/NewsArticle";
 import PublicSlugLanding from "./pages/PublicSlugLanding";
@@ -40,7 +40,7 @@ import Roadmap from "./pages/Roadmap";
 import Stores from "./pages/Stores";
 import ApiDocs from "./pages/ApiDocs";
 import Developer from "./pages/Developer";
-import PublicDemo from "./pages/PublicDemo";
+const PublicDemo = lazy(() => import("./pages/PublicDemo"));
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
 import HowDistributionWorks from "./pages/HowDistributionWorks";
@@ -63,17 +63,17 @@ import OnboardingProfile from "./pages/onboarding/Profile";
 import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 
 // Portal Pages
-import Dashboard from "./pages/Dashboard";
-import Upload from "./pages/Upload";
-import Music from "./pages/Music";
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Upload = lazy(() => import("./pages/Upload"));
+const Music = lazy(() => import("./pages/Music"));
 import VevoDashboard from "./pages/Videos";
 import VevoChannelDashboard from "./pages/VevoChannelDashboard";
-import Bank from "./pages/Bank";
+const Bank = lazy(() => import("./pages/Bank"));
 import Billing from "./pages/Billing";
-import Tools from "./pages/Tools";
-import ContentIDDashboard from "./pages/ContentIDDashboard";
+const Tools = lazy(() => import("./pages/Tools"));
+const ContentIDDashboard = lazy(() => import("./pages/ContentIDDashboard"));
 import LabelTeam from "./pages/LabelTeam";
-import EnterpriseArtists from "./pages/EnterpriseArtists";
+const EnterpriseArtists = lazy(() => import("./pages/EnterpriseArtists"));
 import Support from "./pages/Support";
 import SupportArticle from "./pages/SupportArticle";
 import SupportNewTicket from "./pages/SupportNewTicket";
@@ -84,9 +84,9 @@ import Account from "./pages/Account";
 import AccountStanding from "./pages/AccountStanding";
 import Awards from "./pages/Awards";
 import Fans from "./pages/Fans";
-import BulkUpload from "./pages/BulkUpload";
-import ReleaseCommandCenter from "./pages/ReleaseCommandCenter";
-import EnterpriseDashboard from "./pages/EnterpriseDashboard";
+const BulkUpload = lazy(() => import("./pages/BulkUpload"));
+const ReleaseCommandCenter = lazy(() => import("./pages/ReleaseCommandCenter"));
+const EnterpriseDashboard = lazy(() => import("./pages/EnterpriseDashboard"));
 import EnterpriseAccessDenied from "./pages/EnterpriseAccessDenied";
 import LabelWebsite from "./pages/LabelWebsite";
 import ArtistWebsite from "./pages/ArtistWebsite";
@@ -96,41 +96,41 @@ import ManagerSolutions from "./pages/solutions/Manager";
 import DummyStoreDashboard from "./pages/DummyStoreDashboard";
 
 // Admin Pages
-import AdminQueue from "./pages/admin/Queue";
-import AdminRiskQueue from "./pages/admin/RiskQueue";
-import AdminReleases from "./pages/admin/Releases";
+const AdminQueue = lazy(() => import("./pages/admin/Queue"));
+const AdminRiskQueue = lazy(() => import("./pages/admin/RiskQueue"));
+const AdminReleases = lazy(() => import("./pages/admin/Releases"));
 import AdminBank from "./pages/admin/Bank";
-import AdminBilling from "./pages/admin/Billing";
+const AdminBilling = lazy(() => import("./pages/admin/Billing"));
 import AdminTakedowns from "./pages/admin/Takedowns";
-import AdminPartners from "./pages/admin/Partners";
+const AdminPartners = lazy(() => import("./pages/admin/Partners"));
 import AdminDeveloper from "./pages/admin/Developer";
-import AdminTickets from "./pages/admin/Tickets";
+const AdminTickets = lazy(() => import("./pages/admin/Tickets"));
 import AdminHelpArticles from "./pages/admin/HelpArticles";
-import AdminExport from "./pages/admin/Export";
+const AdminExport = lazy(() => import("./pages/admin/Export"));
 import AdminDDEX from "./pages/admin/DDEX";
 import AdminDDEXTestCreator from "./pages/admin/DDEXTestCreator";
 import AdminSpecialAccess from "./pages/admin/SpecialAccess";
 import AdminStaff from "./pages/admin/Staff";
 import AdminSiteStaff from "./pages/admin/SiteStaff";
 import AdminAccountManagers from "./pages/admin/AccountManagers";
-import AdminUsers from "./pages/admin/Users";
+const AdminUsers = lazy(() => import("./pages/admin/Users"));
 import AdminLyrics from "./pages/admin/Lyrics";
-import AdminCareers from "./pages/admin/Careers";
+const AdminCareers = lazy(() => import("./pages/admin/Careers"));
 import AdminMarketing from "./pages/admin/Marketing";
-import AdminAffiliates from "./pages/admin/Affiliates";
+const AdminAffiliates = lazy(() => import("./pages/admin/Affiliates"));
 import AdminNews from "./pages/admin/News";
 import AdminRoadmap from "./pages/admin/Roadmap";
 import AdminLegal from "./pages/admin/Legal";
 import AdminCompliance from "./pages/admin/Compliance";
-import AdminBoardroom from "./pages/admin/Boardroom";
-import AdminOwnerVault from "./pages/admin/OwnerVault";
+const AdminBoardroom = lazy(() => import("./pages/admin/Boardroom"));
+const AdminOwnerVault = lazy(() => import("./pages/admin/OwnerVault"));
 import AdminEnterpriseAccess from "./pages/admin/EnterpriseAccess";
 import AdminStaffMenu from "./pages/admin/StaffMenu";
-import AdminContentID from "./pages/admin/ContentID";
+const AdminContentID = lazy(() => import("./pages/admin/ContentID"));
 import AdminDemoAccounts from "./pages/admin/DemoAccounts";
 import AdminAcrCloudScanner from "./pages/admin/AcrCloudScanner";
 import AdminNeedsAttention from "./pages/admin/NeedsAttention";
-import AdminArtistAwards from "./pages/admin/ArtistAwards";
+const AdminArtistAwards = lazy(() => import("./pages/admin/ArtistAwards"));
 import AdminAwardWall from "./pages/admin/AwardWall";
 
 function ScrollToTop() {
@@ -250,6 +250,14 @@ function UpdateAvailableBanner({ version, onRefresh }) {
   );
 }
 
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-screen bg-[#050609] flex items-center justify-center text-white">
+      <div className="h-10 w-10 rounded-full border-2 border-white/15 border-t-[#66a8ff] animate-spin" />
+    </div>
+  );
+}
+
 function App() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
   const [availableVersion, setAvailableVersion] = useState('');
@@ -309,6 +317,7 @@ function App() {
       <BrowserRouter>
         <ScrollToTop />
         <HostGate>
+          <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
           {/* Public Routes */}
           <Route path="/" element={<HomeRoute />} />
@@ -768,6 +777,7 @@ function App() {
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </HostGate>
         <AgreementModal />
       </BrowserRouter>

@@ -3750,7 +3750,6 @@ def serialize_dummy_store_delivery(delivery: dict, include_snapshots: bool = Fal
         serialized.pop("xml_snapshot", None)
         serialized.pop("manifest_snapshot", None)
         serialized.pop("readiness_snapshot", None)
-        serialized.pop("release_snapshot", None)
     return serialized
 
 
