@@ -22348,6 +22348,12 @@ async def create_release(release_data: ReleaseCreate, request: Request):
         await send_release_share_link_email(user["email"], release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": release_doc["isrc"]}
 
+
+@api_router.post("/mobile/releases")
+async def mobile_create_release(release_data: ReleaseCreate, request: Request):
+    return await create_release(release_data, request)
+
+
 @api_router.get("/releases")
 async def get_releases(
     request: Request,
@@ -22382,6 +22388,23 @@ async def get_release(release_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Access denied")
 
     return serialize_release(release)
+
+
+@api_router.get("/mobile/releases")
+async def mobile_get_releases(
+    request: Request,
+    status: Optional[str] = None,
+    owned_only: bool = Query(True),
+    limit: int = Query(100, ge=1, le=5000),
+):
+    releases = await get_releases(request, status=status, owned_only=owned_only, limit=limit)
+    return {"releases": releases, "items": releases, "count": len(releases)}
+
+
+@api_router.get("/mobile/releases/{release_id}")
+async def mobile_get_release(release_id: str, request: Request):
+    release = await get_release(release_id, request)
+    return {"release": release}
 
 
 @api_router.get("/collaborator-splits/mine")
@@ -22797,6 +22820,11 @@ async def get_notifications(request: Request, limit: int = Query(25, ge=1, le=10
     }
 
 
+@api_router.get("/mobile/notifications")
+async def mobile_notifications(request: Request, limit: int = Query(25, ge=1, le=100)):
+    return await get_notifications(request, limit=limit)
+
+
 @api_router.post("/notifications/read-all")
 async def mark_all_notifications_read(request: Request):
     user = await get_current_user(request)
@@ -22829,6 +22857,11 @@ async def mark_notification_read(notification_id: str, payload: NotificationRead
     )
     updated = await db.notifications.find_one({"id": notification_id}, {"_id": 0})
     return serialize_notification(updated)
+
+
+@api_router.patch("/mobile/notifications/{notification_id}/read")
+async def mobile_notification_read(notification_id: str, payload: NotificationReadUpdate, request: Request):
+    return await mark_notification_read(notification_id, payload, request)
 
 
 @api_router.get("/public/releases/{release_ref}")
@@ -24076,6 +24109,17 @@ async def update_release_route(
 ):
     return await update_release(release_id, update_data, request, background_tasks)
 
+
+@api_router.patch("/mobile/releases/{release_id}")
+async def mobile_update_release(
+    release_id: str,
+    update_data: ReleaseUpdate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    return await update_release(release_id, update_data, request, background_tasks)
+
+
 @api_router.post("/releases/{release_id}/submit")
 async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
@@ -24129,6 +24173,11 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     else:
         background_tasks.add_task(run_release_moderation_pipeline, release_id)
     return {"message": "Release submitted for review"}
+
+
+@api_router.post("/mobile/releases/{release_id}/submit")
+async def mobile_submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
+    return await submit_release(release_id, request, background_tasks)
 
 
 @api_router.post("/releases/{release_id}/owner-approve")
@@ -24289,6 +24338,11 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
     except Exception as exc:
         logger.exception("Artwork upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Artwork upload failed: {exc}")
+
+
+@api_router.post("/mobile/releases/{release_id}/artwork")
+async def mobile_upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
+    return await upload_artwork(release_id, request, file)
 
 
 @api_router.post("/releases/{release_id}/video")
@@ -24561,6 +24615,17 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         raise HTTPException(status_code=500, detail=f"Track upload failed: {exc}")
 
 
+@api_router.post("/mobile/releases/{release_id}/tracks/{track_number}/audio")
+async def mobile_upload_track_audio(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    return await upload_track_audio(release_id, track_number, request, background_tasks, file)
+
+
 async def upload_audio(
     release_id: str,
     request: Request,
@@ -24747,6 +24812,52 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "assigned_artists": [{"name": entry.get("_id"), "count": entry.get("count", 0)} for entry in assigned_artists],
     }
 
+
+@api_router.get("/mobile/dashboard")
+async def mobile_dashboard(request: Request):
+    user = await get_current_user(request)
+    stats = await get_dashboard_stats(request)
+    recent_releases = await get_releases(request, owned_only=True, limit=5)
+    return {
+        "user": await serialize_auth_user(user),
+        "summary": stats,
+        "stats": stats,
+        "recent_releases": recent_releases,
+        "quick_actions": [
+            {"label": "Upload release", "path": "/upload"},
+            {"label": "Your music", "path": "/music"},
+            {"label": "Bank", "path": "/bank"},
+            {"label": "Support", "path": "/support"},
+        ],
+    }
+
+
+@api_router.get("/mobile/analytics/streams")
+async def mobile_stream_analytics(request: Request):
+    stats = await get_dashboard_stats(request)
+    return {
+        "total_streams": stats.get("total_streams", 0),
+        "estimated_streams": stats.get("estimated_streams", 0),
+        "stream_activity_data": stats.get("stream_activity_data", []),
+        "stream_platform_activity": stats.get("stream_platform_activity", {}),
+        "total_revenue": stats.get("total_revenue", 0),
+        "total_earnings": stats.get("total_earnings", 0),
+        "earnings_data": stats.get("earnings_data", []),
+    }
+
+
+@api_router.get("/mobile/analytics/releases/{release_id}")
+async def mobile_release_analytics(release_id: str, request: Request):
+    release = await get_release(release_id, request)
+    return {
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "streams": int(float(release.get("streams", 0) or 0) or 0),
+        "revenue": float(release.get("revenue", 0) or 0),
+        "tracks": release.get("tracks") or [],
+    }
+
+
 @api_router.get("/bank/monthly-statement.csv")
 async def download_bank_monthly_statement_csv(request: Request, period: Optional[str] = Query(None)):
     user = await get_current_user(request)
@@ -24858,6 +24969,25 @@ async def get_bank_summary(request: Request):
         "team_artist_breakdown": team_artist_breakdown,
         "team_artist_totals": team_artist_totals,
     }
+
+
+@api_router.get("/mobile/bank/summary")
+async def mobile_bank_summary(request: Request):
+    return await get_bank_summary(request)
+
+
+@api_router.get("/mobile/bank/transactions")
+async def mobile_bank_transactions(request: Request):
+    summary = await get_bank_summary(request)
+    transactions = summary.get("transaction_history") or summary.get("transactions") or []
+    return {"transactions": transactions, "items": transactions, "count": len(transactions)}
+
+
+@api_router.get("/mobile/bank/payouts")
+async def mobile_bank_payouts(request: Request):
+    summary = await get_bank_summary(request)
+    withdrawals = summary.get("withdrawals") or []
+    return {"payouts": withdrawals, "items": withdrawals, "count": len(withdrawals)}
 
 
 @api_router.post("/bank/payout-profile")
@@ -25379,6 +25509,11 @@ async def create_ticket(ticket_data: TicketCreate, request: Request):
         "is_admin_reply": False,
     })
     return {"message": "Ticket created", "id": ticket_doc["id"], "ticket_number": ticket_number, "ticket_label": f"#{ticket_number}"}
+
+
+@api_router.post("/mobile/support/tickets")
+async def mobile_create_ticket(ticket_data: TicketCreate, request: Request):
+    return await create_ticket(ticket_data, request)
 
 
 @api_router.get("/help/articles")
@@ -26120,6 +26255,12 @@ async def get_tickets(request: Request):
     return serialized
 
 
+@api_router.get("/mobile/support/tickets")
+async def mobile_support_tickets(request: Request):
+    tickets = await get_tickets(request)
+    return {"tickets": tickets, "items": tickets, "count": len(tickets)}
+
+
 @api_router.get("/tickets/{ticket_id}")
 async def get_ticket(ticket_id: str, request: Request):
     user = await get_current_user(request)
@@ -26134,6 +26275,11 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket = await ensure_ticket_number(ticket)
     messages = await get_ticket_thread(ticket)
     return serialize_ticket(ticket, messages)
+
+
+@api_router.get("/mobile/support/tickets/{ticket_id}")
+async def mobile_support_ticket(ticket_id: str, request: Request):
+    return {"ticket": await get_ticket(ticket_id, request)}
 
 
 @api_router.post("/tickets/{ticket_id}/reply")
@@ -26215,6 +26361,11 @@ async def reply_to_ticket(ticket_id: str, payload: TicketReplyCreate, request: R
     updated_ticket = await ensure_ticket_number(updated_ticket)
     messages = await get_ticket_thread(updated_ticket)
     return serialize_ticket(updated_ticket, messages)
+
+
+@api_router.post("/mobile/support/tickets/{ticket_id}/reply")
+async def mobile_support_ticket_reply(ticket_id: str, payload: TicketReplyCreate, request: Request):
+    return {"ticket": await reply_to_ticket(ticket_id, payload, request)}
 
 
 @api_router.get("/admin/help-articles")
@@ -27326,6 +27477,11 @@ async def get_my_content_id_applications(request: Request):
             for case in serialized_cases
         ),
     }
+
+
+@api_router.get("/mobile/content-id")
+async def mobile_content_id(request: Request):
+    return await get_my_content_id_applications(request)
 
 
 @api_router.delete("/tools/content-id-applications/{application_id}")
@@ -31096,6 +31252,11 @@ async def get_my_artist_awards(request: Request):
     return await build_artist_awards_center_for_user(user)
 
 
+@api_router.get("/mobile/awards")
+async def mobile_artist_awards(request: Request):
+    return await get_my_artist_awards(request)
+
+
 @api_router.patch("/artist-awards/{award_id}/visibility")
 async def update_my_artist_award_visibility(award_id: str, payload: dict, request: Request):
     user = await get_current_user(request)
@@ -31116,6 +31277,11 @@ async def update_my_artist_award_visibility(award_id: str, payload: dict, reques
     )
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     return serialize_artist_award(award or {"id": award_id, "public_visible": public_visible})
+
+
+@api_router.patch("/mobile/awards/{award_id}/display")
+async def mobile_artist_award_display(award_id: str, payload: dict, request: Request):
+    return await update_my_artist_award_visibility(award_id, payload, request)
 
 
 @api_router.get("/public/artist-awards/summary")
