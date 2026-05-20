@@ -38,6 +38,8 @@ import Maintenance from "./pages/Maintenance";
 import ProductSuite from "./pages/ProductSuite";
 import Roadmap from "./pages/Roadmap";
 import Stores from "./pages/Stores";
+import ApiDocs from "./pages/ApiDocs";
+import Developer from "./pages/Developer";
 import PublicDemo from "./pages/PublicDemo";
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
@@ -100,6 +102,7 @@ import AdminBank from "./pages/admin/Bank";
 import AdminBilling from "./pages/admin/Billing";
 import AdminTakedowns from "./pages/admin/Takedowns";
 import AdminPartners from "./pages/admin/Partners";
+import AdminDeveloper from "./pages/admin/Developer";
 import AdminTickets from "./pages/admin/Tickets";
 import AdminHelpArticles from "./pages/admin/HelpArticles";
 import AdminExport from "./pages/admin/Export";
@@ -330,6 +333,10 @@ function App() {
           <Route path="/roadmap" element={<Roadmap />} />
           <Route path="/stores" element={<StoreRoute />} />
           <Route path="/store" element={<Navigate to="/stores" replace />} />
+          <Route path="/api-docs" element={<ApiDocs />} />
+          <Route path="/developer" element={<Developer />} />
+          <Route path="/developers" element={<Developer />} />
+          <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
           <Route path="/dummy-store" element={
             <AdminRoute requiredRoles={adminPanelRoles.dummyStore}>
               <DummyStoreDashboard />
@@ -609,6 +616,11 @@ function App() {
           <Route path="/admin/partners" element={
             <AdminRoute requiredRoles={adminPanelRoles.partners}>
               <AdminPartners />
+            </AdminRoute>
+          } />
+          <Route path="/admin/developer" element={
+            <AdminRoute requiredRoles={adminPanelRoles.developer}>
+              <AdminDeveloper />
             </AdminRoute>
           } />
           <Route path="/admin/tickets" element={

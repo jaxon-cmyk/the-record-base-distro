@@ -1261,6 +1261,60 @@ def get_release_scope_query(user: dict) -> dict:
     return {"$or": user_id_clauses}
 
 
+def build_release_user_id_clauses(user: dict) -> list[dict]:
+    user_id = user.get("_id")
+    resolved_user_id = resolve_user_record_id(user_id)
+    clauses = []
+    seen_markers = set()
+    for candidate in (user_id, resolved_user_id, str(resolved_user_id or "").strip()):
+        if candidate in (None, ""):
+            continue
+        marker = f"{type(candidate).__name__}:{candidate}"
+        if marker in seen_markers:
+            continue
+        seen_markers.add(marker)
+        clauses.append({"user_id": candidate})
+    return clauses
+
+
+def build_artist_identity_release_filter(user: dict) -> Optional[dict]:
+    names = []
+    for value in (user.get("artist_name"), user.get("name")):
+        name = str(value or "").strip()
+        if name:
+            names.append(name)
+    unique_names = list(dict.fromkeys(names))
+    if not unique_names:
+        return None
+    artist_clauses = []
+    for name in unique_names:
+        artist_clauses.extend([
+            {"primary_artists": name},
+            {"primary_artists_full.name": name},
+            {"assigned_artist_name": name},
+        ])
+    return {"$or": artist_clauses}
+
+
+def get_mobile_release_scope_query(user: dict) -> dict:
+    role = (user.get("role") or "").strip().lower()
+    user_id_clauses = build_release_user_id_clauses(user)
+    user_scope = user_id_clauses[0] if len(user_id_clauses) == 1 else {"$or": user_id_clauses}
+    if not user_id_clauses:
+        return {"id": "__no_mobile_release_scope__"}
+
+    if role in {"label_owner", "label_manager"}:
+        effective_team_id = get_effective_team_id(user)
+        if effective_team_id:
+            return {"$or": [*user_id_clauses, {"team_id": effective_team_id}]}
+        return user_scope
+
+    artist_filter = build_artist_identity_release_filter(user)
+    if artist_filter:
+        return {"$and": [user_scope, artist_filter]}
+    return user_scope
+
+
 def can_access_release(user: dict, release: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
@@ -7138,6 +7192,112 @@ def format_moderation_failure_reason(release: dict, reason: Optional[str], resul
     return f"{release_context} failed moderation: {base_reason}"
 
 
+ACRCLOUD_AUTO_DECLINE_CONFIDENCE_THRESHOLD = 0.75
+
+
+def has_release_agreement_document(release: dict) -> bool:
+    return bool((release or {}).get("agreement_document_path") or (release or {}).get("agreement_document_url"))
+
+
+def is_high_confidence_acrcloud_match(result: Optional[dict]) -> bool:
+    if not isinstance(result, dict):
+        return False
+    provider = (result.get("provider") or ((result.get("raw") or {}).get("provider")) or "").strip().lower()
+    if provider != "acrcloud":
+        return False
+    if (result.get("scan_status") or "").strip().lower() != "source_mismatch":
+        return False
+    try:
+        confidence = float(result.get("confidence") or result.get("score") or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return confidence >= ACRCLOUD_AUTO_DECLINE_CONFIDENCE_THRESHOLD
+
+
+def build_trb_detected_match_message(result: Optional[dict]) -> str:
+    match_details = extract_moderation_match_details(result)
+    if not match_details:
+        return "The Record Base detected protected audio in your music. Please upload a beat license and try again."
+    title = (match_details.get("title") or "Unknown track").strip() or "Unknown track"
+    artist_text = (match_details.get("artist_text") or "").strip()
+    if artist_text:
+        return f'The Record Base detected "{title}" by {artist_text} in your music. Please upload a beat license and try again.'
+    return f'The Record Base detected "{title}" in your music. Please upload a beat license and try again.'
+
+
+def build_trb_license_review_message(result: Optional[dict]) -> str:
+    base = build_trb_detected_match_message(result).replace(" Please upload a beat license and try again.", "").rstrip(".")
+    return f"{base}. A beat/license document is uploaded, so this release is staying in the queue for staff review."
+
+
+async def auto_reject_release_for_rights_match(release_id: str, release: dict, reason: str, details: dict) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {
+            "$set": {
+                "status": "rejected",
+                "edit_pending_review": False,
+                "rejection_reason": reason,
+                "rejected_at": now,
+                "rejected_by": "trb_audio_rights_scan",
+                "moderation_status": "FLAGGED",
+                "moderation_reason": reason,
+                "moderation_checked_at": now,
+                "moderation_details": details,
+                "updated_at": now,
+            },
+            "$push": {
+                "moderation_history": {
+                    "status": "auto_rejected",
+                    "reason": reason,
+                    "checked_at": now,
+                    "source": "trb_audio_rights_scan",
+                }
+            },
+        },
+    )
+    await _delete_internal_approved_catalog_entries(release_id)
+    await _delete_chromaprint_catalog_entries(release_id)
+
+    release_owner = await get_release_owner(release)
+    if release_owner and release_owner.get("email"):
+        title = release.get("title", "Your release")
+        html = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; background: #0070f3; width: 40px; height: 40px; border-radius: 8px; line-height: 40px; color: white; font-weight: bold; font-size: 20px;">R</div>
+            </div>
+            <h2 style="color: #ffffff; text-align: center; margin: 0 0 8px 0; font-size: 20px;">
+                Beat License Needed
+            </h2>
+            <p style="color: #9ca3af; text-align: center; margin: 0 0 24px 0; font-size: 14px;">
+                Your release <strong>{escape(title)}</strong> needs license proof before it can continue.
+            </p>
+            <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+                <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Review note</p>
+                <p style="color: #ffffff; font-size: 14px; margin: 0;">{escape(reason)}</p>
+            </div>
+            <p style="color: #9ca3af; text-align: center; font-size: 13px;">
+                Log in to The Record Base, upload the beat license or producer agreement, then resubmit the release.
+            </p>
+        </div>
+        """
+        await send_notification_email(
+            to_email=release_owner["email"],
+            subject=f"Beat license needed: {title}",
+            html=html,
+        )
+        await create_user_notification(
+            user_email=release_owner["email"],
+            title=f'Beat license needed: {title}',
+            body=reason,
+            notification_type="release_rejected",
+            link=f'/upload?releaseId={release_id}',
+            metadata={"release_id": release_id},
+        )
+
+
 def extract_acoustid_match_details(result: Optional[dict] = None) -> Optional[dict]:
     match_details = extract_moderation_match_details(result)
     if not match_details:
@@ -10306,7 +10466,7 @@ async def run_release_moderation_pipeline(release_id: str):
             chromaprint_result = {"passed": True, "available": True, "reason": "Chromaprint deferred."}
 
             if audio_source_scan_result.get("passed") is False:
-                track_results.append({
+                track_result = {
                     "track_number": target["track_number"],
                     "title": target["title"],
                     "audio_hash": audio_hash,
@@ -10316,7 +10476,53 @@ async def run_release_moderation_pipeline(release_id: str):
                     "audio_source_scan": audio_source_scan_result,
                     "acoustid": chromaprint_result,
                     "chromaprint": chromaprint_result,
-                })
+                }
+                track_results.append(track_result)
+                if is_high_confidence_acrcloud_match(audio_source_scan_result):
+                    if has_release_agreement_document(release):
+                        license_review_reason = build_trb_license_review_message(audio_source_scan_result)
+                        license_scan_decision = build_release_audio_scan_decision(track_results)
+                        license_scan_decision.update({
+                            "scan_status": "needs_review",
+                            "reason": license_review_reason,
+                            "requires_license_review": True,
+                        })
+                        await set_release_moderation_state(
+                            release_id,
+                            "PENDING",
+                            license_review_reason,
+                            {
+                                "levenshtein": levenshtein_result,
+                                "free_ai": first_free_ai_result,
+                                "audio_qc": first_audio_qc_result,
+                                "metadata_match": first_metadata_match_result,
+                                "acoustid": first_acoustid_result,
+                                "scan_decision": license_scan_decision,
+                                "license_document_present": True,
+                                "tracks": track_results,
+                            },
+                        )
+                        return
+
+                    rejection_reason = build_trb_detected_match_message(audio_source_scan_result)
+                    rejection_details = {
+                        "levenshtein": levenshtein_result,
+                        "free_ai": first_free_ai_result,
+                        "audio_qc": first_audio_qc_result,
+                        "metadata_match": first_metadata_match_result,
+                        "acoustid": first_acoustid_result,
+                        "scan_decision": {
+                            **build_release_audio_scan_decision(track_results),
+                            "reason": rejection_reason,
+                            "auto_rejected": True,
+                            "requires_beat_license": True,
+                        },
+                        "license_document_present": False,
+                        "tracks": track_results,
+                    }
+                    await auto_reject_release_for_rights_match(release_id, release, rejection_reason, rejection_details)
+                    return
+
                 await set_release_moderation_state(
                     release_id,
                     "FLAGGED",
@@ -15343,6 +15549,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "dummy_store": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "takedowns": {"owner", "coo", "cao", "aceo", "acoo", "admin", "qc_officer"},
     "partners": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
+    "developer": {"owner", "coo", "cao", "aceo", "acoo", "cto", "admin"},
     "careers": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "tickets": {"owner", "coo", "cao", "aceo", "acoo", "admin", "support_agent"},
     "users": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
@@ -17452,6 +17659,13 @@ class AdminRiskScoreUpdate(BaseModel):
     clear_override: bool = False
 
 
+class AdminRiskStrikeCreate(BaseModel):
+    category: str = "streaming_bots"
+    reason: Optional[str] = None
+    release_id: Optional[str] = None
+    paid_botting_confirmed: bool = False
+
+
 class AdminCancelSubscriptionRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -17677,7 +17891,65 @@ def normalize_manual_risk_score(value: Any) -> Optional[int]:
     return score
 
 
+RISK_STRIKE_CATEGORIES = {
+    "streaming_bots": "Streaming bots",
+    "copyright_upload": "Copyrighted upload",
+}
+
+
+def normalize_risk_strike_category(value: Optional[str]) -> str:
+    normalized = (value or "streaming_bots").strip().lower().replace("-", "_")
+    if normalized not in RISK_STRIKE_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Invalid strike category")
+    return normalized
+
+
+def get_risk_strike_policy(strike_number: int, category: str, paid_botting_confirmed: bool = False) -> dict:
+    enforcement_tier = min(max(int(strike_number or 1), 1), 3)
+    fee_amount = 0.0
+    ban_days = 0
+    action_label = "Warning"
+
+    if enforcement_tier == 2:
+        ban_days = 3
+        action_label = "3 day ban"
+    elif enforcement_tier >= 3:
+        ban_days = 7
+        action_label = "7 day ban"
+
+    if category == "streaming_bots" and paid_botting_confirmed and enforcement_tier >= 2:
+        fee_amount = 100.0
+
+    return {
+        "enforcement_tier": enforcement_tier,
+        "fee_amount": fee_amount,
+        "ban_days": ban_days,
+        "action_label": action_label,
+    }
+
+
+def summarize_risk_strikes(strikes: Optional[List[dict]]) -> dict:
+    strike_list = strikes or []
+    by_category = {}
+    latest = None
+    for strike in strike_list:
+        category = (strike.get("category") or "streaming_bots").strip().lower().replace("-", "_")
+        if category not in RISK_STRIKE_CATEGORIES:
+            category = "streaming_bots"
+        by_category[category] = by_category.get(category, 0) + 1
+        if not latest or (strike.get("created_at") or "") > (latest.get("created_at") or ""):
+            latest = strike
+    return {
+        "total": len(strike_list),
+        "streaming_bots": by_category.get("streaming_bots", 0),
+        "copyright_upload": by_category.get("copyright_upload", 0),
+        "latest": _json_safe_value(latest) if latest else None,
+        "items": [_json_safe_value(strike) for strike in strike_list[:5]],
+    }
+
+
 def build_owner_risk_profile(releases: List[dict], owner: Optional[dict] = None) -> dict:
+    strike_summary = summarize_risk_strikes(owner.get("_risk_strikes") if owner else [])
     counts = {
         "total": 0,
         "pending": 0,
@@ -17688,6 +17960,9 @@ def build_owner_risk_profile(releases: List[dict], owner: Optional[dict] = None)
         "verification_requested": 0,
         "moderation_flagged": 0,
         "approval_overrides": 0,
+        "risk_strikes": strike_summary["total"],
+        "streaming_bot_strikes": strike_summary["streaming_bots"],
+        "copyright_strikes": strike_summary["copyright_upload"],
     }
     recent_releases = []
 
@@ -17724,6 +17999,7 @@ def build_owner_risk_profile(releases: List[dict], owner: Optional[dict] = None)
     score += counts["verification_requested"] * 5
     score += counts["moderation_flagged"] * 9
     score += counts["approval_overrides"] * 4
+    score += counts["risk_strikes"] * 18
     score += round(rejection_rate * 20)
     score -= accepted_count * 12
     if accepted_count >= 5 and negative_count == 0:
@@ -17755,6 +18031,10 @@ def build_owner_risk_profile(releases: List[dict], owner: Optional[dict] = None)
         reasons.append(f"{counts['verification_requested']} verification request{'s' if counts['verification_requested'] != 1 else ''}")
     if counts["approval_overrides"]:
         reasons.append(f"{counts['approval_overrides']} override approval/distribution event{'s' if counts['approval_overrides'] != 1 else ''}")
+    if counts["streaming_bot_strikes"]:
+        reasons.append(f"{counts['streaming_bot_strikes']} streaming bot strike{'s' if counts['streaming_bot_strikes'] != 1 else ''}")
+    if counts["copyright_strikes"]:
+        reasons.append(f"{counts['copyright_strikes']} copyright upload strike{'s' if counts['copyright_strikes'] != 1 else ''}")
     if counts["pending"]:
         reasons.append(f"{counts['pending']} pending release{'s' if counts['pending'] != 1 else ''} needs review")
     if accepted_count:
@@ -17780,6 +18060,7 @@ def build_owner_risk_profile(releases: List[dict], owner: Optional[dict] = None)
         "reasons": reasons[:6],
         "positive_signals": positive_signals[:4],
         "owner": build_admin_owner_payload(owner),
+        "strikes": strike_summary,
         "recent_releases": recent_releases[:6],
     }
 
@@ -18844,6 +19125,94 @@ class PlanInquiryCreate(BaseModel):
     admin_3_email: Optional[EmailStr] = None
     terms_accepted: Optional[bool] = None
     description: str
+
+
+DEVELOPER_API_ALLOWED_SCOPES = {
+    "account:read",
+    "releases:read",
+    "releases:write",
+    "uploads:write",
+    "releases:submit",
+    "awards:read",
+    "bank:read",
+    "content_id:read",
+    "support:read",
+    "support:write",
+}
+
+DEVELOPER_API_DEFAULT_SCOPES = [
+    "account:read",
+    "releases:read",
+    "releases:write",
+    "uploads:write",
+    "releases:submit",
+]
+
+
+class DeveloperApplicationCreate(BaseModel):
+    contact_name: str
+    contact_email: EmailStr
+    company_name: Optional[str] = None
+    website: Optional[str] = None
+    project_name: str
+    project_type: Optional[str] = None
+    intended_use: str
+    requested_scopes: List[str] = Field(default_factory=list)
+    expected_volume: Optional[str] = None
+    callback_url: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class DeveloperApplicationDecision(BaseModel):
+    reason: Optional[str] = None
+
+
+class DeveloperApiKeyGrantRequest(BaseModel):
+    name: Optional[str] = None
+    mode: str = "test"
+    scopes: List[str] = Field(default_factory=lambda: list(DEVELOPER_API_DEFAULT_SCOPES))
+    notes: Optional[str] = None
+
+
+class DeveloperApiKeyRevokeRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+def normalize_developer_api_scopes(scopes: Optional[List[str]]) -> List[str]:
+    normalized = []
+    for scope in scopes or []:
+        value = (scope or "").strip().lower()
+        if value and value in DEVELOPER_API_ALLOWED_SCOPES and value not in normalized:
+            normalized.append(value)
+    return normalized or list(DEVELOPER_API_DEFAULT_SCOPES)
+
+
+def normalize_developer_api_mode(mode: Optional[str]) -> str:
+    normalized = (mode or "test").strip().lower()
+    if normalized not in {"test", "live"}:
+        raise HTTPException(status_code=400, detail="API key mode must be test or live")
+    return normalized
+
+
+def create_developer_api_key(mode: str) -> str:
+    return f"trb_{mode}_{secrets.token_urlsafe(32).replace('-', '').replace('_', '')}"
+
+
+def hash_developer_api_key(raw_key: str) -> str:
+    return hmac.new(get_jwt_secret().encode("utf-8"), raw_key.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def serialize_developer_application(application: dict) -> dict:
+    serialized = dict(application or {})
+    serialized.pop("_id", None)
+    return serialized
+
+
+def serialize_developer_api_key(api_key: dict) -> dict:
+    serialized = dict(api_key or {})
+    serialized.pop("_id", None)
+    serialized.pop("key_hash", None)
+    return serialized
 
 
 class CareerListingCreate(BaseModel):
@@ -21842,6 +22211,43 @@ async def get_plan_inquiry_history(request: Request):
     return [serialize_partner_application(inquiry) for inquiry in inquiries]
 
 
+@api_router.post("/developer/apply")
+async def create_developer_application(application: DeveloperApplicationCreate, request: Request):
+    user = await get_current_user_optional(request)
+    contact_email = str(application.contact_email).strip().lower()
+    user_id = user.get("_id") if user else None
+    existing_query = {"contact_email": contact_email, "status": {"$in": ["pending", "approved"]}}
+    if user_id:
+        existing_query = {"$or": [existing_query, {"user_id": user_id, "status": {"$in": ["pending", "approved"]}}]}
+    existing = await db.developer_applications.find_one(existing_query, {"_id": 0})
+    if existing:
+        raise HTTPException(status_code=400, detail="You already have a developer access request in review or approved.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "user_email": (user.get("email") or "").strip().lower() if user else None,
+        "user_name": user.get("name") if user else None,
+        "contact_name": application.contact_name.strip(),
+        "contact_email": contact_email,
+        "company_name": (application.company_name or "").strip() or None,
+        "website": (application.website or "").strip() or None,
+        "project_name": application.project_name.strip(),
+        "project_type": (application.project_type or "").strip() or None,
+        "intended_use": application.intended_use.strip(),
+        "requested_scopes": normalize_developer_api_scopes(application.requested_scopes),
+        "expected_volume": (application.expected_volume or "").strip() or None,
+        "callback_url": (application.callback_url or "").strip() or None,
+        "notes": (application.notes or "").strip() or None,
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.developer_applications.insert_one(doc)
+    return {"message": "Developer access request submitted", "application": serialize_developer_application(doc)}
+
+
 # Careers
 @api_router.get("/careers/listings")
 async def get_career_listings():
@@ -22397,9 +22803,9 @@ async def mobile_get_releases(
     limit: int = Query(100, ge=1, le=5000),
 ):
     user = await get_current_user(request)
-    query = get_release_scope_query(user)
+    query = get_mobile_release_scope_query(user)
     if status:
-        query = {"$and": [query, {"status": status}]} if "$or" in query else {**query, "status": status}
+        query = {"$and": [query, {"status": status}]} if any(key in query for key in ("$or", "$and")) else {**query, "status": status}
     releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
     releases = [serialize_release(release) for release in releases]
     return {"releases": releases, "items": releases, "count": len(releases)}
@@ -22408,8 +22814,8 @@ async def mobile_get_releases(
 @api_router.get("/mobile/releases/{release_id}")
 async def mobile_get_release(release_id: str, request: Request):
     user = await get_current_user(request)
-    scope_query = get_release_scope_query(user)
-    query = {"$and": [{"id": release_id}, scope_query]} if "$or" in scope_query else {**scope_query, "id": release_id}
+    scope_query = get_mobile_release_scope_query(user)
+    query = {"$and": [{"id": release_id}, scope_query]} if any(key in scope_query for key in ("$or", "$and")) else {**scope_query, "id": release_id}
     release_doc = await db.releases.find_one(query, {"_id": 0})
     if not release_doc:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -24827,12 +25233,33 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
 async def mobile_dashboard(request: Request):
     user = await get_current_user(request)
     stats = await get_dashboard_stats(request)
-    recent_releases = await get_releases(request, owned_only=True, limit=5)
+    release_feed = await mobile_get_releases(request, limit=100)
+    scoped_releases = release_feed.get("releases") or []
+    total_releases = len(scoped_releases)
+    approved_releases = len([
+        release for release in scoped_releases
+        if (release.get("status") or "").strip().lower() in {"approved", "distributed", "live"}
+    ])
+    pending_releases = len([
+        release for release in scoped_releases
+        if (release.get("status") or "").strip().lower() in {"draft", "owner_review", "pending", "processing", "pending_distribution"}
+    ])
+    owner_review_releases = len([
+        release for release in scoped_releases
+        if (release.get("status") or "").strip().lower() == "owner_review"
+    ])
+    scoped_stats = {
+        **stats,
+        "total_releases": total_releases,
+        "approved_releases": approved_releases,
+        "pending_releases": pending_releases,
+        "owner_review_releases": owner_review_releases,
+    }
     return {
         "user": await serialize_auth_user(user),
-        "summary": stats,
-        "stats": stats,
-        "recent_releases": recent_releases,
+        "summary": scoped_stats,
+        "stats": scoped_stats,
+        "recent_releases": scoped_releases[:5],
         "quick_actions": [
             {"label": "Upload release", "path": "/upload"},
             {"label": "Your music", "path": "/music"},
@@ -29190,6 +29617,18 @@ async def get_admin_risk_queue(request: Request, minimum_score: int = Query(0, g
         if owner:
             owner_map[owner_key] = owner
 
+    owner_ids = [owner_key for owner_key in owner_map if owner_key]
+    strikes_by_owner = {owner_key: [] for owner_key in owner_ids}
+    if owner_ids:
+        risk_strikes = await db.account_risk_strikes.find(
+            {"user_id": {"$in": owner_ids}},
+            {"_id": 0},
+        ).sort("created_at", -1).to_list(5000)
+        for strike in risk_strikes:
+            strikes_by_owner.setdefault(str(strike.get("user_id") or ""), []).append(strike)
+        for owner_key, owner in owner_map.items():
+            owner["_risk_strikes"] = strikes_by_owner.get(owner_key, [])
+
     profiles = []
     for owner_key, owner_releases in releases_by_owner.items():
         profile = build_owner_risk_profile(owner_releases, owner_map.get(owner_key))
@@ -29213,6 +29652,8 @@ async def get_admin_risk_queue(request: Request, minimum_score: int = Query(0, g
             "high_risk": sum(1 for profile in profiles if profile["tier"] == "high"),
             "medium_risk": sum(1 for profile in profiles if profile["tier"] == "medium"),
             "low_risk": sum(1 for profile in profiles if profile["tier"] == "low"),
+            "streaming_bot_strikes": sum(profile["counts"].get("streaming_bot_strikes", 0) for profile in profiles),
+            "copyright_strikes": sum(profile["counts"].get("copyright_strikes", 0) for profile in profiles),
         },
         "scoring": {
             "baseline": 100,
@@ -29225,6 +29666,7 @@ async def get_admin_risk_queue(request: Request, minimum_score: int = Query(0, g
                 "Verification requests",
                 "Override approvals or distribution",
                 "Pending releases waiting on review",
+                "Policy strikes for streaming bots or copyrighted uploads",
             ],
             "lowers": [
                 "Approved releases",
@@ -29290,6 +29732,161 @@ async def update_admin_risk_score(user_id: str, payload: AdminRiskScoreUpdate, r
         occurred_at=datetime.now(timezone.utc),
     )
     return {"message": "Manual risk score updated", "score": score}
+
+
+@api_router.post("/admin/risk-queue/{user_id}/strikes")
+async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "queue")
+    if admin.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can initiate policy strikes")
+
+    resolved_user_id = resolve_user_record_id(user_id)
+    target = await db.users.find_one({"_id": resolved_user_id}, {"password_hash": 0})
+    if not target and resolved_user_id != user_id:
+        target = await db.users.find_one({"_id": str(user_id)}, {"password_hash": 0})
+        resolved_user_id = str(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.get("role") in INTERNAL_ROLES:
+        raise HTTPException(status_code=400, detail="Internal staff accounts cannot receive risk strikes")
+
+    category = normalize_risk_strike_category(payload.category)
+    existing_count = await db.account_risk_strikes.count_documents({
+        "user_id": str(target.get("_id")),
+        "category": category,
+    })
+    strike_number = existing_count + 1
+    policy = get_risk_strike_policy(
+        strike_number,
+        category,
+        paid_botting_confirmed=bool(payload.paid_botting_confirmed),
+    )
+    now = datetime.now(timezone.utc)
+    reason = (payload.reason or "").strip()
+    if not reason:
+        reason = (
+            "Streaming bot activity was found on this account."
+            if category == "streaming_bots"
+            else "Copyrighted music was uploaded without proper rights clearance."
+        )
+
+    banned_until = None
+    if policy["ban_days"] > 0:
+        banned_until = (now + timedelta(days=policy["ban_days"])).isoformat()
+        ban_reason = (
+            f"{RISK_STRIKE_CATEGORIES[category]} policy strike {strike_number}. "
+            f"{reason} This account is temporarily restricted for {policy['ban_days']} days."
+        )
+        await db.users.update_one(
+            {"_id": resolved_user_id},
+            {"$set": {
+                "banned_at": now.isoformat(),
+                "banned_until": banned_until,
+                "banned_reason": ban_reason,
+                "banned_by": admin.get("_id"),
+                "updated_at": now.isoformat(),
+            }},
+        )
+        try:
+            await send_account_banned_email_for_user(target, reason=ban_reason, banned_until=banned_until)
+        except Exception as exc:
+            logger.warning("Failed to send strike ban email to %s: %s", target.get("email"), exc)
+
+    fee_amount = float(policy["fee_amount"] or 0)
+    if fee_amount > 0:
+        await db.users.update_one(
+            {"_id": resolved_user_id},
+            {"$inc": {"wallet_balance": -fee_amount, "bank_balance": -fee_amount}},
+        )
+        await create_transaction_entry(
+            user_id=str(target.get("_id")),
+            release_id=payload.release_id,
+            amount=-fee_amount,
+            source="Compliance Fee",
+            entry_type="Adjustment",
+            description=f"Streaming bot takedown fee: strike {strike_number}",
+            created_at=now.isoformat(),
+            extra={
+                "risk_strike_category": category,
+                "risk_strike_number": strike_number,
+                "paid_botting_confirmed": True,
+                "created_by_user_id": str(admin.get("_id") or ""),
+                "created_by_email": admin.get("email"),
+            },
+        )
+
+    strike_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(target.get("_id")),
+        "user_email": target.get("email"),
+        "user_name": target.get("name") or target.get("artist_name") or target.get("label_name"),
+        "category": category,
+        "category_label": RISK_STRIKE_CATEGORIES[category],
+        "strike_number": strike_number,
+        "enforcement_tier": policy["enforcement_tier"],
+        "reason": reason,
+        "release_id": payload.release_id,
+        "paid_botting_confirmed": bool(payload.paid_botting_confirmed),
+        "fee_amount": fee_amount,
+        "ban_days": policy["ban_days"],
+        "banned_until": banned_until,
+        "action_label": policy["action_label"],
+        "created_at": now.isoformat(),
+        "created_by": str(admin.get("_id") or ""),
+        "created_by_email": admin.get("email"),
+    }
+    await db.account_risk_strikes.insert_one(strike_doc)
+
+    await create_user_notification(
+        user_id=str(target.get("_id")),
+        user_email=target.get("email"),
+        title=f"{RISK_STRIKE_CATEGORIES[category]} strike {strike_number}",
+        body=(
+            f"{reason} Strike {strike_number}: {policy['action_label']}."
+            + (f" A ${fee_amount:.2f} takedown fee was applied." if fee_amount else "")
+        ),
+        notification_type="risk_strike",
+        link="/support",
+        metadata={
+            "strike_id": strike_doc["id"],
+            "category": category,
+            "strike_number": strike_number,
+            "fee_amount": fee_amount,
+            "ban_days": policy["ban_days"],
+        },
+    )
+
+    if is_email_delivery_configured() and target.get("email"):
+        try:
+            await send_notification_email(
+                target.get("email"),
+                f"The Record Base policy strike {strike_number}",
+                f"""
+                <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;background:#0a0a0a;padding:28px;border-radius:12px;">
+                  <h1 style="color:#ffffff;margin:0 0 12px 0;font-size:24px;">Policy strike {strike_number}</h1>
+                  <p style="color:#d1d5db;font-size:15px;line-height:1.6;">{escape(reason)}</p>
+                  <p style="color:#d1d5db;font-size:15px;line-height:1.6;">Action: {escape(policy["action_label"])}.</p>
+                  {"<p style='color:#fecaca;font-size:15px;line-height:1.6;'>A $100.00 takedown fee was applied because paid streaming bot activity was confirmed.</p>" if fee_amount else ""}
+                  <p style="color:#9ca3af;font-size:13px;line-height:1.6;margin-top:18px;">If you believe this was logged in error, contact The Record Base support with your evidence.</p>
+                </div>
+                """,
+            )
+        except Exception as exc:
+            logger.warning("Failed to send risk strike email to %s: %s", target.get("email"), exc)
+
+    await log_audit_event(
+        actor_user=admin,
+        action="flagged",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note=f"Logged {RISK_STRIKE_CATEGORIES[category]} strike {strike_number}",
+        department="Compliance",
+        occurred_at=now,
+    )
+    return {
+        "message": "Risk strike logged",
+        "strike": _json_safe_value(strike_doc),
+    }
 
 
 @api_router.get("/admin/vevo-channels")
@@ -30000,6 +30597,112 @@ async def get_partner_applications(request: Request):
     
     applications = await db.partner_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return [serialize_partner_application(application) for application in applications]
+
+
+@api_router.get("/admin/developer")
+async def admin_get_developer_program(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "developer")
+    applications = await db.developer_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    keys = await db.developer_api_keys.find({}, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(500)
+    return {
+        "applications": [serialize_developer_application(app) for app in applications],
+        "api_keys": [serialize_developer_api_key(key) for key in keys],
+        "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
+        "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
+    }
+
+
+@api_router.post("/admin/developer/applications/{application_id}/grant-key")
+async def admin_grant_developer_api_key(application_id: str, payload: DeveloperApiKeyGrantRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "developer")
+    application = await db.developer_applications.find_one({"id": application_id}, {"_id": 0})
+    if not application:
+        raise HTTPException(status_code=404, detail="Developer application not found")
+
+    mode = normalize_developer_api_mode(payload.mode)
+    scopes = normalize_developer_api_scopes(payload.scopes)
+    raw_key = create_developer_api_key(mode)
+    now = datetime.now(timezone.utc).isoformat()
+    key_doc = {
+        "id": str(uuid.uuid4()),
+        "application_id": application_id,
+        "user_id": application.get("user_id"),
+        "contact_email": application.get("contact_email"),
+        "contact_name": application.get("contact_name"),
+        "project_name": application.get("project_name"),
+        "name": (payload.name or application.get("project_name") or "Developer API Key").strip(),
+        "prefix": raw_key[:20],
+        "key_hash": hash_developer_api_key(raw_key),
+        "mode": mode,
+        "scopes": scopes,
+        "status": "active",
+        "created_at": now,
+        "created_by": str(user.get("_id") or ""),
+        "last_used_at": None,
+        "notes": (payload.notes or "").strip() or None,
+    }
+    await db.developer_api_keys.insert_one(key_doc)
+    await db.developer_applications.update_one(
+        {"id": application_id},
+        {"$set": {
+            "status": "approved",
+            "approved_at": now,
+            "processed_at": now,
+            "processed_by": str(user.get("_id") or ""),
+            "updated_at": now,
+            "latest_api_key_id": key_doc["id"],
+        }},
+    )
+    return {
+        "message": "Developer API key granted. Save this key now; it will not be shown again.",
+        "api_key": {**serialize_developer_api_key(key_doc), "key": raw_key},
+    }
+
+
+@api_router.post("/admin/developer/applications/{application_id}/reject")
+async def admin_reject_developer_application(application_id: str, payload: DeveloperApplicationDecision, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "developer")
+    existing = await db.developer_applications.find_one({"id": application_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Developer application not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.developer_applications.update_one(
+        {"id": application_id},
+        {"$set": {
+            "status": "rejected",
+            "rejection_reason": (payload.reason or "").strip() or None,
+            "processed_at": now,
+            "processed_by": str(user.get("_id") or ""),
+            "updated_at": now,
+        }},
+    )
+    updated = await db.developer_applications.find_one({"id": application_id}, {"_id": 0})
+    return {"message": "Developer application rejected", "application": serialize_developer_application(updated)}
+
+
+@api_router.post("/admin/developer/keys/{key_id}/revoke")
+async def admin_revoke_developer_api_key(key_id: str, payload: DeveloperApiKeyRevokeRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "developer")
+    existing = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Developer API key not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.developer_api_keys.update_one(
+        {"id": key_id},
+        {"$set": {
+            "status": "revoked",
+            "revoked_at": now,
+            "revoked_by": str(user.get("_id") or ""),
+            "revocation_reason": (payload.reason or "").strip() or None,
+        }},
+    )
+    updated = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0, "key_hash": 0})
+    return {"message": "Developer API key revoked", "api_key": serialize_developer_api_key(updated)}
+
 
 @api_router.post("/admin/partners/{app_id}/approve")
 async def approve_partner(app_id: str, request: Request):

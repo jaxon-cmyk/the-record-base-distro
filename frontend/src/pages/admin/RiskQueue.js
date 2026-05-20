@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 
@@ -63,6 +64,7 @@ function RiskMeter({ score }) {
 }
 
 export default function AdminRiskQueue() {
+  const { user } = useAuth();
   const [items, setItems] = useState([]);
   const [summary, setSummary] = useState(null);
   const [scoring, setScoring] = useState(null);
@@ -72,6 +74,7 @@ export default function AdminRiskQueue() {
   const [error, setError] = useState('');
   const [scoreDrafts, setScoreDrafts] = useState({});
   const [scoreSavingId, setScoreSavingId] = useState('');
+  const [strikeSavingId, setStrikeSavingId] = useState('');
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -122,6 +125,7 @@ export default function AdminRiskQueue() {
   const highRiskCount = summary?.high_risk || 0;
   const mediumRiskCount = summary?.medium_risk || 0;
   const lowRiskCount = summary?.low_risk || 0;
+  const canInitiateStrikes = user?.role === 'owner';
 
   const updateScoreDraft = (ownerId, field, value) => {
     setScoreDrafts((current) => ({
@@ -174,6 +178,48 @@ export default function AdminRiskQueue() {
       setError(err.response?.data?.detail || 'Failed to clear manual risk score.');
     } finally {
       setScoreSavingId('');
+    }
+  };
+
+  const handleLogStrike = async (item) => {
+    const ownerId = item.owner?.id;
+    if (!ownerId) return;
+
+    const categoryAnswer = window.prompt(
+      'Strike category: type "streaming" for streaming bots or "copyright" for copyrighted upload.',
+      'streaming',
+    );
+    if (categoryAnswer === null) return;
+    const normalizedCategory = categoryAnswer.trim().toLowerCase().startsWith('copy')
+      ? 'copyright_upload'
+      : 'streaming_bots';
+
+    const reason = window.prompt(
+      'Reason/evidence for this strike:',
+      normalizedCategory === 'streaming_bots'
+        ? 'Streaming bot activity was found on this account.'
+        : 'Copyrighted music was uploaded without proper rights clearance.',
+    );
+    if (reason === null) return;
+
+    const paidBottingConfirmed = normalizedCategory === 'streaming_bots'
+      ? window.confirm('Was paid streaming bot activity confirmed? Strike 2+ will apply a $100 takedown fee if yes.')
+      : false;
+
+    setStrikeSavingId(ownerId);
+    setError('');
+    try {
+      await adminAPI.createRiskStrike(ownerId, {
+        category: normalizedCategory,
+        reason,
+        paid_botting_confirmed: paidBottingConfirmed,
+      });
+      await loadQueue();
+    } catch (err) {
+      console.error('Failed to log risk strike:', err);
+      setError(err.response?.data?.detail || 'Failed to log risk strike.');
+    } finally {
+      setStrikeSavingId('');
     }
   };
 
@@ -266,6 +312,7 @@ export default function AdminRiskQueue() {
               const pendingCount = counts.pending || 0;
               const acceptedCount = (counts.approved || 0) + (counts.distributed || 0);
               const negativeCount = (counts.rejected || 0) + (counts.store_rejected || 0);
+              const strikeCount = counts.risk_strikes || 0;
               return (
                 <motion.div
                   key={owner.id || owner.email || `${formatOwnerName(owner)}-${index}`}
@@ -287,7 +334,7 @@ export default function AdminRiskQueue() {
                       </div>
                       <p className="mb-4 text-sm text-gray-400">{owner.email || 'No email on file'}</p>
 
-                      <div className="mb-4 grid gap-3 sm:grid-cols-4">
+                      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                         <div className="rounded-lg border border-white/10 bg-surface-elevated p-3">
                           <p className="text-xs text-gray-500">Pending</p>
                           <p className="mt-1 text-lg text-white">{pendingCount}</p>
@@ -304,7 +351,27 @@ export default function AdminRiskQueue() {
                           <p className="text-xs text-amber-300/80">Flags</p>
                           <p className="mt-1 text-lg text-amber-200">{counts.moderation_flagged || 0}</p>
                         </div>
+                        <div className="rounded-lg border border-red-500/15 bg-red-500/5 p-3">
+                          <p className="text-xs text-red-300/80">Strikes</p>
+                          <p className="mt-1 text-lg text-red-200">{strikeCount}</p>
+                        </div>
                       </div>
+
+                      {strikeCount > 0 && (
+                        <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/5 p-4">
+                          <div className="mb-2 flex items-center gap-2">
+                            <ShieldAlert className="h-4 w-4 text-red-300" />
+                            <p className="text-xs uppercase tracking-[0.18em] text-red-200">Policy Strikes</p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {(item.strikes?.items || []).map((strike) => (
+                              <span key={strike.id} className="rounded-full border border-red-500/20 bg-black/20 px-3 py-1 text-xs text-red-100">
+                                Strike {strike.strike_number}: {strike.category_label || 'Policy'} - {strike.action_label || 'Logged'}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid gap-4 lg:grid-cols-2">
                         <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
@@ -402,6 +469,23 @@ export default function AdminRiskQueue() {
                             <RotateCcw className="h-3.5 w-3.5" />
                             Auto
                           </Button>
+                          {canInitiateStrikes && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleLogStrike(item)}
+                              disabled={strikeSavingId === owner.id}
+                              className="border-red-500/25 text-red-200 hover:bg-red-500/10"
+                            >
+                              {strikeSavingId === owner.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <ShieldAlert className="h-3.5 w-3.5" />
+                              )}
+                              Log Strike
+                            </Button>
+                          )}
                         </div>
                       </div>
                       <div className="mt-5 space-y-2">

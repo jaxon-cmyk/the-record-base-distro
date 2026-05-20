@@ -155,6 +155,10 @@ export const partnerAPI = {
   apply: (data) => api.post('/partner/apply', data),
 };
 
+export const developerAPI = {
+  apply: (data) => api.post('/developer/apply', data),
+};
+
 export const planInquiryAPI = {
   create: (data) => api.post('/plans/inquiries', data),
   getAll: () => api.get('/plans/inquiries'),
@@ -523,6 +527,7 @@ export const adminAPI = {
     api.post(`/admin/releases/${releaseId}/ai-summary`, { force_refresh: !!forceRefresh }),
   getRiskQueue: (minimumScore = 0) => api.get('/admin/risk-queue', { params: { minimum_score: minimumScore } }),
   updateRiskScore: (userId, data) => api.patch(`/admin/risk-queue/${userId}`, data),
+  createRiskStrike: (userId, data) => api.post(`/admin/risk-queue/${userId}/strikes`, data),
   getAcrCloudScans: () => api.get('/admin/acrcloud-scans'),
   createAcrCloudScan: (file, notes = '', onProgress) => {
     const formData = new FormData();
@@ -557,6 +562,10 @@ export const adminAPI = {
   getPartners: () => api.get('/admin/partners'),
   approvePartner: (id) => api.post(`/admin/partners/${id}/approve`),
   rejectPartner: (id) => api.post(`/admin/partners/${id}/reject`),
+  getDeveloperProgram: () => api.get('/admin/developer'),
+  grantDeveloperApiKey: (id, data) => api.post(`/admin/developer/applications/${id}/grant-key`, data),
+  rejectDeveloperApplication: (id, data = {}) => api.post(`/admin/developer/applications/${id}/reject`, data),
+  revokeDeveloperApiKey: (id, data = {}) => api.post(`/admin/developer/keys/${id}/revoke`, data),
   getTickets: () => api.get('/admin/tickets'),
   getTicketSummary: () => api.get('/admin/tickets/summary'),
   updateTicket: (id, status) => api.patch(`/admin/tickets/${id}?status=${status}`),

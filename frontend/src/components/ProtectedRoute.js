@@ -100,6 +100,7 @@ export const adminPanelRoles = {
   billing: ['owner', 'coo', 'aceo', 'acoo', 'admin', 'cfo', 'support_agent'],
   takedowns: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'qc_officer'],
   partners: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
+  developer: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cto', 'admin'],
   tickets: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent'],
   helpArticles: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent'],
   export: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'admin', 'qc_officer'],

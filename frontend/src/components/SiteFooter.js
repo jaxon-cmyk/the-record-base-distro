@@ -61,6 +61,8 @@ export function SiteFooter() {
               <Link to="/compare" className="text-gray-400 transition-colors hover:text-white">Compare</Link>
               <Link to="/why-switch" className="text-gray-400 transition-colors hover:text-white">Why Switch</Link>
               <Link to="/pricing" className="text-gray-400 transition-colors hover:text-white">Pricing</Link>
+              <Link to="/developer" className="text-gray-400 transition-colors hover:text-white">Developer</Link>
+              <Link to="/api-docs" className="text-gray-400 transition-colors hover:text-white">API Docs</Link>
             </div>
           </div>
 
