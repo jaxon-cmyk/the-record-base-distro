@@ -4,7 +4,7 @@ import { adminAPI, notificationsAPI } from '../lib/api';
 import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
-  LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
+  LayoutDashboard, Music, Upload, Wallet, Wrench, Users, KeyRound,
   HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award
 } from 'lucide-react';
 import { useEffect, useState } from 'react';

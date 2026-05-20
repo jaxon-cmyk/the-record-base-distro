@@ -27227,7 +27227,8 @@ async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: 
     else:
         merged["created_at"] = now
         await db.site_settings.insert_one(merged)
-    if normalized_slug in {"terms", "privacy"}:
+    reacceptance_slugs = set(LEGAL_PAGE_DEFAULTS.keys())
+    if normalized_slug in reacceptance_slugs:
         reaccept_reason = f"{merged.get('title') or normalized_slug.title()} updated on {now}"
         await db.users.update_many(
             {"is_demo_account": {"$ne": True}},
@@ -27242,12 +27243,9 @@ async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: 
             {"is_demo_account": {"$ne": True}},
             {"email": 1},
         ).to_list(5000)
-        notification_title = "Terms updated" if normalized_slug == "terms" else "Privacy policy updated"
-        notification_body = (
-            "We updated our Terms of Service. Please review and accept the latest agreement to keep using The Record Base."
-            if normalized_slug == "terms"
-            else "We updated our Privacy Policy. Please review and accept the latest agreement to keep using The Record Base."
-        )
+        page_title = merged.get("title") or normalized_slug.replace("-", " ").title()
+        notification_title = f"{page_title} updated"
+        notification_body = f"We updated our {page_title}. Please review and accept the latest agreement to keep using The Record Base."
         notification_docs = [
             {
                 "id": str(uuid.uuid4()),
@@ -27256,7 +27254,7 @@ async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: 
                 "type": "legal_update",
                 "title": notification_title,
                 "body": notification_body,
-                "link": "/terms" if normalized_slug == "terms" else "/privacy",
+                "link": "/terms",
                 "metadata": {
                     "slug": normalized_slug,
                     "agreement_version": CURRENT_AGREEMENT_VERSION,
