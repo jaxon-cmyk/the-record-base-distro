@@ -59,6 +59,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
   // Check if user has completed onboarding
   if (!user.onboarding_complete && 
       !location.pathname.startsWith('/onboarding') && 
+      !location.pathname.startsWith('/cmgadmin') &&
       !['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role)) {
     return <Navigate to="/onboarding/plan" replace />;
   }

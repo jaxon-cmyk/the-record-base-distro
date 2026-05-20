@@ -39,6 +39,7 @@ const AGREEMENT_ALLOWLIST = [
   '/user/accept-agreement',
   '/help/articles',
   '/public/site-status',
+  '/public/cmg',
   '/public/legal-pages',
   '/public/artist-awards',
 ];
@@ -180,6 +181,7 @@ export const publicAPI = {
   getLegalPage: (slug) => api.get(`/public/legal-pages/${slug}`),
   getSiteStaff: () => api.get('/public/site-staff'),
   getLabelSite: (slug) => api.get(`/public/label-sites/${slug}`),
+  getCMGSite: () => api.get('/public/cmg'),
   getArtistSite: (slug) => api.get(`/public/artist-sites/${slug}`),
   getAffiliatePage: (slug) => api.get(`/public/affiliates/${slug}`),
   trackAffiliateClick: (slug) => api.post(`/public/affiliates/${slug}/click`),
@@ -208,6 +210,24 @@ export const labelSiteAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+};
+
+export const cmgAPI = {
+  getPublic: () => api.get('/public/cmg'),
+  getSummary: () => api.get('/cmg/admin/summary'),
+  getSite: () => api.get('/cmg/admin/site'),
+  saveSite: (data) => api.put('/cmg/admin/site', data),
+  getLabels: () => api.get('/cmg/admin/labels'),
+  createLabel: (data) => api.post('/cmg/admin/labels', data),
+  updateLabel: (id, data) => api.patch(`/cmg/admin/labels/${id}`, data),
+  getArtists: () => api.get('/cmg/admin/artists'),
+  createArtist: (data) => api.post('/cmg/admin/artists', data),
+  updateArtist: (id, data) => api.patch(`/cmg/admin/artists/${id}`, data),
+  getReleases: () => api.get('/cmg/admin/releases'),
+  updateRelease: (data) => api.patch('/cmg/admin/releases', data),
+  getTeam: () => api.get('/cmg/admin/team'),
+  inviteTeamMember: (data) => api.post('/cmg/admin/team/invite', data),
+  updateTeamMember: (id, data) => api.patch(`/cmg/admin/team/members/${id}`, data),
 };
 
 export const artistSiteAPI = {

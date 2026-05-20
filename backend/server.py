@@ -18876,6 +18876,82 @@ class TeamMemberInvite(BaseModel):
     name: str
 
 
+class CMGSiteSettingsUpdate(BaseModel):
+    badge: Optional[str] = None
+    headline_prefix: Optional[str] = None
+    headline_accent: Optional[str] = None
+    description: Optional[str] = None
+    primary_cta_label: Optional[str] = None
+    secondary_cta_label: Optional[str] = None
+    streams_label: Optional[str] = None
+    streams_value: Optional[str] = None
+    active_labels_label: Optional[str] = None
+    active_labels_value: Optional[str] = None
+    releases_label: Optional[str] = None
+    releases_value: Optional[str] = None
+    about_title: Optional[str] = None
+    about_body: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
+    submit_copy: Optional[str] = None
+
+
+class CMGLabelCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    city: Optional[str] = None
+    active: bool = True
+    featured: bool = False
+
+
+class CMGLabelUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    city: Optional[str] = None
+    active: Optional[bool] = None
+    featured: Optional[bool] = None
+
+
+class CMGArtistCreate(BaseModel):
+    name: str
+    label_id: Optional[str] = None
+    bio: Optional[str] = None
+    genre: Optional[str] = None
+    city: Optional[str] = None
+    image_url: Optional[str] = None
+    featured: bool = False
+    active: bool = True
+
+
+class CMGArtistUpdate(BaseModel):
+    name: Optional[str] = None
+    label_id: Optional[str] = None
+    bio: Optional[str] = None
+    genre: Optional[str] = None
+    city: Optional[str] = None
+    image_url: Optional[str] = None
+    featured: Optional[bool] = None
+    active: Optional[bool] = None
+
+
+class CMGReleaseAssociationUpdate(BaseModel):
+    release_id: str
+    label_id: Optional[str] = None
+    artist_id: Optional[str] = None
+    public: Optional[bool] = None
+    featured: Optional[bool] = None
+
+
+class CMGTeamInviteCreate(BaseModel):
+    email: EmailStr
+    name: str
+    role: str
+
+
+class CMGTeamMemberUpdate(BaseModel):
+    role: Optional[str] = None
+    status: Optional[str] = None
+
+
 def serialize_invite(invite: dict) -> dict:
     serialized = dict(invite)
     if "_id" in serialized:
@@ -26355,6 +26431,463 @@ async def require_artist_site_editor_access(user: dict) -> dict:
     if (site.get("payment_status") or "").strip().lower() == "paid":
         return site
     raise HTTPException(status_code=402, detail="Unlock the artist website for $1 to access this page")
+
+
+CMG_OWNER_EMAIL = "jaxon@jaxonwestmusic.com"
+CMG_ROLES = {"cmg_owner", "cmg_admin", "cmg_manager", "cmg_viewer"}
+CMG_EDIT_ROLES = {"cmg_owner", "cmg_admin", "cmg_manager"}
+CMG_ADMIN_ROLES = {"cmg_owner", "cmg_admin"}
+
+
+def get_default_cmg_site_settings() -> dict:
+    return {
+        "badge": "Faith-driven sound, globally distributed",
+        "headline_prefix": "Christian",
+        "headline_accent": "Music Group",
+        "description": "The umbrella collective amplifying the voices of believers. We build the infrastructure, distribution, and release strategy that lets artists make sound that moves the soul.",
+        "primary_cta_label": "Explore Catalogue",
+        "secondary_cta_label": "Our Labels",
+        "streams_label": "Streams",
+        "streams_value": "10K+",
+        "active_labels_label": "Active Label",
+        "active_labels_value": "1",
+        "releases_label": "Releases",
+        "releases_value": "3",
+        "about_title": "Built for faith-led releases",
+        "about_body": "Christian Music Group is a curated label collective powered by The Record Base infrastructure, helping artists and labels organize releases, catalog growth, and distribution workflows.",
+        "contact_email": CMG_OWNER_EMAIL,
+        "submit_copy": "Send catalogue, partnership, and artist inquiries to the CMG team.",
+        "updated_at": None,
+    }
+
+
+def serialize_cmg_doc(doc: Optional[dict]) -> Optional[dict]:
+    if not doc:
+        return None
+    serialized = dict(doc)
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    return serialized
+
+
+def normalize_cmg_role(role: str) -> str:
+    normalized = (role or "").strip().lower()
+    aliases = {
+        "admin": "cmg_admin",
+        "manager": "cmg_manager",
+        "viewer": "cmg_viewer",
+    }
+    normalized = aliases.get(normalized, normalized)
+    if normalized not in CMG_ROLES or normalized == "cmg_owner":
+        raise HTTPException(status_code=400, detail="Invalid CMG role")
+    return normalized
+
+
+async def get_cmg_access_for_user(user: dict) -> Optional[dict]:
+    email = (user.get("email") or "").strip().lower()
+    if email == CMG_OWNER_EMAIL:
+        return {
+            "id": "cmg-owner",
+            "email": email,
+            "name": user.get("name") or "CMG Owner",
+            "role": "cmg_owner",
+            "status": "active",
+        }
+    member = await db.cmg_team_members.find_one({"email": email, "status": "active"}, {"_id": 0})
+    if member and member.get("role") in CMG_ROLES:
+        return member
+    return None
+
+
+async def require_cmg_access(request: Request, allowed_roles: Optional[set[str]] = None) -> tuple[dict, dict]:
+    user = await get_current_user(request)
+    access = await get_cmg_access_for_user(user)
+    if not access:
+        raise HTTPException(status_code=403, detail="Christian Music Group access is required")
+    if allowed_roles and access.get("role") not in allowed_roles:
+        raise HTTPException(status_code=403, detail="Your CMG role cannot perform this action")
+    return user, access
+
+
+async def load_cmg_site_settings() -> dict:
+    settings = await db.cmg_site_settings.find_one({"key": "main"}, {"_id": 0})
+    return {**get_default_cmg_site_settings(), **(settings or {})}
+
+
+async def load_cmg_public_payload() -> dict:
+    settings = await load_cmg_site_settings()
+    labels = await db.cmg_labels.find({"active": True}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(50)
+    artists = await db.cmg_artists.find({"active": True}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(50)
+    associations = await db.cmg_release_associations.find({"public": True}, {"_id": 0}).sort([("featured", -1), ("updated_at", -1)]).to_list(50)
+    release_ids = [item.get("release_id") for item in associations if item.get("release_id")]
+    release_map = {}
+    if release_ids:
+        release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
+        release_map = {release.get("id"): release for release in release_docs}
+    releases = []
+    for assoc in associations:
+        release = release_map.get(assoc.get("release_id")) or {}
+        if not release:
+            continue
+        tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+        artist_names = release.get("primary_artists") or release.get("artist") or release.get("artist_name")
+        if isinstance(artist_names, list):
+            artist_text = ", ".join([str(name) for name in artist_names if name])
+        else:
+            artist_text = str(artist_names or release.get("assigned_artist_name") or "CMG Artist")
+        releases.append({
+            "id": release.get("id"),
+            "title": release.get("title") or "Untitled Release",
+            "artist": artist_text,
+            "release_date": release.get("release_date"),
+            "status": release.get("status"),
+            "genre": release.get("genre"),
+            "artwork_url": release.get("artwork_url") or build_public_upload_url(release.get("artwork_path")),
+            "track_count": len(tracks) or 1,
+            "featured": bool(assoc.get("featured")),
+            "label_id": assoc.get("label_id"),
+            "artist_id": assoc.get("artist_id"),
+        })
+
+    if not labels:
+        labels = [{
+            "id": "cmg-default-label",
+            "name": "Christian Music Group",
+            "description": "The flagship CMG label and release collective.",
+            "city": "Global",
+            "active": True,
+            "featured": True,
+        }]
+
+    return {
+        "site": settings,
+        "labels": labels,
+        "artists": artists,
+        "releases": releases,
+        "stats": {
+            "streams": settings.get("streams_value"),
+            "active_labels": str(len(labels)) if labels else settings.get("active_labels_value"),
+            "releases": str(len(releases)) if releases else settings.get("releases_value"),
+        },
+    }
+
+
+@api_router.get("/public/cmg")
+async def get_public_cmg_site():
+    return await load_cmg_public_payload()
+
+
+@api_router.get("/cmg/admin/summary")
+async def get_cmg_admin_summary(request: Request):
+    user, access = await require_cmg_access(request)
+    labels_count = await db.cmg_labels.count_documents({})
+    artists_count = await db.cmg_artists.count_documents({})
+    releases_count = await db.cmg_release_associations.count_documents({})
+    team_count = await db.cmg_team_members.count_documents({"status": "active"})
+    public_payload = await load_cmg_public_payload()
+    recent_activity = await db.cmg_activity.find({}, {"_id": 0}).sort("created_at", -1).to_list(8)
+    return {
+        "viewer": access,
+        "counts": {
+            "labels": labels_count,
+            "artists": artists_count,
+            "releases": releases_count,
+            "team": team_count + 1,
+        },
+        "site": public_payload.get("site"),
+        "recent_activity": recent_activity,
+    }
+
+
+async def log_cmg_activity(user: dict, action: str, message: str, metadata: Optional[dict] = None) -> None:
+    await db.cmg_activity.insert_one({
+        "id": str(uuid.uuid4()),
+        "action": action,
+        "message": message,
+        "actor_email": user.get("email"),
+        "actor_name": user.get("name"),
+        "metadata": metadata or {},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+@api_router.get("/cmg/admin/site")
+async def get_cmg_admin_site(request: Request):
+    await require_cmg_access(request)
+    return await load_cmg_site_settings()
+
+
+@api_router.put("/cmg/admin/site")
+async def update_cmg_admin_site(payload: CMGSiteSettingsUpdate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_ADMIN_ROLES)
+    now = datetime.now(timezone.utc).isoformat()
+    update = {key: value for key, value in payload.model_dump().items() if value is not None}
+    update["updated_at"] = now
+    update["key"] = "main"
+    await db.cmg_site_settings.update_one({"key": "main"}, {"$set": update, "$setOnInsert": {"created_at": now}}, upsert=True)
+    await log_cmg_activity(user, "site_updated", "Updated the CMG public site settings.")
+    return await load_cmg_site_settings()
+
+
+@api_router.get("/cmg/admin/labels")
+async def get_cmg_labels(request: Request):
+    await require_cmg_access(request)
+    return await db.cmg_labels.find({}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(200)
+
+
+@api_router.post("/cmg/admin/labels")
+async def create_cmg_label(payload: CMGLabelCreate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_ADMIN_ROLES)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Label name is required")
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "description": (payload.description or "").strip(),
+        "city": (payload.city or "").strip(),
+        "active": bool(payload.active),
+        "featured": bool(payload.featured),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.cmg_labels.insert_one(doc)
+    await log_cmg_activity(user, "label_created", f"Created CMG label {name}.", {"label_id": doc["id"]})
+    return serialize_cmg_doc(doc)
+
+
+@api_router.patch("/cmg/admin/labels/{label_id}")
+async def update_cmg_label(label_id: str, payload: CMGLabelUpdate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_ADMIN_ROLES)
+    existing = await db.cmg_labels.find_one({"id": label_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="CMG label not found")
+    update = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "name" in update:
+        update["name"] = update["name"].strip()
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.cmg_labels.update_one({"id": label_id}, {"$set": update})
+    await log_cmg_activity(user, "label_updated", f"Updated CMG label {(update.get('name') or existing.get('name'))}.", {"label_id": label_id})
+    return await db.cmg_labels.find_one({"id": label_id}, {"_id": 0})
+
+
+@api_router.get("/cmg/admin/artists")
+async def get_cmg_artists(request: Request):
+    await require_cmg_access(request)
+    return await db.cmg_artists.find({}, {"_id": 0}).sort([("featured", -1), ("name", 1)]).to_list(500)
+
+
+@api_router.post("/cmg/admin/artists")
+async def create_cmg_artist(payload: CMGArtistCreate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Artist name is required")
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "label_id": payload.label_id,
+        "bio": (payload.bio or "").strip(),
+        "genre": (payload.genre or "").strip(),
+        "city": (payload.city or "").strip(),
+        "image_url": (payload.image_url or "").strip(),
+        "featured": bool(payload.featured),
+        "active": bool(payload.active),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.cmg_artists.insert_one(doc)
+    await log_cmg_activity(user, "artist_created", f"Created CMG artist {name}.", {"artist_id": doc["id"]})
+    return serialize_cmg_doc(doc)
+
+
+@api_router.patch("/cmg/admin/artists/{artist_id}")
+async def update_cmg_artist(artist_id: str, payload: CMGArtistUpdate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    existing = await db.cmg_artists.find_one({"id": artist_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="CMG artist not found")
+    update = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "name" in update:
+        update["name"] = update["name"].strip()
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.cmg_artists.update_one({"id": artist_id}, {"$set": update})
+    await log_cmg_activity(user, "artist_updated", f"Updated CMG artist {(update.get('name') or existing.get('name'))}.", {"artist_id": artist_id})
+    return await db.cmg_artists.find_one({"id": artist_id}, {"_id": 0})
+
+
+def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id: dict, artists_by_id: dict) -> dict:
+    release = release or {}
+    primary_artists = release.get("primary_artists")
+    if isinstance(primary_artists, list):
+        artist_text = ", ".join([str(name) for name in primary_artists if name])
+    else:
+        artist_text = str(primary_artists or release.get("artist") or release.get("artist_name") or release.get("assigned_artist_name") or "")
+    return {
+        "id": assoc.get("id"),
+        "release_id": assoc.get("release_id"),
+        "title": release.get("title") or assoc.get("title") or "Unknown release",
+        "artist": artist_text or assoc.get("artist") or "CMG Artist",
+        "upc": release.get("upc") or release.get("upc_code"),
+        "status": release.get("status"),
+        "release_date": release.get("release_date"),
+        "artwork_url": release.get("artwork_url") or build_public_upload_url(release.get("artwork_path")),
+        "label_id": assoc.get("label_id"),
+        "label_name": (labels_by_id.get(assoc.get("label_id")) or {}).get("name"),
+        "artist_id": assoc.get("artist_id"),
+        "artist_roster_name": (artists_by_id.get(assoc.get("artist_id")) or {}).get("name"),
+        "public": bool(assoc.get("public", True)),
+        "featured": bool(assoc.get("featured")),
+        "updated_at": assoc.get("updated_at"),
+    }
+
+
+@api_router.get("/cmg/admin/releases")
+async def get_cmg_releases(request: Request):
+    user, _access = await require_cmg_access(request)
+    labels = await db.cmg_labels.find({}, {"_id": 0}).to_list(500)
+    artists = await db.cmg_artists.find({}, {"_id": 0}).to_list(500)
+    labels_by_id = {label.get("id"): label for label in labels}
+    artists_by_id = {artist.get("id"): artist for artist in artists}
+    associations = await db.cmg_release_associations.find({}, {"_id": 0}).sort("updated_at", -1).to_list(500)
+    release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
+    release_map = {}
+    if release_ids:
+        release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
+        release_map = {release.get("id"): release for release in release_docs}
+    rows = [serialize_cmg_release_row(assoc, release_map.get(assoc.get("release_id")), labels_by_id, artists_by_id) for assoc in associations]
+    artist_names = [artist.get("name") for artist in artists if artist.get("name")]
+    candidate_or = [
+        {"label_name": {"$regex": "Christian Music Group|\\bCMG\\b", "$options": "i"}},
+        {"assigned_artist_name": {"$in": artist_names}},
+        {"primary_artists": {"$in": artist_names}},
+        {"primary_artists_full.name": {"$in": artist_names}},
+    ]
+    if user.get("email", "").strip().lower() == CMG_OWNER_EMAIL:
+        candidate_or.extend(build_release_user_id_clauses(user))
+    candidates = await db.releases.find(
+        {"$or": candidate_or},
+        {"_id": 0, "id": 1, "title": 1, "primary_artists": 1, "artist": 1, "artist_name": 1, "assigned_artist_name": 1, "upc": 1, "upc_code": 1, "status": 1, "release_date": 1},
+    ).sort("created_at", -1).to_list(100)
+    return {
+        "releases": rows,
+        "candidates": candidates,
+        "labels": labels,
+        "artists": artists,
+    }
+
+
+@api_router.patch("/cmg/admin/releases")
+async def update_cmg_release_association(payload: CMGReleaseAssociationUpdate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
+    release = await db.releases.find_one({"id": payload.release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    existing = await db.cmg_release_associations.find_one({"release_id": payload.release_id}, {"_id": 0})
+    now = datetime.now(timezone.utc).isoformat()
+    update = {
+        "release_id": payload.release_id,
+        "label_id": payload.label_id,
+        "artist_id": payload.artist_id,
+        "public": True if payload.public is None else bool(payload.public),
+        "featured": bool(payload.featured),
+        "updated_at": now,
+    }
+    if existing:
+        update = {**existing, **{key: value for key, value in update.items() if value is not None}, "updated_at": now}
+    else:
+        update["id"] = str(uuid.uuid4())
+        update["created_at"] = now
+    await db.cmg_release_associations.update_one({"release_id": payload.release_id}, {"$set": update}, upsert=True)
+    await log_cmg_activity(user, "release_updated", f"Updated CMG release {release.get('title') or payload.release_id}.", {"release_id": payload.release_id})
+    return await db.cmg_release_associations.find_one({"release_id": payload.release_id}, {"_id": 0})
+
+
+@api_router.get("/cmg/admin/team")
+async def get_cmg_team(request: Request):
+    await require_cmg_access(request)
+    members = await db.cmg_team_members.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    invites = await db.cmg_team_invites.find({"status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    owner = {
+        "id": "cmg-owner",
+        "email": CMG_OWNER_EMAIL,
+        "name": "Jaxon West",
+        "role": "cmg_owner",
+        "status": "active",
+    }
+    return {"members": [owner, *members], "invites": invites}
+
+
+@api_router.post("/cmg/admin/team/invite")
+async def invite_cmg_team_member(payload: CMGTeamInviteCreate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_ADMIN_ROLES)
+    role = normalize_cmg_role(payload.role)
+    email = str(payload.email).strip().lower()
+    if email == CMG_OWNER_EMAIL:
+        raise HTTPException(status_code=400, detail="The CMG owner already has access")
+    now = datetime.now(timezone.utc).isoformat()
+    member = {
+        "id": str(uuid.uuid4()),
+        "email": email,
+        "name": payload.name.strip() or email,
+        "role": role,
+        "status": "active",
+        "invited_by": str(user.get("_id") or ""),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.cmg_team_members.update_one({"email": email}, {"$set": member}, upsert=True)
+    invite = {
+        "id": str(uuid.uuid4()),
+        "email": email,
+        "name": member["name"],
+        "role": role,
+        "status": "pending",
+        "invited_by": str(user.get("_id") or ""),
+        "invite_link": "https://therecordbase.com/cmgadmin",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.cmg_team_invites.insert_one(invite)
+    html = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #071426; color: #ffffff; padding: 28px; border-radius: 14px;">
+      <h2 style="margin: 0 0 10px 0;">You're invited to Christian Music Group</h2>
+      <p style="color: #b8c4d6;">{escape(user.get('name') or 'The CMG team')} granted you {role.replace('cmg_', '').replace('_', ' ')} access to the CMG admin portal.</p>
+      <p><a href="https://therecordbase.com/cmgadmin" style="color: #f4a100;">Open CMG Admin</a></p>
+    </div>
+    """
+    try:
+        await send_notification_email(email, "Christian Music Group admin invite", html)
+    except Exception:
+        logger.exception("Failed to send CMG invite email to %s", email)
+    await log_cmg_activity(user, "team_invited", f"Invited {email} as {role.replace('cmg_', '')}.", {"member_id": member["id"]})
+    return {"member": member, "invite": serialize_cmg_doc(invite)}
+
+
+@api_router.patch("/cmg/admin/team/members/{member_id}")
+async def update_cmg_team_member(member_id: str, payload: CMGTeamMemberUpdate, request: Request):
+    user, _access = await require_cmg_access(request, CMG_ADMIN_ROLES)
+    if member_id == "cmg-owner":
+        raise HTTPException(status_code=400, detail="The CMG owner cannot be edited")
+    existing = await db.cmg_team_members.find_one({"id": member_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="CMG team member not found")
+    update = {}
+    if payload.role is not None:
+        update["role"] = normalize_cmg_role(payload.role)
+    if payload.status is not None:
+        status = payload.status.strip().lower()
+        if status not in {"active", "disabled"}:
+            raise HTTPException(status_code=400, detail="Invalid member status")
+        update["status"] = status
+    if not update:
+        return existing
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.cmg_team_members.update_one({"id": member_id}, {"$set": update})
+    await log_cmg_activity(user, "team_member_updated", f"Updated CMG access for {existing.get('email')}.", {"member_id": member_id})
+    return await db.cmg_team_members.find_one({"id": member_id}, {"_id": 0})
 
 
 @api_router.get("/public/label-sites/{slug}")

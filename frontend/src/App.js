@@ -40,6 +40,8 @@ import Roadmap from "./pages/Roadmap";
 import Stores from "./pages/Stores";
 import ApiDocs from "./pages/ApiDocs";
 import Developer from "./pages/Developer";
+import CMGSite from "./pages/CMGSite";
+import CMGAdmin from "./pages/CMGAdmin";
 const PublicDemo = lazy(() => import("./pages/PublicDemo"));
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
@@ -346,6 +348,7 @@ function App() {
           <Route path="/api-docs" element={<ApiDocs />} />
           <Route path="/developer" element={<Developer />} />
           <Route path="/developers" element={<Developer />} />
+          <Route path="/cmg" element={<CMGSite />} />
           <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
           <Route path="/dummy-store" element={
             <AdminRoute requiredRoles={adminPanelRoles.dummyStore}>
@@ -582,6 +585,11 @@ function App() {
           <Route path="/music/:releaseId/command-center" element={
             <ProtectedRoute>
               <ReleaseCommandCenter />
+            </ProtectedRoute>
+          } />
+          <Route path="/cmgadmin" element={
+            <ProtectedRoute>
+              <CMGAdmin />
             </ProtectedRoute>
           } />
 

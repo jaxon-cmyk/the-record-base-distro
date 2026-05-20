@@ -1,0 +1,510 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, CheckCircle2, Edit3, Eye, Loader2, Lock, Plus, Save, Shield, Users } from 'lucide-react';
+import { cmgAPI } from '../lib/api';
+
+const tabs = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'site', label: 'Site Editor' },
+  { key: 'labels', label: 'Labels' },
+  { key: 'artists', label: 'Artists' },
+  { key: 'releases', label: 'Releases' },
+  { key: 'team', label: 'Team' },
+];
+
+const roleLabels = {
+  cmg_owner: 'Owner',
+  cmg_admin: 'Admin',
+  cmg_manager: 'Manager',
+  cmg_viewer: 'Viewer',
+};
+
+const blankLabel = { name: '', description: '', city: '', active: true, featured: false };
+const blankArtist = { name: '', label_id: '', bio: '', genre: '', city: '', image_url: '', active: true, featured: false };
+const blankInvite = { name: '', email: '', role: 'cmg_viewer' };
+
+function Field({ label, value, onChange, textarea = false, disabled = false, type = 'text' }) {
+  const Component = textarea ? 'textarea' : 'input';
+  return (
+    <label className="block">
+      <span className="text-sm font-semibold text-white/70">{label}</span>
+      <Component
+        type={textarea ? undefined : type}
+        value={value || ''}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        className={`mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white outline-none transition focus:border-[#f4a100] ${textarea ? 'min-h-28 resize-y' : ''} ${disabled ? 'opacity-60' : ''}`}
+      />
+    </label>
+  );
+}
+
+function Toggle({ label, checked, onChange, disabled = false }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`inline-flex min-h-11 items-center gap-3 rounded-lg border px-4 text-sm font-bold transition ${checked ? 'border-[#f4a100] bg-[#f4a100]/15 text-[#f8c766]' : 'border-white/10 bg-white/[0.04] text-white/70'} ${disabled ? 'opacity-60' : ''}`}
+    >
+      <CheckCircle2 className="h-4 w-4" />
+      {label}
+    </button>
+  );
+}
+
+function CMGPanel({ title, icon: Icon = Edit3, children, action }) {
+  return (
+    <section className="rounded-lg border border-white/10 bg-[#07111f]">
+      <div className="flex flex-col gap-4 border-b border-white/10 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <Icon className="h-5 w-5 text-[#f4a100]" />
+          <h2 className="text-xl font-black text-white">{title}</h2>
+        </div>
+        {action}
+      </div>
+      <div className="p-5">{children}</div>
+    </section>
+  );
+}
+
+function canEditSite(role) {
+  return role === 'cmg_owner' || role === 'cmg_admin';
+}
+
+function canEditRoster(role) {
+  return role === 'cmg_owner' || role === 'cmg_admin' || role === 'cmg_manager';
+}
+
+export default function CMGAdmin() {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [summary, setSummary] = useState(null);
+  const [site, setSite] = useState(null);
+  const [labels, setLabels] = useState([]);
+  const [artists, setArtists] = useState([]);
+  const [releaseData, setReleaseData] = useState({ releases: [], candidates: [], labels: [], artists: [] });
+  const [team, setTeam] = useState({ members: [], invites: [] });
+  const [labelDraft, setLabelDraft] = useState(blankLabel);
+  const [artistDraft, setArtistDraft] = useState(blankArtist);
+  const [inviteDraft, setInviteDraft] = useState(blankInvite);
+  const [releaseDraft, setReleaseDraft] = useState({ release_id: '', label_id: '', artist_id: '', public: true, featured: false });
+
+  const viewerRole = summary?.viewer?.role;
+  const siteEditable = canEditSite(viewerRole);
+  const rosterEditable = canEditRoster(viewerRole);
+
+  const loadAll = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const [summaryRes, siteRes, labelsRes, artistsRes, releasesRes, teamRes] = await Promise.all([
+        cmgAPI.getSummary(),
+        cmgAPI.getSite(),
+        cmgAPI.getLabels(),
+        cmgAPI.getArtists(),
+        cmgAPI.getReleases(),
+        cmgAPI.getTeam(),
+      ]);
+      setSummary(summaryRes.data);
+      setSite(siteRes.data);
+      setLabels(labelsRes.data || []);
+      setArtists(artistsRes.data || []);
+      setReleaseData(releasesRes.data || { releases: [], candidates: [], labels: [], artists: [] });
+      setTeam(teamRes.data || { members: [], invites: [] });
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to load CMG admin.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const counts = summary?.counts || {};
+  const recentActivity = summary?.recent_activity || [];
+
+  const candidateOptions = useMemo(() => releaseData.candidates || [], [releaseData]);
+
+  const saveSite = async () => {
+    if (!siteEditable) return;
+    setSaving(true);
+    setError('');
+    try {
+      const { data } = await cmgAPI.saveSite(site);
+      setSite(data);
+      setMessage('CMG site updated.');
+      await loadAll();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to save CMG site.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createLabel = async () => {
+    if (!siteEditable || !labelDraft.name.trim()) return;
+    setSaving(true);
+    try {
+      await cmgAPI.createLabel(labelDraft);
+      setLabelDraft(blankLabel);
+      setMessage('Label created.');
+      await loadAll();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to create label.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateLabel = async (label, patch) => {
+    if (!siteEditable) return;
+    await cmgAPI.updateLabel(label.id, { ...label, ...patch });
+    await loadAll();
+  };
+
+  const createArtist = async () => {
+    if (!rosterEditable || !artistDraft.name.trim()) return;
+    setSaving(true);
+    try {
+      await cmgAPI.createArtist({ ...artistDraft, label_id: artistDraft.label_id || null });
+      setArtistDraft(blankArtist);
+      setMessage('Artist created.');
+      await loadAll();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to create artist.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateArtist = async (artist, patch) => {
+    if (!rosterEditable) return;
+    await cmgAPI.updateArtist(artist.id, { ...artist, ...patch });
+    await loadAll();
+  };
+
+  const saveReleaseAssociation = async () => {
+    if (!rosterEditable || !releaseDraft.release_id) return;
+    setSaving(true);
+    try {
+      await cmgAPI.updateRelease({
+        ...releaseDraft,
+        label_id: releaseDraft.label_id || null,
+        artist_id: releaseDraft.artist_id || null,
+      });
+      setReleaseDraft({ release_id: '', label_id: '', artist_id: '', public: true, featured: false });
+      setMessage('Release added to CMG.');
+      await loadAll();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to update release.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inviteMember = async () => {
+    if (!siteEditable || !inviteDraft.email.trim() || !inviteDraft.name.trim()) return;
+    setSaving(true);
+    try {
+      await cmgAPI.inviteTeamMember(inviteDraft);
+      setInviteDraft(blankInvite);
+      setMessage('CMG team access granted and invite email sent.');
+      await loadAll();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to invite team member.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateMember = async (member, patch) => {
+    if (!siteEditable || member.id === 'cmg-owner') return;
+    await cmgAPI.updateTeamMember(member.id, patch);
+    await loadAll();
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#050914] text-white">
+        <Loader2 className="h-8 w-8 animate-spin text-[#f4a100]" />
+      </div>
+    );
+  }
+
+  if (error && !summary) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#050914] px-5 text-white">
+        <div className="max-w-lg rounded-lg border border-white/10 bg-[#07111f] p-8 text-center">
+          <Lock className="mx-auto h-10 w-10 text-[#f4a100]" />
+          <h1 className="mt-5 text-3xl font-black">CMG Admin</h1>
+          <p className="mt-3 text-white/70">{error}</p>
+          <Link to="/login" className="mt-6 inline-flex min-h-12 items-center rounded-lg bg-[#348cff] px-5 font-bold text-white">
+            Log in
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-[#050914] text-white">
+      <header className="border-b border-white/10 bg-[#091222]">
+        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <Link to="/cmg" className="text-4xl font-black tracking-[-0.02em]">
+              CMG<span className="text-[#f4a100]">.</span>
+            </Link>
+            <p className="mt-2 text-sm font-semibold uppercase tracking-[0.22em] text-white/50">Admin Portal</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex min-h-10 items-center rounded-lg border border-[#8a641d] px-4 text-sm font-bold text-[#f8c766]">
+              {roleLabels[viewerRole] || 'CMG User'}
+            </span>
+            <Link to="/cmg" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/10 px-4 text-sm font-bold text-white hover:bg-white/5">
+              View Site
+              <ArrowUpRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+        <nav className="mx-auto flex max-w-7xl gap-2 overflow-x-auto px-5 pb-5">
+          {tabs.map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={`min-h-11 shrink-0 rounded-lg px-4 text-sm font-bold transition ${activeTab === tab.key ? 'bg-[#f4a100] text-[#07111f]' : 'bg-white/[0.04] text-white/70 hover:bg-white/10'}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <div className="mx-auto max-w-7xl space-y-6 px-5 py-8">
+        {error ? <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-red-200">{error}</div> : null}
+        {message ? <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-200">{message}</div> : null}
+
+        {activeTab === 'overview' ? (
+          <div className="space-y-6">
+            <div className="grid gap-4 md:grid-cols-4">
+              {[
+                ['Labels', counts.labels || 0],
+                ['Artists', counts.artists || 0],
+                ['Releases', counts.releases || 0],
+                ['Team', counts.team || 1],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-white/10 bg-[#07111f] p-5">
+                  <p className="text-sm text-white/50">{label}</p>
+                  <p className="mt-3 text-4xl font-black">{value}</p>
+                </div>
+              ))}
+            </div>
+            <CMGPanel title="Recent Activity" icon={Shield}>
+              {recentActivity.length ? (
+                <div className="space-y-3">
+                  {recentActivity.map((item) => (
+                    <div key={item.id} className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                      <p className="font-bold text-white">{item.message}</p>
+                      <p className="mt-1 text-sm text-white/50">{item.actor_email} / {item.created_at}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-white/60">No CMG admin activity yet.</p>
+              )}
+            </CMGPanel>
+          </div>
+        ) : null}
+
+        {activeTab === 'site' && site ? (
+          <CMGPanel
+            title="Site Editor"
+            action={
+              <button disabled={!siteEditable || saving} onClick={saveSite} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#348cff] px-4 font-bold text-white disabled:opacity-50">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                Save Site
+              </button>
+            }
+          >
+            <div className="grid gap-5 lg:grid-cols-2">
+              <Field label="Hero Badge" value={site.badge} disabled={!siteEditable} onChange={(value) => setSite({ ...site, badge: value })} />
+              <Field label="Contact Email" value={site.contact_email} disabled={!siteEditable} onChange={(value) => setSite({ ...site, contact_email: value })} />
+              <Field label="Headline First Line" value={site.headline_prefix} disabled={!siteEditable} onChange={(value) => setSite({ ...site, headline_prefix: value })} />
+              <Field label="Headline Accent" value={site.headline_accent} disabled={!siteEditable} onChange={(value) => setSite({ ...site, headline_accent: value })} />
+              <Field label="Hero Copy" value={site.description} textarea disabled={!siteEditable} onChange={(value) => setSite({ ...site, description: value })} />
+              <Field label="About Copy" value={site.about_body} textarea disabled={!siteEditable} onChange={(value) => setSite({ ...site, about_body: value })} />
+              <Field label="Streams Value" value={site.streams_value} disabled={!siteEditable} onChange={(value) => setSite({ ...site, streams_value: value })} />
+              <Field label="Releases Value" value={site.releases_value} disabled={!siteEditable} onChange={(value) => setSite({ ...site, releases_value: value })} />
+            </div>
+          </CMGPanel>
+        ) : null}
+
+        {activeTab === 'labels' ? (
+          <div className="space-y-6">
+            <CMGPanel title="Create Label" icon={Plus}>
+              <div className="grid gap-4 lg:grid-cols-3">
+                <Field label="Name" value={labelDraft.name} disabled={!siteEditable} onChange={(value) => setLabelDraft({ ...labelDraft, name: value })} />
+                <Field label="City" value={labelDraft.city} disabled={!siteEditable} onChange={(value) => setLabelDraft({ ...labelDraft, city: value })} />
+                <div className="flex items-end gap-3">
+                  <Toggle label="Featured" checked={labelDraft.featured} disabled={!siteEditable} onChange={(value) => setLabelDraft({ ...labelDraft, featured: value })} />
+                  <button onClick={createLabel} disabled={!siteEditable || saving} className="min-h-11 rounded-lg bg-[#348cff] px-4 font-bold text-white disabled:opacity-50">Create</button>
+                </div>
+                <div className="lg:col-span-3">
+                  <Field label="Description" value={labelDraft.description} disabled={!siteEditable} onChange={(value) => setLabelDraft({ ...labelDraft, description: value })} />
+                </div>
+              </div>
+            </CMGPanel>
+            <div className="grid gap-4 md:grid-cols-2">
+              {labels.map((label) => (
+                <div key={label.id} className="rounded-lg border border-white/10 bg-[#07111f] p-5">
+                  <p className="text-xl font-bold">{label.name}</p>
+                  <p className="mt-2 text-white/60">{label.description || 'No description yet.'}</p>
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <Toggle label={label.featured ? 'Featured' : 'Feature'} checked={label.featured} disabled={!siteEditable} onChange={(value) => updateLabel(label, { featured: value })} />
+                    <Toggle label={label.active ? 'Active' : 'Inactive'} checked={label.active} disabled={!siteEditable} onChange={(value) => updateLabel(label, { active: value })} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {activeTab === 'artists' ? (
+          <div className="space-y-6">
+            <CMGPanel title="Create Artist" icon={Plus}>
+              <div className="grid gap-4 lg:grid-cols-3">
+                <Field label="Name" value={artistDraft.name} disabled={!rosterEditable} onChange={(value) => setArtistDraft({ ...artistDraft, name: value })} />
+                <Field label="Genre" value={artistDraft.genre} disabled={!rosterEditable} onChange={(value) => setArtistDraft({ ...artistDraft, genre: value })} />
+                <label className="block">
+                  <span className="text-sm font-semibold text-white/70">Label</span>
+                  <select value={artistDraft.label_id} disabled={!rosterEditable} onChange={(event) => setArtistDraft({ ...artistDraft, label_id: event.target.value })} className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white">
+                    <option value="">Unassigned</option>
+                    {labels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}
+                  </select>
+                </label>
+                <div className="lg:col-span-3">
+                  <Field label="Bio" value={artistDraft.bio} disabled={!rosterEditable} onChange={(value) => setArtistDraft({ ...artistDraft, bio: value })} />
+                </div>
+                <div className="flex items-end gap-3">
+                  <Toggle label="Featured" checked={artistDraft.featured} disabled={!rosterEditable} onChange={(value) => setArtistDraft({ ...artistDraft, featured: value })} />
+                  <button onClick={createArtist} disabled={!rosterEditable || saving} className="min-h-11 rounded-lg bg-[#348cff] px-4 font-bold text-white disabled:opacity-50">Create</button>
+                </div>
+              </div>
+            </CMGPanel>
+            <div className="grid gap-4 md:grid-cols-3">
+              {artists.map((artist) => (
+                <div key={artist.id} className="rounded-lg border border-white/10 bg-[#07111f] p-5">
+                  <p className="text-xl font-bold">{artist.name}</p>
+                  <p className="mt-2 text-white/60">{artist.bio || artist.genre || 'No artist bio yet.'}</p>
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <Toggle label={artist.featured ? 'Featured' : 'Feature'} checked={artist.featured} disabled={!rosterEditable} onChange={(value) => updateArtist(artist, { featured: value })} />
+                    <Toggle label={artist.active ? 'Active' : 'Inactive'} checked={artist.active} disabled={!rosterEditable} onChange={(value) => updateArtist(artist, { active: value })} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {activeTab === 'releases' ? (
+          <div className="space-y-6">
+            <CMGPanel title="Add Release Association" icon={Plus}>
+              <div className="grid gap-4 lg:grid-cols-4">
+                <label className="block lg:col-span-2">
+                  <span className="text-sm font-semibold text-white/70">Release</span>
+                  <select value={releaseDraft.release_id} disabled={!rosterEditable} onChange={(event) => setReleaseDraft({ ...releaseDraft, release_id: event.target.value })} className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white">
+                    <option value="">Choose release</option>
+                    {candidateOptions.map((release) => <option key={release.id} value={release.id}>{release.title}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-sm font-semibold text-white/70">Label</span>
+                  <select value={releaseDraft.label_id} disabled={!rosterEditable} onChange={(event) => setReleaseDraft({ ...releaseDraft, label_id: event.target.value })} className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white">
+                    <option value="">Unassigned</option>
+                    {labels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-sm font-semibold text-white/70">Artist</span>
+                  <select value={releaseDraft.artist_id} disabled={!rosterEditable} onChange={(event) => setReleaseDraft({ ...releaseDraft, artist_id: event.target.value })} className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white">
+                    <option value="">Unassigned</option>
+                    {artists.map((artist) => <option key={artist.id} value={artist.id}>{artist.name}</option>)}
+                  </select>
+                </label>
+                <div className="flex flex-wrap gap-3 lg:col-span-4">
+                  <Toggle label="Public" checked={releaseDraft.public} disabled={!rosterEditable} onChange={(value) => setReleaseDraft({ ...releaseDraft, public: value })} />
+                  <Toggle label="Featured" checked={releaseDraft.featured} disabled={!rosterEditable} onChange={(value) => setReleaseDraft({ ...releaseDraft, featured: value })} />
+                  <button onClick={saveReleaseAssociation} disabled={!rosterEditable || saving} className="min-h-11 rounded-lg bg-[#348cff] px-4 font-bold text-white disabled:opacity-50">Save Release</button>
+                </div>
+              </div>
+            </CMGPanel>
+            <CMGPanel title="CMG Releases" icon={Eye}>
+              <div className="space-y-3">
+                {(releaseData.releases || []).map((release) => (
+                  <div key={release.release_id} className="flex flex-col gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div>
+                      <p className="text-lg font-bold">{release.title}</p>
+                      <p className="text-white/60">{release.artist} / {release.status || 'status unknown'}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Toggle label={release.public ? 'Public' : 'Private'} checked={release.public} disabled={!rosterEditable} onChange={(value) => cmgAPI.updateRelease({ ...release, public: value }).then(loadAll)} />
+                      <Toggle label={release.featured ? 'Featured' : 'Feature'} checked={release.featured} disabled={!rosterEditable} onChange={(value) => cmgAPI.updateRelease({ ...release, featured: value }).then(loadAll)} />
+                    </div>
+                  </div>
+                ))}
+                {(releaseData.releases || []).length === 0 ? <p className="text-white/60">No CMG releases have been associated yet.</p> : null}
+              </div>
+            </CMGPanel>
+          </div>
+        ) : null}
+
+        {activeTab === 'team' ? (
+          <div className="space-y-6">
+            <CMGPanel title="Invite Team Member" icon={Users}>
+              <div className="grid gap-4 lg:grid-cols-4">
+                <Field label="Name" value={inviteDraft.name} disabled={!siteEditable} onChange={(value) => setInviteDraft({ ...inviteDraft, name: value })} />
+                <Field label="Email" value={inviteDraft.email} disabled={!siteEditable} onChange={(value) => setInviteDraft({ ...inviteDraft, email: value })} />
+                <label className="block">
+                  <span className="text-sm font-semibold text-white/70">Role</span>
+                  <select value={inviteDraft.role} disabled={!siteEditable} onChange={(event) => setInviteDraft({ ...inviteDraft, role: event.target.value })} className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white">
+                    <option value="cmg_admin">Admin</option>
+                    <option value="cmg_manager">Manager</option>
+                    <option value="cmg_viewer">Viewer</option>
+                  </select>
+                </label>
+                <div className="flex items-end">
+                  <button onClick={inviteMember} disabled={!siteEditable || saving} className="min-h-11 rounded-lg bg-[#348cff] px-4 font-bold text-white disabled:opacity-50">Grant Access</button>
+                </div>
+              </div>
+            </CMGPanel>
+            <CMGPanel title="Team Access" icon={Shield}>
+              <div className="space-y-3">
+                {(team.members || []).map((member) => (
+                  <div key={member.id || member.email} className="flex flex-col gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div>
+                      <p className="font-bold">{member.name || member.email}</p>
+                      <p className="text-sm text-white/60">{member.email}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <span className="inline-flex min-h-10 items-center rounded-lg border border-[#8a641d] px-3 text-sm font-bold text-[#f8c766]">{roleLabels[member.role] || member.role}</span>
+                      {member.id !== 'cmg-owner' ? (
+                        <button onClick={() => updateMember(member, { status: member.status === 'active' ? 'disabled' : 'active' })} disabled={!siteEditable} className="min-h-10 rounded-lg border border-white/10 px-3 text-sm font-bold text-white disabled:opacity-50">
+                          {member.status === 'active' ? 'Disable' : 'Enable'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CMGPanel>
+          </div>
+        ) : null}
+      </div>
+    </main>
+  );
+}
