@@ -12415,6 +12415,47 @@ async def issue_auth_tokens(user_id: Any, email: str) -> tuple[str, str]:
     refresh_token = create_refresh_token(str(user_id), refresh_token_id)
     return access_token, refresh_token
 
+
+async def serialize_auth_user(user: dict) -> dict:
+    user_id = str(user.get("_id") or user.get("id") or "")
+    subscription = await get_active_paid_subscription_best_effort({"_id": user_id})
+    return {
+        "id": user_id,
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "role": user.get("role"),
+        "power_level": get_user_power_level(user),
+        "seat_title": get_user_seat_title(user),
+        "seat_department": get_user_seat_department(user),
+        "seat_status": get_user_seat_status(user),
+        "label_name": user.get("label_name"),
+        "artist_name": user.get("artist_name"),
+        "legal_name": user.get("legal_name"),
+        "plan": user.get("plan"),
+        "account_priority_level": user.get("account_priority_level", "default"),
+        "active_paid_plan": subscription.get("plan") if subscription else user.get("active_paid_plan"),
+        "has_paid_subscription": bool(subscription) or bool(user.get("has_paid_subscription")),
+        "subscription_expires_at": subscription.get("expires_at") if subscription else user.get("subscription_expires_at"),
+        "onboarding_complete": user.get("onboarding_complete", False),
+        "team_id": user.get("team_id"),
+        "team_access_enabled": user.get("team_access_enabled", False),
+        "enterprise_portal_enabled": user.get("enterprise_portal_enabled", False),
+        "enterprise_access_enabled": user.get("enterprise_access_enabled", False),
+        "enterprise_partner": user.get("enterprise_partner", False),
+        "team_seat_limit": user.get("team_seat_limit"),
+        "seat_limit": user.get("seat_limit"),
+        "max_team_seats": user.get("max_team_seats"),
+        "compliance_status": get_compliance_status(user),
+        "agreement_version_accepted": get_agreement_version_accepted(user),
+        "w9_uploaded": has_uploaded_w9(user),
+        "w9_verified": is_w9_verified(user),
+        "bank_balance": get_user_available_funds(user),
+        "is_demo_account": bool(user.get("is_demo_account")),
+        "demo_account_active": user.get("demo_account_active", True),
+        "demo_visible_sections": normalize_demo_visible_sections(user.get("demo_visible_sections")) if user.get("is_demo_account") else [],
+        "created_at": user.get("created_at"),
+    }
+
 async def get_current_user(request: Request) -> dict:
     token = request.cookies.get("access_token")
     if not token:
@@ -15376,6 +15417,9 @@ class UserRegister(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
+class MobileRefreshRequest(BaseModel):
+    refresh_token: Optional[str] = None
 
 class UserResponse(BaseModel):
     id: str
@@ -19285,6 +19329,98 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "demo_account_active": user.get("demo_account_active", True),
         "demo_visible_sections": normalize_demo_visible_sections(user.get("demo_visible_sections")) if user.get("is_demo_account") else [],
     }
+
+
+@api_router.post("/mobile/auth/login")
+async def mobile_login(credentials: UserLogin, request: Request):
+    email = credentials.email.lower()
+    identifier = f"{request.client.host if request.client else 'mobile'}:{email}:mobile"
+
+    attempts = await db.login_attempts.find_one({"identifier": identifier})
+    if attempts and attempts.get("count", 0) >= 5:
+        lockout_time = attempts.get("locked_until")
+        if lockout_time and datetime.fromisoformat(lockout_time) > datetime.now(timezone.utc):
+            raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
+
+    user = await db.users.find_one({"email": email})
+    if not user:
+        await increment_login_attempts(identifier)
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    ban_message = get_active_ban_message(user)
+    if ban_message:
+        raise HTTPException(status_code=403, detail=ban_message)
+
+    if user.get("is_demo_account") and not user.get("demo_account_active", True):
+        raise HTTPException(status_code=403, detail="This demo account is disabled.")
+
+    if not verify_password(credentials.password, user["password_hash"]):
+        await increment_login_attempts(identifier)
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    await db.login_attempts.delete_one({"identifier": identifier})
+    access_token, refresh_token = await issue_auth_tokens(user["_id"], email)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": now}})
+
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "expires_in": ACCESS_TOKEN_TTL_SECONDS,
+        "refresh_expires_in": REFRESH_TOKEN_TTL_SECONDS,
+        "user": await serialize_auth_user({**user, "_id": str(user["_id"])}),
+    }
+
+
+@api_router.get("/mobile/auth/me")
+async def mobile_auth_me(request: Request):
+    user = await get_current_user(request)
+    if user.get("is_demo_account") and not user.get("demo_account_active", True):
+        raise HTTPException(status_code=403, detail="This demo account is disabled.")
+    return {"user": await serialize_auth_user(user)}
+
+
+@api_router.post("/mobile/auth/refresh")
+async def mobile_refresh_token(payload: MobileRefreshRequest):
+    refresh_tok = (payload.refresh_token or "").strip()
+    if not refresh_tok:
+        raise HTTPException(status_code=401, detail="No refresh token")
+    try:
+        decoded = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if decoded.get("type") != "refresh":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"_id": ObjectId(decoded["sub"])})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        if not decoded.get("jti") or decoded.get("jti") != (user.get("refresh_token_jti") or ""):
+            raise HTTPException(status_code=401, detail="Invalid refresh token")
+        access_token, next_refresh_token = await issue_auth_tokens(user["_id"], user["email"])
+        return {
+            "access_token": access_token,
+            "refresh_token": next_refresh_token,
+            "token_type": "bearer",
+            "expires_in": ACCESS_TOKEN_TTL_SECONDS,
+            "refresh_expires_in": REFRESH_TOKEN_TTL_SECONDS,
+            "user": await serialize_auth_user({**user, "_id": str(user["_id"])}),
+        }
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Refresh token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+
+@api_router.post("/mobile/auth/logout")
+async def mobile_logout(payload: MobileRefreshRequest):
+    refresh_tok = (payload.refresh_token or "").strip()
+    if refresh_tok:
+        try:
+            decoded = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+            if decoded.get("type") == "refresh" and decoded.get("sub"):
+                await persist_refresh_token_id(decoded["sub"], None)
+        except jwt.InvalidTokenError:
+            pass
+    return {"message": "Logged out"}
 
 async def increment_login_attempts(identifier: str):
     await db.login_attempts.update_one(
