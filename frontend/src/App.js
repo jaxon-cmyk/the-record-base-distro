@@ -81,6 +81,7 @@ import SupportTicket from "./pages/SupportTicket";
 import Status from "./pages/Status";
 import VerificationPortal from "./pages/VerificationPortal";
 import Account from "./pages/Account";
+import AccountStanding from "./pages/AccountStanding";
 import Awards from "./pages/Awards";
 import Fans from "./pages/Fans";
 import BulkUpload from "./pages/BulkUpload";
@@ -474,6 +475,11 @@ function App() {
           <Route path="/account" element={
             <ProtectedRoute>
               <Account />
+            </ProtectedRoute>
+          } />
+          <Route path="/account-standing" element={
+            <ProtectedRoute>
+              <AccountStanding />
             </ProtectedRoute>
           } />
           <Route path="/awards" element={

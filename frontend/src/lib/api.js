@@ -134,6 +134,8 @@ export const authAPI = {
 
 export const userAPI = {
   acceptAgreement: () => api.post('/user/accept-agreement'),
+  getAccountStanding: () => api.get('/account/standing'),
+  createRightsAppeal: (data) => api.post('/account/rights-appeals', data),
 };
 
 export const complianceAPI = {
@@ -647,6 +649,9 @@ export const adminAPI = {
   revokeTrialOffer: (id, data = {}) => api.post(`/admin/users/${id}/trial-offer/revoke`, data),
   sendTrialReminder: (id) => api.post(`/admin/users/${id}/send-trial-reminder`),
   getComplianceQueue: () => api.get('/admin/compliance'),
+  getComplianceEnforcement: () => api.get('/admin/compliance/enforcement'),
+  getComplianceEvidencePack: (userId) => api.get(`/admin/compliance/accounts/${userId}/evidence-pack`),
+  updateRightsAppeal: (id, data) => api.patch(`/admin/compliance/rights-appeals/${id}`, data),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   getOwnerVaultDocument: (userId) => api.get(`/admin/owner-vault/${userId}/document`, { responseType: 'blob' }),
   verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),

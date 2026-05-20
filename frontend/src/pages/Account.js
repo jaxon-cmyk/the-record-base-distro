@@ -323,6 +323,24 @@ export default function Account() {
 
             <section className="rounded-xl border border-white/10 bg-surface p-6">
               <div className="flex items-center gap-3 mb-5">
+                <div className="w-11 h-11 rounded-lg bg-amber-500/15 flex items-center justify-center">
+                  <Shield className="w-5 h-5 text-amber-200" />
+                </div>
+                <div>
+                  <h2 className="font-unbounded text-lg text-white">Account Standing</h2>
+                  <p className="text-sm text-gray-400">View policy status, appeal history, and accepted legal updates.</p>
+                </div>
+              </div>
+              <a
+                href="/account-standing"
+                className="inline-flex items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-100 hover:bg-amber-500/20"
+              >
+                Open Account Standing
+              </a>
+            </section>
+
+            <section className="rounded-xl border border-white/10 bg-surface p-6">
+              <div className="flex items-center gap-3 mb-5">
                 <div className="w-11 h-11 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
                   <Building2 className="w-5 h-5 text-[#66a8ff]" />
                 </div>

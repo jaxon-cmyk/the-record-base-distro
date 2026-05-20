@@ -17722,6 +17722,17 @@ class AdminRiskStrikeCreate(BaseModel):
     paid_botting_confirmed: bool = False
 
 
+class RightsAppealCreate(BaseModel):
+    release_id: Optional[str] = None
+    reason: str
+    evidence_summary: Optional[str] = None
+
+
+class AdminRightsAppealUpdate(BaseModel):
+    status: str
+    admin_notes: Optional[str] = None
+
+
 class AdminCancelSubscriptionRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -18001,6 +18012,167 @@ def summarize_risk_strikes(strikes: Optional[List[dict]]) -> dict:
         "copyright_upload": by_category.get("copyright_upload", 0),
         "latest": _json_safe_value(latest) if latest else None,
         "items": [_json_safe_value(strike) for strike in strike_list[:5]],
+    }
+
+
+def _compliance_event_sort_key(event: dict) -> str:
+    return str(event.get("occurred_at") or event.get("created_at") or "")
+
+
+def serialize_compliance_timeline_event(event_type: str, title: str, occurred_at: Optional[str], *, body: Optional[str] = None, severity: str = "info", metadata: Optional[dict] = None) -> dict:
+    return {
+        "id": f"{event_type}:{metadata.get('id') if metadata else uuid.uuid4()}",
+        "type": event_type,
+        "title": title,
+        "body": body,
+        "severity": severity,
+        "occurred_at": occurred_at,
+        "metadata": _json_safe_value(metadata or {}),
+    }
+
+
+def build_account_standing_payload(user: dict, strikes: Optional[List[dict]] = None) -> dict:
+    strike_summary = summarize_risk_strikes(strikes or [])
+    ban_message = get_active_ban_message(user)
+    status = "good_standing"
+    label = "Good standing"
+    message = "No active policy restrictions are on this account."
+    if ban_message:
+        status = "restricted"
+        label = "Temporarily restricted"
+        message = ban_message
+    elif strike_summary["total"] >= 3:
+        status = "final_warning"
+        label = "Final warning"
+        message = "This account has reached the third policy strike tier. Future issues may trigger deeper review."
+    elif strike_summary["total"] > 0:
+        status = "warning"
+        label = "Policy warning"
+        message = "This account has policy strikes on file. Keep release rights and streaming activity clean."
+    return {
+        "status": status,
+        "label": label,
+        "message": message,
+        "banned_at": user.get("banned_at"),
+        "banned_until": user.get("banned_until"),
+        "banned_reason": user.get("banned_reason"),
+        "strike_summary": strike_summary,
+    }
+
+
+async def load_compliance_user(user_id: str, projection: Optional[dict] = None) -> tuple[dict, Any]:
+    resolved_user_id = resolve_user_record_id(user_id)
+    target = await db.users.find_one({"_id": resolved_user_id}, projection)
+    if not target and resolved_user_id != user_id:
+        target = await db.users.find_one({"_id": str(user_id)}, projection)
+        resolved_user_id = str(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target, resolved_user_id
+
+
+async def load_account_compliance_data(target: dict) -> dict:
+    user_key = str(target.get("_id") or "")
+    user_email = (target.get("email") or "").strip().lower()
+    release_clauses = build_release_user_id_clauses(target)
+    release_query = {"$or": release_clauses} if len(release_clauses) > 1 else (release_clauses[0] if release_clauses else {"user_id": user_key})
+
+    strikes = await db.account_risk_strikes.find({"user_id": user_key}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    releases = await db.releases.find(release_query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    notifications = await db.notifications.find(
+        {
+            "$or": [
+                {"user_id": user_key},
+                {"user_email": target.get("email")},
+            ],
+            "type": {"$in": ["risk_strike", "legal_update", "release_rejected", "rights_appeal"]},
+        },
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(100)
+    consent_query = {"$or": [{"user_id": user_key}]}
+    if user_email:
+        consent_query["$or"].append({"user_email": {"$regex": f"^{re.escape(user_email)}$", "$options": "i"}})
+    legal_consents = await db.legal_consents.find(consent_query, {"_id": 0}).sort("accepted_at", -1).to_list(100)
+    rights_appeals = await db.rights_appeals.find({"user_id": user_key}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    fee_transactions = await db.transactions.find(
+        {
+            "user_id": user_key,
+            "$or": [
+                {"source": "Compliance Fee"},
+                {"risk_strike_category": {"$exists": True}},
+                {"extra.risk_strike_category": {"$exists": True}},
+            ],
+        },
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(100)
+
+    timeline = []
+    for strike in strikes:
+        timeline.append(serialize_compliance_timeline_event(
+            "risk_strike",
+            f"{strike.get('category_label') or 'Policy'} strike {strike.get('strike_number') or ''}".strip(),
+            strike.get("created_at"),
+            body=strike.get("reason"),
+            severity="danger" if int(strike.get("strike_number") or 1) >= 2 else "warning",
+            metadata=strike,
+        ))
+    for release in releases:
+        status = (release.get("status") or "").strip().lower()
+        moderation_status = (release.get("moderation_status") or "").strip().upper()
+        if status in {"rejected", "store_rejected"} or moderation_status in {"FLAGGED", "REJECTED"}:
+            timeline.append(serialize_compliance_timeline_event(
+                "release_review",
+                f"Release review: {release.get('title') or 'Untitled release'}",
+                release.get("updated_at") or release.get("created_at"),
+                body=release.get("rejection_reason") or release.get("moderation_notes") or release.get("admin_internal_notes"),
+                severity="danger" if status in {"rejected", "store_rejected"} else "warning",
+                metadata={"id": release.get("id"), "status": status, "moderation_status": moderation_status},
+            ))
+    for appeal in rights_appeals:
+        timeline.append(serialize_compliance_timeline_event(
+            "rights_appeal",
+            f"Rights appeal {appeal.get('status') or 'pending'}",
+            appeal.get("updated_at") or appeal.get("created_at"),
+            body=appeal.get("reason"),
+            severity="info" if appeal.get("status") == "pending" else "success",
+            metadata=appeal,
+        ))
+    for consent in legal_consents:
+        timeline.append(serialize_compliance_timeline_event(
+            "legal_acceptance",
+            f"Accepted {consent.get('accepted_terms') or 'terms'}",
+            consent.get("accepted_at"),
+            severity="success",
+            metadata=consent,
+        ))
+    for notification in notifications:
+        timeline.append(serialize_compliance_timeline_event(
+            "notification",
+            notification.get("title") or "Notification sent",
+            notification.get("created_at"),
+            body=notification.get("body"),
+            severity="info",
+            metadata=notification,
+        ))
+    for transaction in fee_transactions:
+        timeline.append(serialize_compliance_timeline_event(
+            "fee",
+            transaction.get("description") or "Compliance fee",
+            transaction.get("created_at"),
+            body=f"${abs(float(transaction.get('amount') or 0)):.2f}",
+            severity="danger",
+            metadata=transaction,
+        ))
+
+    timeline.sort(key=_compliance_event_sort_key, reverse=True)
+    return {
+        "strikes": strikes,
+        "releases": releases,
+        "notifications": notifications,
+        "legal_consents": legal_consents,
+        "rights_appeals": rights_appeals,
+        "fee_transactions": fee_transactions,
+        "timeline": timeline[:150],
     }
 
 
@@ -19896,6 +20068,78 @@ async def accept_agreement(request: Request):
         "user_agent": user_agent,
     })
     return {"message": "Agreement accepted", "agreement_version_accepted": CURRENT_AGREEMENT_VERSION, "accepted_at": now, "ip_address": client_ip}
+
+
+@api_router.get("/account/standing")
+async def get_account_standing(request: Request):
+    user = await get_current_user(request)
+    compliance_data = await load_account_compliance_data(user)
+    return {
+        "standing": build_account_standing_payload(user, compliance_data["strikes"]),
+        "strikes": _json_safe_value(compliance_data["strikes"]),
+        "rights_appeals": _json_safe_value(compliance_data["rights_appeals"]),
+        "policy_history": _json_safe_value(compliance_data["legal_consents"]),
+        "timeline": _json_safe_value(compliance_data["timeline"][:50]),
+    }
+
+
+@api_router.post("/account/rights-appeals")
+async def create_rights_appeal(payload: RightsAppealCreate, request: Request):
+    user = await get_current_user(request)
+    reason = (payload.reason or "").strip()
+    if len(reason) < 10:
+        raise HTTPException(status_code=400, detail="Please include a clear reason for the appeal.")
+
+    release_context = None
+    release_id = (payload.release_id or "").strip()
+    if release_id:
+        release_clauses = build_release_user_id_clauses(user)
+        release_query = {"id": release_id}
+        if release_clauses:
+            release_query = {"$and": [{"id": release_id}, {"$or": release_clauses}]}
+        release = await db.releases.find_one(release_query, {"_id": 0})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found for this account")
+        release_context = {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "artist": release.get("artist") or release.get("primary_artist"),
+            "status": release.get("status"),
+            "moderation_status": release.get("moderation_status"),
+        }
+
+    now = datetime.now(timezone.utc).isoformat()
+    appeal_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "user_name": user.get("name") or user.get("artist_name") or user.get("label_name"),
+        "release_id": release_id or None,
+        "release": release_context,
+        "reason": reason,
+        "evidence_summary": (payload.evidence_summary or "").strip() or None,
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.rights_appeals.insert_one(appeal_doc)
+    await create_user_notification(
+        user_id=str(user.get("_id") or ""),
+        user_email=user.get("email"),
+        title="Rights appeal received",
+        body="The Record Base Compliance team received your appeal and will review the evidence you provided.",
+        notification_type="rights_appeal",
+        link="/account-standing",
+        metadata={"appeal_id": appeal_doc["id"], "release_id": release_id or None},
+    )
+    try:
+        await send_admin_alert_email(
+            subject=f"Rights appeal submitted by {user.get('name') or user.get('email')}",
+            html=f"<p>A rights appeal was submitted.</p><p><strong>Account:</strong> {escape(user.get('email') or '')}</p><p><strong>Reason:</strong> {escape(reason)}</p>",
+        )
+    except Exception as exc:
+        logger.warning("Failed to send rights appeal admin alert: %s", exc)
+    return {"message": "Rights appeal submitted", "appeal": _json_safe_value(appeal_doc)}
 
 @api_router.get("/auth/me")
 async def get_me(request: Request):
@@ -31307,6 +31551,127 @@ async def get_compliance_queue(request: Request):
             "updated_at": item.get("updated_at"),
         })
     return items
+
+
+@api_router.get("/admin/compliance/enforcement")
+async def get_compliance_enforcement(request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "compliance")
+
+    strikes = await db.account_risk_strikes.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    appeals = await db.rights_appeals.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    user_ids = {
+        str(item.get("user_id") or "")
+        for item in [*strikes, *appeals]
+        if item.get("user_id")
+    }
+    if not user_ids:
+        recently_restricted = await db.users.find(
+            {"banned_at": {"$exists": True, "$ne": None}},
+            {"password_hash": 0},
+        ).sort("banned_at", -1).to_list(250)
+        user_ids = {str(user.get("_id")) for user in recently_restricted if user.get("_id")}
+
+    users = []
+    for user_id in user_ids:
+        try:
+            target, _ = await load_compliance_user(user_id, {"password_hash": 0})
+            users.append(target)
+        except HTTPException:
+            continue
+
+    strikes_by_user = {}
+    for strike in strikes:
+        strikes_by_user.setdefault(str(strike.get("user_id") or ""), []).append(strike)
+    appeals_by_user = {}
+    for appeal in appeals:
+        appeals_by_user.setdefault(str(appeal.get("user_id") or ""), []).append(appeal)
+
+    items = []
+    for target in users:
+        user_key = str(target.get("_id") or "")
+        account_strikes = strikes_by_user.get(user_key, [])
+        account_appeals = appeals_by_user.get(user_key, [])
+        items.append({
+            "owner": build_admin_owner_payload(target),
+            "standing": build_account_standing_payload(target, account_strikes),
+            "strike_count": len(account_strikes),
+            "pending_appeals": sum(1 for appeal in account_appeals if appeal.get("status") == "pending"),
+            "latest_event_at": max(
+                [target.get("banned_at") or "", *[strike.get("created_at") or "" for strike in account_strikes], *[appeal.get("created_at") or "" for appeal in account_appeals]]
+            ),
+        })
+
+    items.sort(key=lambda item: (item.get("latest_event_at") or "", item["owner"].get("name") or ""), reverse=True)
+    return {
+        "items": _json_safe_value(items),
+        "appeals": _json_safe_value(appeals[:250]),
+        "summary": {
+            "accounts": len(items),
+            "open_appeals": sum(1 for appeal in appeals if appeal.get("status") == "pending"),
+            "total_strikes": len(strikes),
+            "restricted": sum(1 for item in items if item.get("standing", {}).get("status") == "restricted"),
+        },
+    }
+
+
+@api_router.get("/admin/compliance/accounts/{user_id}/evidence-pack")
+async def get_compliance_evidence_pack(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "compliance")
+    target, _ = await load_compliance_user(user_id, {"password_hash": 0})
+    compliance_data = await load_account_compliance_data(target)
+    releases = compliance_data["releases"]
+    release_summary = {
+        "total": len(releases),
+        "rejected": sum(1 for release in releases if (release.get("status") or "").lower() in {"rejected", "store_rejected"}),
+        "flagged": sum(1 for release in releases if (release.get("moderation_status") or "").upper() in {"FLAGGED", "REJECTED"}),
+        "distributed": sum(1 for release in releases if (release.get("status") or "").lower() == "distributed"),
+    }
+    return {
+        "owner": build_admin_owner_payload(target),
+        "standing": build_account_standing_payload(target, compliance_data["strikes"]),
+        "release_summary": release_summary,
+        "strikes": _json_safe_value(compliance_data["strikes"]),
+        "rights_appeals": _json_safe_value(compliance_data["rights_appeals"]),
+        "policy_history": _json_safe_value(compliance_data["legal_consents"]),
+        "fee_transactions": _json_safe_value(compliance_data["fee_transactions"]),
+        "recent_releases": _json_safe_value([serialize_release(release) for release in releases[:20]]),
+        "timeline": _json_safe_value(compliance_data["timeline"]),
+    }
+
+
+@api_router.patch("/admin/compliance/rights-appeals/{appeal_id}")
+async def update_rights_appeal(appeal_id: str, payload: AdminRightsAppealUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "compliance")
+    status = (payload.status or "").strip().lower()
+    if status not in {"pending", "approved", "rejected", "needs_more_info"}:
+        raise HTTPException(status_code=400, detail="Invalid appeal status")
+    appeal = await db.rights_appeals.find_one({"id": appeal_id}, {"_id": 0})
+    if not appeal:
+        raise HTTPException(status_code=404, detail="Rights appeal not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    update_doc = {
+        "status": status,
+        "admin_notes": (payload.admin_notes or "").strip() or None,
+        "reviewed_by": str(admin.get("_id") or ""),
+        "reviewed_by_email": admin.get("email"),
+        "reviewed_at": now,
+        "updated_at": now,
+    }
+    await db.rights_appeals.update_one({"id": appeal_id}, {"$set": update_doc})
+    await create_user_notification(
+        user_id=str(appeal.get("user_id") or ""),
+        user_email=appeal.get("user_email"),
+        title=f"Rights appeal {status.replace('_', ' ')}",
+        body=(payload.admin_notes or "").strip() or "Your rights appeal has been reviewed by The Record Base Compliance team.",
+        notification_type="rights_appeal",
+        link="/account-standing",
+        metadata={"appeal_id": appeal_id, "status": status},
+    )
+    return {"message": "Rights appeal updated", "status": status}
 
 
 async def _download_owner_only_compliance_document(user_id: str, request: Request):
