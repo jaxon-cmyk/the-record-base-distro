@@ -134,7 +134,11 @@ export default function AdminLegal() {
 
       const { data } = await adminAPI.updateLegalPage(selectedSlug, payload);
       setPages((current) => current.map((page) => (page.slug === selectedSlug ? data : page)));
-      setSuccess(`Updated ${pageMeta[selectedSlug]?.label || 'legal page'}.`);
+      setSuccess(
+        data?.requires_reacceptance
+          ? `Updated ${pageMeta[selectedSlug]?.label || 'legal page'}. Users will be required to re-accept the latest agreement.`
+          : `Updated ${pageMeta[selectedSlug]?.label || 'legal page'}.`,
+      );
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to save legal page.');
     } finally {

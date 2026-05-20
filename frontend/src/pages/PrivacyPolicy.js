@@ -1,12 +1,14 @@
 import { ShieldCheck } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
 
+const complianceUseBody = 'We may process release metadata, audio fingerprints, artwork, uploaded license documents, account history, fraud signals, streaming activity signals, risk queue notes, policy strikes, ban records, support messages, and payment or fee records to operate the service, investigate rights or fraud issues, enforce our Terms, comply with DSP or legal obligations, and notify you when our policies or your account status changes.';
+
 const defaultPage = {
   slug: 'privacy',
   eyebrow: 'Privacy Policy',
   title: 'How we handle your information',
   subtitle: null,
-  last_updated: 'Last updated: April 12, 2026',
+  last_updated: 'Last updated: May 20, 2026',
   intro: 'This page is a draft privacy policy for The Record Base and should be reviewed by counsel before publication.',
   badge_text: null,
   callout_title: null,
@@ -20,6 +22,10 @@ const defaultPage = {
     {
       title: 'How we use information',
       body: 'We use data to provide the service, process releases and support requests, send notifications, improve the product, and maintain security and compliance.',
+    },
+    {
+      title: 'Compliance, fraud, and rights enforcement',
+      body: complianceUseBody,
     },
     {
       title: 'Sharing',

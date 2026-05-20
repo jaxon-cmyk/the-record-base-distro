@@ -2074,6 +2074,35 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
     }
 
 
+CURRENT_AGREEMENT_VERSION = 4
+CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v4"
+CURRENT_AGREEMENT_LAST_UPDATED = "Version 4.0 - Effective May 20, 2026"
+
+STREAMING_BOT_STRIKE_TERMS_BODY = (
+    "Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, "
+    "or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and "
+    "log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day "
+    "account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and "
+    "later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee "
+    "may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take "
+    "additional action if required by a DSP, payment provider, rights holder, or law."
+)
+
+COPYRIGHT_STRIKE_TERMS_BODY = (
+    "Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials "
+    "that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue "
+    "at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, "
+    "we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze "
+    "related royalties, or apply account restrictions under the strike policy."
+)
+
+PRIVACY_COMPLIANCE_USE_BODY = (
+    "We may process release metadata, audio fingerprints, artwork, uploaded license documents, account history, fraud signals, "
+    "streaming activity signals, risk queue notes, policy strikes, ban records, support messages, and payment or fee records "
+    "to operate the service, investigate rights or fraud issues, enforce our Terms, comply with DSP or legal obligations, "
+    "and notify you when our policies or your account status changes."
+)
+
 LEGAL_PAGE_ORDER = ["privacy", "terms", "copyright", "dmca", "trust"]
 
 LEGAL_PAGE_DEFAULTS = {
@@ -2083,7 +2112,7 @@ LEGAL_PAGE_DEFAULTS = {
         "eyebrow": "Privacy Policy",
         "title": "How we handle your information",
         "subtitle": None,
-        "last_updated": "Last updated: April 12, 2026",
+        "last_updated": "Last updated: May 20, 2026",
         "intro": "This page is a draft privacy policy for The Record Base and should be reviewed by counsel before publication.",
         "badge_text": None,
         "callout_title": None,
@@ -2097,6 +2126,10 @@ LEGAL_PAGE_DEFAULTS = {
             {
                 "title": "How we use information",
                 "body": "We use data to provide the service, process releases and support requests, send notifications, improve the product, and maintain security and compliance.",
+            },
+            {
+                "title": "Compliance, fraud, and rights enforcement",
+                "body": PRIVACY_COMPLIANCE_USE_BODY,
             },
             {
                 "title": "Sharing",
@@ -2114,7 +2147,7 @@ LEGAL_PAGE_DEFAULTS = {
         "eyebrow": "Master Agreement",
         "title": "Master Digital Distribution and Terms of Service Agreement",
         "subtitle": None,
-        "last_updated": "Version 3.0 - Effective April 13, 2026",
+        "last_updated": CURRENT_AGREEMENT_LAST_UPDATED,
         "intro": "JW Systems LLC (\"The Record Base\") is the distributor and service provider for this platform.",
         "badge_text": None,
         "callout_title": "Important Notice",
@@ -2151,7 +2184,11 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Anti-Fraud and Bot Policy",
-                "body": "We monitor all streams. If we or a DSP detect artificial streaming, we reserve the right to freeze all royalties, charge an administrative fee of $100 per takedown notice, and terminate your account without refund or payment.",
+                "body": STREAMING_BOT_STRIKE_TERMS_BODY,
+            },
+            {
+                "title": "Copyrighted Uploads and License Proof",
+                "body": COPYRIGHT_STRIKE_TERMS_BODY,
             },
             {
                 "title": "Term and Termination",
@@ -2289,10 +2326,7 @@ def _normalize_legal_sections(sections) -> List[dict]:
 
 def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
     base = get_default_legal_page(slug)
-    if not page:
-        return base
-
-    serialized = {**base, **page}
+    serialized = {**base, **(page or {})}
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
     serialized["slug"] = slug
@@ -2309,6 +2343,28 @@ def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
     if serialized["callout_tone"] not in {"info", "success", "warning", "critical"}:
         serialized["callout_tone"] = base.get("callout_tone") or "info"
     serialized["sections"] = _normalize_legal_sections(serialized.get("sections")) or base["sections"]
+    if slug == "terms":
+        serialized["last_updated"] = CURRENT_AGREEMENT_LAST_UPDATED
+        required_sections = [
+            {"title": "Anti-Fraud and Bot Policy", "body": STREAMING_BOT_STRIKE_TERMS_BODY},
+            {"title": "Copyrighted Uploads and License Proof", "body": COPYRIGHT_STRIKE_TERMS_BODY},
+        ]
+        sections_by_title = {section["title"].strip().lower(): index for index, section in enumerate(serialized["sections"])}
+        for required_section in required_sections:
+            key = required_section["title"].strip().lower()
+            if key in sections_by_title:
+                serialized["sections"][sections_by_title[key]] = required_section
+            else:
+                sections_by_title[key] = len(serialized["sections"])
+                serialized["sections"].append(required_section)
+    elif slug == "privacy":
+        required_section = {"title": "Compliance, fraud, and rights enforcement", "body": PRIVACY_COMPLIANCE_USE_BODY}
+        sections_by_title = {section["title"].strip().lower(): index for index, section in enumerate(serialized["sections"])}
+        key = required_section["title"].strip().lower()
+        if key in sections_by_title:
+            serialized["sections"][sections_by_title[key]] = required_section
+        else:
+            serialized["sections"].append(required_section)
     return serialized
 
 
@@ -15615,7 +15671,7 @@ class UserRegister(BaseModel):
     password: str
     name: str
     role: str = "artist"
-    agreement_version_accepted: Optional[int] = 3
+    agreement_version_accepted: Optional[int] = CURRENT_AGREEMENT_VERSION
     dob: Optional[str] = None
     guardian_name: Optional[str] = None
     guardian_agreement: Optional[bool] = False
@@ -15648,7 +15704,7 @@ class UserResponse(BaseModel):
     enterprise_access_enabled: bool = False
     enterprise_partner: bool = False
     compliance_status: str = "PENDING"
-    agreement_version_accepted: Optional[int] = 3
+    agreement_version_accepted: Optional[int] = CURRENT_AGREEMENT_VERSION
     w9_uploaded: bool = False
     w9_verified: bool = False
     created_at: str
@@ -15681,7 +15737,7 @@ class ComplianceUploadResponse(BaseModel):
 
 class AgreementAcceptanceResponse(BaseModel):
     message: str
-    agreement_version_accepted: int = 3
+    agreement_version_accepted: int = CURRENT_AGREEMENT_VERSION
 
 
 def has_uploaded_w9(user: dict) -> bool:
@@ -15717,7 +15773,7 @@ def get_agreement_version_accepted(user: dict) -> int:
 
 
 def agreement_is_accepted(user: dict) -> bool:
-    return get_agreement_version_accepted(user) >= 3
+    return get_agreement_version_accepted(user) >= CURRENT_AGREEMENT_VERSION
 
 
 def parse_iso_date(value: Optional[str]) -> Optional[datetime]:
@@ -19557,7 +19613,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "seat_title": ROLE_SEAT_TITLES["artist"],
         "seat_department": ROLE_DEPARTMENTS["artist"],
         "seat_status": SEAT_STATUS_ACTIVE,
-        "agreement_version_accepted": 3,
+        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "label_name": None,
         "artist_name": None,
         "legal_name": None,
@@ -19592,7 +19648,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         user_id=user_id,
         email=email,
         request=request,
-        accepted_terms=user_data.agreement_version or "master_agreement_v3",
+        accepted_terms=user_data.agreement_version or CURRENT_AGREEMENT_TERMS_KEY,
         guardian_name=guardian_name,
         dob=user_data.dob,
     )
@@ -19615,7 +19671,7 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "seat_limit": None,
         "max_team_seats": None,
         "compliance_status": "PENDING",
-        "agreement_version_accepted": 3,
+        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "w9_uploaded": False,
         "w9_verified": False,
         "created_at": user_doc["created_at"],
@@ -19827,19 +19883,19 @@ async def accept_agreement(request: Request):
 
     await db.users.update_one(
         {"_id": ObjectId(user["_id"])},
-        {"$set": {"agreement_version_accepted": 3, "agreement_accepted_at": now, "agreement_accepted_ip_address": client_ip, "agreement_accepted_user_agent": user_agent, "updated_at": now}},
+        {"$set": {"agreement_version_accepted": CURRENT_AGREEMENT_VERSION, "agreement_accepted_at": now, "agreement_accepted_ip_address": client_ip, "agreement_accepted_user_agent": user_agent, "updated_at": now}},
     )
     await db.legal_consents.insert_one({
         "id": str(uuid.uuid4()),
         "user_id": user["_id"],
         "user_email": user.get("email"),
-        "accepted_terms": "master_agreement_v3",
-        "agreement_version_accepted": 3,
+        "accepted_terms": CURRENT_AGREEMENT_TERMS_KEY,
+        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "accepted_at": now,
         "ip_address": client_ip,
         "user_agent": user_agent,
     })
-    return {"message": "Agreement accepted", "agreement_version_accepted": 3, "accepted_at": now, "ip_address": client_ip}
+    return {"message": "Agreement accepted", "agreement_version_accepted": CURRENT_AGREEMENT_VERSION, "accepted_at": now, "ip_address": client_ip}
 
 @api_router.get("/auth/me")
 async def get_me(request: Request):
@@ -27171,6 +27227,50 @@ async def update_admin_legal_page(slug: str, payload: LegalPageUpdate, request: 
     else:
         merged["created_at"] = now
         await db.site_settings.insert_one(merged)
+    if normalized_slug in {"terms", "privacy"}:
+        reaccept_reason = f"{merged.get('title') or normalized_slug.title()} updated on {now}"
+        await db.users.update_many(
+            {"is_demo_account": {"$ne": True}},
+            {"$set": {
+                "agreement_version_accepted": 0,
+                "agreement_update_required_at": now,
+                "agreement_update_reason": reaccept_reason,
+                "updated_at": now,
+            }},
+        )
+        affected_users = await db.users.find(
+            {"is_demo_account": {"$ne": True}},
+            {"email": 1},
+        ).to_list(5000)
+        notification_title = "Terms updated" if normalized_slug == "terms" else "Privacy policy updated"
+        notification_body = (
+            "We updated our Terms of Service. Please review and accept the latest agreement to keep using The Record Base."
+            if normalized_slug == "terms"
+            else "We updated our Privacy Policy. Please review and accept the latest agreement to keep using The Record Base."
+        )
+        notification_docs = [
+            {
+                "id": str(uuid.uuid4()),
+                "user_id": str(affected_user.get("_id")),
+                "user_email": affected_user.get("email"),
+                "type": "legal_update",
+                "title": notification_title,
+                "body": notification_body,
+                "link": "/terms" if normalized_slug == "terms" else "/privacy",
+                "metadata": {
+                    "slug": normalized_slug,
+                    "agreement_version": CURRENT_AGREEMENT_VERSION,
+                    "updated_at": now,
+                },
+                "is_read": False,
+                "created_at": now,
+            }
+            for affected_user in affected_users
+            if affected_user.get("_id")
+        ]
+        if notification_docs:
+            await db.notifications.insert_many(notification_docs)
+        merged["requires_reacceptance"] = True
     return merged
 
 # Tools routes
@@ -31090,7 +31190,7 @@ async def create_demo_account(payload: AdminDemoAccountCreateRequest, request: R
         "seat_title": "Demo Viewer",
         "seat_department": "Demo",
         "seat_status": SEAT_STATUS_ACTIVE,
-        "agreement_version_accepted": 3,
+        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "label_name": "The Record Base Demo",
         "artist_name": payload.name.strip(),
         "legal_name": payload.name.strip(),
@@ -36945,7 +37045,7 @@ async def create_staff(staff_data: StaffCreate, request: Request):
         "seat_title": ROLE_SEAT_TITLES.get(staff_data.role, staff_data.role.replace("_", " ").title()),
         "seat_department": ROLE_DEPARTMENTS.get(staff_data.role, "General"),
         "seat_status": SEAT_STATUS_ACTIVE,
-        "agreement_version_accepted": 3,
+        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
         "label_name": None,
         "artist_name": None,
         "legal_name": staff_data.name,
@@ -37072,7 +37172,7 @@ async def seed_admin():
             "seat_title": ROLE_SEAT_TITLES["owner"],
             "seat_department": ROLE_DEPARTMENTS["owner"],
             "seat_status": SEAT_STATUS_ACTIVE,
-            "agreement_version_accepted": 3,
+            "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
             "label_name": "The Record Base",
             "artist_name": None,
             "legal_name": "Jaxon Admin",

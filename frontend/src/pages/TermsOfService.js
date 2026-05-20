@@ -1,12 +1,15 @@
 import { FileText } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
 
+const streamingBotStrikeTermsBody = 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.';
+const copyrightedUploadTermsBody = 'Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze related royalties, or apply account restrictions under the strike policy.';
+
 const defaultPage = {
   slug: 'terms',
   eyebrow: 'Master Agreement',
   title: 'Master Digital Distribution and Terms of Service Agreement',
   subtitle: null,
-  last_updated: 'Version 3.0 - Effective April 13, 2026',
+  last_updated: 'Version 4.0 - Effective May 20, 2026',
   intro: 'JW Systems LLC ("The Record Base") is the distributor and service provider for this platform.',
   badge_text: null,
   callout_title: 'Important Notice',
@@ -43,7 +46,11 @@ const defaultPage = {
     },
     {
       title: 'Anti-Fraud and Bot Policy',
-      body: 'We monitor all streams. If we or a DSP detect artificial streaming, we reserve the right to freeze all royalties, charge an administrative fee of $100 per takedown notice, and terminate your account without refund or payment.',
+      body: streamingBotStrikeTermsBody,
+    },
+    {
+      title: 'Copyrighted Uploads and License Proof',
+      body: copyrightedUploadTermsBody,
     },
     {
       title: 'Term and Termination',

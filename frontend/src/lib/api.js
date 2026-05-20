@@ -3,6 +3,7 @@ import { getBackendBaseUrl } from './backendUrl';
 
 const backendBaseUrl = getBackendBaseUrl();
 const API_URL = `${backendBaseUrl}/api`;
+const CURRENT_AGREEMENT_VERSION = 4;
 
 const api = axios.create({
   baseURL: API_URL,
@@ -38,6 +39,7 @@ const AGREEMENT_ALLOWLIST = [
   '/user/accept-agreement',
   '/help/articles',
   '/public/site-status',
+  '/public/legal-pages',
   '/public/artist-awards',
 ];
 
@@ -54,7 +56,7 @@ function isAgreementGateLocked() {
   const user = getCachedAuthUser();
   if (!user) return false;
   const version = Number(user.agreement_version_accepted || 0);
-  return Number.isFinite(version) ? version < 3 : true;
+  return Number.isFinite(version) ? version < CURRENT_AGREEMENT_VERSION : true;
 }
 
 function isAllowedDuringAgreementGate(config) {

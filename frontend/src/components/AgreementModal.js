@@ -4,6 +4,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { userAPI } from '../lib/api';
 import { Button } from './ui/button';
 
+const CURRENT_AGREEMENT_VERSION = 4;
+const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 4.0 - Effective May 20, 2026';
+
 const agreementSections = [
   {
     title: '1. ELIGIBILITY AND REPRESENTATION',
@@ -31,14 +34,18 @@ const agreementSections = [
   },
   {
     title: '7. ANTI-FRAUD AND BOT POLICY',
-    body: 'We monitor all streams. If we or a DSP detect "Artificial Streaming" (bots), we reserve the right to freeze all royalties, charge an administrative fee of $100 per takedown notice, and terminate your account without refund or payment.',
+    body: 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.',
   },
   {
-    title: '8. TERM AND TERMINATION',
+    title: '8. COPYRIGHTED UPLOADS AND LICENSE PROOF',
+    body: 'Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze related royalties, or apply account restrictions under the strike policy.',
+  },
+  {
+    title: '9. TERM AND TERMINATION',
     body: 'a. This Agreement is effective until terminated by either party.\n\nb. You may delete your music at any time; however, metadata may remain in store caches for a period after removal.\n\nc. Upon termination for breach (e.g., copyright theft), we will notify all stores to remove your catalog immediately.',
   },
   {
-    title: '9. LIMITATION OF LIABILITY',
+    title: '10. LIMITATION OF LIABILITY',
     body: 'JW SYSTEMS LLC IS NOT LIABLE FOR ANY INDIRECT, INCIDENTAL, OR PUNITIVE DAMAGES. OUR TOTAL LIABILITY TO YOU IS LIMITED TO THE AMOUNT PAID BY YOU TO US IN THE 12 MONTHS PRIOR TO THE CLAIM.',
   },
 ];
@@ -49,7 +56,7 @@ export default function AgreementModal() {
   const [error, setError] = useState('');
 
   const agreementVersion = Number(user?.agreement_version_accepted || 0);
-  const isLocked = Boolean(user) && agreementVersion < 3;
+  const isLocked = Boolean(user) && agreementVersion < CURRENT_AGREEMENT_VERSION;
 
   useEffect(() => {
     if (!isLocked) return undefined;
@@ -91,7 +98,7 @@ export default function AgreementModal() {
         <div className="flex-1 overflow-hidden rounded-3xl border border-white/10 bg-surface shadow-2xl">
           <div className="grid h-full lg:grid-cols-[1.25fr_0.75fr]">
             <div className="overflow-y-auto p-6 sm:p-8">
-              <p className="text-sm text-gray-400">Version 3.0 - Effective April 13, 2026</p>
+              <p className="text-sm text-gray-400">{CURRENT_AGREEMENT_LAST_UPDATED}</p>
               <p className="mt-4 text-base leading-8 text-gray-300">
                 JW Systems LLC (&ldquo;The Record Base&rdquo;) is the distributor and service provider for this platform.
               </p>
@@ -123,7 +130,7 @@ export default function AgreementModal() {
                 <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5">
                   <h2 className="font-unbounded text-lg text-white">Action Required</h2>
                   <p className="mt-3 text-sm leading-7 text-gray-300">
-                    Accepting this agreement updates your account to version 3 and records the time and IP address of your consent.
+                    We updated our terms and policies. Accepting this agreement updates your account to version {CURRENT_AGREEMENT_VERSION} and records the time and IP address of your consent.
                   </p>
                   {error && (
                     <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
