@@ -736,6 +736,13 @@ export const adminAPI = {
   deleteMafaContent: (kind, id) => api.delete(`/admin/mafa/${kind}/${id}`),
   createMafaNews: (data) => api.post('/admin/mafa-news', data),
   updateMafaNews: (id, data) => api.patch(`/admin/mafa-news/${id}`, data),
+  uploadMafaImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/mafa/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getRoadmapItems: () => api.get('/admin/roadmap'),
   createRoadmapItem: (data) => api.post('/admin/roadmap', data),
   updateRoadmapItem: (id, data) => api.patch(`/admin/roadmap/${id}`, data),

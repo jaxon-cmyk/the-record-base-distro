@@ -262,6 +262,7 @@ CMG_UPLOAD_DIR = UPLOADS_ROOT / "cmg"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 ACCOUNT_MANAGER_UPLOAD_DIR = UPLOADS_ROOT / "account-managers"
+MAFA_UPLOAD_DIR = UPLOADS_ROOT / "mafa"
 CHROMAPRINT_IMPORT_DIR = UPLOADS_ROOT / "chromaprint-imports"
 ACRCLOUD_SCAN_UPLOAD_DIR = UPLOADS_ROOT / "acrcloud-scans"
 SECURE_DOCS_ROOT = Path(os.environ.get("SECURE_DOCS_DIR", "secure_docs"))
@@ -362,6 +363,7 @@ PUBLIC_UPLOAD_DIRECTORIES = {
     "site-staff": SITE_STAFF_UPLOAD_DIR,
     "affiliates": AFFILIATE_UPLOAD_DIR,
     "account-managers": ACCOUNT_MANAGER_UPLOAD_DIR,
+    "mafa": MAFA_UPLOAD_DIR,
 }
 
 
@@ -399,6 +401,7 @@ def ensure_upload_dirs() -> None:
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ACCOUNT_MANAGER_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    MAFA_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CHROMAPRINT_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
     ACRCLOUD_SCAN_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SECURE_DOCS_ROOT.mkdir(parents=True, exist_ok=True)
@@ -28025,6 +28028,13 @@ async def admin_get_mafa(request: Request):
         "applications": [serialize_mafa_doc(item) for item in applications],
         **{key: [serialize_mafa_doc(item) for item in value] for key, value in all_content.items()},
     }
+
+
+@api_router.post("/admin/mafa/upload-image")
+async def admin_upload_mafa_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    return await upload_image_file(file, upload_dir=MAFA_UPLOAD_DIR, url_prefix="/uploads/mafa", label="MAFA image")
 
 
 @api_router.patch("/admin/mafa/applications/{application_id}")

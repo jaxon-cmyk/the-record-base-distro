@@ -62,6 +62,7 @@ export default function AdminMafa() {
   const [selectedId, setSelectedId] = useState('');
   const [contentForm, setContentForm] = useState(emptyContentForm);
   const [newsForm, setNewsForm] = useState(emptyNewsForm);
+  const [selectedImageFile, setSelectedImageFile] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -99,6 +100,7 @@ export default function AdminMafa() {
     setSelectedId('');
     setContentForm(emptyContentForm);
     setNewsForm(emptyNewsForm);
+    setSelectedImageFile(null);
   };
 
   const openContent = (item) => {
@@ -114,6 +116,7 @@ export default function AdminMafa() {
       active: item.active !== false,
       featured: Boolean(item.featured),
     });
+    setSelectedImageFile(null);
   };
 
   const openNews = (item) => {
@@ -130,6 +133,7 @@ export default function AdminMafa() {
       featured: Boolean(item.featured),
       published: item.published !== false,
     });
+    setSelectedImageFile(null);
   };
 
   const updateApplication = async (app, status, createMemberDraft = false) => {
@@ -167,6 +171,10 @@ export default function AdminMafa() {
         website_url: contentForm.website_url.trim() || null,
         image_url: contentForm.image_url.trim() || null,
       };
+      if (selectedImageFile) {
+        const { data: uploadData } = await adminAPI.uploadMafaImage(selectedImageFile);
+        payload.image_url = uploadData?.image_url || payload.image_url;
+      }
       if (selectedId) {
         await adminAPI.updateMafaContent(activeTab, selectedId, payload);
         setSuccess('MAFA content updated.');
@@ -194,6 +202,10 @@ export default function AdminMafa() {
         slug: newsForm.slug.trim() || undefined,
         image_url: newsForm.image_url.trim() || null,
       };
+      if (selectedImageFile) {
+        const { data: uploadData } = await adminAPI.uploadMafaImage(selectedImageFile);
+        payload.image_url = uploadData?.image_url || payload.image_url;
+      }
       if (selectedId) {
         await adminAPI.updateMafaNews(selectedId, payload);
         setSuccess('MAFA news updated.');
@@ -282,12 +294,12 @@ export default function AdminMafa() {
         ) : activeTab === 'news' ? (
           <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
             <ContentList items={currentItems} kind="news" onOpen={openNews} onDelete={deleteItem} actionId={actionId} />
-            <NewsForm form={newsForm} setForm={setNewsForm} selectedId={selectedId} saving={saving} onSave={saveNews} onNew={resetForms} />
+            <NewsForm form={newsForm} setForm={setNewsForm} selectedId={selectedId} saving={saving} onSave={saveNews} onNew={resetForms} selectedImageFile={selectedImageFile} onImageFileChange={setSelectedImageFile} />
           </div>
         ) : (
           <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
             <ContentList items={currentItems} kind={activeTab} onOpen={openContent} onDelete={deleteItem} actionId={actionId} />
-            <ContentForm kind={activeTab} form={contentForm} setForm={setContentForm} selectedId={selectedId} saving={saving} onSave={saveContent} onNew={resetForms} />
+            <ContentForm kind={activeTab} form={contentForm} setForm={setContentForm} selectedId={selectedId} saving={saving} onSave={saveContent} onNew={resetForms} selectedImageFile={selectedImageFile} onImageFileChange={setSelectedImageFile} />
           </div>
         )}
       </div>
@@ -365,14 +377,25 @@ function ContentList({ items, kind, onOpen, onDelete, actionId }) {
         ) : items.map((item) => (
           <article key={item.id} className="p-6">
             <div className="flex items-start justify-between gap-4">
-              <button type="button" onClick={() => onOpen(item)} className="text-left">
-                <p className="font-semibold text-white">{item.name || item.title}</p>
-                <p className="mt-1 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{(item.category || 'general').replace(/_/g, ' ')}</p>
-                <p className="mt-3 line-clamp-2 text-sm leading-6 text-gray-400">{item.description || item.summary}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${item.active !== false ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}`}>{item.active !== false ? 'Active' : 'Hidden'}</span>
-                  {item.featured && <span className="rounded-full bg-[#0070f3]/15 px-2 py-1 text-[11px] font-semibold text-[#9cc7ff]">Featured</span>}
-                  {kind === 'news' && <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${item.published !== false ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{item.published !== false ? 'Published' : 'Draft'}</span>}
+              <button type="button" onClick={() => onOpen(item)} className="flex flex-1 items-start gap-4 text-left">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30">
+                  {item.image_url ? (
+                    <img src={item.image_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <ShieldCheck className="h-6 w-6 text-gray-500" />
+                  )}
+                </div>
+                <div>
+                  <p className="font-semibold text-white">{item.name || item.title}</p>
+                  <p className="mt-1 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{(item.category || 'general').replace(/_/g, ' ')}</p>
+                  {item.title && item.name && <p className="mt-2 text-sm text-gray-300">{item.title}</p>}
+                  {item.website_url && <p className="mt-1 text-xs text-gray-500">{item.website_url}</p>}
+                  <p className="mt-3 line-clamp-2 text-sm leading-6 text-gray-400">{item.description || item.summary}</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${item.active !== false ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}`}>{item.active !== false ? 'Active' : 'Hidden'}</span>
+                    {item.featured && <span className="rounded-full bg-[#0070f3]/15 px-2 py-1 text-[11px] font-semibold text-[#9cc7ff]">Featured</span>}
+                    {kind === 'news' && <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${item.published !== false ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>{item.published !== false ? 'Published' : 'Draft'}</span>}
+                  </div>
                 </div>
               </button>
               <Button disabled={Boolean(actionId)} onClick={() => onDelete(kind, item)} variant="ghost" size="sm" className="text-red-300 hover:bg-red-500/10 hover:text-red-200">
@@ -396,7 +419,33 @@ function CheckboxField({ label, checked, onChange }) {
   );
 }
 
-function ContentForm({ kind, form, setForm, selectedId, saving, onSave, onNew }) {
+function ImageControl({ imageUrl, selectedImageFile, onImageFileChange }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
+      <div className="flex items-center gap-4">
+        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30">
+          {imageUrl ? (
+            <img src={imageUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <ShieldCheck className="h-6 w-6 text-gray-500" />
+          )}
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-white">Picture or logo</p>
+          <p className="mt-1 text-xs text-gray-500">{selectedImageFile ? selectedImageFile.name : 'Upload an image or paste an image URL below.'}</p>
+        </div>
+      </div>
+      <input
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={(event) => onImageFileChange(event.target.files?.[0] || null)}
+        className="mt-4 block w-full text-sm text-gray-300 file:mr-4 file:rounded-lg file:border-0 file:bg-[#0070f3] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-[#328bf6]"
+      />
+    </div>
+  );
+}
+
+function ContentForm({ kind, form, setForm, selectedId, saving, onSave, onNew, selectedImageFile, onImageFileChange }) {
   const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
   return (
     <aside className="rounded-3xl border border-white/10 bg-surface p-6">
@@ -413,6 +462,7 @@ function ContentForm({ kind, form, setForm, selectedId, saving, onSave, onNew })
         <Input placeholder="Category" value={form.category} onChange={(e) => update('category', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <textarea required placeholder="Description" value={form.description} onChange={(e) => update('description', e.target.value)} className="min-h-28 w-full rounded-md border border-white/10 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-gray-500 focus:border-[#0070f3]" />
         <Input placeholder="Website URL" value={form.website_url} onChange={(e) => update('website_url', e.target.value)} className="border-white/10 bg-black/30 text-white" />
+        <ImageControl imageUrl={form.image_url} selectedImageFile={selectedImageFile} onImageFileChange={onImageFileChange} />
         <Input placeholder="Logo/image URL" value={form.image_url} onChange={(e) => update('image_url', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <Input type="number" placeholder="Order" value={form.order_index} onChange={(e) => update('order_index', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <div className="grid gap-2 sm:grid-cols-2">
@@ -427,7 +477,7 @@ function ContentForm({ kind, form, setForm, selectedId, saving, onSave, onNew })
   );
 }
 
-function NewsForm({ form, setForm, selectedId, saving, onSave, onNew }) {
+function NewsForm({ form, setForm, selectedId, saving, onSave, onNew, selectedImageFile, onImageFileChange }) {
   const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
   return (
     <aside className="rounded-3xl border border-white/10 bg-surface p-6">
@@ -444,6 +494,7 @@ function NewsForm({ form, setForm, selectedId, saving, onSave, onNew }) {
         <Input placeholder="Category" value={form.category} onChange={(e) => update('category', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <textarea required placeholder="Summary" value={form.summary} onChange={(e) => update('summary', e.target.value)} className="min-h-20 w-full rounded-md border border-white/10 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-gray-500 focus:border-[#0070f3]" />
         <textarea required placeholder="Body" value={form.body} onChange={(e) => update('body', e.target.value)} className="min-h-36 w-full rounded-md border border-white/10 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-gray-500 focus:border-[#0070f3]" />
+        <ImageControl imageUrl={form.image_url} selectedImageFile={selectedImageFile} onImageFileChange={onImageFileChange} />
         <Input placeholder="Image URL" value={form.image_url} onChange={(e) => update('image_url', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <Input type="number" placeholder="Order" value={form.order_index} onChange={(e) => update('order_index', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <div className="grid gap-2 sm:grid-cols-3">
