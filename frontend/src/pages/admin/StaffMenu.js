@@ -64,7 +64,7 @@ const sections = [
     items: [
       { label: 'Content ID Apps', href: '/admin/content-id', icon: Video, tone: 'from-slate-500/20 to-zinc-400/10', roles: adminPanelRoles.contentId },
       { label: 'ACRCloud Scanner', href: '/admin/acrcloud-scanner', icon: Search, tone: 'from-sky-500/20 to-blue-400/10', roles: adminPanelRoles.acrCloud },
-      { label: 'MAFA', href: '/admin/mafa', icon: ShieldCheck, tone: 'from-[#0070f3]/20 to-emerald-400/10', roles: adminPanelRoles.mafa },
+      { label: 'MFEB', href: '/admin/mfeb', icon: ShieldCheck, tone: 'from-[#0070f3]/20 to-emerald-400/10', roles: adminPanelRoles.mfeb },
     ],
   },
   {

@@ -194,8 +194,8 @@ export const publicAPI = {
   getArtistAwardWall: (limit) => api.get('/public/artist-awards/wall', { params: limit ? { limit } : {} }),
   getFrontPageArtistAwards: (limit) => api.get('/public/artist-awards/front-page', { params: limit ? { limit } : {} }),
   getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
-  getMafa: () => api.get('/public/mafa'),
-  submitMafaApplication: (data) => api.post('/public/mafa/apply', data),
+  getMafa: () => api.get('/public/mfeb'),
+  submitMafaApplication: (data) => api.post('/public/mfeb/apply', data),
 };
 
 export const statusAPI = {
@@ -729,17 +729,17 @@ export const adminAPI = {
   createNewsPost: (data) => api.post('/admin/news', data),
   updateNewsPost: (id, data) => api.patch(`/admin/news/${id}`, data),
   deleteNewsPost: (id) => api.delete(`/admin/news/${id}`),
-  getMafa: () => api.get('/admin/mafa'),
-  updateMafaApplication: (id, data) => api.patch(`/admin/mafa/applications/${id}`, data),
-  createMafaContent: (kind, data) => api.post(`/admin/mafa/${kind}`, data),
-  updateMafaContent: (kind, id, data) => api.patch(`/admin/mafa/${kind}/${id}`, data),
-  deleteMafaContent: (kind, id) => api.delete(`/admin/mafa/${kind}/${id}`),
-  createMafaNews: (data) => api.post('/admin/mafa-news', data),
-  updateMafaNews: (id, data) => api.patch(`/admin/mafa-news/${id}`, data),
+  getMafa: () => api.get('/admin/mfeb'),
+  updateMafaApplication: (id, data) => api.patch(`/admin/mfeb/applications/${id}`, data),
+  createMafaContent: (kind, data) => api.post(`/admin/mfeb/${kind}`, data),
+  updateMafaContent: (kind, id, data) => api.patch(`/admin/mfeb/${kind}/${id}`, data),
+  deleteMafaContent: (kind, id) => api.delete(`/admin/mfeb/${kind}/${id}`),
+  createMafaNews: (data) => api.post('/admin/mfeb-news', data),
+  updateMafaNews: (id, data) => api.patch(`/admin/mfeb-news/${id}`, data),
   uploadMafaImage: (file) => {
     const formData = new FormData();
     formData.append('file', file);
-    return api.post('/admin/mafa/upload-image', formData, {
+    return api.post('/admin/mfeb/upload-image', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },

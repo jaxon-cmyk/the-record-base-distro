@@ -81,7 +81,7 @@ export default function AdminMafa() {
         news: mafaData.news || [],
       });
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to load MAFA dashboard.');
+      setError(err.response?.data?.detail || 'Unable to load MFEB dashboard.');
     } finally {
       setLoading(false);
     }
@@ -154,7 +154,7 @@ export default function AdminMafa() {
       setSuccess(`Application marked ${status}.`);
       await loadData();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to update MAFA application.');
+      setError(err.response?.data?.detail || 'Unable to update MFEB application.');
     } finally {
       setActionId('');
     }
@@ -180,15 +180,15 @@ export default function AdminMafa() {
       }
       if (selectedId) {
         await adminAPI.updateMafaContent(activeTab, selectedId, payload);
-        setSuccess('MAFA content updated.');
+        setSuccess('MFEB content updated.');
       } else {
         await adminAPI.createMafaContent(activeTab, payload);
-        setSuccess('MAFA content created.');
+        setSuccess('MFEB content created.');
       }
       resetForms();
       await loadData();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to save MAFA content.');
+      setError(err.response?.data?.detail || 'Unable to save MFEB content.');
     } finally {
       setSaving(false);
     }
@@ -211,30 +211,30 @@ export default function AdminMafa() {
       }
       if (selectedId) {
         await adminAPI.updateMafaNews(selectedId, payload);
-        setSuccess('MAFA news updated.');
+        setSuccess('MFEB news updated.');
       } else {
         await adminAPI.createMafaNews(payload);
-        setSuccess('MAFA news created.');
+        setSuccess('MFEB news created.');
       }
       resetForms();
       await loadData();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to save MAFA news.');
+      setError(err.response?.data?.detail || 'Unable to save MFEB news.');
     } finally {
       setSaving(false);
     }
   };
 
   const deleteItem = async (kind, item) => {
-    if (!window.confirm(`Delete "${item.name || item.title}" from MAFA?`)) return;
+    if (!window.confirm(`Delete "${item.name || item.title}" from MFEB?`)) return;
     setActionId(`delete-${item.id}`);
     try {
       await adminAPI.deleteMafaContent(kind, item.id);
-      setSuccess('MAFA item deleted.');
+      setSuccess('MFEB item deleted.');
       if (selectedId === item.id) resetForms();
       await loadData();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to delete MAFA item.');
+      setError(err.response?.data?.detail || 'Unable to delete MFEB item.');
     } finally {
       setActionId('');
     }
@@ -249,10 +249,10 @@ export default function AdminMafa() {
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#66a8ff]/25 bg-[#0070f3]/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#c7ddff]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              MAFA
+              MFEB
             </div>
-            <h1 className="font-unbounded text-3xl font-black text-white">Music Anti-Fraud Agency</h1>
-            <p className="mt-3 max-w-3xl text-sm leading-7 text-gray-400">Review Join Us applications and manage MAFA leadership, company members, partners, initiatives, and news.</p>
+            <h1 className="font-unbounded text-3xl font-black text-white">Music Fraud Enforcement Bureau</h1>
+            <p className="mt-3 max-w-3xl text-sm leading-7 text-gray-400">Review Join Us applications and manage MFEB leadership, company members, partners, initiatives, and news.</p>
           </div>
           <Button onClick={loadData} variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
             <RefreshCw className="mr-2 h-4 w-4" />
@@ -321,7 +321,7 @@ function StatCard({ label, value }) {
 
 function ApplicationsPanel({ applications, actionId, onUpdate }) {
   if (!applications.length) {
-    return <div className="rounded-3xl border border-white/10 bg-surface p-8 text-sm text-gray-400">No MAFA applications yet.</div>;
+    return <div className="rounded-3xl border border-white/10 bg-surface p-8 text-sm text-gray-400">No MFEB applications yet.</div>;
   }
 
   return (

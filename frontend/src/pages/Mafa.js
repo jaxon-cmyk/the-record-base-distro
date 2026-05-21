@@ -47,13 +47,13 @@ const defaultMembers = [
 
 function MafaMark() {
   return (
-    <Link to="/mafa" className="flex items-center gap-3">
+    <Link to="/mfeb" className="flex items-center gap-3">
       <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/15 bg-white/5">
         <ShieldCheck className="h-6 w-6 text-white" />
       </div>
       <div>
-        <div className="font-unbounded text-3xl font-black leading-none tracking-tight text-white">MAFA</div>
-        <div className="mt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">Music Anti-Fraud Agency</div>
+        <div className="font-unbounded text-3xl font-black leading-none tracking-tight text-white">MFEB</div>
+        <div className="mt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-gray-400">Music Fraud Enforcement Bureau</div>
       </div>
     </Link>
   );
@@ -72,12 +72,12 @@ function FloatingNav() {
           ))}
         </nav>
         <div className="flex items-center gap-3">
-          <a href="#join-mafa">
+          <a href="#join-mfeb">
             <Button className="rounded-full bg-[#0070f3] px-6 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#328bf6]">
               Join Us
             </Button>
           </a>
-          <Link to="/contact?topic=mafa" className="hidden sm:block">
+          <Link to="/contact?topic=mfeb" className="hidden sm:block">
             <Button className="rounded-full bg-[#0070f3] px-6 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#328bf6]">
               Contact Us
             </Button>
@@ -172,12 +172,12 @@ export default function Mafa() {
   const [error, setError] = useState('');
 
   useDocumentMeta({
-    title: 'MAFA | The Music Anti-Fraud Agency',
-    description: 'The Music Anti-Fraud Agency is The Record Base network integrity hub for music fraud detection, compliance initiatives, members, partners, and agency news.',
-    canonicalPath: '/mafa',
+    title: 'MFEB | The Music Fraud Enforcement Bureau',
+    description: 'The Music Fraud Enforcement Bureau is The Record Base network integrity hub for music fraud detection, enforcement initiatives, members, partners, and bureau news.',
+    canonicalPath: '/mfeb',
     structuredData: createBreadcrumbSchema([
       { name: 'Home', path: '/' },
-      { name: 'MAFA', path: '/mafa' },
+      { name: 'MFEB', path: '/mfeb' },
     ]),
   });
 
@@ -211,7 +211,7 @@ export default function Mafa() {
       await publicAPI.submitMafaApplication(form);
       setSubmitted(true);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to submit the MAFA application.');
+      setError(err.response?.data?.detail || 'Unable to submit the MFEB application.');
     } finally {
       setSubmitting(false);
     }
@@ -225,16 +225,16 @@ export default function Mafa() {
         <section id="about" className="relative flex min-h-screen items-center overflow-hidden px-4 pb-20 pt-40 sm:px-6 lg:px-8">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_15%,rgba(0,112,243,0.22),transparent_34%),radial-gradient(circle_at_70%_20%,rgba(255,255,255,0.05),transparent_18%)]" />
           <div className="relative mx-auto max-w-4xl text-center">
-            <p className="mb-5 text-xs font-black uppercase tracking-[0.3em] text-[#7fa3ff]">The Music Anti-Fraud Agency</p>
+            <p className="mb-5 text-xs font-black uppercase tracking-[0.3em] text-[#7fa3ff]">The Music Fraud Enforcement Bureau</p>
             <h1 className="font-unbounded text-4xl font-black tracking-tight text-white sm:text-6xl">
-              The Origins of MAFA
+              The Origins of MFEB
             </h1>
             <div className="mx-auto mt-8 max-w-3xl space-y-6 text-lg leading-8 text-gray-400">
               <p>
                 Streaming fraud, metadata abuse, and copyright theft do not stay inside one platform. They move through the same delivery rails, catalogs, and royalty systems that honest independent music depends on.
               </p>
               <p>
-                MAFA is The Record Base anti-fraud initiative for cleaner catalog intake, safer company alignment, and better signals around music fraud.
+                MFEB is The Record Base enforcement bureau for cleaner catalog intake, safer company alignment, and stronger signals around music fraud.
               </p>
             </div>
             <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
@@ -287,7 +287,7 @@ export default function Mafa() {
         <SectionShell id="partners" title="Our Partners">
           {partners.length === 0 ? (
             <div className="rounded-xl border border-white/10 bg-black/45 p-8 text-center text-gray-400">
-              No MAFA partners are listed yet.
+              No MFEB partners are listed yet.
             </div>
           ) : (
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -303,7 +303,7 @@ export default function Mafa() {
             </div>
           ) : (payload.news || []).length === 0 ? (
             <div className="rounded-xl border border-white/10 bg-black/45 p-8 text-center text-gray-400">
-              MAFA news will appear here once published.
+              MFEB news will appear here once published.
             </div>
           ) : (
             <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
@@ -319,15 +319,15 @@ export default function Mafa() {
           )}
         </SectionShell>
 
-        <section id="join-mafa" className="border-t border-white/10 px-4 py-20 sm:px-6 lg:px-8">
+        <section id="join-mfeb" className="border-t border-white/10 px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.85fr_1.15fr]">
             <div>
               <p className="text-xs font-black uppercase tracking-[0.3em] text-[#7fa3ff]">Join us</p>
-              <h2 className="mt-4 font-unbounded text-4xl font-black text-white">Apply to join the MAFA network.</h2>
+              <h2 className="mt-4 font-unbounded text-4xl font-black text-white">Apply to join the MFEB network.</h2>
               <div className="mt-7 rounded-lg border border-white/10 bg-surface p-6">
                 <FileWarning className="h-5 w-5 text-amber-300" />
                 <p className="mt-3 text-sm leading-7 text-gray-300">
-                  Tell us what your organization handles, where fraud risk shows up, and how you want to participate in music anti-fraud initiatives.
+                  Tell us what your organization handles, where fraud risk shows up, and how you want to participate in music fraud enforcement initiatives.
                 </p>
               </div>
             </div>
@@ -337,8 +337,8 @@ export default function Mafa() {
                 <div className="flex min-h-[420px] flex-col items-start justify-center">
                   <CheckCircle2 className="h-10 w-10 text-emerald-300" />
                   <h3 className="mt-5 font-unbounded text-2xl text-white">Application received.</h3>
-                  <p className="mt-3 text-sm leading-7 text-gray-400">MAFA will review your organization and follow up soon.</p>
-                  <Link to="/contact?topic=mafa" className="mt-6">
+                  <p className="mt-3 text-sm leading-7 text-gray-400">MFEB will review your organization and follow up soon.</p>
+                  <Link to="/contact?topic=mfeb" className="mt-6">
                     <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 text-white hover:bg-white/10">Contact Us</Button>
                   </Link>
                 </div>

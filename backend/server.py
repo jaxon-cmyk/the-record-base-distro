@@ -1843,7 +1843,7 @@ def mafa_collection_for(kind: str):
     }
     collection = collections.get(kind)
     if collection is None:
-        raise HTTPException(status_code=404, detail="MAFA content type not found")
+        raise HTTPException(status_code=404, detail="MFEB content type not found")
     return collection
 
 
@@ -15659,6 +15659,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "site_staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "account_managers": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo", "support_agent"},
     "marketing": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "mfeb": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "mafa": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "compliance": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo"},
     "affiliates": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
@@ -27955,7 +27956,7 @@ async def create_mafa_member_draft_from_application(application: dict, user: dic
         "name": organization_name,
         "title": (application.get("company_type") or "Member organization").strip(),
         "category": normalize_mafa_category(application.get("desired_role"), "member"),
-        "description": (application.get("fraud_concerns") or "MAFA member organization pending public profile copy.").strip(),
+        "description": (application.get("fraud_concerns") or "MFEB member organization pending public profile copy.").strip(),
         "website_url": (application.get("website") or "").strip() or None,
         "image_url": None,
         "order_index": 0,
@@ -27970,13 +27971,15 @@ async def create_mafa_member_draft_from_application(application: dict, user: dic
     return serialize_mafa_doc(member_doc)
 
 
+@api_router.get("/public/mfeb")
 @api_router.get("/public/mafa")
-async def get_public_mafa():
+async def get_public_mfeb():
     return await get_public_mafa_payload()
 
 
+@api_router.post("/public/mfeb/apply")
 @api_router.post("/public/mafa/apply")
-async def submit_mafa_application(payload: MafaApplicationCreate, request: Request):
+async def submit_mfeb_application(payload: MafaApplicationCreate, request: Request):
     user = await get_current_user_optional(request)
     contact_email = str(payload.contact_email).strip().lower()
     organization_name = payload.organization_name.strip()
@@ -27990,7 +27993,7 @@ async def submit_mafa_application(payload: MafaApplicationCreate, request: Reque
         existing_query = {"$or": [existing_query, {"user_id": user.get("_id"), "status": {"$in": ["pending", "contacted", "approved"]}}]}
     existing = await db.mafa_applications.find_one(existing_query, {"_id": 0})
     if existing:
-        raise HTTPException(status_code=400, detail="A MAFA application for this contact is already in review.")
+        raise HTTPException(status_code=400, detail="An MFEB application for this contact is already in review.")
 
     now = datetime.now(timezone.utc).isoformat()
     application_doc = {
@@ -28012,13 +28015,14 @@ async def submit_mafa_application(payload: MafaApplicationCreate, request: Reque
         "updated_at": now,
     }
     await db.mafa_applications.insert_one(application_doc)
-    return {"message": "MAFA application submitted", "application": serialize_mafa_doc(application_doc)}
+    return {"message": "MFEB application submitted", "application": serialize_mafa_doc(application_doc)}
 
 
+@api_router.get("/admin/mfeb")
 @api_router.get("/admin/mafa")
-async def admin_get_mafa(request: Request):
+async def admin_get_mfeb(request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     applications = await db.mafa_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
     all_content = {
         "leadership": await db.mafa_leadership.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500),
@@ -28033,27 +28037,29 @@ async def admin_get_mafa(request: Request):
     }
 
 
+@api_router.post("/admin/mfeb/upload-image")
 @api_router.post("/admin/mafa/upload-image")
-async def admin_upload_mafa_image(request: Request, file: UploadFile = File(...)):
+async def admin_upload_mfeb_image(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
-    return await upload_image_file(file, upload_dir=MAFA_UPLOAD_DIR, url_prefix="/uploads/mafa", label="MAFA image")
+    require_admin_panel_access(user, "mfeb")
+    return await upload_image_file(file, upload_dir=MAFA_UPLOAD_DIR, url_prefix="/uploads/mafa", label="MFEB image")
 
 
+@api_router.patch("/admin/mfeb/applications/{application_id}")
 @api_router.patch("/admin/mafa/applications/{application_id}")
-async def admin_update_mafa_application(application_id: str, payload: MafaApplicationUpdate, request: Request):
+async def admin_update_mfeb_application(application_id: str, payload: MafaApplicationUpdate, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     application = await db.mafa_applications.find_one({"id": application_id}, {"_id": 0})
     if not application:
-        raise HTTPException(status_code=404, detail="MAFA application not found")
+        raise HTTPException(status_code=404, detail="MFEB application not found")
 
     allowed_statuses = {"pending", "contacted", "approved", "rejected"}
     update_dict = {key: value for key, value in payload.model_dump().items() if value is not None and key != "create_member_draft"}
     if "status" in update_dict:
         status = (update_dict["status"] or "").strip().lower()
         if status not in allowed_statuses:
-            raise HTTPException(status_code=400, detail="Invalid MAFA application status")
+            raise HTTPException(status_code=400, detail="Invalid MFEB application status")
         update_dict["status"] = status
         update_dict["processed_at"] = datetime.now(timezone.utc).isoformat()
         update_dict["processed_by"] = user.get("email")
@@ -28070,28 +28076,30 @@ async def admin_update_mafa_application(application_id: str, payload: MafaApplic
     return {"application": serialize_mafa_doc(updated), "member_draft": member_draft}
 
 
+@api_router.post("/admin/mfeb/{kind}")
 @api_router.post("/admin/mafa/{kind}")
-async def admin_create_mafa_content(kind: str, payload: MafaDirectoryItemCreate, request: Request):
+async def admin_create_mfeb_content(kind: str, payload: MafaDirectoryItemCreate, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     if kind == "news":
-        raise HTTPException(status_code=400, detail="Use the MAFA news endpoint for news posts")
+        raise HTTPException(status_code=400, detail="Use the MFEB news endpoint for news posts")
     collection = mafa_collection_for(kind)
     doc = build_mafa_directory_doc(payload, user)
     await collection.insert_one(doc)
     return serialize_mafa_doc(doc)
 
 
+@api_router.patch("/admin/mfeb/{kind}/{item_id}")
 @api_router.patch("/admin/mafa/{kind}/{item_id}")
-async def admin_update_mafa_content(kind: str, item_id: str, payload: MafaDirectoryItemUpdate, request: Request):
+async def admin_update_mfeb_content(kind: str, item_id: str, payload: MafaDirectoryItemUpdate, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     if kind == "news":
-        raise HTTPException(status_code=400, detail="Use the MAFA news endpoint for news posts")
+        raise HTTPException(status_code=400, detail="Use the MFEB news endpoint for news posts")
     collection = mafa_collection_for(kind)
     existing = await collection.find_one({"id": item_id}, {"_id": 0})
     if not existing:
-        raise HTTPException(status_code=404, detail="MAFA content item not found")
+        raise HTTPException(status_code=404, detail="MFEB content item not found")
     update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
     if "name" in update_dict:
         update_dict["name"] = update_dict["name"].strip()
@@ -28115,21 +28123,23 @@ async def admin_update_mafa_content(kind: str, item_id: str, payload: MafaDirect
     return serialize_mafa_doc(updated)
 
 
+@api_router.delete("/admin/mfeb/{kind}/{item_id}")
 @api_router.delete("/admin/mafa/{kind}/{item_id}")
-async def admin_delete_mafa_content(kind: str, item_id: str, request: Request):
+async def admin_delete_mfeb_content(kind: str, item_id: str, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     collection = mafa_collection_for(kind)
     result = await collection.delete_one({"id": item_id})
     if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="MAFA content item not found")
-    return {"message": "MAFA content item deleted"}
+        raise HTTPException(status_code=404, detail="MFEB content item not found")
+    return {"message": "MFEB content item deleted"}
 
 
+@api_router.post("/admin/mfeb-news")
 @api_router.post("/admin/mafa-news")
-async def admin_create_mafa_news(payload: MafaNewsCreate, request: Request):
+async def admin_create_mfeb_news(payload: MafaNewsCreate, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     now = datetime.now(timezone.utc).isoformat()
     title = payload.title.strip()
     summary = payload.summary.strip()
@@ -28158,13 +28168,14 @@ async def admin_create_mafa_news(payload: MafaNewsCreate, request: Request):
     return serialize_mafa_doc(doc)
 
 
+@api_router.patch("/admin/mfeb-news/{item_id}")
 @api_router.patch("/admin/mafa-news/{item_id}")
-async def admin_update_mafa_news(item_id: str, payload: MafaNewsUpdate, request: Request):
+async def admin_update_mfeb_news(item_id: str, payload: MafaNewsUpdate, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "mafa")
+    require_admin_panel_access(user, "mfeb")
     existing = await db.mafa_news.find_one({"id": item_id}, {"_id": 0})
     if not existing:
-        raise HTTPException(status_code=404, detail="MAFA news post not found")
+        raise HTTPException(status_code=404, detail="MFEB news post not found")
     update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
     if "title" in update_dict:
         update_dict["title"] = update_dict["title"].strip()
