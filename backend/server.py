@@ -83,8 +83,8 @@ db = client[os.environ['DB_NAME']]
 
 # JWT Config
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_TTL_SECONDS = max(60 * 60 * 24 * 30, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
-REFRESH_TOKEN_TTL_SECONDS = max(60 * 60 * 24 * 365 * 10, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 365 * 10)) or (60 * 60 * 24 * 365 * 10)))
+ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "900") or 900))
+REFRESH_TOKEN_TTL_SECONDS = max(60 * 60 * 24, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
 OWNER_VAULT_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_TOKEN_TTL_SECONDS", "900") or 900))
 OWNER_VAULT_FILE_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_FILE_TOKEN_TTL_SECONDS", "900") or 900))
 PASSWORD_RESET_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "3600") or 3600))
@@ -666,7 +666,7 @@ async def require_owner_vault_access(request: Request) -> dict:
         payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=403, detail="Owner vault password required")
-    if payload.get("type") != "owner_vault" or not payload.get("sub"):
+    if payload.get("type") != "owner_vault" or str(payload.get("sub") or "") != str(user.get("_id") or ""):
         raise HTTPException(status_code=403, detail="Owner vault password required")
     return user
 
@@ -680,7 +680,7 @@ async def require_owner_vault_file_access(request: Request) -> dict:
         payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=403, detail="Owner vault file password required")
-    if payload.get("type") != "owner_vault_file" or not payload.get("sub"):
+    if payload.get("type") != "owner_vault_file" or str(payload.get("sub") or "") != str(user.get("_id") or ""):
         raise HTTPException(status_code=403, detail="Owner vault file password required")
     return user
 
@@ -13265,6 +13265,11 @@ def build_artist_award_display_url(award: dict) -> Optional[str]:
     return f"{FRONTEND_URL}/award/{award_id}"
 
 
+def require_public_artist_award_visible(award: dict) -> None:
+    if award.get("public_visible") is False or (award.get("status") or "").strip().lower() in {"draft", "archived"}:
+        raise HTTPException(status_code=404, detail="Award not found")
+
+
 async def ensure_artist_award_download_token(award: dict) -> dict:
     if (award.get("download_token") or "").strip():
         return award
@@ -15801,6 +15806,11 @@ def require_safe_admin_user_update(admin: dict, target: dict, target_id: str, bo
             raise HTTPException(status_code=403, detail="Only an owner can grant board-level power")
         if not is_owner and requested_power > get_user_power_level(admin):
             raise HTTPException(status_code=403, detail="Cannot grant power above your own level")
+
+
+def require_owner_for_internal_account_action(actor: dict, target_role: Optional[str], action: str) -> None:
+    if (target_role or "").strip().lower() in INTERNAL_ROLES and get_user_role_key(actor) != "owner":
+        raise HTTPException(status_code=403, detail=f"Only an owner can {action} internal staff accounts")
 
 
 def require_owner_vault_role(user: dict) -> None:
@@ -20367,6 +20377,39 @@ async def increment_login_attempts(identifier: str):
         upsert=True
     )
 
+
+def get_request_client_host(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+async def security_attempt_is_locked(identifier: str, *, max_attempts: int) -> bool:
+    attempts = await db.login_attempts.find_one({"identifier": identifier})
+    if not attempts or attempts.get("count", 0) < max_attempts:
+        return False
+    lockout_time = attempts.get("locked_until")
+    if not lockout_time:
+        return False
+    try:
+        return datetime.fromisoformat(lockout_time) > datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
+async def increment_security_attempts(identifier: str, *, lockout_minutes: int = 15) -> None:
+    await db.login_attempts.update_one(
+        {"identifier": identifier},
+        {
+            "$inc": {"count": 1},
+            "$set": {"locked_until": (datetime.now(timezone.utc) + timedelta(minutes=lockout_minutes)).isoformat()},
+        },
+        upsert=True,
+    )
+
+
+async def clear_security_attempts(identifier: str) -> None:
+    await db.login_attempts.delete_one({"identifier": identifier})
+
+
 @api_router.post("/auth/logout")
 async def logout(request: Request, response: Response):
     refresh_tok = request.cookies.get("refresh_token")
@@ -20600,8 +20643,17 @@ async def refresh_token(request: Request, response: Response):
 
 # Password Reset
 @api_router.post("/auth/forgot-password")
-async def forgot_password(data: ForgotPasswordRequest):
+async def forgot_password(data: ForgotPasswordRequest, request: Request):
     email = data.email.lower()
+    reset_identifiers = [
+        f"password_reset:email:{email}",
+        f"password_reset:ip:{get_request_client_host(request)}",
+    ]
+    if any([await security_attempt_is_locked(identifier, max_attempts=3) for identifier in reset_identifiers]):
+        return {"message": "If that email exists, a reset link has been sent."}
+    for identifier in reset_identifiers:
+        await increment_security_attempts(identifier, lockout_minutes=30)
+
     user = await db.users.find_one({"email": email})
     # Always return success to prevent email enumeration
     if not user:
@@ -33167,7 +33219,14 @@ async def _download_owner_only_compliance_document(user_id: str, request: Reques
         ".png": "image/png",
     }.get(suffix, "application/octet-stream")
     filename = doc_path.name.removesuffix(".enc")
-    headers = {"Content-Disposition": f'inline; filename="{filename}"'}
+    headers = {
+        "Content-Disposition": f'inline; filename="{filename}"',
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        "Pragma": "no-cache",
+        "Expires": "0",
+        "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow, noarchive",
+    }
     return Response(content=raw_contents, media_type=media_type, headers=headers)
 
 
@@ -33281,7 +33340,7 @@ async def get_owner_vault_access(request: Request):
     if access_token:
         try:
             payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
-            unlocked = payload.get("type") == "owner_vault" and bool(payload.get("sub"))
+            unlocked = payload.get("type") == "owner_vault" and str(payload.get("sub") or "") == str(user.get("_id") or "")
         except jwt.InvalidTokenError:
             unlocked = False
     return {
@@ -33300,7 +33359,7 @@ async def get_owner_vault_file_access(request: Request):
     if access_token:
         try:
             payload = jwt.decode(access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
-            unlocked = payload.get("type") == "owner_vault_file" and bool(payload.get("sub"))
+            unlocked = payload.get("type") == "owner_vault_file" and str(payload.get("sub") or "") == str(user.get("_id") or "")
         except jwt.InvalidTokenError:
             unlocked = False
     return {
@@ -33313,12 +33372,17 @@ async def get_owner_vault_file_access(request: Request):
 async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Response, request: Request):
     user = await get_current_user(request)
     require_owner_vault_role(user)
+    attempt_identifier = f"owner_vault:{get_request_client_host(request)}:{user.get('_id')}"
+    if await security_attempt_is_locked(attempt_identifier, max_attempts=5):
+        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
 
     password_hash = await get_owner_vault_password_hash()
     if not password_hash:
         raise HTTPException(status_code=400, detail="Owner vault password has not been set yet")
     if not verify_password(payload.password, password_hash):
+        await increment_security_attempts(attempt_identifier, lockout_minutes=15)
         raise HTTPException(status_code=401, detail="Invalid owner vault password")
+    await clear_security_attempts(attempt_identifier)
 
     access_token = create_owner_vault_token(str(user.get("_id") or ""))
     response.set_cookie(key=OWNER_VAULT_ACCESS_COOKIE, value=access_token, httponly=True, secure=COOKIE_SECURE, samesite=COOKIE_SAMESITE, path="/")
@@ -33333,6 +33397,9 @@ async def unlock_owner_vault(payload: OwnerVaultUnlockRequest, response: Respons
 async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, response: Response, request: Request):
     user = await get_current_user(request)
     require_owner_vault_role(user)
+    attempt_identifier = f"owner_vault_file:{get_request_client_host(request)}:{user.get('_id')}"
+    if await security_attempt_is_locked(attempt_identifier, max_attempts=5):
+        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
 
     vault_access_token = request.cookies.get(OWNER_VAULT_ACCESS_COOKIE)
     if not vault_access_token:
@@ -33341,14 +33408,16 @@ async def unlock_owner_vault_files(payload: OwnerVaultFileUnlockRequest, respons
         vault_payload = jwt.decode(vault_access_token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=403, detail="Owner vault password required")
-    if vault_payload.get("type") != "owner_vault" or not vault_payload.get("sub"):
+    if vault_payload.get("type") != "owner_vault" or str(vault_payload.get("sub") or "") != str(user.get("_id") or ""):
         raise HTTPException(status_code=403, detail="Owner vault password required")
 
     password_hash = await get_owner_vault_file_password_hash()
     if not password_hash:
         raise HTTPException(status_code=400, detail="Owner vault file password has not been set yet")
     if not verify_password(payload.password, password_hash):
+        await increment_security_attempts(attempt_identifier, lockout_minutes=15)
         raise HTTPException(status_code=401, detail="Invalid owner vault file password")
+    await clear_security_attempts(attempt_identifier)
 
     file_access_token = create_owner_vault_file_token(str(user.get("_id") or ""))
     response.set_cookie(key=OWNER_VAULT_FILE_ACCESS_COOKIE, value=file_access_token, httponly=True, secure=COOKIE_SECURE, samesite=COOKIE_SAMESITE, path="/")
@@ -34012,6 +34081,7 @@ async def download_artist_award_asset(award_id: str, token: str = Query("")):
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     if not award:
         raise HTTPException(status_code=404, detail="Award not found")
+    require_public_artist_award_visible(award)
     expected_token = (award.get("download_token") or "").strip()
     if not expected_token or not secrets.compare_digest(expected_token, (token or "").strip()):
         raise HTTPException(status_code=403, detail="Award download is only available from the emailed award link")
@@ -34029,6 +34099,7 @@ async def view_artist_award_asset(award_id: str):
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     if not award:
         raise HTTPException(status_code=404, detail="Award not found")
+    require_public_artist_award_visible(award)
     path = get_artist_award_asset_path_for_award(award)
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail="Award file not found")
@@ -34040,6 +34111,7 @@ async def get_public_artist_award(award_id: str):
     award = await db.artist_awards.find_one({"id": award_id}, {"_id": 0})
     if not award:
         raise HTTPException(status_code=404, detail="Award not found")
+    require_public_artist_award_visible(award)
     serialized = serialize_artist_award(award)
     return {
         "id": serialized.get("id"),
@@ -34193,6 +34265,7 @@ async def ban_user(user_id: str, payload: AdminBanUserRequest, request: Request)
         raise HTTPException(status_code=404, detail="User not found")
     if target.get("role") == "owner":
         raise HTTPException(status_code=400, detail="Owner accounts cannot be banned")
+    require_owner_for_internal_account_action(admin, target.get("role"), "ban")
 
     duration_days = payload.duration_days
     if duration_days is not None and duration_days <= 0:
@@ -34250,6 +34323,7 @@ async def delete_user_account(user_id: str, request: Request, payload: Optional[
         raise HTTPException(status_code=404, detail="User not found")
     if target.get("role") == "owner":
         raise HTTPException(status_code=400, detail="Owner accounts cannot be deleted")
+    require_owner_for_internal_account_action(admin, target.get("role"), "delete")
 
     now = datetime.now(timezone.utc).isoformat()
     reason = (payload.reason or "").strip() if payload else ""
@@ -38855,6 +38929,7 @@ async def get_staff(request: Request):
 async def create_staff(staff_data: StaffCreate, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "staff")
+    require_owner_for_internal_account_action(user, staff_data.role, "create")
     
     allowed_staff_roles = [role for role in INTERNAL_ROLES if role != "owner"]
     if staff_data.role not in allowed_staff_roles:
@@ -38900,6 +38975,7 @@ async def delete_staff(user_id: str, request: Request):
     
     if target["role"] == "owner":
         raise HTTPException(status_code=400, detail="Cannot delete owner account")
+    require_owner_for_internal_account_action(user, target.get("role"), "delete")
     
     await db.users.delete_one({"_id": ObjectId(user_id)})
     return {"message": "Staff member deleted"}
