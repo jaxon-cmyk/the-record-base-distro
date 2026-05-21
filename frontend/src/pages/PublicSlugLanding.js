@@ -21,7 +21,7 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
   const [loginError, setLoginError] = useState('');
   const signedIn = !authLoading && Boolean(user && user !== false);
   const canEnter = signedIn && hasEnterprisePortalAccess(user);
-  const denied = !authLoading && signedIn && !canEnter;
+  const needsEnabledAccount = !authLoading && signedIn && !canEnter;
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -29,7 +29,12 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
     setLoginError('');
     try {
       const nextUser = await login(email, password);
-      navigate(hasEnterprisePortalAccess(nextUser) ? '/overview' : '/enterprise/access-denied', { replace: true });
+      if (!hasEnterprisePortalAccess(nextUser)) {
+        setLoginError(`That account is not enabled for ${site.label_name}. Sign in with an approved enterprise account.`);
+        await logout();
+        return;
+      }
+      navigate('/overview', { replace: true });
     } catch (err) {
       setLoginError(err.message || 'Login failed');
     } finally {
@@ -56,7 +61,7 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
                   <Music2 className="h-5 w-5 text-white" />
                 </div>
               )}
-              <span className="font-unbounded text-sm font-bold text-white sm:text-base">The Record Base</span>
+              <span className="font-unbounded text-sm font-bold text-white sm:text-base">{site.label_name}</span>
             </Link>
             <div className="hidden items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200 sm:flex">
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -96,30 +101,16 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
                     </Link>
                   </Button>
                 </div>
-              ) : denied ? (
-                <div>
-                  <p className="text-xs uppercase tracking-[0.22em] text-red-300">Access denied</p>
-                  <h2 className="mt-2 font-unbounded text-2xl text-white">This account is not enabled.</h2>
-                  <p className="mt-3 text-sm leading-6 text-white/60">
-                    Sign out and use an account with access to {site.label_name}, or contact the workspace owner.
-                  </p>
-                  <Button asChild className="mt-6 w-full bg-white text-black hover:bg-white/90">
-                    <Link to="/enterprise/access-denied">View Details</Link>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={logout}
-                    className="mt-3 w-full text-white/70 hover:bg-white/5 hover:text-white"
-                  >
-                    Sign in with another account
-                  </Button>
-                </div>
               ) : (
                 <form onSubmit={handleSubmit} className="space-y-5">
                   <div>
                     <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Secure login</p>
                     <h2 className="mt-2 font-unbounded text-2xl text-white">{site.label_name}</h2>
+                    {needsEnabledAccount && (
+                      <p className="mt-2 text-sm leading-6 text-white/55">
+                        Sign in with an account enabled for this workspace.
+                      </p>
+                    )}
                   </div>
                   {loginError && (
                     <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
