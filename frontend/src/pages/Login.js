@@ -8,6 +8,7 @@ import { Music, Loader2, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
+import { hasEnterprisePortalAccess } from '../lib/entitlements';
 
 export default function Login() {
   const location = useLocation();
@@ -39,6 +40,8 @@ export default function Login() {
       }
       if (inviteId) {
         navigate(`/invite/${inviteId}`);
+      } else if (location.state?.enterpriseAccess) {
+        navigate(hasEnterprisePortalAccess(user) ? '/overview' : '/enterprise/access-denied');
       } else if (location.state?.plan === 'enterprise' || location.state?.autoStartPlan === 'enterprise') {
         navigate('/onboarding/enterprise');
       } else if (isAdminHost) {

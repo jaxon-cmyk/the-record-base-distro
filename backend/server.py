@@ -6106,6 +6106,77 @@ def serialize_label_site(site: dict) -> dict:
     return serialized
 
 
+RESERVED_PUBLIC_SLUGS = {
+    "account",
+    "account-standing",
+    "admin",
+    "artist",
+    "artist-site",
+    "artists",
+    "award",
+    "award-wall",
+    "awards",
+    "bank",
+    "billing",
+    "book-demo",
+    "catalog",
+    "compare",
+    "contact",
+    "content-id",
+    "copyright-policy",
+    "dashboard",
+    "demo",
+    "developer",
+    "dmca",
+    "enterprise",
+    "fans",
+    "finance",
+    "forgot-password",
+    "labels",
+    "login",
+    "managers",
+    "music",
+    "news",
+    "onboarding",
+    "overview",
+    "payment",
+    "pre-save",
+    "pricing",
+    "privacy",
+    "privacy-policy",
+    "reset-password",
+    "s",
+    "signup",
+    "support",
+    "terms",
+    "terms-of-service",
+    "tools",
+    "trust",
+    "upload",
+    "videos",
+    "website",
+}
+
+
+async def ensure_public_slug_available(slug: str, *, owner_key: Optional[str] = None) -> None:
+    normalized = normalize_label_site_slug(slug)
+    if normalized in RESERVED_PUBLIC_SLUGS:
+        raise HTTPException(status_code=400, detail="That access slug is reserved")
+
+    label_query = {"slug": normalized}
+    if owner_key:
+        label_query["owner_key"] = {"$ne": owner_key}
+    if await db.label_sites.find_one(label_query, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That access slug is already in use")
+
+    if await db.artist_sites.find_one({"slug": normalized}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That access slug is already in use")
+    if await db.artist_profiles.find_one({"public_slug": normalized}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That access slug is already in use")
+    if await db.affiliate_pages.find_one({"slug": normalized}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That access slug is already in use")
+
+
 def normalize_artist_site_slug(value: Optional[str], artist_name: str = "") -> str:
     slug = slugify_text(value or artist_name or "")
     return slug or f"artist-{uuid.uuid4().hex[:8]}"
@@ -19473,6 +19544,16 @@ class LabelSiteUpdate(BaseModel):
     artists: Optional[List[LabelSiteArtistEntry]] = None
 
 
+class EnterpriseAccessProfileUpdate(BaseModel):
+    enterprise_portal_enabled: Optional[bool] = None
+    enterprise_access_enabled: Optional[bool] = None
+    enterprise_partner: Optional[bool] = None
+    team_seat_limit: Optional[int] = None
+    distributor_name: Optional[str] = None
+    slug: Optional[str] = None
+    active: Optional[bool] = True
+
+
 class ArtistSiteCreate(BaseModel):
     slug: Optional[str] = None
     artist_name: str
@@ -26976,6 +27057,20 @@ async def get_cmg_admin_summary(request: Request):
     artists_count = await db.cmg_artists.count_documents({})
     releases_count = await db.cmg_release_associations.count_documents({})
     team_count = await db.cmg_team_members.count_documents({"status": "active"})
+    associations = await db.cmg_release_associations.find({}, {"_id": 0, "release_id": 1}).to_list(1000)
+    release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
+    release_docs = await db.releases.find(
+        {"id": {"$in": release_ids}},
+        {"_id": 0},
+    ).to_list(len(release_ids)) if release_ids else []
+    content_cases = await db.youtube_content_id_cases.find(
+        {"release_id": {"$in": release_ids}},
+        {"_id": 0, "id": 1, "release_id": 1, "status": 1},
+    ).to_list(1000) if release_ids else []
+    missing_audio_count = sum(1 for release in release_docs if "audio" in summarize_cmg_release_assets(release).get("missing", []))
+    copyright_flagged_count = sum(1 for release in release_docs if summarize_cmg_release_copyright(release).get("flagged"))
+    content_id_pending_count = sum(1 for case in content_cases if (case.get("status") or "").upper() in {"CLEARING", "CONTENT_ID_ACCEPTED"})
+    content_id_submitted_count = sum(1 for case in content_cases if (case.get("status") or "").upper() in {"SOURCEAUDIO_SUBMITTED", "WHITELISTED", "DISPUTE_RESOLVED"})
     public_payload = await load_cmg_public_payload()
     recent_activity = await db.cmg_activity.find({}, {"_id": 0}).sort("created_at", -1).to_list(8)
     return {
@@ -26985,6 +27080,12 @@ async def get_cmg_admin_summary(request: Request):
             "artists": artists_count,
             "releases": releases_count,
             "team": team_count + 1,
+            "public_releases": len(public_payload.get("releases", [])),
+            "uploaded_releases": sum(1 for release in release_docs if release.get("audio_path") or any((track or {}).get("audio_path") for track in release.get("tracks") or [])),
+            "missing_audio": missing_audio_count,
+            "copyright_flagged": copyright_flagged_count,
+            "content_id_pending": content_id_pending_count,
+            "content_id_submitted": content_id_submitted_count,
         },
         "site": public_payload.get("site"),
         "recent_activity": recent_activity,
@@ -27268,21 +27369,119 @@ async def reorder_cmg_artists(payload: CMGReorderRequest, request: Request):
     return {"message": "Artists reordered", "updated": updated}
 
 
-def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id: dict, artists_by_id: dict) -> dict:
+def summarize_cmg_track_assets(release: dict) -> list[dict]:
+    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    if not tracks and release.get("audio_path"):
+        tracks = [{
+            "track_number": 1,
+            "title": release.get("title"),
+            "isrc": release.get("isrc"),
+            "audio_path": release.get("audio_path"),
+            "audio_original_filename": release.get("audio_original_filename"),
+            "audio_size_bytes": release.get("audio_size_bytes"),
+            "audio_uploaded_at": release.get("audio_uploaded_at"),
+        }]
+
+    summarized = []
+    for index, track in enumerate(tracks):
+        chromaprint = track.get("chromaprint") if isinstance(track.get("chromaprint"), dict) else {}
+        summarized.append({
+            "track_number": int(track.get("track_number") or index + 1),
+            "title": track.get("title") or release.get("title") or f"Track {index + 1}",
+            "isrc": sanitize_display_code(track.get("isrc") or release.get("isrc")),
+            "audio_uploaded": bool(track.get("audio_path") or track.get("audio_uploaded")),
+            "audio_uploaded_at": track.get("audio_uploaded_at") or release.get("audio_uploaded_at"),
+            "audio_original_filename": track.get("audio_original_filename") or release.get("audio_original_filename"),
+            "audio_size_bytes": track.get("audio_size_bytes") or release.get("audio_size_bytes"),
+            "audio_url": build_track_audio_url(release.get("id"), track.get("track_number") or index + 1) if track.get("audio_path") else None,
+            "chromaprint_status": (
+                "failed" if chromaprint.get("passed") is False
+                else "passed" if chromaprint.get("passed") is True
+                else "unavailable" if chromaprint.get("available") is False
+                else None
+            ),
+            "chromaprint_reason": chromaprint.get("reason"),
+        })
+    return summarized
+
+
+def summarize_cmg_release_assets(release: dict) -> dict:
+    tracks = summarize_cmg_track_assets(release)
+    track_count = len(tracks) or len(release.get("tracks") or []) or 1
+    audio_uploaded_count = sum(1 for track in tracks if track.get("audio_uploaded"))
+    return {
+        "artwork_uploaded": bool(release.get("artwork_path") or release.get("artwork_url")),
+        "artwork_uploaded_at": release.get("artwork_uploaded_at"),
+        "audio_uploaded": bool(release.get("audio_path")) or (track_count > 0 and audio_uploaded_count >= track_count),
+        "audio_uploaded_count": audio_uploaded_count,
+        "track_count": track_count,
+        "agreement_uploaded": bool(release.get("agreement_document_path") or release.get("agreement_document_url")),
+        "agreement_uploaded_at": release.get("agreement_document_uploaded_at"),
+        "video_uploaded": bool(release.get("video_path") or release.get("video_url")),
+        "video_uploaded_at": release.get("video_uploaded_at"),
+        "missing": [
+            label for label, missing in [
+                ("artwork", not bool(release.get("artwork_path") or release.get("artwork_url"))),
+                ("audio", audio_uploaded_count < track_count),
+                ("rights document", not bool(release.get("agreement_document_path") or release.get("agreement_document_url"))),
+            ] if missing
+        ],
+    }
+
+
+def summarize_cmg_release_copyright(release: dict) -> dict:
+    moderation_status = str(release.get("moderation_status") or "PENDING").upper()
+    tracks = summarize_cmg_track_assets(release)
+    chromaprint_flags = [
+        track for track in tracks
+        if track.get("chromaprint_status") in {"failed", "unavailable"}
+    ]
+    return {
+        "moderation_status": moderation_status,
+        "moderation_reason": release.get("moderation_reason"),
+        "moderation_updated_at": release.get("moderation_updated_at"),
+        "flagged": moderation_status in {"FLAGGED", "FAILED", "REJECTED"} or bool(chromaprint_flags),
+        "chromaprint_flag_count": len(chromaprint_flags),
+        "chromaprint_flags": chromaprint_flags,
+        "insight": build_release_moderation_insight(release),
+    }
+
+
+def summarize_cmg_content_id_cases(cases: list[dict]) -> dict:
+    serialized_cases = [serialize_youtube_resolution_case(case) for case in cases]
+    pending_statuses = {"CLEARING", "CONTENT_ID_ACCEPTED"}
+    submitted_statuses = {"SOURCEAUDIO_SUBMITTED", "WHITELISTED", "DISPUTE_RESOLVED"}
+    return {
+        "total": len(serialized_cases),
+        "pending": sum(1 for case in serialized_cases if (case.get("status") or "").upper() in pending_statuses),
+        "submitted": sum(1 for case in serialized_cases if (case.get("status") or "").upper() in submitted_statuses),
+        "rejected": sum(1 for case in serialized_cases if (case.get("status") or "").upper() == "REJECTED"),
+        "cases": serialized_cases,
+    }
+
+
+def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id: dict, artists_by_id: dict, content_cases_by_release_id: Optional[dict] = None) -> dict:
     release = release or {}
     primary_artists = release.get("primary_artists")
     if isinstance(primary_artists, list):
         artist_text = ", ".join([str(name) for name in primary_artists if name])
     else:
         artist_text = str(primary_artists or release.get("artist") or release.get("artist_name") or release.get("assigned_artist_name") or "")
+    release_id = assoc.get("release_id") or release.get("id")
+    content_cases = (content_cases_by_release_id or {}).get(release_id, [])
+    tracks = summarize_cmg_track_assets(release)
     return {
         "id": assoc.get("id"),
-        "release_id": assoc.get("release_id"),
+        "release_id": release_id,
         "title": release.get("title") or assoc.get("title") or "Unknown release",
         "artist": artist_text or assoc.get("artist") or "CMG Artist",
         "upc": release.get("upc") or release.get("upc_code"),
+        "isrc": sanitize_display_code(release.get("isrc")),
         "status": release.get("status"),
         "release_date": release.get("release_date"),
+        "created_at": release.get("created_at"),
+        "submitted_at": release.get("submitted_at"),
+        "updated_at": assoc.get("updated_at") or release.get("updated_at"),
         "artwork_url": release.get("artwork_url") or build_public_upload_url(release.get("artwork_path")),
         "label_id": assoc.get("label_id"),
         "label_name": (labels_by_id.get(assoc.get("label_id")) or {}).get("name"),
@@ -27293,7 +27492,11 @@ def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id
         "source": assoc.get("source") or "manual_pull",
         "source_label": "CMG upload" if assoc.get("source") == "cmg_upload" else "Manual pull",
         "sort_order": assoc.get("sort_order"),
-        "updated_at": assoc.get("updated_at"),
+        "cmg_uploaded_by_email": release.get("cmg_uploaded_by_email"),
+        "tracks": tracks,
+        "assets": summarize_cmg_release_assets(release),
+        "copyright": summarize_cmg_release_copyright(release),
+        "content_id": summarize_cmg_content_id_cases(content_cases),
     }
 
 
@@ -27390,7 +27593,24 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
     if release_ids:
         release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
         release_map = {release.get("id"): release for release in release_docs}
-    rows = [serialize_cmg_release_row(assoc, release_map.get(assoc.get("release_id")), labels_by_id, artists_by_id) for assoc in associations]
+    content_cases_by_release_id = {}
+    if release_ids:
+        content_cases = await db.youtube_content_id_cases.find(
+            {"release_id": {"$in": release_ids}},
+            {"_id": 0},
+        ).sort("created_at", -1).to_list(1000)
+        for case_doc in content_cases:
+            content_cases_by_release_id.setdefault(case_doc.get("release_id"), []).append(case_doc)
+    rows = [
+        serialize_cmg_release_row(
+            assoc,
+            release_map.get(assoc.get("release_id")),
+            labels_by_id,
+            artists_by_id,
+            content_cases_by_release_id,
+        )
+        for assoc in associations
+    ]
     search_text = (q or "").strip()
     if len(search_text) >= 2:
         search_regex = {"$regex": re.escape(search_text), "$options": "i"}
@@ -27426,6 +27646,53 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
         "candidates": candidates,
         "labels": labels,
         "artists": artists,
+    }
+
+
+@api_router.get("/cmg/admin/content-id")
+async def get_cmg_content_id_summary(request: Request):
+    await require_cmg_access(request)
+    labels = await db.cmg_labels.find({}, {"_id": 0}).to_list(500)
+    artists = await db.cmg_artists.find({}, {"_id": 0}).to_list(500)
+    labels_by_id = {label.get("id"): label for label in labels}
+    artists_by_id = {artist.get("id"): artist for artist in artists}
+    associations = await db.cmg_release_associations.find({}, {"_id": 0}).sort([("sort_order", 1), ("updated_at", -1)]).to_list(1000)
+    release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
+    release_map = {}
+    if release_ids:
+        release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
+        release_map = {release.get("id"): release for release in release_docs}
+
+    cases = await db.youtube_content_id_cases.find(
+        {"release_id": {"$in": release_ids}},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(1000) if release_ids else []
+    cases_by_release_id = {}
+    for case_doc in cases:
+        cases_by_release_id.setdefault(case_doc.get("release_id"), []).append(case_doc)
+
+    release_rows = [
+        serialize_cmg_release_row(
+            assoc,
+            release_map.get(assoc.get("release_id")),
+            labels_by_id,
+            artists_by_id,
+            cases_by_release_id,
+        )
+        for assoc in associations
+    ]
+    serialized_cases = [serialize_youtube_resolution_case(case_doc) for case_doc in cases]
+    return {
+        "items": serialized_cases,
+        "releases": release_rows,
+        "count": len(serialized_cases),
+        "application_count": sum(1 for item in serialized_cases if item.get("type") == "application"),
+        "whitelist_count": sum(1 for item in serialized_cases if item.get("type") == "whitelist"),
+        "dispute_count": sum(1 for item in serialized_cases if item.get("type") == "dispute"),
+        "pending_count": sum(1 for item in serialized_cases if (item.get("status") or "").upper() in {"CLEARING", "CONTENT_ID_ACCEPTED"}),
+        "submitted_count": sum(1 for item in serialized_cases if (item.get("status") or "").upper() in {"SOURCEAUDIO_SUBMITTED", "WHITELISTED", "DISPUTE_RESOLVED"}),
+        "rejected_count": sum(1 for item in serialized_cases if (item.get("status") or "").upper() == "REJECTED"),
+        "copyright_flagged_count": sum(1 for release in release_rows if (release.get("copyright") or {}).get("flagged")),
     }
 
 
@@ -32859,6 +33126,8 @@ async def get_all_users(request: Request):
     for u in users_cursor:
         subscription = await get_active_paid_subscription(u)
         await reconcile_trial_offer_after_paid_subscription(u, subscription)
+        label_site = await db.label_sites.find_one({"owner_key": resolve_label_site_owner(u)}, {"_id": 0})
+        u["enterprise_access_site"] = serialize_label_site(label_site) if label_site else None
         u["active_paid_plan"] = subscription.get("plan") if subscription else None
         u["has_paid_subscription"] = bool(subscription)
         u["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
@@ -34124,6 +34393,99 @@ async def get_public_artist_award(award_id: str):
         "email_sent_at": serialized.get("email_sent_at"),
         "award_display_url": serialized.get("award_display_url"),
         "award_image_url": serialized.get("award_image_url"),
+    }
+
+
+@api_router.patch("/admin/enterprise-access/{user_id}")
+async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAccessProfileUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    try:
+        target_object_id = ObjectId(user_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": target_object_id})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    body = payload.model_dump(exclude_unset=True)
+    require_safe_admin_user_update(admin, target, user_id, body)
+
+    now = datetime.now(timezone.utc).isoformat()
+    user_updates = {"updated_at": now}
+
+    for field in ("enterprise_portal_enabled", "enterprise_access_enabled", "enterprise_partner"):
+        if field in body:
+            user_updates[field] = bool(body[field])
+
+    if "team_seat_limit" in body:
+        seat_limit = normalize_seat_limit(body.get("team_seat_limit"))
+        user_updates["team_seat_limit"] = seat_limit
+        user_updates["seat_limit"] = seat_limit
+        user_updates["max_team_seats"] = seat_limit
+
+    distributor_name = str(body.get("distributor_name") or "").strip()
+    owner_key = resolve_label_site_owner(target)
+    existing_site = await db.label_sites.find_one({"owner_key": owner_key}, {"_id": 0})
+
+    should_update_site = any(field in body for field in ("distributor_name", "slug", "active"))
+    if should_update_site:
+        label_name = (
+            distributor_name
+            or (existing_site or {}).get("label_name")
+            or target.get("label_name")
+            or target.get("artist_name")
+            or target.get("name")
+            or "Enterprise Access"
+        ).strip()
+        if not label_name:
+            raise HTTPException(status_code=400, detail="Distributor name is required")
+
+        slug = normalize_label_site_slug(
+            body.get("slug") or (existing_site or {}).get("slug"),
+            label_name,
+        )
+        await ensure_public_slug_available(slug, owner_key=owner_key)
+
+        active = bool(body.get("active") if "active" in body else (existing_site or {}).get("active", True))
+        merged_site = {
+            **(existing_site or {}),
+            "id": (existing_site or {}).get("id") or str(uuid.uuid4()),
+            "slug": slug,
+            "label_name": label_name,
+            "headline": (existing_site or {}).get("headline") or f"{label_name} enterprise access",
+            "about": (existing_site or {}).get("about") or "Sign in to access this enterprise workspace on The Record Base.",
+            "hero_image_url": (existing_site or {}).get("hero_image_url"),
+            "website_url": (existing_site or {}).get("website_url"),
+            "instagram_url": (existing_site or {}).get("instagram_url"),
+            "tiktok_url": (existing_site or {}).get("tiktok_url"),
+            "youtube_url": (existing_site or {}).get("youtube_url"),
+            "contact_email": (existing_site or {}).get("contact_email") or target.get("email"),
+            "active": active,
+            "staff": (existing_site or {}).get("staff", []),
+            "artists": (existing_site or {}).get("artists", []),
+            "enterprise_access_enabled": True,
+            "owner_key": owner_key,
+            "owner_user_id": str(target.get("_id") or ""),
+            "owner_team_id": str(get_effective_team_id(target)) if get_effective_team_id(target) else None,
+            "updated_at": now,
+            "created_at": (existing_site or {}).get("created_at") or now,
+        }
+        await db.label_sites.update_one({"owner_key": owner_key}, {"$set": merged_site}, upsert=True)
+        user_updates["label_name"] = label_name
+
+    if len(user_updates) > 1:
+        await db.users.update_one({"_id": target_object_id}, {"$set": user_updates})
+
+    updated = await db.users.find_one({"_id": target_object_id}, {"password_hash": 0})
+    label_site = await db.label_sites.find_one({"owner_key": resolve_label_site_owner(updated or target)}, {"_id": 0})
+    if updated and "_id" in updated:
+        updated["id"] = str(updated.pop("_id"))
+    return {
+        "user": updated,
+        "enterprise_access_site": serialize_label_site(label_site) if label_site else None,
     }
 
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowUpRight, CheckCircle2, Edit3, Eye, GripVertical, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, BadgeCheck, CheckCircle2, Copyright, Disc3, Edit3, Eye, FileAudio, GripVertical, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
 
 const tabs = [
@@ -9,6 +9,8 @@ const tabs = [
   { key: 'labels', label: 'Labels' },
   { key: 'artists', label: 'Artists' },
   { key: 'releases', label: 'Releases' },
+  { key: 'music-library', label: 'Music Library' },
+  { key: 'content-id', label: 'Copyright & Content ID' },
   { key: 'team', label: 'Team' },
 ];
 
@@ -117,6 +119,35 @@ function moveListItem(items, fromIndex, toIndex) {
   return next;
 }
 
+function formatDate(value) {
+  if (!value) return 'Not recorded';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Not recorded' : date.toLocaleString();
+}
+
+function statusBadgeClass(status) {
+  const normalized = String(status || '').toLowerCase();
+  if (['distributed', 'approved', 'cleared', 'sourceaudio_submitted', 'whitelisted', 'dispute_resolved'].includes(normalized)) {
+    return 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200';
+  }
+  if (['pending', 'pending_distribution', 'clearing', 'content_id_accepted', 'processing'].includes(normalized)) {
+    return 'border-amber-400/30 bg-amber-500/10 text-amber-200';
+  }
+  if (['flagged', 'failed', 'rejected', 'store_rejected'].includes(normalized)) {
+    return 'border-red-400/30 bg-red-500/10 text-red-200';
+  }
+  return 'border-white/10 bg-white/5 text-white/60';
+}
+
+function AssetPill({ ok, label, detail }) {
+  return (
+    <span className={`inline-flex min-h-8 items-center gap-2 rounded-lg border px-3 text-xs font-bold ${ok ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/30 bg-amber-500/10 text-amber-200'}`}>
+      {ok ? <BadgeCheck className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+      {label}{detail ? ` / ${detail}` : ''}
+    </span>
+  );
+}
+
 export default function CMGAdmin() {
   const location = useLocation();
   const [activeTab, setActiveTab] = useState('overview');
@@ -129,6 +160,7 @@ export default function CMGAdmin() {
   const [labels, setLabels] = useState([]);
   const [artists, setArtists] = useState([]);
   const [releaseData, setReleaseData] = useState({ releases: [], candidates: [], labels: [], artists: [] });
+  const [contentIdData, setContentIdData] = useState({ items: [], releases: [], count: 0 });
   const [team, setTeam] = useState({ members: [], invites: [] });
   const [labelDraft, setLabelDraft] = useState(blankLabel);
   const [artistDraft, setArtistDraft] = useState(blankArtist);
@@ -141,6 +173,9 @@ export default function CMGAdmin() {
   const [platformArtistLoading, setPlatformArtistLoading] = useState(false);
   const [releaseSearch, setReleaseSearch] = useState('');
   const [releaseListSearch, setReleaseListSearch] = useState('');
+  const [musicLibrarySearch, setMusicLibrarySearch] = useState('');
+  const [musicLibraryFilter, setMusicLibraryFilter] = useState('all');
+  const [contentIdSearch, setContentIdSearch] = useState('');
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [dragState, setDragState] = useState(null);
 
@@ -152,12 +187,13 @@ export default function CMGAdmin() {
     setError('');
     setLoading(true);
     try {
-      const [summaryRes, siteRes, labelsRes, artistsRes, releasesRes, teamRes] = await Promise.all([
+      const [summaryRes, siteRes, labelsRes, artistsRes, releasesRes, contentIdRes, teamRes] = await Promise.all([
         cmgAPI.getSummary(),
         cmgAPI.getSite(),
         cmgAPI.getLabels(),
         cmgAPI.getArtists(),
         cmgAPI.getReleases(),
+        cmgAPI.getContentIdSummary(),
         cmgAPI.getTeam(),
       ]);
       setSummary(summaryRes.data);
@@ -165,6 +201,7 @@ export default function CMGAdmin() {
       setLabels(labelsRes.data || []);
       setArtists(artistsRes.data || []);
       setReleaseData(releasesRes.data || { releases: [], candidates: [], labels: [], artists: [] });
+      setContentIdData(contentIdRes.data || { items: [], releases: [], count: 0 });
       setTeam(teamRes.data || { members: [], invites: [] });
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to load CMG admin.');
@@ -203,6 +240,50 @@ export default function CMGAdmin() {
     if (!query) return rows;
     return rows.filter((release) => [release.title, release.artist, release.status, release.upc, release.label_name, release.artist_roster_name, release.source_label].some((value) => String(value || '').toLowerCase().includes(query)));
   }, [releaseData.releases, releaseListSearch]);
+  const filteredMusicLibrary = useMemo(() => {
+    const query = musicLibrarySearch.trim().toLowerCase();
+    return (releaseData.releases || []).filter((release) => {
+      const assets = release.assets || {};
+      const copyright = release.copyright || {};
+      const contentId = release.content_id || {};
+      const matchesFilter =
+        musicLibraryFilter === 'all' ||
+        (musicLibraryFilter === 'missing-assets' && (assets.missing || []).length > 0) ||
+        (musicLibraryFilter === 'copyright' && copyright.flagged) ||
+        (musicLibraryFilter === 'content-id' && contentId.total > 0) ||
+        (musicLibraryFilter === 'public' && release.public) ||
+        (musicLibraryFilter === 'private' && !release.public);
+      if (!matchesFilter) return false;
+      if (!query) return true;
+      return [
+        release.title,
+        release.artist,
+        release.status,
+        release.upc,
+        release.isrc,
+        release.label_name,
+        release.artist_roster_name,
+        release.cmg_uploaded_by_email,
+        ...(release.tracks || []).map((track) => `${track.title} ${track.isrc} ${track.audio_original_filename}`),
+      ].some((value) => String(value || '').toLowerCase().includes(query));
+    });
+  }, [releaseData.releases, musicLibrarySearch, musicLibraryFilter]);
+  const filteredContentIdItems = useMemo(() => {
+    const query = contentIdSearch.trim().toLowerCase();
+    const rows = contentIdData.items || [];
+    if (!query) return rows;
+    return rows.filter((item) => [
+      item.release_title,
+      item.content_id_track_title,
+      item.content_id_track_isrc,
+      item.rights_owner_name,
+      item.rights_owner_email,
+      item.label_name,
+      item.status,
+      item.type_label,
+      item.claim_id,
+    ].some((value) => String(value || '').toLowerCase().includes(query)));
+  }, [contentIdData.items, contentIdSearch]);
 
   const getReleaseArtistText = (release) => {
     const primary = release?.primary_artists;
@@ -507,12 +588,14 @@ export default function CMGAdmin() {
 
         {activeTab === 'overview' ? (
           <div className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
               {[
                 ['Labels', counts.labels || 0],
                 ['Artists', counts.artists || 0],
                 ['Releases', counts.releases || 0],
-                ['Team', counts.team || 1],
+                ['Missing Audio', counts.missing_audio || 0],
+                ['Copyright Flags', counts.copyright_flagged || 0],
+                ['Content ID Pending', counts.content_id_pending || 0],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-lg border border-white/10 bg-[#07111f] p-5">
                   <p className="text-sm text-white/50">{label}</p>
@@ -938,6 +1021,220 @@ export default function CMGAdmin() {
                   </div>
                 ))}
                 {filteredCMGReleases.length === 0 ? <p className="text-white/60">No CMG releases match that filter.</p> : null}
+              </div>
+            </CMGPanel>
+          </div>
+        ) : null}
+
+        {activeTab === 'music-library' ? (
+          <div className="space-y-6">
+            <CMGPanel
+              title="Uploaded Music Library"
+              icon={Disc3}
+              action={
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                  <select
+                    value={musicLibraryFilter}
+                    onChange={(event) => setMusicLibraryFilter(event.target.value)}
+                    className="min-h-11 rounded-lg border border-white/10 bg-black/30 px-3 text-sm font-bold text-white outline-none focus:border-[#f4a100]"
+                  >
+                    <option value="all">All music</option>
+                    <option value="missing-assets">Missing assets</option>
+                    <option value="copyright">Copyright flags</option>
+                    <option value="content-id">Has Content ID</option>
+                    <option value="public">Public</option>
+                    <option value="private">Private</option>
+                  </select>
+                  <label className="relative block sm:w-80">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
+                    <input
+                      value={musicLibrarySearch}
+                      onChange={(event) => setMusicLibrarySearch(event.target.value)}
+                      placeholder="Search uploaded music..."
+                      className="w-full rounded-lg border border-white/10 bg-black/30 py-3 pl-10 pr-4 text-white outline-none focus:border-[#f4a100]"
+                    />
+                  </label>
+                </div>
+              }
+            >
+              <div className="mb-5 grid gap-3 md:grid-cols-4">
+                {[
+                  ['Showing', filteredMusicLibrary.length],
+                  ['Missing Audio', filteredMusicLibrary.filter((release) => (release.assets?.missing || []).includes('audio')).length],
+                  ['Copyright Flags', filteredMusicLibrary.filter((release) => release.copyright?.flagged).length],
+                  ['Content ID Cases', filteredMusicLibrary.reduce((sum, release) => sum + Number(release.content_id?.total || 0), 0)],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.18em] text-white/40">{label}</p>
+                    <p className="mt-2 text-2xl font-black text-white">{value}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-4">
+                {filteredMusicLibrary.map((release) => {
+                  const assets = release.assets || {};
+                  const copyright = release.copyright || {};
+                  const contentId = release.content_id || {};
+                  return (
+                    <article key={release.release_id} className="rounded-lg border border-white/10 bg-white/[0.03] p-5">
+                      <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-xl font-black text-white">{release.title}</h3>
+                            <span className={`rounded-full border px-2.5 py-1 text-xs font-bold uppercase tracking-[0.12em] ${statusBadgeClass(release.status)}`}>
+                              {release.status || 'unknown'}
+                            </span>
+                            {copyright.flagged ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-xs font-bold text-red-200">
+                                <AlertTriangle className="h-3.5 w-3.5" />
+                                Copyright review
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-white/60">{release.artist} / {release.label_name || 'No CMG label'} / {release.artist_roster_name || 'No roster artist'}</p>
+                          <p className="mt-2 text-sm text-white/40">
+                            UPC {release.upc || 'not assigned'} / ISRC {release.isrc || 'track level'} / Uploaded {formatDate(release.created_at)}
+                          </p>
+                          {release.cmg_uploaded_by_email ? (
+                            <p className="mt-1 text-xs uppercase tracking-[0.16em] text-[#f4a100]">CMG upload by {release.cmg_uploaded_by_email}</p>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap gap-2 xl:justify-end">
+                          <AssetPill ok={assets.artwork_uploaded} label="Artwork" />
+                          <AssetPill ok={assets.audio_uploaded} label="Audio" detail={`${assets.audio_uploaded_count || 0}/${assets.track_count || 1}`} />
+                          <AssetPill ok={assets.agreement_uploaded} label="Rights Doc" />
+                          <span className={`inline-flex min-h-8 items-center gap-2 rounded-lg border px-3 text-xs font-bold ${contentId.pending ? 'border-amber-400/30 bg-amber-500/10 text-amber-200' : contentId.total ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-white/5 text-white/50'}`}>
+                            <Copyright className="h-3.5 w-3.5" />
+                            Content ID {contentId.total || 0}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                        {(release.tracks || []).map((track) => (
+                          <div key={`${release.release_id}-${track.track_number}`} className="rounded-lg border border-white/10 bg-black/20 p-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="font-bold text-white">{track.track_number}. {track.title}</p>
+                                <p className="mt-1 text-xs text-white/45">ISRC {track.isrc || 'not assigned'}</p>
+                                <p className="mt-1 text-xs text-white/45">{track.audio_original_filename || 'No audio filename recorded'}</p>
+                              </div>
+                              <span className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold ${track.audio_uploaded ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/30 bg-amber-500/10 text-amber-200'}`}>
+                                <FileAudio className="h-3.5 w-3.5" />
+                                {track.audio_uploaded ? 'Uploaded' : 'Missing'}
+                              </span>
+                            </div>
+                            {track.chromaprint_status ? (
+                              <p className="mt-2 text-xs text-white/45">Chromaprint: {track.chromaprint_status}{track.chromaprint_reason ? ` / ${track.chromaprint_reason}` : ''}</p>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+
+                      {assets.missing?.length ? (
+                        <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-sm text-amber-100">
+                          Missing: {assets.missing.join(', ')}
+                        </p>
+                      ) : null}
+                      {copyright.moderation_reason ? (
+                        <p className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/65">
+                          Copyright note: {copyright.moderation_reason}
+                        </p>
+                      ) : null}
+                    </article>
+                  );
+                })}
+                {filteredMusicLibrary.length === 0 ? <p className="text-white/60">No CMG music matches those filters.</p> : null}
+              </div>
+            </CMGPanel>
+          </div>
+        ) : null}
+
+        {activeTab === 'content-id' ? (
+          <div className="space-y-6">
+            <CMGPanel
+              title="Copyright & Content ID"
+              icon={Copyright}
+              action={
+                <label className="relative block sm:w-96">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />
+                  <input
+                    value={contentIdSearch}
+                    onChange={(event) => setContentIdSearch(event.target.value)}
+                    placeholder="Search cases, owners, claims..."
+                    className="w-full rounded-lg border border-white/10 bg-black/30 py-3 pl-10 pr-4 text-white outline-none focus:border-[#f4a100]"
+                  />
+                </label>
+              }
+            >
+              <div className="mb-5 grid gap-3 md:grid-cols-5">
+                {[
+                  ['Total Cases', contentIdData.count || 0],
+                  ['Applications', contentIdData.application_count || 0],
+                  ['Pending', contentIdData.pending_count || 0],
+                  ['Submitted', contentIdData.submitted_count || 0],
+                  ['Copyright Flags', contentIdData.copyright_flagged_count || 0],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg border border-white/10 bg-black/20 p-4">
+                    <p className="text-xs uppercase tracking-[0.18em] text-white/40">{label}</p>
+                    <p className="mt-2 text-2xl font-black text-white">{value}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                {filteredContentIdItems.map((item) => (
+                  <article key={item.id} className="rounded-lg border border-white/10 bg-white/[0.03] p-5">
+                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-lg font-black text-white">{item.content_id_track_title || item.release_title || 'Content ID Case'}</h3>
+                          <span className={`rounded-full border px-2.5 py-1 text-xs font-bold uppercase tracking-[0.12em] ${statusBadgeClass(item.status)}`}>
+                            {item.status_label || item.status || 'Clearing'}
+                          </span>
+                          <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-xs font-bold text-white/60">
+                            {item.type_label || item.type}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-white/60">{item.release_title || 'No release title'} / ISRC {item.content_id_track_isrc || 'not assigned'}</p>
+                        <p className="mt-2 text-sm text-white/45">Rights owner: {item.rights_owner_name || 'Not recorded'} / {item.rights_owner_email || item.label_email || 'no email'}</p>
+                        <p className="mt-1 text-sm text-white/45">Created {formatDate(item.created_at)} / Updated {formatDate(item.updated_at)}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 lg:justify-end">
+                        <AssetPill ok={item.rights_attestation} label="Rights" />
+                        <AssetPill ok={item.content_id_terms_accepted || item.type !== 'application'} label="Terms" />
+                        <AssetPill ok={(item.content_id_acrcloud_status || '') === 'passed'} label="ACRCloud" detail={item.content_id_acrcloud_status || 'not scanned'} />
+                      </div>
+                    </div>
+
+                    <div className="mt-4 grid gap-3 lg:grid-cols-3">
+                      <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                        <p className="text-xs uppercase tracking-[0.18em] text-white/40">AI Disclosure</p>
+                        <p className="mt-2 text-sm text-white/70">{item.ai_usage || 'none'}{item.ai_tool ? ` / ${item.ai_tool}` : ''}</p>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                        <p className="text-xs uppercase tracking-[0.18em] text-white/40">SourceAudio</p>
+                        <p className="mt-2 text-sm text-white/70">{item.sourceaudio_track_id || item.sourceaudio_import_job_id || 'Not submitted yet'}</p>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                        <p className="text-xs uppercase tracking-[0.18em] text-white/40">Claim / Channel</p>
+                        <p className="mt-2 break-all text-sm text-white/70">{item.claim_id || item.channel_url || item.video_url || 'No claim target'}</p>
+                      </div>
+                    </div>
+
+                    {item.content_id_acrcloud_reason || item.resolution_notes || item.notes ? (
+                      <p className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/65">
+                        {item.content_id_acrcloud_reason || item.resolution_notes || item.notes}
+                      </p>
+                    ) : null}
+                  </article>
+                ))}
+                {filteredContentIdItems.length === 0 ? (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.03] p-6 text-white/60">
+                    No CMG Content ID cases match that search. New applications and disputes will appear here once they are tied to CMG releases.
+                  </div>
+                ) : null}
               </div>
             </CMGPanel>
           </div>

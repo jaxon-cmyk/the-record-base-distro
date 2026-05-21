@@ -3,12 +3,35 @@ import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
+import { buildPublicSiteUrl } from '../../lib/backendUrl';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Building2, Crown, Loader2, RefreshCw, Search, ShieldCheck, ToggleLeft, ToggleRight } from 'lucide-react';
+import { Building2, Crown, ExternalLink, Globe2, Loader2, RefreshCw, Save, Search, ShieldCheck, ToggleLeft, ToggleRight } from 'lucide-react';
 import { getEffectivePlan, hasEnterprisePortalAccess } from '../../lib/entitlements';
 
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
+
+function normalizeSeatDraft(value) {
+  if (value === '' || value === null || value === undefined) return '';
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? String(parsed) : '';
+}
+
+function fallbackDistributorName(user) {
+  return user?.enterprise_access_site?.label_name || user?.label_name || user?.artist_name || user?.name || '';
+}
+
+function fallbackSlug(user) {
+  return user?.enterprise_access_site?.slug || '';
+}
+
+function makeDraft(user) {
+  return {
+    distributorName: fallbackDistributorName(user),
+    slug: fallbackSlug(user),
+    seatLimit: normalizeSeatDraft(user?.team_seat_limit ?? user?.seat_limit ?? user?.max_team_seats ?? ''),
+  };
+}
 
 function planBadge(plan, role) {
   if (INTERNAL_ROLES.has(role)) {
@@ -48,17 +71,11 @@ export default function AdminEnterpriseAccess() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState(null);
-  const [savingSeatUserId, setSavingSeatUserId] = useState(null);
+  const [savingProfileUserId, setSavingProfileUserId] = useState(null);
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [seatDrafts, setSeatDrafts] = useState({});
-
-  const normalizeSeatDraft = (value) => {
-    if (value === '' || value === null || value === undefined) return '';
-    const parsed = Number.parseInt(value, 10);
-    return Number.isFinite(parsed) && parsed >= 0 ? String(parsed) : '';
-  };
+  const [profileDrafts, setProfileDrafts] = useState({});
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -67,10 +84,7 @@ export default function AdminEnterpriseAccess() {
       const { data } = await adminAPI.getUsers();
       const nextUsers = Array.isArray(data) ? data : [];
       setUsers(nextUsers);
-      setSeatDrafts(Object.fromEntries(nextUsers.map((user) => [
-        user.id,
-        normalizeSeatDraft(user.team_seat_limit ?? user.seat_limit ?? user.max_team_seats ?? ''),
-      ])));
+      setProfileDrafts(Object.fromEntries(nextUsers.map((user) => [user.id, makeDraft(user)])));
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load enterprise access users.');
     } finally {
@@ -82,57 +96,69 @@ export default function AdminEnterpriseAccess() {
     loadUsers();
   }, [loadUsers]);
 
-  const updateAccess = async (user, nextEnabled) => {
+  const updateDraft = (userId, field, value) => {
+    setProfileDrafts((current) => ({
+      ...current,
+      [userId]: {
+        ...(current[userId] || {}),
+        [field]: value,
+      },
+    }));
+  };
+
+  const saveProfile = async (user, options = {}) => {
     if (!user) return;
-    setSavingUserId(user.id);
+    const draft = profileDrafts[user.id] || makeDraft(user);
+    const state = accessState(user);
+    const nextEnabled = options.nextEnabled ?? state.explicit;
+    const seatLimit = draft.seatLimit === '' ? null : Number.parseInt(draft.seatLimit, 10);
+
+    if (!draft.distributorName.trim()) {
+      setError('Distributor name is required.');
+      return false;
+    }
+
+    setSavingProfileUserId(user.id);
     setMessage('');
     setError('');
     try {
-      const seatLimit = seatDrafts[user.id] === '' || seatDrafts[user.id] === undefined
-        ? user.team_seat_limit ?? user.seat_limit ?? user.max_team_seats ?? ''
-        : seatDrafts[user.id];
-      await adminAPI.updateUser(user.id, {
+      await adminAPI.updateEnterpriseAccessProfile(user.id, {
         enterprise_portal_enabled: nextEnabled,
         enterprise_access_enabled: nextEnabled,
         enterprise_partner: nextEnabled,
         team_seat_limit: seatLimit,
+        distributor_name: draft.distributorName.trim(),
+        slug: draft.slug.trim() || undefined,
+        active: true,
       });
-      setMessage(`${user.name || user.email} ${nextEnabled ? 'granted' : 'revoked'} enterprise portal access.`);
+      setMessage(`${draft.distributorName.trim()} enterprise access profile saved.`);
       await loadUsers();
+      return true;
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to update enterprise access.');
+      setError(err.response?.data?.detail || 'Failed to save enterprise access profile.');
+      return false;
     } finally {
-      setSavingUserId(null);
+      setSavingProfileUserId(null);
     }
   };
 
-  const updateSeatLimit = async (user) => {
+  const updateAccess = async (user, nextEnabled) => {
     if (!user) return;
-    const seatDraft = seatDrafts[user.id];
-    if (seatDraft === undefined || seatDraft === '') {
-      setError('Seat limit must be a whole number.');
-      return;
-    }
-
-    setSavingSeatUserId(user.id);
-    setMessage('');
-    setError('');
+    setSavingUserId(user.id);
     try {
-      await adminAPI.updateUser(user.id, {
-        team_seat_limit: Number.parseInt(seatDraft, 10),
-      });
-      setMessage(`${user.name || user.email} seat limit updated.`);
-      await loadUsers();
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to update seat limit.');
+      const saved = await saveProfile(user, { nextEnabled });
+      if (saved) {
+        setMessage(`${fallbackDistributorName(user) || user.email} ${nextEnabled ? 'granted' : 'revoked'} enterprise portal access.`);
+      }
     } finally {
-      setSavingSeatUserId(null);
+      setSavingUserId(null);
     }
   };
 
   const filteredUsers = useMemo(() => {
     const query = search.trim().toLowerCase();
     return users.filter((user) => {
+      const site = user.enterprise_access_site || {};
       const haystack = [
         user.name,
         user.email,
@@ -140,6 +166,8 @@ export default function AdminEnterpriseAccess() {
         user.label_name,
         user.artist_name,
         user.plan,
+        site.label_name,
+        site.slug,
       ]
         .filter(Boolean)
         .join(' ')
@@ -158,28 +186,24 @@ export default function AdminEnterpriseAccess() {
       total: users.length,
       enterprisePlan: users.filter((user) => getEffectivePlan(user) === 'enterprise').length,
       explicit: users.filter((user) => Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner)).length,
-      inherited: users.filter((user) => hasEnterprisePortalAccess(user) && getEffectivePlan(user) === 'enterprise').length,
+      branded: users.filter((user) => Boolean(user?.enterprise_access_site?.slug)).length,
       labelScoped: labelScopedAccess,
     };
   }, [users]);
 
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-xs uppercase tracking-[0.25em] text-amber-300 mb-2">Enterprise</p>
+            <p className="mb-2 text-xs uppercase tracking-[0.25em] text-amber-300">Enterprise</p>
             <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Center</h1>
-            <p className="mt-2 text-gray-400">
-              Grant or revoke private portal access without changing the billing plan. Approved enterprise accounts inherit access automatically, and label managers or owners with a team can use the portal for their own label only.
+            <p className="mt-2 max-w-4xl text-gray-400">
+              Grant private portal access and assign each distributor a branded entry path like therecordbase.com/holyhouserecords.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
-            <Button
-              onClick={loadUsers}
-              variant="outline"
-              className="border-white/10 bg-surface text-white hover:bg-white/5"
-            >
+            <Button onClick={loadUsers} variant="outline" className="border-white/10 bg-surface text-white hover:bg-white/5">
               <RefreshCw className="mr-2 h-4 w-4" />
               Refresh
             </Button>
@@ -192,32 +216,19 @@ export default function AdminEnterpriseAccess() {
           </div>
         </div>
 
-        {error && (
-          <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-            {error}
-          </div>
-        )}
-        {message && (
-          <div className="mb-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-            {message}
-          </div>
-        )}
+        {error && <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+        {message && <div className="mb-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{message}</div>}
 
-        <div className="grid gap-4 md:grid-cols-4 mb-6">
-            {[
+        <div className="mb-6 grid gap-4 md:grid-cols-4">
+          {[
             { label: 'Total Users', value: metrics.total, icon: Building2, tone: 'text-white' },
             { label: 'Enterprise Plan', value: metrics.enterprisePlan, icon: Crown, tone: 'text-amber-300' },
             { label: 'Explicit Access', value: metrics.explicit, icon: ToggleRight, tone: 'text-emerald-300' },
-            { label: 'Label Access', value: metrics.labelScoped, icon: ShieldCheck, tone: 'text-cyan-300' },
+            { label: 'Branded URLs', value: metrics.branded, icon: Globe2, tone: 'text-[#66a8ff]' },
           ].map((item) => {
             const Icon = item.icon;
             return (
-              <motion.div
-                key={item.label}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="rounded-xl border border-white/10 bg-surface p-5"
-              >
+              <motion.div key={item.label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl border border-white/10 bg-surface p-5">
                 <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-white/5">
                   <Icon className={`h-5 w-5 ${item.tone}`} />
                 </div>
@@ -234,13 +245,11 @@ export default function AdminEnterpriseAccess() {
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by name, email, role, or plan..."
+              placeholder="Search by name, email, distributor, slug, role, or plan..."
               className="border-white/10 bg-surface pl-10 text-white"
             />
           </div>
-          <div className="text-sm text-gray-400">
-            {filteredUsers.length} matching accounts
-          </div>
+          <div className="text-sm text-gray-400">{filteredUsers.length} matching accounts</div>
         </div>
 
         {loading ? (
@@ -249,106 +258,106 @@ export default function AdminEnterpriseAccess() {
           </div>
         ) : (
           <div className="overflow-hidden rounded-xl border border-white/10">
-            <table className="w-full">
+            <table className="w-full min-w-[1100px]">
               <thead>
                 <tr className="border-b border-white/10 bg-surface-elevated">
-                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">User</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400 hidden md:table-cell">Plan</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400 hidden lg:table-cell">Seats</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400 hidden lg:table-cell">Access</th>
-                  <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Action</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Account</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Distributor Access</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">URL</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Seats</th>
+                  <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredUsers.map((user, index) => {
                   const state = accessState(user);
-                  const actionDisabled = state.locked || savingUserId === user.id;
+                  const draft = profileDrafts[user.id] || makeDraft(user);
+                  const slug = draft.slug.trim() || user.enterprise_access_site?.slug || '';
+                  const publicUrl = slug ? buildPublicSiteUrl(slug) : '';
+                  const savingProfile = savingProfileUserId === user.id;
+                  const savingAccess = savingUserId === user.id;
+                  const actionDisabled = state.locked || savingAccess || savingProfile;
                   const actionLabel = state.locked
                     ? state.plan === 'enterprise'
                       ? 'Inherited'
                       : 'Locked'
                     : state.explicit
-                      ? 'Revoke Access'
-                      : 'Grant Access';
-                  const actionTone = state.explicit
-                    ? 'text-red-300 hover:bg-red-500/10'
-                    : 'text-emerald-300 hover:bg-emerald-500/10';
+                      ? 'Revoke'
+                      : 'Grant';
+                  const actionTone = state.explicit ? 'text-red-300 hover:bg-red-500/10' : 'text-emerald-300 hover:bg-emerald-500/10';
 
                   return (
-                    <motion.tr
-                      key={user.id}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ delay: index * 0.02 }}
-                      className="border-b border-white/5 hover:bg-white/[0.02]"
-                    >
-                      <td className="px-4 py-4">
+                    <motion.tr key={user.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: index * 0.02 }} className="border-b border-white/5 hover:bg-white/[0.02]">
+                      <td className="px-4 py-4 align-top">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-white">{user.name || user.artist_name || 'Unnamed user'}</p>
                           <p className="truncate text-xs text-gray-500">{user.email}</p>
-                          <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-gray-600">{user.role || 'artist'}</p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {planBadge(state.plan, user.role)}
+                            {state.portalAccess ? (
+                              <span className="rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                                {state.inherited ? 'Inherited Access' : 'Explicit Access'}
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-gray-300">No Portal Access</span>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td className="px-4 py-4 hidden md:table-cell">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {planBadge(state.plan, user.role)}
-                          {user?.enterprise_partner && (
-                            <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-gray-300">Legacy Partner</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 hidden lg:table-cell">
-                        <div className="flex items-center gap-2">
+                      <td className="px-4 py-4 align-top">
+                        <div className="grid gap-2">
                           <Input
-                            type="number"
-                            min="0"
-                            step="1"
-                            value={seatDrafts[user.id] ?? ''}
-                            onChange={(event) => setSeatDrafts((current) => ({ ...current, [user.id]: event.target.value }))}
-                            placeholder="10"
-                            className="w-24 border-white/10 bg-surface text-white"
+                            value={draft.distributorName}
+                            onChange={(event) => updateDraft(user.id, 'distributorName', event.target.value)}
+                            placeholder="Holy House Records"
+                            className="w-72 border-white/10 bg-surface text-white"
                           />
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => updateSeatLimit(user)}
-                            disabled={savingSeatUserId === user.id}
-                            className="border-white/10 bg-white/5 text-white hover:bg-white/10"
-                          >
-                            {savingSeatUserId === user.id ? (
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : null}
-                            Save
-                          </Button>
+                          <Input
+                            value={draft.slug}
+                            onChange={(event) => updateDraft(user.id, 'slug', event.target.value)}
+                            placeholder="holyhouserecords"
+                            className="w-72 border-white/10 bg-surface text-white"
+                          />
                         </div>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        {publicUrl ? (
+                          <a href={publicUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-[320px] items-center gap-2 truncate text-sm text-[#66a8ff] hover:underline">
+                            <ExternalLink className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{publicUrl}</span>
+                          </a>
+                        ) : (
+                          <span className="text-sm text-gray-500">Save a slug to generate a URL.</span>
+                        )}
+                        <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-gray-600">Branded login entry</p>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <Input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={draft.seatLimit}
+                          onChange={(event) => updateDraft(user.id, 'seatLimit', event.target.value)}
+                          placeholder="10"
+                          className="w-24 border-white/10 bg-surface text-white"
+                        />
                         <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-gray-500">
                           Current: {user.team_seat_limit ?? user.seat_limit ?? user.max_team_seats ?? 'Unset'}
                         </p>
                       </td>
-                      <td className="px-4 py-4 hidden lg:table-cell">
-                        <div className="flex flex-wrap gap-2">
-                          {state.portalAccess ? (
-                            <span className="rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300">
-                              {state.inherited ? (state.plan === 'enterprise' ? 'Inherited Access' : 'Label Scoped Access') : 'Explicit Access'}
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-gray-300">No Portal Access</span>
-                          )}
-                          {state.locked && (
-                            <span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-300">Locked by plan or role</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 text-right">
+                      <td className="px-4 py-4 text-right align-top">
                         <div className="flex flex-col items-end gap-2">
                           <Button
                             size="sm"
-                            variant="ghost"
-                            onClick={() => updateAccess(user, !state.explicit)}
-                            disabled={actionDisabled}
-                            className={actionTone}
+                            onClick={() => saveProfile(user)}
+                            disabled={savingProfile}
+                            className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                           >
-                            {savingUserId === user.id ? (
+                            {savingProfile ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                            Save
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => updateAccess(user, !state.explicit)} disabled={actionDisabled} className={actionTone}>
+                            {savingAccess ? (
                               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                             ) : state.explicit ? (
                               <ToggleLeft className="mr-2 h-4 w-4" />
@@ -357,9 +366,10 @@ export default function AdminEnterpriseAccess() {
                             )}
                             {actionLabel}
                           </Button>
-                          {state.plan === 'enterprise' && (
-                            <span className="text-[11px] uppercase tracking-[0.18em] text-gray-500">
-                              Seat cap inherited from enterprise plan
+                          {state.locked && (
+                            <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.18em] text-gray-500">
+                              <ShieldCheck className="h-3 w-3" />
+                              Plan or role controlled
                             </span>
                           )}
                         </div>

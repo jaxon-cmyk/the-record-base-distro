@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { Loader2, Mail, Globe, Instagram, Youtube, Users, Music2, Sparkles, ExternalLink, Radio } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowRight, Loader2, LockKeyhole, Mail, Globe, Instagram, Youtube, Users, Music2, Sparkles, ExternalLink, Radio, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
@@ -8,6 +8,81 @@ import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
 import AffiliateLanding from './AffiliateLanding';
 import PublicNotFound from './PublicNotFound';
+import { useAuth } from '../contexts/AuthContext';
+import { hasEnterprisePortalAccess } from '../lib/entitlements';
+
+function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
+  const signedIn = Boolean(user && user !== false);
+  const canEnter = signedIn && hasEnterprisePortalAccess(user);
+  const denied = signedIn && !canEnter;
+  const actionTarget = canEnter ? '/overview' : denied ? '/enterprise/access-denied' : '/login';
+  const actionLabel = canEnter ? 'Enter Dashboard' : denied ? 'Access Denied' : 'Sign In';
+  const actionState = !signedIn ? { enterpriseAccess: true, enterpriseSlug: slug, from: { pathname: `/${slug}` } } : undefined;
+
+  return (
+    <div className="min-h-screen bg-[#050505] text-white">
+      <section className="relative min-h-screen overflow-hidden">
+        {site.hero_image_url ? (
+          <img src={site.hero_image_url} alt={site.label_name} className="absolute inset-0 h-full w-full object-cover opacity-35" />
+        ) : (
+          <div className="absolute inset-0 bg-[#07111f]" />
+        )}
+        <div className="absolute inset-0 bg-black/70" />
+        <div className="relative mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between border-b border-white/10 pb-5">
+            <Link to="/" className="flex items-center gap-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded bg-[#0070f3]">
+                <Music2 className="h-5 w-5 text-white" />
+              </div>
+              <span className="font-unbounded text-sm font-bold text-white sm:text-base">The Record Base</span>
+            </Link>
+            <div className="hidden items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200 sm:flex">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Enterprise Access
+            </div>
+          </div>
+
+          <div className="flex flex-1 items-center py-12">
+            <div className="max-w-3xl">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/10 px-3 py-1 text-xs uppercase tracking-[0.22em] text-white/70">
+                <LockKeyhole className="h-3.5 w-3.5" />
+                Private workspace
+              </div>
+              <h1 className="font-unbounded text-4xl font-black leading-tight text-white sm:text-6xl">
+                {site.label_name}
+              </h1>
+              <p className="mt-5 max-w-2xl text-lg leading-8 text-white/72">
+                {site.headline || `Access the ${site.label_name} enterprise workspace.`}
+              </p>
+              {site.about && (
+                <p className="mt-4 max-w-2xl text-sm leading-7 text-white/55">
+                  {site.about}
+                </p>
+              )}
+
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <Button asChild disabled={authLoading} className="bg-[#0070f3] px-5 text-white hover:bg-[#328bf6]">
+                  <Link to={actionTarget} state={actionState}>
+                    {authLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                    {actionLabel}
+                  </Link>
+                </Button>
+                {site.contact_email && (
+                  <Button asChild variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
+                    <a href={`mailto:${site.contact_email}`}>
+                      <Mail className="mr-2 h-4 w-4" />
+                      Contact
+                    </a>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
 
 function PublicLabelSite({ site }) {
   const labelLinks = [
@@ -258,13 +333,14 @@ function PublicArtistWebsite({ site, artistProfile }) {
 
 export default function PublicSlugLanding() {
   const { affiliateSlug } = useParams();
+  const { user, loading: authLoading } = useAuth();
   const [site, setSite] = useState(null);
   const [loading, setLoading] = useState(true);
   const [useAffiliateFallback, setUseAffiliateFallback] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [artistProfile, setArtistProfile] = useState(null);
   const pageTitle = site?.label_name
-    ? `${site.label_name} | Label Site | The Record Base`
+    ? `${site.label_name} | ${site.enterprise_access_enabled ? 'Enterprise Access' : 'Label Site'} | The Record Base`
     : site?.artist_name
       ? `${site.artist_name} | Artist Site | The Record Base`
       : artistProfile?.name
@@ -383,6 +459,9 @@ export default function PublicSlugLanding() {
   }
 
   if (site) {
+    if (site.enterprise_access_enabled) {
+      return <BrandedEnterpriseAccess site={site} slug={affiliateSlug} user={user} authLoading={authLoading} />;
+    }
     if (site.label_name) {
       return <PublicLabelSite site={site} />;
     }
