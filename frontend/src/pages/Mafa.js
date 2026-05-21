@@ -237,18 +237,21 @@ export default function Mafa() {
             </div>
             <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
               <a href="#leadership">
-                <Button variant="outline" className="rounded-full border-[#0070f3] bg-black px-8 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#0070f3]/20">
-                  Our Leadership
+                <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 text-white hover:border-[#0070f3]/45 hover:bg-white/10">
+                  Leadership
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </a>
               <a href="#members">
-                <Button variant="outline" className="rounded-full border-[#0070f3] bg-black px-8 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#0070f3]/20">
-                  Our Members
+                <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 text-white hover:border-[#0070f3]/45 hover:bg-white/10">
+                  Members
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </a>
               <a href="#partners">
-                <Button variant="outline" className="rounded-full border-[#0070f3] bg-black px-8 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#0070f3]/20">
-                  Our Partners
+                <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 text-white hover:border-[#0070f3]/45 hover:bg-white/10">
+                  Partners
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </a>
             </div>
