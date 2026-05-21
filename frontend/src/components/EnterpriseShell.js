@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { labelSiteAPI } from '../lib/api';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
@@ -29,6 +31,21 @@ export function EnterpriseShell({
   const location = useLocation();
   const navigate = useNavigate();
   const { logout, user } = useAuth();
+  const [brandProfile, setBrandProfile] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    labelSiteAPI.getMine()
+      .then(({ data }) => {
+        if (active) setBrandProfile(data || null);
+      })
+      .catch(() => {
+        if (active) setBrandProfile(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.label_name, user?.team_id]);
 
   const handleLogout = async () => {
     await logout();
@@ -36,6 +53,8 @@ export function EnterpriseShell({
   };
 
   const isActive = (item) => (item.exact ? location.pathname === item.href : location.pathname.startsWith(item.href));
+  const brandName = brandProfile?.label_name || labelName || profileName || 'Enterprise Portal';
+  const brandLogo = brandProfile?.logo_url || '';
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -43,11 +62,15 @@ export function EnterpriseShell({
         <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between h-16 gap-4">
             <Link to="/overview" className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3">
-              <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
-                <Building2 className="w-5 h-5 text-white" />
-              </div>
+              {brandLogo ? (
+                <img src={brandLogo} alt={brandName} className="h-9 w-9 shrink-0 rounded bg-white object-contain p-1" />
+              ) : (
+                <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
+                  <Building2 className="w-5 h-5 text-white" />
+                </div>
+              )}
               <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
-                The Record Base
+                {brandName}
               </span>
             </Link>
 
@@ -80,7 +103,7 @@ export function EnterpriseShell({
               </Badge>
               <div className="hidden lg:block text-right leading-tight">
                 <p className="text-xs uppercase tracking-[0.2em] text-white/45">Enterprise</p>
-                <p className="text-sm text-white/80 truncate max-w-[180px]">{labelName || profileName}</p>
+                <p className="text-sm text-white/80 truncate max-w-[180px]">{brandName}</p>
               </div>
               <Button
                 onClick={handleLogout}

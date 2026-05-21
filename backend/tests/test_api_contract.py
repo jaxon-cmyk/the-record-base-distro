@@ -2245,6 +2245,7 @@ def test_create_signup_card_check_checkout_uses_setup_mode(monkeypatch):
 
     assert result["session_id"] == "cs_signup_check"
     assert captured["mode"] == "setup"
+    assert captured["currency"] == "usd"
     assert captured["customer"] == "cus_signup_check"
     assert "line_items" not in captured
     assert captured["metadata"]["purpose"] == "signup_card_check"

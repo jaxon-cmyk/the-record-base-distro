@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Disc,
   FileVideo,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -1041,6 +1042,50 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         </Card>
       </div>
 
+      <PortalPanel>
+        <div className="grid gap-4 p-5 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Workspace Launchpad</p>
+            <h3 className="mt-2 font-unbounded text-xl text-white">Start the next job fast</h3>
+            <p className="mt-2 text-sm leading-6 text-white/55">
+              Upload, review catalog health, manage seats, update the public access page, or open support from one row.
+            </p>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-5 lg:min-w-[680px]">
+            <Button asChild className="justify-start bg-white text-black hover:bg-[#c0c0c0]">
+              <Link to="/enterprise/upload">
+                <UploadCloud className="mr-2 h-4 w-4" />
+                Upload
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/catalog">
+                <Disc className="mr-2 h-4 w-4" />
+                Catalog
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/enterprise/dashboard/team">
+                <Users className="mr-2 h-4 w-4" />
+                Team
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/website">
+                <Globe className="mr-2 h-4 w-4" />
+                Website
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <a href={SUPPORT_CENTER_URL}>
+                <Clock className="mr-2 h-4 w-4" />
+                Support
+              </a>
+            </Button>
+          </div>
+        </div>
+      </PortalPanel>
+
       <div className="grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
         <PortalPanel className="overflow-hidden">
           <div className="border-b border-[#1f1f1f] px-6 py-5">
@@ -1124,7 +1169,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 </Link>
               </Button>
               <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
-                <Link to="/team">
+                <Link to="/enterprise/dashboard/team">
                   <Users className="mr-2 h-4 w-4" />
                   Open Team & Seats
                 </Link>

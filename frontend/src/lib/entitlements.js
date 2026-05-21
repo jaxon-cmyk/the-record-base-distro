@@ -71,6 +71,7 @@ export function hasTeamAccess(user) {
   const plan = getEffectivePlan(user);
   if (user?.team_id) return true;
   if (['label_owner', 'label_manager'].includes(user?.role)) return true;
+  if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
   if (!TEAM_ENABLED_PLANS.has(plan)) return false;
   if (plan === 'label') return true;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {

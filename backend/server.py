@@ -1077,6 +1077,8 @@ def has_team_access(user: dict) -> bool:
         return True
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
+    if user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"):
+        return True
     if plan not in TEAM_ENABLED_PLANS:
         return False
     if plan == "label":
@@ -21024,6 +21026,7 @@ async def create_signup_card_check_checkout(request: Request):
 
     session_kwargs = {
         "mode": "setup",
+        "currency": "usd",
         "success_url": success_url,
         "cancel_url": cancel_url,
         "client_reference_id": str(user["_id"]),
@@ -27848,7 +27851,7 @@ async def get_public_label_site(slug: str):
 @api_router.get("/label-site/me")
 async def get_my_label_site(request: Request):
     user = await get_current_user(request)
-    if not has_team_access(user):
+    if not (has_team_access(user) or has_enterprise_portal_access(user)):
         raise HTTPException(status_code=403, detail="Label site access is required")
     return await load_label_site_for_user(user)
 
@@ -27856,7 +27859,7 @@ async def get_my_label_site(request: Request):
 @api_router.put("/label-site/me")
 async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: Request):
     user = await get_current_user(request)
-    if not has_team_access(user):
+    if not (has_team_access(user) or has_enterprise_portal_access(user)):
         raise HTTPException(status_code=403, detail="Label site access is required")
 
     owner_key = resolve_label_site_owner(user)
@@ -27899,7 +27902,7 @@ async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: R
 @api_router.post("/label-site/me/upload-image")
 async def upload_label_site_image(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
-    if not has_team_access(user):
+    if not (has_team_access(user) or has_enterprise_portal_access(user)):
         raise HTTPException(status_code=403, detail="Label site access is required")
     return await upload_image_file(file, upload_dir=LABEL_SITE_UPLOAD_DIR, url_prefix="/uploads/label-sites")
 
