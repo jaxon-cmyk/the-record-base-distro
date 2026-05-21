@@ -12,6 +12,7 @@ import {
 import {
   BadgeCheck,
   BarChart3,
+  Building2,
   CreditCard,
   DollarSign,
   AlertTriangle,
