@@ -59,6 +59,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Textarea } from '../components/ui/textarea';
 import { useAuth } from '../contexts/AuthContext';
 import { StableResponsiveContainer } from '../components/StableResponsiveContainer';
+import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import TaxComplianceModule from '../components/TaxComplianceModule';
 import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
@@ -115,6 +116,33 @@ const vevoSteps = [
   { id: 2, label: 'Asset Upload', description: '4K video file' },
   { id: 3, label: 'Thumbnail / PR', description: '2400px asset' },
   { id: 4, label: 'Review & Pay', description: '$40 checkout' },
+];
+
+const enterpriseRoleTemplates = [
+  {
+    title: 'Owner',
+    description: 'Full portal visibility for releases, finance, team seats, and brand settings.',
+    access: ['Approvals', 'Finance', 'Brand'],
+    tone: 'border-[#0070f3]/35 bg-[#0070f3]/10 text-[#9cc7ff]',
+  },
+  {
+    title: 'A&R / Manager',
+    description: 'Works the roster, starts releases, and keeps metadata moving before review.',
+    access: ['Roster', 'Upload', 'Catalog'],
+    tone: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
+  },
+  {
+    title: 'Finance',
+    description: 'Reviews payouts, ledger activity, statements, and payment readiness.',
+    access: ['Finance', 'Bank', 'Reports'],
+    tone: 'border-amber-400/30 bg-amber-400/10 text-amber-100',
+  },
+  {
+    title: 'Viewer',
+    description: 'Read-only access for artists, partners, or external team members.',
+    access: ['Catalog', 'Status', 'Awards'],
+    tone: 'border-white/10 bg-white/[0.04] text-white/75',
+  },
 ];
 
 function formatMoney(value) {
@@ -848,6 +876,12 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
     () => [...releases].sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()),
     [releases],
   );
+  const timelineReleases = useMemo(
+    () => releaseOptions
+      .filter((release) => release.status !== 'deleted')
+      .slice(0, 3),
+    [releaseOptions],
+  );
   const groupedCatalogArtists = useMemo(() => {
     if (Array.isArray(catalogArtistGroups) && catalogArtistGroups.length > 0) {
       return [...catalogArtistGroups].map((group) => ({
@@ -1049,6 +1083,90 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           ))}
         </div>
       </motion.div>
+
+      <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
+        <PortalPanel>
+          <div className="grid gap-5 p-6 md:grid-cols-[auto_1fr]">
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#0070f3]/15">
+              <Sparkles className="h-6 w-6 text-[#66a8ff]" />
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.3em] text-[#66a8ff]">Enterprise Concierge</p>
+              <h3 className="mt-2 font-unbounded text-xl text-white">Priority support line</h3>
+              <p className="mt-2 text-sm leading-6 text-white/60">
+                Your enterprise workspace gets a faster path for release issues, account setup, team questions, and launch blockers.
+              </p>
+              <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-3">
+                  <p className="text-xs uppercase tracking-[0.18em] text-emerald-200/80">Queue</p>
+                  <p className="mt-2 font-semibold text-emerald-100">Priority</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+                  <p className="text-xs uppercase tracking-[0.18em] text-white/45">Manager</p>
+                  <p className="mt-2 truncate font-semibold text-white">{user?.account_manager?.name || 'TRB Enterprise Team'}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+                  <p className="text-xs uppercase tracking-[0.18em] text-white/45">SLA</p>
+                  <p className="mt-2 font-semibold text-white">Fast review</p>
+                </div>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  <a href={SUPPORT_CENTER_URL}>
+                    <Clock className="mr-2 h-4 w-4" />
+                    Open Priority Support
+                  </a>
+                </Button>
+                <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                  <Link to="/support/new">
+                    <Send className="mr-2 h-4 w-4" />
+                    Start Ticket
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </PortalPanel>
+
+        <PortalPanel>
+          <div className="grid gap-5 p-6 md:grid-cols-[auto_1fr]">
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-white/[0.06]">
+              <Globe className="h-6 w-6 text-[#66a8ff]" />
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.3em] text-[#66a8ff]">Brand Settings</p>
+              <h3 className="mt-2 font-unbounded text-xl text-white">{portalLabelName}</h3>
+              <p className="mt-2 text-sm leading-6 text-white/60">
+                Keep the white-label access page, logo, public site, and distributor name aligned from one branded control area.
+              </p>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+                  <p className="text-xs uppercase tracking-[0.18em] text-white/45">Access Page</p>
+                  <p className="mt-2 text-sm text-white">Company login, hero, and logo</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+                  <p className="text-xs uppercase tracking-[0.18em] text-white/45">Public Brand</p>
+                  <p className="mt-2 text-sm text-white">Website profile and visuals</p>
+                </div>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  <Link to="/website">
+                    <Globe className="mr-2 h-4 w-4" />
+                    Edit Brand
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+                  <Link to="/overview">
+                    <Building2 className="mr-2 h-4 w-4" />
+                    View Workspace
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </PortalPanel>
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard
@@ -1525,6 +1643,58 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </div>
         )}
       </motion.div>
+
+      <PortalPanel>
+        <div className="border-b border-white/10 px-6 py-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Release Timeline</p>
+              <h3 className="mt-2 font-unbounded text-xl text-white">Enterprise release movement</h3>
+              <p className="mt-2 text-sm leading-6 text-white/55">
+                The same draft-to-delivery timeline from Music, pulled into the enterprise command layer for faster review.
+              </p>
+            </div>
+            <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/catalog">
+                <Disc className="mr-2 h-4 w-4" />
+                Open Catalog
+              </Link>
+            </Button>
+          </div>
+        </div>
+        <div className="grid gap-4 p-6 xl:grid-cols-3">
+          {timelineReleases.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center text-white/55 xl:col-span-3">
+              No releases are moving through the enterprise timeline yet.
+            </div>
+          ) : timelineReleases.map((release) => (
+            <div key={release.id} className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-white">{release.title || 'Untitled Release'}</p>
+                  <p className="mt-1 truncate text-sm text-gray-400">{(release.primary_artists || []).join(', ') || release.assigned_artist_name || 'Unassigned artist'}</p>
+                </div>
+                <Badge className="shrink-0 border-white/10 bg-white/[0.04] text-white/70">
+                  {release.release_date || 'No date'}
+                </Badge>
+              </div>
+              <ReleaseTimelineTracker release={release} compact showHeader={false} />
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button asChild size="sm" variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                  <Link to={getEnterpriseReleaseEditUrl(release.id)}>
+                    Edit Release
+                  </Link>
+                </Button>
+                <Button asChild size="sm" variant="ghost" className="text-[#66a8ff] hover:bg-[#0070f3]/10">
+                  <Link to={`/music/${release.id}/command-center`}>
+                    Command Center
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </PortalPanel>
 
       <div className="grid gap-6 lg:grid-cols-3">
         {teamData?.members?.length > 0 && (
@@ -2309,6 +2479,33 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         <MetricCard label="Artist Seats" value={String(artistSeatMembers)} helper="Team members assigned to artist seat workflow." icon={Music2} tone="text-emerald-300" />
         <MetricCard label="Admin Seats" value={String(adminSeatMembers)} helper="Team members with label-manager admin access." icon={BadgeCheck} tone="text-[#66a8ff]" />
       </div>
+
+      <PortalPanel>
+        <div className="border-b border-white/10 px-6 py-5">
+          <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Role Templates</p>
+          <h3 className="mt-2 font-unbounded text-xl text-white">Invite-only enterprise seats</h3>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-white/55">
+            Use these templates as the enterprise access model: owners approve, managers move releases, finance handles money, and viewers stay read-only.
+          </p>
+        </div>
+        <div className="grid gap-4 p-6 lg:grid-cols-4">
+          {enterpriseRoleTemplates.map((template) => (
+            <div key={template.title} className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+              <div className={cn('mb-4 inline-flex rounded-full border px-3 py-1 text-xs font-semibold', template.tone)}>
+                {template.title}
+              </div>
+              <p className="min-h-[72px] text-sm leading-6 text-white/60">{template.description}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {template.access.map((item) => (
+                  <span key={item} className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-white/70">
+                    {item}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </PortalPanel>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <PortalPanel>

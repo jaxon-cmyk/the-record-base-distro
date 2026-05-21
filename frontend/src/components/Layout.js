@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { adminAPI, notificationsAPI } from '../lib/api';
+import { adminAPI, labelSiteAPI, notificationsAPI, paymentsAPI } from '../lib/api';
 import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './ProtectedRoute';
 import { Badge } from './ui/badge';
 import { 
@@ -31,9 +31,8 @@ import {
 import { AnnouncementBanner } from './AnnouncementBanner';
 import TrialOfferBanner from './TrialOfferBanner';
 import { SiteFooter } from './SiteFooter';
-import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasTeamAccess } from '../lib/entitlements';
+import { getEffectivePlan, hasArtistRosterAccess as canAccessRoster, hasEnterprisePortalAccess, hasTeamAccess } from '../lib/entitlements';
 import { getBackendBaseUrl } from '../lib/backendUrl';
-import { paymentsAPI } from '../lib/api';
 import { toast } from './ui/sonner';
 import { SUPPORT_CENTER_URL } from '../lib/support';
 
@@ -156,8 +155,10 @@ export function Layout({ children }) {
   const [notificationsLastLoadedAt, setNotificationsLastLoadedAt] = useState(() => notificationsCache.loadedAt);
   const [markingAllNotifications, setMarkingAllNotifications] = useState(false);
   const [startingTrial, setStartingTrial] = useState(false);
+  const [enterpriseBrandProfile, setEnterpriseBrandProfile] = useState(null);
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
   const notificationsUserKey = user ? String(user._id || user.id || user.email || '') : '';
+  const isEnterpriseAccount = !isAdminHost && hasEnterprisePortalAccess(user);
 
   const isAdmin = user && ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role);
   const visibleAdminNavItems = adminNavItems.filter((item) => item.roles.includes(user?.role));
@@ -186,6 +187,31 @@ export function Layout({ children }) {
       || Boolean(user?.enterprise_partner)
     )
   );
+  const enterpriseBrandName = isEnterpriseAccount
+    ? enterpriseBrandProfile?.label_name || user?.label_name || user?.artist_name || user?.name || 'Enterprise Portal'
+    : 'The Record Base';
+  const enterpriseBrandLogo = isEnterpriseAccount ? buildManagedImageUrl(enterpriseBrandProfile?.logo_url || '') : '';
+  const logoTarget = isEnterpriseAccount ? '/overview' : '/';
+
+  useEffect(() => {
+    if (!isEnterpriseAccount) {
+      setEnterpriseBrandProfile(null);
+      return undefined;
+    }
+
+    let active = true;
+    labelSiteAPI.getMine()
+      .then(({ data }) => {
+        if (active) setEnterpriseBrandProfile(data || null);
+      })
+      .catch(() => {
+        if (active) setEnterpriseBrandProfile(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isEnterpriseAccount, user?.id, user?.label_name, user?.team_id]);
 
   useEffect(() => {
     if (!isAdminHost || typeof document === 'undefined') return undefined;
@@ -576,12 +602,16 @@ export function Layout({ children }) {
         <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between h-16 gap-4">
             {/* Logo */}
-            <Link to="/" className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3" data-testid="logo-link">
-              <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
-                <Music className="w-5 h-5 text-white" />
-              </div>
+            <Link to={logoTarget} className="flex items-center gap-2 shrink-0 whitespace-nowrap mr-3" data-testid="logo-link">
+              {enterpriseBrandLogo ? (
+                <img src={enterpriseBrandLogo} alt={enterpriseBrandName} className="h-9 w-9 shrink-0 rounded bg-white object-contain p-1" />
+              ) : (
+                <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center shrink-0">
+                  <Music className="w-5 h-5 text-white" />
+                </div>
+              )}
               <span className="font-unbounded font-bold text-white text-base xl:text-lg hidden xl:block whitespace-nowrap leading-none">
-                The Record Base
+                {enterpriseBrandName}
               </span>
             </Link>
 
