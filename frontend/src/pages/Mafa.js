@@ -105,13 +105,14 @@ function LogoTile({ item, fallbackIcon: Icon }) {
 }
 
 function PersonTile({ item }) {
+  const affiliatedCompany = item.company_name || 'The Record Base';
   return (
-    <article className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-white/10 bg-black/45 p-6 text-center transition-colors hover:border-[#0070f3]/55 hover:bg-[#07111f]">
+    <article className="flex min-h-[380px] flex-col items-center justify-center rounded-xl border border-white/10 bg-black/45 p-8 text-center transition-colors hover:border-[#0070f3]/55 hover:bg-[#07111f]">
       {item.image_url && (
-        <img src={item.image_url} alt="" className="mb-7 h-28 w-28 rounded-2xl object-cover grayscale" />
+        <img src={item.image_url} alt="" className="mb-8 h-40 w-40 rounded-2xl object-cover grayscale" />
       )}
       <h3 className="max-w-[260px] text-2xl font-black leading-tight text-white">{item.name}</h3>
-      {item.company_name && <p className="mt-3 text-sm font-black uppercase tracking-[0.18em] text-[#9bb8ff]">{item.company_name}</p>}
+      <p className="mt-3 text-sm font-black uppercase tracking-[0.18em] text-[#9bb8ff]">{affiliatedCompany}</p>
       <p className="mt-4 text-sm font-black uppercase tracking-[0.18em] text-white">{item.title || item.category}</p>
       {item.category && item.title && <p className="mt-3 text-xs font-bold uppercase tracking-[0.18em] text-gray-500">{String(item.category).replace(/_/g, ' ')}</p>}
       {item.description && <p className="mt-5 max-w-[280px] text-sm leading-6 text-gray-500">{item.description}</p>}
