@@ -19841,6 +19841,14 @@ class DeveloperApiKeyGrantRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class DeveloperApiKeyCreate(BaseModel):
+    name: Optional[str] = None
+    mode: str = "test"
+    scopes: List[str] = Field(default_factory=lambda: list(DEVELOPER_API_DEFAULT_SCOPES))
+    project_name: Optional[str] = None
+    notes: Optional[str] = None
+
+
 class DeveloperApiKeyRevokeRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -19867,6 +19875,36 @@ def create_developer_api_key(mode: str) -> str:
 
 def hash_developer_api_key(raw_key: str) -> str:
     return hmac.new(get_jwt_secret().encode("utf-8"), raw_key.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+async def get_developer_api_key_from_request(request: Request, required_scopes: Optional[List[str]] = None) -> dict:
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    raw_key = ""
+    if auth_header.lower().startswith("bearer "):
+        raw_key = auth_header[7:].strip()
+    if not raw_key:
+        raw_key = (request.headers.get("X-API-Key") or request.headers.get("X-Api-Key") or "").strip()
+    if not raw_key:
+        raise HTTPException(status_code=401, detail="API key required")
+
+    key_doc = await db.developer_api_keys.find_one({
+        "key_hash": hash_developer_api_key(raw_key),
+        "status": "active",
+    }, {"_id": 0})
+    if not key_doc:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
+    required = normalize_developer_api_scopes(required_scopes) if required_scopes else []
+    granted = set(key_doc.get("scopes") or [])
+    missing = [scope for scope in required if scope not in granted]
+    if missing:
+        raise HTTPException(status_code=403, detail=f"API key is missing required scope: {missing[0]}")
+
+    await db.developer_api_keys.update_one(
+        {"id": key_doc.get("id")},
+        {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return key_doc
 
 
 def serialize_developer_application(application: dict) -> dict:
@@ -23032,6 +23070,105 @@ async def create_developer_application(application: DeveloperApplicationCreate, 
     }
     await db.developer_applications.insert_one(doc)
     return {"message": "Developer access request submitted", "application": serialize_developer_application(doc)}
+
+
+@api_router.get("/developer/me")
+async def get_my_developer_account(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    ownership_query = {
+        "$or": [
+            {"user_id": user_id},
+            {"contact_email": user_email},
+        ]
+    }
+    applications = await db.developer_applications.find(ownership_query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    keys = await db.developer_api_keys.find(ownership_query, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(100)
+    return {
+        "account": {
+            "user_id": user_id,
+            "email": user_email,
+            "name": user.get("name") or user.get("artist_name") or user_email,
+        },
+        "applications": [serialize_developer_application(app) for app in applications],
+        "api_keys": [serialize_developer_api_key(key) for key in keys],
+        "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
+        "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
+    }
+
+
+@api_router.post("/developer/keys")
+async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    if not user_id or not user_email:
+        raise HTTPException(status_code=403, detail="Developer keys require a complete signed-in account")
+
+    mode = normalize_developer_api_mode(payload.mode)
+    scopes = normalize_developer_api_scopes(payload.scopes)
+    active_key_count = await db.developer_api_keys.count_documents({
+        "$or": [{"user_id": user_id}, {"contact_email": user_email}],
+        "status": "active",
+    })
+    if active_key_count >= 10:
+        raise HTTPException(status_code=400, detail="You can have up to 10 active API keys. Revoke an old key before creating another.")
+
+    raw_key = create_developer_api_key(mode)
+    now = datetime.now(timezone.utc).isoformat()
+    key_name = (payload.name or payload.project_name or "Developer API Key").strip() or "Developer API Key"
+    project_name = (payload.project_name or key_name).strip() or key_name
+    key_doc = {
+        "id": str(uuid.uuid4()),
+        "application_id": None,
+        "user_id": user_id,
+        "contact_email": user_email,
+        "contact_name": user.get("name") or user.get("artist_name") or user_email,
+        "project_name": project_name,
+        "name": key_name,
+        "prefix": raw_key[:20],
+        "key_hash": hash_developer_api_key(raw_key),
+        "mode": mode,
+        "scopes": scopes,
+        "status": "active",
+        "created_at": now,
+        "created_by": user_id,
+        "last_used_at": None,
+        "notes": (payload.notes or "").strip() or None,
+        "self_serve": True,
+    }
+    await db.developer_api_keys.insert_one(key_doc)
+    return {
+        "message": "Developer API key created. Save this key now; it will not be shown again.",
+        "api_key": {**serialize_developer_api_key(key_doc), "key": raw_key},
+    }
+
+
+@api_router.post("/developer/keys/{key_id}/revoke")
+async def revoke_my_developer_api_key(key_id: str, payload: DeveloperApiKeyRevokeRequest, request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    existing = await db.developer_api_keys.find_one({
+        "id": key_id,
+        "$or": [{"user_id": user_id}, {"contact_email": user_email}],
+    }, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Developer API key not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.developer_api_keys.update_one(
+        {"id": key_id},
+        {"$set": {
+            "status": "revoked",
+            "revoked_at": now,
+            "revoked_by": user_id,
+            "revocation_reason": (payload.reason or "").strip() or "Revoked by account owner",
+        }},
+    )
+    updated = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0, "key_hash": 0})
+    return {"message": "Developer API key revoked", "api_key": serialize_developer_api_key(updated)}
 
 
 # Careers

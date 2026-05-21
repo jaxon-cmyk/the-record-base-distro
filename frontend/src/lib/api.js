@@ -162,6 +162,9 @@ export const partnerAPI = {
 
 export const developerAPI = {
   apply: (data) => api.post('/developer/apply', data),
+  getAccount: () => api.get('/developer/me'),
+  createKey: (data) => api.post('/developer/keys', data),
+  revokeKey: (keyId, data = {}) => api.post(`/developer/keys/${keyId}/revoke`, data),
 };
 
 export const planInquiryAPI = {
