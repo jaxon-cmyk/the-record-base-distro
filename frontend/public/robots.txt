@@ -8,10 +8,15 @@ Disallow: /invite/
 Disallow: /accept-invite
 Disallow: /payment/
 Disallow: /onboarding/
+Disallow: /admin
+Disallow: /dummy-store
 Disallow: /dashboard
 Disallow: /upload
+Disallow: /upload/bulk
+Disallow: /enterprise/
 Disallow: /music
 Disallow: /videos
+Disallow: /videos/channel/create
 Disallow: /overview
 Disallow: /catalog
 Disallow: /video-network
@@ -21,8 +26,15 @@ Disallow: /oac-request
 Disallow: /bank
 Disallow: /billing
 Disallow: /account
+Disallow: /account-standing
 Disallow: /tools
+Disallow: /content-id
 Disallow: /fans
+Disallow: /team
+Disallow: /website
+Disallow: /artist-site
+Disallow: /verification/
+Disallow: /cmgadmin
 Disallow: /support/new
 Disallow: /support/tickets/
 

@@ -137,12 +137,81 @@ import AdminNeedsAttention from "./pages/admin/NeedsAttention";
 const AdminArtistAwards = lazy(() => import("./pages/admin/ArtistAwards"));
 import AdminAwardWall from "./pages/admin/AwardWall";
 
+const NOINDEX_EXACT_PATHS = new Set([
+  '/login',
+  '/signup',
+  '/forgot-password',
+  '/reset-password',
+  '/accept-invite',
+  '/dashboard',
+  '/music',
+  '/videos',
+  '/bank',
+  '/billing',
+  '/account',
+  '/account-standing',
+  '/awards',
+  '/tools',
+  '/content-id',
+  '/fans',
+  '/team',
+  '/overview',
+  '/catalog',
+  '/video-network',
+  '/vevo',
+  '/finance',
+  '/oac-request',
+  '/website',
+  '/artist-site',
+  '/cmgadmin',
+  '/dummy-store',
+]);
+
+const NOINDEX_PATH_PREFIXES = [
+  '/admin',
+  '/invite/',
+  '/payment/',
+  '/onboarding/',
+  '/upload',
+  '/enterprise/',
+  '/videos/channel/create',
+  '/support/new',
+  '/support/tickets/',
+  '/verification/',
+  '/music/',
+];
+
+function upsertRobotsMeta(content) {
+  let element = document.querySelector('meta[name="robots"]');
+  if (!element) {
+    element = document.createElement('meta');
+    element.setAttribute('name', 'robots');
+    document.head.appendChild(element);
+  }
+  element.setAttribute('content', content);
+}
+
 function ScrollToTop() {
   const location = useLocation();
 
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname, location.search]);
+
+  return null;
+}
+
+function RouteSeoPolicy() {
+  const location = useLocation();
+
+  useEffect(() => {
+    const path = location.pathname || '/';
+    const shouldNoindex =
+      NOINDEX_EXACT_PATHS.has(path) ||
+      NOINDEX_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix));
+
+    upsertRobotsMeta(shouldNoindex ? 'noindex, nofollow' : 'index, follow');
+  }, [location.pathname]);
 
   return null;
 }
@@ -320,6 +389,7 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <ScrollToTop />
+        <RouteSeoPolicy />
         <HostGate>
           <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>

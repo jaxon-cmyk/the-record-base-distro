@@ -41,6 +41,7 @@ export default function SupportNewTicket() {
     title: 'Start a Support Ticket | The Record Base',
     description: 'Open a guided TRB support ticket for release review, store rejection, payout, Content ID, migration, and account help.',
     canonicalPath: '/support/new',
+    noindex: true,
   });
 
   useEffect(() => {

@@ -16,6 +16,7 @@ import {
   CreditCard,
   DollarSign,
   AlertTriangle,
+  CheckCircle2,
   Disc,
   FileVideo,
   Globe,
@@ -234,7 +235,7 @@ function SectionHeader({ eyebrow, title, body, action }) {
   return (
     <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div className="max-w-3xl">
-        <p className="text-[11px] uppercase tracking-[0.36em] text-[#bdbdbd]">{eyebrow}</p>
+        <p className="text-[11px] uppercase tracking-[0.36em] text-[#66a8ff]">{eyebrow}</p>
         <h2 className="mt-2 font-unbounded text-2xl text-white sm:text-3xl">{title}</h2>
         <p className="mt-3 text-sm leading-6 text-white/62">{body}</p>
       </div>
@@ -298,11 +299,11 @@ function VevoSubmissionModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl border-[#1f1f1f] bg-[#0a0a0a] p-0 text-white">
-        <div className="border-b border-[#1f1f1f] px-6 py-5">
+      <DialogContent className="max-w-4xl border-white/10 bg-surface p-0 text-white">
+        <div className="border-b border-white/10 px-6 py-5">
           <DialogHeader className="space-y-3 text-left">
             <div>
-              <p className="text-[11px] uppercase tracking-[0.36em] text-[#bdbdbd]">New Submission</p>
+              <p className="text-[11px] uppercase tracking-[0.36em] text-[#66a8ff]">New Submission</p>
               <DialogTitle className="mt-2 font-unbounded text-2xl text-white">TRB Video Intake</DialogTitle>
             </div>
             <p className="max-w-3xl text-sm leading-6 text-white/60">
@@ -312,7 +313,7 @@ function VevoSubmissionModal({
         </div>
 
         <div className="grid gap-0 lg:grid-cols-[280px_1fr]">
-          <div className="border-b border-[#1f1f1f] bg-black/70 px-6 py-6 lg:border-b-0 lg:border-r">
+          <div className="border-b border-white/10 bg-black/70 px-6 py-6 lg:border-b-0 lg:border-r">
             <div className="space-y-3">
               {vevoSteps.map((item, index) => {
                 const active = step === item.id;
@@ -332,7 +333,7 @@ function VevoSubmissionModal({
                     <span
                       className={cn(
                         'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold',
-                        active ? 'border-white/20 bg-white text-black' : 'border-white/10 bg-black/70 text-white/70',
+                        active ? 'border-white/20 bg-[#0070f3] text-white' : 'border-white/10 bg-black/70 text-white/70',
                       )}
                     >
                       {complete && !active ? '✓' : index + 1}
@@ -350,7 +351,7 @@ function VevoSubmissionModal({
           <div className="max-h-[calc(100vh-160px)] overflow-y-auto px-6 py-6">
             <div className="mb-4 flex items-center justify-between">
               <div>
-                <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Step {currentStep.id}</p>
+                <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Step {currentStep.id}</p>
                 <h3 className="mt-1 font-unbounded text-xl text-white">{currentStep.label}</h3>
               </div>
               <Badge className="border-white/10 bg-white/[0.05] text-white/70">
@@ -367,7 +368,7 @@ function VevoSubmissionModal({
                     value={form.title}
                     onChange={updateField('title')}
                     placeholder="Midnight Session"
-                    className="mt-2 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                    className="mt-2 border-white/10 bg-black/70 text-white placeholder:text-white/30"
                   />
                 </div>
                 <div>
@@ -376,7 +377,7 @@ function VevoSubmissionModal({
                     value={form.isrc}
                     onChange={updateField('isrc')}
                     placeholder="US-TRB-26-00041"
-                    className="mt-2 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                    className="mt-2 border-white/10 bg-black/70 text-white placeholder:text-white/30"
                   />
                 </div>
                 <div>
@@ -385,7 +386,7 @@ function VevoSubmissionModal({
                     value={form.artist}
                     onChange={updateField('artist')}
                     placeholder="The Record Base Collective"
-                    className="mt-2 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                    className="mt-2 border-white/10 bg-black/70 text-white placeholder:text-white/30"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -394,7 +395,7 @@ function VevoSubmissionModal({
                     value={form.channelReference}
                     onChange={updateField('channelReference')}
                     placeholder="Optional: approved channel ID or topic link"
-                    className="mt-2 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                    className="mt-2 border-white/10 bg-black/70 text-white placeholder:text-white/30"
                   />
                   <p className="mt-2 text-xs leading-5 text-white/45">
                     If you are using an approved channel, drop the ID or URL here. If not, the request stays queued for review.
@@ -423,9 +424,9 @@ function VevoSubmissionModal({
                 <div className="rounded-3xl border border-white/10 bg-black/60 p-5">
                   <p className="text-xs uppercase tracking-[0.25em] text-white/55">Delivery Notes</p>
                   <ul className="mt-4 space-y-2 text-sm leading-6 text-white/65">
-                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> The enterprise intake flow keeps metadata, assets, and approvals inside this portal.</li>
-                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> If you already have a draft, you can come back here and continue later.</li>
-                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#c0c0c0]" /> The final review step keeps the submission inside the enterprise workflow.</li>
+                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#0070f3]" /> The enterprise intake flow keeps metadata, assets, and approvals inside this portal.</li>
+                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#0070f3]" /> If you already have a draft, you can come back here and continue later.</li>
+                    <li className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#0070f3]" /> The final review step keeps the submission inside the enterprise workflow.</li>
                   </ul>
                 </div>
               </div>
@@ -503,7 +504,7 @@ function VevoSubmissionModal({
           </div>
         </div>
 
-        <div className="border-t border-[#1f1f1f] px-6 py-4">
+        <div className="border-t border-white/10 px-6 py-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs uppercase tracking-[0.28em] text-white/45">
               {step} / {vevoSteps.length}
@@ -522,7 +523,7 @@ function VevoSubmissionModal({
                 <Button
                   type="button"
                   onClick={() => setStep(Math.min(4, step + 1))}
-                  className="bg-white text-black hover:bg-[#c0c0c0]"
+                  className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                 >
                   Continue
                 </Button>
@@ -531,7 +532,7 @@ function VevoSubmissionModal({
                   type="button"
                   onClick={onSubmit}
                   disabled={submitting}
-                  className="bg-white text-black hover:bg-[#c0c0c0]"
+                  className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                 >
                   {submitting ? (
                     <>
@@ -592,6 +593,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
   const currentSection = sectionMeta[section] ? section : 'overview';
   const portalLabelName = user?.label_name || user?.artist_name || 'Enterprise Portal';
+  const welcomeName = user?.artist_name || user?.name || portalLabelName;
 
   const loadData = async (showLoading = false) => {
     if (showLoading) {
@@ -1002,6 +1004,52 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
   const overviewContent = (
     <div className="space-y-6">
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+        className="overflow-hidden rounded-lg border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.2),rgba(12,12,12,0.96)_62%)]"
+      >
+        <div className="grid gap-6 p-6 lg:grid-cols-[1fr_auto] lg:items-center">
+          <div className="max-w-3xl">
+            <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Welcome back</p>
+            <h2 className="mt-3 font-unbounded text-2xl font-bold text-white sm:text-3xl">
+              Hello, {welcomeName}
+            </h2>
+            <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-300 sm:text-base">
+              Everything from the regular dashboard is here for your enterprise workspace: uploads, catalog health, TRB Video, artists, team seats, branding, finance, compliance, and support.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:min-w-[420px]">
+            <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              <Link to="/enterprise/upload?mode=music">
+                <Music className="mr-2 h-4 w-4" />
+                Upload Music
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="border-white/10 text-white hover:bg-white/5">
+              <Link to="/enterprise/upload?mode=video">
+                <Video className="mr-2 h-4 w-4" />
+                Open TRB Video
+              </Link>
+            </Button>
+          </div>
+        </div>
+        <div className="grid border-t border-white/10 sm:grid-cols-4">
+          {[
+            { label: 'Catalog', value: `${liveAssets} assets` },
+            { label: 'Artists', value: `${groupedCatalogArtists.length} rostered` },
+            { label: 'Team', value: `${activeMembers}/${teamSeatCap || 'Unset'} seats` },
+            { label: 'Wallet', value: formatMoney(stats?.wallet_balance ?? bankSummary?.wallet_balance ?? bankSummary?.bank_balance ?? 0) },
+          ].map((item) => (
+            <div key={item.label} className="border-t border-white/10 px-5 py-4 sm:border-l sm:border-t-0 first:sm:border-l-0">
+              <p className="text-xs uppercase tracking-[0.18em] text-gray-500">{item.label}</p>
+              <p className="mt-2 font-unbounded text-lg text-white">{item.value}</p>
+            </div>
+          ))}
+        </div>
+      </motion.div>
+
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard
           label="Total Net Revenue"
@@ -1015,16 +1063,16 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           value={String(liveAssets)}
           helper={`${totalTracks} tracks and ${totalVideos} videos currently represented.`}
           icon={FileVideo}
-          tone="text-[#c0c0c0]"
+          tone="text-[#66a8ff]"
         />
         <MetricCard
           label="Roster Artists"
           value={String(groupedCatalogArtists.length)}
           helper="Artists currently represented inside this portal."
           icon={Users}
-          tone="text-[#c0c0c0]"
+          tone="text-[#66a8ff]"
         />
-        <Card className="border-[#1f1f1f] bg-[#0a0a0a] text-white">
+        <Card className="border-white/10 bg-surface text-white">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-white/60">
               <BadgeCheck className="h-4 w-4 text-emerald-300" />
@@ -1053,7 +1101,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </p>
           </div>
           <div className="grid gap-2 sm:grid-cols-5 lg:min-w-[680px]">
-            <Button asChild className="justify-start bg-white text-black hover:bg-[#c0c0c0]">
+            <Button asChild className="justify-start bg-[#0070f3] text-white hover:bg-[#328bf6]">
               <Link to="/enterprise/upload">
                 <UploadCloud className="mr-2 h-4 w-4" />
                 Upload
@@ -1166,10 +1214,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
       <div className="grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
         <PortalPanel className="overflow-hidden">
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
+          <div className="border-b border-white/10 px-6 py-5">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">30 Day Trend</p>
+                <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">30 Day Trend</p>
                 <h3 className="mt-2 font-unbounded text-xl text-white">Streams and revenue movement</h3>
               </div>
               <Badge className="border-white/10 bg-white/[0.04] text-white/70">Last 30 days</Badge>
@@ -1180,8 +1228,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               <AreaChart data={chartData}>
                 <defs>
                   <linearGradient id="portalRevenueGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#c0c0c0" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#c0c0c0" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#0070f3" stopOpacity={0.34} />
+                    <stop offset="95%" stopColor="#0070f3" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#222" vertical={false} />
@@ -1195,17 +1243,17 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                     boxShadow: '0 30px 80px rgba(0,0,0,0.45)',
                   }}
                   labelStyle={{ color: '#fff', fontWeight: 700, marginBottom: 4 }}
-                  itemStyle={{ color: '#c0c0c0' }}
+                  itemStyle={{ color: '#66a8ff' }}
                   formatter={(value) => [formatMoney(value), 'Revenue']}
                 />
                 <Area
                   type="monotone"
                   dataKey="earnings"
-                  stroke="#c0c0c0"
+                  stroke="#0070f3"
                   strokeWidth={2.25}
                   fill="url(#portalRevenueGradient)"
-                  dot={{ fill: '#c0c0c0', strokeWidth: 0, r: 3 }}
-                  activeDot={{ r: 6, fill: '#ffffff', stroke: '#c0c0c0', strokeWidth: 2 }}
+                  dot={{ fill: '#66a8ff', strokeWidth: 0, r: 3 }}
+                  activeDot={{ r: 6, fill: '#ffffff', stroke: '#0070f3', strokeWidth: 2 }}
                 />
               </AreaChart>
             </StableResponsiveContainer>
@@ -1214,16 +1262,16 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
         <div className="space-y-4">
           <PortalPanel>
-            <div className="border-b border-[#1f1f1f] px-5 py-4">
-              <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Portal Health</p>
+            <div className="border-b border-white/10 px-5 py-4">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Portal Health</p>
             </div>
             <div className="space-y-4 px-5 py-4">
-              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                 <p className="text-xs uppercase tracking-[0.22em] text-white/45">Pending Review</p>
                 <p className="mt-2 text-2xl font-semibold text-white">{stats?.pending_releases ?? recentSubmissions.filter((row) => row.status !== 'Live').length}</p>
                 <p className="mt-2 text-sm text-white/55">Current items waiting on delivery or approval.</p>
               </div>
-              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                 <p className="text-xs uppercase tracking-[0.22em] text-white/45">Team Seats</p>
                 <p className="mt-2 text-2xl font-semibold text-white">
                   {activeMembers}/{teamSeatCap || 'Unset'}
@@ -1236,11 +1284,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </PortalPanel>
 
           <PortalPanel>
-            <div className="border-b border-[#1f1f1f] px-5 py-4">
-              <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Quick Links</p>
+            <div className="border-b border-white/10 px-5 py-4">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Quick Links</p>
             </div>
             <div className="grid gap-3 px-5 py-4">
-              <Button asChild className="justify-start border border-white/10 bg-white text-black hover:bg-[#c0c0c0]">
+              <Button asChild className="justify-start border border-[#0070f3]/40 bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 <Link to="/enterprise/upload">
                   <UploadCloud className="mr-2 h-4 w-4" />
                   Open Enterprise Upload
@@ -1259,13 +1307,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
       {canManageLabelBranding && (
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Label Branding</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Label Branding</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Keep the label name consistent</h3>
           </div>
           <div className="grid gap-6 px-6 py-5 lg:grid-cols-[0.95fr_1.05fr]">
             <div className="space-y-4">
-              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                 <p className="text-xs uppercase tracking-[0.24em] text-white/45">Current Label</p>
                 <p className="mt-2 text-xl font-semibold text-white">{user?.label_name || 'No label name set yet'}</p>
                 <p className="mt-2 text-sm leading-6 text-white/60">
@@ -1280,13 +1328,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                     value={labelName}
                     onChange={(e) => setLabelName(e.target.value)}
                     placeholder="Enter your label name"
-                    className="mt-1 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                    className="mt-1 border-white/10 bg-surface-elevated text-white placeholder:text-white/30"
                   />
                 </div>
                 <Button
                   type="submit"
                   disabled={labelSaving || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
-                  className="bg-white text-black hover:bg-[#c0c0c0]"
+                  className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                 >
                   {labelSaving ? (
                     <>
@@ -1307,7 +1355,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
 
             <div className="space-y-4">
-              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                 <p className="text-xs uppercase tracking-[0.24em] text-white/45">Compliance Status</p>
                 {hasW9 ? (
                   <div className="mt-3 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4">
@@ -1326,12 +1374,12 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                         type="file"
                         accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                         onChange={(event) => setComplianceFile(event.target.files?.[0] || null)}
-                        className="border-[#1f1f1f] bg-black/70 text-white"
+                        className="border-white/10 bg-surface-elevated text-white"
                       />
                       <Button
                         type="submit"
                         disabled={!complianceFile || complianceSaving}
-                        className="bg-white text-black hover:bg-[#c0c0c0]"
+                        className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                       >
                         {complianceSaving ? 'Uploading...' : 'Upload W-9'}
                       </Button>
@@ -1346,7 +1394,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 )}
               </div>
 
-              <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
+              <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
                 <p className="text-xs uppercase tracking-[0.24em] text-white/45">Release Codes</p>
                 {fingerprintRelease ? (
                   <div className="mt-3 space-y-4">
@@ -1685,7 +1733,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         className="rounded-lg border border-white/10 bg-surface p-6"
       >
         <h2 className="mb-4 font-unbounded font-semibold text-white">Quick actions</h2>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
           <Link to="/enterprise/upload">
             <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
               <Music className="mr-2 h-4 w-4 text-[#0070f3]" />
@@ -1700,8 +1748,38 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </Link>
           <Link to="/video-network">
             <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
-              <Video className="mr-2 h-4 w-4 text-amber-300" />
+              <Video className="mr-2 h-4 w-4 text-[#0070f3]" />
               TRB Video
+            </Button>
+          </Link>
+          <Link to="/content-id">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <ShieldCheck className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Content ID
+            </Button>
+          </Link>
+          <Link to="/fans">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <Radio className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Fans
+            </Button>
+          </Link>
+          <Link to="/awards">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <BadgeCheck className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Awards
+            </Button>
+          </Link>
+          <Link to="/finance">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <DollarSign className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Finance
+            </Button>
+          </Link>
+          <Link to="/bank">
+            <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+              <Wallet className="mr-2 h-4 w-4 text-[#0070f3]" />
+              Bank
             </Button>
           </Link>
           <Link to="/tools">
@@ -1720,14 +1798,14 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       </motion.div>
 
       <PortalPanel>
-        <div className="border-b border-[#1f1f1f] px-6 py-5">
-          <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Recent Submissions</p>
+        <div className="border-b border-white/10 px-6 py-5">
+          <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Recent Submissions</p>
           <h3 className="mt-2 font-unbounded text-xl text-white">Queue of the last five uploads</h3>
         </div>
         <div className="p-0">
           <Table>
             <TableHeader>
-              <TableRow className="border-[#1f1f1f] hover:bg-transparent">
+              <TableRow className="border-white/10 hover:bg-transparent">
                 <TableHead className="pl-6 text-white/50">Release</TableHead>
                 <TableHead className="text-white/50">Type</TableHead>
                 <TableHead className="text-white/50">Submitted</TableHead>
@@ -1736,13 +1814,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </TableHeader>
             <TableBody>
               {recentSubmissions.length === 0 ? (
-                <TableRow className="border-[#1f1f1f]">
+                <TableRow className="border-white/10">
                   <TableCell colSpan={4} className="py-16 text-center text-white/50">
                     No submissions are available yet.
                   </TableCell>
                 </TableRow>
               ) : recentSubmissions.map((row) => (
-                <TableRow key={row.id} className="border-[#1f1f1f] hover:bg-white/[0.03]">
+                <TableRow key={row.id} className="border-white/10 hover:bg-white/[0.03]">
                   <TableCell className="pl-6">
                     <div className="font-medium text-white">{row.title}</div>
                     <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">{row.artist}</div>
@@ -1768,7 +1846,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         title={sectionTitle}
         body={sectionSubtitle}
         action={(
-          <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
+          <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
             <Link to="/enterprise/upload">
               <UploadCloud className="mr-2 h-4 w-4" />
               Open Enterprise Upload
@@ -1778,16 +1856,16 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       />
 
       <div className="grid gap-4 xl:grid-cols-4">
-        <MetricCard label="All Releases" value={String(releases.length)} helper="Total items in the portal catalog." icon={Music2} tone="text-[#c0c0c0]" />
-        <MetricCard label="Audio Tracks" value={String(totalTracks)} helper="Tracks represented across the catalog." icon={Music2} tone="text-[#c0c0c0]" />
-        <MetricCard label="Video Items" value={String(totalVideos)} helper="Music videos and TRB-ready assets." icon={FileVideo} tone="text-[#c0c0c0]" />
-        <MetricCard label="Roster Artists" value={String(groupedCatalogArtists.length)} helper="Artists represented across the enterprise catalog." icon={Users} tone="text-[#c0c0c0]" />
+        <MetricCard label="All Releases" value={String(releases.length)} helper="Total items in the portal catalog." icon={Music2} tone="text-[#66a8ff]" />
+        <MetricCard label="Audio Tracks" value={String(totalTracks)} helper="Tracks represented across the catalog." icon={Music2} tone="text-[#66a8ff]" />
+        <MetricCard label="Video Items" value={String(totalVideos)} helper="Music videos and TRB-ready assets." icon={FileVideo} tone="text-[#66a8ff]" />
+        <MetricCard label="Roster Artists" value={String(groupedCatalogArtists.length)} helper="Artists represented across the enterprise catalog." icon={Users} tone="text-[#66a8ff]" />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[0.95fr_1.05fr]">
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Enterprise Standard</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Enterprise Standard</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Enterprise release intake</h3>
           </div>
           <div className="space-y-4 px-6 py-5">
@@ -1798,7 +1876,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
+              <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 <Link to="/enterprise/upload">
                   <UploadCloud className="mr-2 h-4 w-4" />
                   Open Enterprise Upload
@@ -1818,18 +1896,18 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         </PortalPanel>
 
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Artist Split</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Artist Split</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Catalog by artist</h3>
           </div>
           <div className="space-y-4 px-6 py-5">
             {groupedCatalogArtists.length === 0 ? (
-              <div className="rounded-3xl border border-[#1f1f1f] bg-black/40 px-6 py-16 text-center text-white/50">
+              <div className="rounded-3xl border border-white/10 bg-black/40 px-6 py-16 text-center text-white/50">
                 No catalog items yet.
               </div>
             ) : groupedCatalogArtists.map((group) => (
-              <div key={group.artist_name} className="rounded-3xl border border-[#1f1f1f] bg-black/40">
-                <div className="flex flex-col gap-3 border-b border-[#1f1f1f] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div key={group.artist_name} className="rounded-3xl border border-white/10 bg-black/40">
+                <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h4 className="font-unbounded text-lg text-white">{group.artist_name}</h4>
                     <p className="mt-1 text-xs uppercase tracking-[0.18em] text-white/40">
@@ -1840,7 +1918,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 <div className="overflow-hidden">
                   <Table>
                     <TableHeader>
-                      <TableRow className="border-[#1f1f1f] hover:bg-transparent">
+                      <TableRow className="border-white/10 hover:bg-transparent">
                         <TableHead className="pl-5 text-white/50">Release</TableHead>
                         <TableHead className="text-white/50">Type</TableHead>
                         <TableHead className="text-white/50">Tracks</TableHead>
@@ -1853,7 +1931,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                       {group.releases.map((release) => {
                         const status = deriveQueueStatus(release);
                         return (
-                          <TableRow key={`${group.artist_name}-${release.id}`} className="border-[#1f1f1f] hover:bg-white/[0.03]">
+                          <TableRow key={`${group.artist_name}-${release.id}`} className="border-white/10 hover:bg-white/[0.03]">
                             <TableCell className="pl-5">
                               <div className="font-medium text-white">{release.title || 'Untitled Release'}</div>
                               <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">
@@ -1890,7 +1968,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         title={sectionTitle}
         body={sectionSubtitle}
         action={(
-          <Button onClick={() => setVevoModalOpen(true)} className="bg-white text-black hover:bg-[#c0c0c0]">
+          <Button onClick={() => setVevoModalOpen(true)} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
             <Plus className="mr-2 h-4 w-4" />
             New Submission
           </Button>
@@ -1898,7 +1976,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       />
 
       <div className="grid gap-4 xl:grid-cols-4">
-        <MetricCard label="Video Queue" value={String(videoReleases.length)} helper="Current video-focused releases in play." icon={FileVideo} tone="text-[#c0c0c0]" />
+        <MetricCard label="Video Queue" value={String(videoReleases.length)} helper="Current video-focused releases in play." icon={FileVideo} tone="text-[#66a8ff]" />
         <MetricCard label="Ready for Review" value={String(videoReleases.filter((release) => deriveQueueStatus(release) === 'Processing').length)} helper="Items waiting on assets or approval." icon={Clock3} tone="text-amber-300" />
         <MetricCard label="Action Required" value={String(videoReleases.filter((release) => deriveQueueStatus(release) === 'Action Required').length)} helper="Needs attention before delivery." icon={AlertTriangle} tone="text-red-300" />
         <MetricCard label="Verified Status" value={verifiedBadge} helper="Your current TRB video posture in the portal." icon={BadgeCheck} tone="text-emerald-300" />
@@ -1906,14 +1984,14 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Submission Queue</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Submission Queue</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Recent video deliveries</h3>
           </div>
           <div className="overflow-hidden">
             <Table>
               <TableHeader>
-                <TableRow className="border-[#1f1f1f] hover:bg-transparent">
+                <TableRow className="border-white/10 hover:bg-transparent">
                   <TableHead className="pl-6 text-white/50">Title</TableHead>
                   <TableHead className="text-white/50">ISRC</TableHead>
                   <TableHead className="text-white/50">Submitted</TableHead>
@@ -1923,11 +2001,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               </TableHeader>
               <TableBody>
                 {videoReleases.length === 0 ? (
-                  <TableRow className="border-[#1f1f1f]">
+                  <TableRow className="border-white/10">
                     <TableCell colSpan={5} className="py-16 text-center text-white/50">No video submissions yet.</TableCell>
                   </TableRow>
                 ) : videoReleases.map((release) => (
-                  <TableRow key={release.id} className="border-[#1f1f1f] hover:bg-white/[0.03]">
+                  <TableRow key={release.id} className="border-white/10 hover:bg-white/[0.03]">
                     <TableCell className="pl-6">
                       <div className="font-medium text-white">{release.title || 'Untitled Release'}</div>
                       <div className="mt-1 text-xs uppercase tracking-[0.18em] text-white/35">
@@ -1951,27 +2029,27 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
         <div className="space-y-4">
           <PortalPanel>
-            <div className="border-b border-[#1f1f1f] px-5 py-4">
-              <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Video Rules</p>
+            <div className="border-b border-white/10 px-5 py-4">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Video Rules</p>
             </div>
             <div className="space-y-4 px-5 py-4">
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
                 <div className="flex items-center gap-2">
-                  <Radio className="h-4 w-4 text-[#c0c0c0]" />
+                  <Radio className="h-4 w-4 text-[#66a8ff]" />
                   <p className="font-medium text-white">4K master required</p>
                 </div>
                 <p className="mt-2 text-sm leading-6 text-white/60">Upload the main video first, then the thumbnail or PR photo.</p>
               </div>
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
                 <div className="flex items-center gap-2">
-                  <ImageIcon className="h-4 w-4 text-[#c0c0c0]" />
+                  <ImageIcon className="h-4 w-4 text-[#66a8ff]" />
                   <p className="font-medium text-white">2400px asset target</p>
                 </div>
                 <p className="mt-2 text-sm leading-6 text-white/60">The thumbnail / PR photo should be the highest quality version you have on hand.</p>
               </div>
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
                 <div className="flex items-center gap-2">
-                  <CreditCard className="h-4 w-4 text-[#c0c0c0]" />
+                  <CreditCard className="h-4 w-4 text-[#66a8ff]" />
                   <p className="font-medium text-white">$40 review fee</p>
                 </div>
                 <p className="mt-2 text-sm leading-6 text-white/60">The final step keeps release review and payment inside the enterprise path.</p>
@@ -1979,7 +2057,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </div>
           </PortalPanel>
 
-          <Button onClick={() => setVevoModalOpen(true)} className="h-12 w-full bg-white text-black hover:bg-[#c0c0c0]">
+          <Button onClick={() => setVevoModalOpen(true)} className="h-12 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
             <Plus className="mr-2 h-4 w-4" />
             New Submission
           </Button>
@@ -2005,20 +2083,20 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       <div className="grid gap-4 xl:grid-cols-4">
         <MetricCard label="Bank Balance" value={formatMoney(bankSummary?.bank_balance ?? bankSummary?.wallet_balance ?? totalRevenue)} helper="Available funds in the portal bank." icon={Wallet} tone="text-emerald-300" />
         <MetricCard label="Pending Withdrawals" value={formatMoney(bankSummary?.pending_withdrawals ?? 0)} helper="Queued payout requests waiting to clear." icon={ArrowDownRight} tone="text-amber-300" />
-        <MetricCard label="Net Income" value={formatMoney(bankSummary?.net_income ?? totalRevenue)} helper="Net income from earnings and transactions." icon={ArrowUpRight} tone="text-[#c0c0c0]" />
-        <MetricCard label="Receipts" value={String((bankSummary?.transactions || bankSummary?.transaction_history || []).length)} helper="Recent transaction and receipt records." icon={ReceiptText} tone="text-[#c0c0c0]" />
+        <MetricCard label="Net Income" value={formatMoney(bankSummary?.net_income ?? totalRevenue)} helper="Net income from earnings and transactions." icon={ArrowUpRight} tone="text-[#66a8ff]" />
+        <MetricCard label="Receipts" value={String((bankSummary?.transactions || bankSummary?.transaction_history || []).length)} helper="Recent transaction and receipt records." icon={ReceiptText} tone="text-[#66a8ff]" />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1fr_0.95fr]">
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Ledger</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Ledger</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Recent financial activity</h3>
           </div>
           <div className="overflow-hidden">
             <Table>
               <TableHeader>
-                <TableRow className="border-[#1f1f1f] hover:bg-transparent">
+                <TableRow className="border-white/10 hover:bg-transparent">
                   <TableHead className="pl-6 text-white/50">Date</TableHead>
                   <TableHead className="text-white/50">Type</TableHead>
                   <TableHead className="text-white/50">Source</TableHead>
@@ -2027,11 +2105,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               </TableHeader>
               <TableBody>
                 {ledgerRows.length === 0 ? (
-                  <TableRow className="border-[#1f1f1f]">
+                  <TableRow className="border-white/10">
                     <TableCell colSpan={4} className="py-16 text-center text-white/50">No ledger entries available.</TableCell>
                   </TableRow>
                 ) : ledgerRows.map((row) => (
-                  <TableRow key={row.id} className="border-[#1f1f1f] hover:bg-white/[0.03]">
+                  <TableRow key={row.id} className="border-white/10 hover:bg-white/[0.03]">
                     <TableCell className="pl-6 text-white/70">{formatDateTime(row.date)}</TableCell>
                     <TableCell className="text-white/70">{row.kind}</TableCell>
                     <TableCell>
@@ -2049,8 +2127,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         </PortalPanel>
 
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-5 py-4">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Payout Profile</p>
+          <div className="border-b border-white/10 px-5 py-4">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Payout Profile</p>
           </div>
           <div className="space-y-4 px-5 py-4">
             <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
@@ -2083,7 +2161,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         title="Tools"
         body="Route YouTube official artist channel support and related requests straight into the review queue."
         action={(
-          <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-white text-black hover:bg-[#c0c0c0]">
+          <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
             {oacSubmitting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -2107,8 +2185,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Request Form</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Request Form</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Tools Request</h3>
           </div>
           <div className="space-y-4 px-6 py-5">
@@ -2116,7 +2194,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               <div className="sm:col-span-2">
                 <Label className="text-xs uppercase tracking-[0.25em] text-white/55">Release</Label>
                 <Select value={oacForm.releaseId} onValueChange={(value) => setOacForm((current) => ({ ...current, releaseId: value }))}>
-                  <SelectTrigger className="mt-2 border-[#1f1f1f] bg-black/70 text-white">
+                  <SelectTrigger className="mt-2 border-white/10 bg-black/70 text-white">
                     <SelectValue placeholder="Choose a release" />
                   </SelectTrigger>
                   <SelectContent>
@@ -2134,7 +2212,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   value={oacForm.channelId}
                   onChange={(event) => setOacForm((current) => ({ ...current, channelId: event.target.value }))}
                   placeholder="UC..."
-                  className="mt-2 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                  className="mt-2 border-white/10 bg-black/70 text-white placeholder:text-white/30"
                 />
               </div>
               <div>
@@ -2143,7 +2221,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   value={oacForm.topicLink}
                   onChange={(event) => setOacForm((current) => ({ ...current, topicLink: event.target.value }))}
                   placeholder="https://youtube.com/channel/..."
-                  className="mt-2 border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                  className="mt-2 border-white/10 bg-black/70 text-white placeholder:text-white/30"
                 />
               </div>
             </div>
@@ -2153,7 +2231,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                 value={oacForm.details}
                 onChange={(event) => setOacForm((current) => ({ ...current, details: event.target.value }))}
                 placeholder="Add any notes for the review queue..."
-                className="mt-2 min-h-[120px] border-[#1f1f1f] bg-black/70 text-white placeholder:text-white/30"
+                className="mt-2 min-h-[120px] border-white/10 bg-black/70 text-white placeholder:text-white/30"
               />
             </div>
           </div>
@@ -2161,8 +2239,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
         <div className="space-y-4">
           <PortalPanel>
-            <div className="border-b border-[#1f1f1f] px-5 py-4">
-              <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Process</p>
+            <div className="border-b border-white/10 px-5 py-4">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Process</p>
             </div>
             <div className="space-y-4 px-5 py-4">
               <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
@@ -2181,8 +2259,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </PortalPanel>
 
           <PortalPanel>
-            <div className="border-b border-[#1f1f1f] px-5 py-4">
-              <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Recent Releases</p>
+            <div className="border-b border-white/10 px-5 py-4">
+              <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Recent Releases</p>
             </div>
             <div className="space-y-3 px-5 py-4">
               {releaseOptions.slice(0, 4).map((release) => (
@@ -2209,7 +2287,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         body="Use this area to manage admins, team seats, and roster access without falling back to the general label workflow."
         action={(
           <div className="flex flex-wrap items-center gap-3">
-            <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
+            <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
               <Link to="/team">
                 <Users className="mr-2 h-4 w-4" />
                 Manage Admins
@@ -2226,16 +2304,16 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       />
 
       <div className="grid gap-4 xl:grid-cols-4">
-        <MetricCard label="Members" value={String(activeMembers)} helper="Seats currently in use." icon={Users} tone="text-[#c0c0c0]" />
+        <MetricCard label="Members" value={String(activeMembers)} helper="Seats currently in use." icon={Users} tone="text-[#66a8ff]" />
         <MetricCard label="Invites" value={String(pendingInvites)} helper="Pending invitations waiting to be accepted." icon={Send} tone="text-amber-300" />
         <MetricCard label="Artist Seats" value={String(artistSeatMembers)} helper="Team members assigned to artist seat workflow." icon={Music2} tone="text-emerald-300" />
-        <MetricCard label="Admin Seats" value={String(adminSeatMembers)} helper="Team members with label-manager admin access." icon={BadgeCheck} tone="text-[#c0c0c0]" />
+        <MetricCard label="Admin Seats" value={String(adminSeatMembers)} helper="Team members with label-manager admin access." icon={BadgeCheck} tone="text-[#66a8ff]" />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-6 py-5">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Preview</p>
+          <div className="border-b border-white/10 px-6 py-5">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Preview</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Current seats</h3>
           </div>
           <div className="grid gap-3 p-6 md:grid-cols-2">
@@ -2260,8 +2338,8 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         </PortalPanel>
 
         <PortalPanel>
-          <div className="border-b border-[#1f1f1f] px-5 py-4">
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Admin Seats</p>
+          <div className="border-b border-white/10 px-5 py-4">
+            <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Admin Seats</p>
           </div>
           <div className="space-y-4 px-5 py-4">
             <div className="rounded-3xl border border-white/10 bg-black/60 p-4">
@@ -2281,7 +2359,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Button asChild className="bg-white text-black hover:bg-[#c0c0c0]">
+              <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 <Link to="/team">
                   <Users className="mr-2 h-4 w-4" />
                   Manage Admins
@@ -2327,13 +2405,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               Refresh
             </Button>
             {currentSection === 'vevo' ? (
-              <Button onClick={() => setVevoModalOpen(true)} className="bg-white text-black hover:bg-[#c0c0c0]">
+              <Button onClick={() => setVevoModalOpen(true)} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 <Plus className="mr-2 h-4 w-4" />
                 New Submission
               </Button>
             ) : null}
             {currentSection === 'oac-request' ? (
-              <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-white text-black hover:bg-[#c0c0c0]">
+              <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 {oacSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
                 Send Request
               </Button>
@@ -2343,7 +2421,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       >
         {loading && !stats && !bankSummary && releases.length === 0 && (teamData?.members?.length || 0) === 0 && (teamData?.invites?.length || 0) === 0 ? (
           <div className="flex min-h-[52vh] items-center justify-center">
-            <Loader2 className="h-8 w-8 animate-spin text-[#c0c0c0]" />
+            <Loader2 className="h-8 w-8 animate-spin text-[#66a8ff]" />
           </div>
         ) : error ? (
           <div className="rounded-3xl border border-red-400/20 bg-red-400/10 px-5 py-4 text-sm text-red-100">

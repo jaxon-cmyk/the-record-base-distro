@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Disc3, Mail, Sparkles, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
+import { useDocumentMeta } from '../components/useDocumentMeta';
 
 const fallbackSite = {
   badge: 'Faith-driven sound, globally distributed',
@@ -55,6 +56,12 @@ function ReleaseArtwork({ release }) {
 export default function CMGSite() {
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  useDocumentMeta({
+    title: 'Christian Music Group | The Record Base',
+    description: 'Christian Music Group is a faith-led label collective powered by The Record Base distribution, catalog, and artist workflow infrastructure.',
+    canonicalPath: '/cmg',
+  });
 
   useEffect(() => {
     let active = true;

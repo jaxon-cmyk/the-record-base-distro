@@ -5,17 +5,21 @@ import { labelSiteAPI } from '../lib/api';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
-import { Building2, DollarSign, FileVideo, Globe, LogOut, Music2, PlaySquare, ShieldCheck, UploadCloud, Users } from 'lucide-react';
+import { Award, Building2, DollarSign, FileVideo, Globe, LogOut, Music2, PlaySquare, Radio, ShieldCheck, UploadCloud, Users, Wallet } from 'lucide-react';
 
 const enterpriseNavItems = [
   { href: '/overview', label: 'Dashboard', icon: Building2, exact: true },
   { href: '/enterprise/upload', label: 'Upload', icon: UploadCloud },
   { href: '/catalog', label: 'Catalog', icon: Music2 },
   { href: '/video-network', label: 'TRB Video', icon: FileVideo },
+  { href: '/content-id', label: 'Content ID', icon: ShieldCheck },
+  { href: '/fans', label: 'Fans', icon: Radio },
+  { href: '/awards', label: 'Awards', icon: Award },
   { href: '/enterprise/artists', label: 'Artists', icon: Users },
   { href: '/enterprise/dashboard/team', label: 'Team', icon: Users },
   { href: '/website', label: 'Website', icon: Globe },
   { href: '/finance', label: 'Finance', icon: DollarSign },
+  { href: '/bank', label: 'Bank', icon: Wallet },
   { href: '/oac-request', label: 'Tools', icon: PlaySquare },
 ];
 
@@ -57,7 +61,7 @@ export function EnterpriseShell({
   const brandLogo = brandProfile?.logo_url || '';
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-white">
+    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.08),#08090c_34%,#050505_100%)] text-white">
       <header className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/10">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between h-16 gap-4">
@@ -118,7 +122,7 @@ export function EnterpriseShell({
       </header>
 
       <main className="pt-16">
-        <div className="border-b border-white/10 bg-black/80 px-4 py-4 backdrop-blur xl:px-8">
+        <div className="border-b border-white/10 bg-surface/95 px-4 py-4 backdrop-blur xl:px-8">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2 md:hidden">
@@ -136,7 +140,7 @@ export function EnterpriseShell({
           </div>
         </div>
 
-        <div className="border-b border-white/10 bg-black/95 px-4 py-3 md:hidden">
+        <div className="border-b border-white/10 bg-surface/95 px-4 py-3 md:hidden">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {enterpriseNavItems.map((item) => (
               <Link
@@ -145,7 +149,7 @@ export function EnterpriseShell({
                 className={cn(
                   'whitespace-nowrap rounded-full border px-4 py-2 text-sm transition-colors',
                   isActive(item)
-                    ? 'border-white/15 bg-white text-black'
+                    ? 'border-[#0070f3]/40 bg-[#0070f3] text-white'
                     : 'border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/[0.08] hover:text-white',
                 )}
               >
