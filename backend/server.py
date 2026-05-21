@@ -354,9 +354,7 @@ DEFAULT_CORS_ORIGINS = (
 )
 
 PUBLIC_UPLOAD_DIRECTORIES = {
-    "audio": AUDIO_UPLOAD_DIR,
     "artwork": ARTWORK_UPLOAD_DIR,
-    "video": VIDEO_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
     "cmg": CMG_UPLOAD_DIR,
@@ -372,6 +370,7 @@ def build_cors_allow_origins() -> list[str]:
     for raw_origin in [
         *DEFAULT_CORS_ORIGINS,
         FRONTEND_URL,
+        ADMIN_FRONTEND_URL,
         *os.environ.get("CORS_ORIGINS", "").split(","),
     ]:
         origin = (raw_origin or "").strip().rstrip("/")
@@ -384,9 +383,19 @@ def is_allowed_request_origin(origin: str) -> bool:
     normalized_origin = (origin or "").strip().rstrip("/")
     if not normalized_origin:
         return False
-    if normalized_origin in build_cors_allow_origins():
-        return True
-    return bool(re.fullmatch(r"^https://([a-z0-9-]+\.)?(therecordbase\.com|base44\.app)$", normalized_origin))
+    return normalized_origin in build_cors_allow_origins()
+
+
+def resolve_checkout_origin(origin_url: Optional[str]) -> str:
+    normalized_origin = (origin_url or "").strip().rstrip("/")
+    if not normalized_origin:
+        raise HTTPException(status_code=400, detail="Origin URL required")
+    parsed = urlparse(normalized_origin)
+    if not parsed.scheme or not parsed.netloc or parsed.path not in {"", "/"}:
+        raise HTTPException(status_code=400, detail="Invalid checkout origin")
+    if not is_allowed_request_origin(f"{parsed.scheme}://{parsed.netloc}"):
+        raise HTTPException(status_code=400, detail="Checkout origin is not allowed")
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def ensure_upload_dirs() -> None:
@@ -3025,13 +3034,39 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         return ""
 
     path_obj = Path(file_path)
-    if path_obj.parent.name in {"audio", "artwork", "video"}:
+    if path_obj.parent.name in {"audio", "video"}:
+        return ""
+    if path_obj.parent.name in {"artwork"}:
         normalized = f"{path_obj.parent.name}/{path_obj.name}"
     else:
         normalized = file_path.replace("\\", "/").lstrip("/")
         if normalized.startswith("uploads/"):
             normalized = normalized[len("uploads/"):]
     return f"{PUBLIC_API_BASE_URL}/uploads/{normalized}"
+
+
+def build_release_audio_url(release_id: Optional[str]) -> Optional[str]:
+    return f"/api/releases/{release_id}/audio" if release_id else None
+
+
+def build_track_audio_url(release_id: Optional[str], track_number: Optional[int]) -> Optional[str]:
+    return f"/api/releases/{release_id}/tracks/{track_number}/audio" if release_id and track_number else None
+
+
+def build_release_video_url(release_id: Optional[str]) -> Optional[str]:
+    return f"/api/releases/{release_id}/video" if release_id else None
+
+
+def media_type_for_upload_path(path: Path) -> str:
+    return {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".flac": "audio/flac",
+        ".m4a": "audio/mp4",
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".m4v": "video/x-m4v",
+    }.get(path.suffix.lower(), "application/octet-stream")
 
 
 def _normalize_youtube_link(youtube_url: str):
@@ -3338,9 +3373,7 @@ def build_export_audio_url(release: dict) -> str:
     release_key = str(release.get("id") or release.get("_id") or "").strip()
     if not release_key:
         return ""
-    audio_path = resolve_release_audio_path(release) or ""
-    audio_extension = Path(audio_path).suffix.lstrip(".") or "wav"
-    return f"{PUBLIC_API_BASE_URL}/uploads/audio/{release_key}_audio.{audio_extension}"
+    return f"{PUBLIC_API_BASE_URL}{build_release_audio_url(release_key)}"
 
 
 def build_export_artwork_url(release: dict) -> str:
@@ -4680,7 +4713,7 @@ def preserve_existing_track_audio_metadata(
 
     if merged_tracks and release_audio_path and not merged_tracks[0].get("audio_path"):
         merged_tracks[0]["audio_path"] = release_audio_path
-        merged_tracks[0]["audio_url"] = build_public_upload_url(release_audio_path)
+        merged_tracks[0]["audio_url"] = build_track_audio_url(release_id, int(merged_tracks[0].get("track_number") or 1))
         merged_tracks[0]["audio_uploaded"] = True
 
     return merged_tracks
@@ -4889,7 +4922,7 @@ async def reclaim_release_audio_links(release: Optional[dict]) -> Optional[dict]
             if not resolved_track_audio_path:
                 continue
 
-            expected_audio_url = build_public_upload_url(resolved_track_audio_path)
+            expected_audio_url = build_track_audio_url(release_id, int(track.get("track_number") or index + 1))
             track_changed = False
             if track.get("audio_path") != resolved_track_audio_path:
                 track["audio_path"] = resolved_track_audio_path
@@ -5654,6 +5687,42 @@ def validate_upload_file(file: UploadFile, *, allowed_extensions: set[str], max_
     return extension
 
 
+def _matches_ftyp(sample: bytes) -> bool:
+    return len(sample) >= 12 and sample[4:8] == b"ftyp"
+
+
+def _matches_audio_frame(sample: bytes) -> bool:
+    return len(sample) >= 2 and sample[0] == 0xFF and (sample[1] & 0xE0) == 0xE0
+
+
+def validate_upload_content_signature(sample: bytes, extension: str, *, label: str) -> None:
+    ext = (extension or "").strip().lower()
+    if not sample:
+        raise HTTPException(status_code=400, detail=f"{label} appears to be empty")
+
+    checks = {
+        "jpg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        "jpeg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        "png": lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "webp": lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+        "pdf": lambda data: data.startswith(b"%PDF-"),
+        "doc": lambda data: data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+        "docx": lambda data: data.startswith(b"PK\x03\x04"),
+        "mp3": lambda data: data.startswith(b"ID3") or _matches_audio_frame(data),
+        "wav": lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE",
+        "flac": lambda data: data.startswith(b"fLaC"),
+        "aif": lambda data: len(data) >= 12 and data[:4] == b"FORM" and data[8:12] in {b"AIFF", b"AIFC"},
+        "aiff": lambda data: len(data) >= 12 and data[:4] == b"FORM" and data[8:12] in {b"AIFF", b"AIFC"},
+        "m4a": _matches_ftyp,
+        "mp4": _matches_ftyp,
+        "mov": _matches_ftyp,
+        "m4v": _matches_ftyp,
+    }
+    validator = checks.get(ext)
+    if validator and not validator(sample):
+        raise HTTPException(status_code=400, detail=f"{label} content does not match the .{ext} file type")
+
+
 async def upload_image_file(file: UploadFile, *, upload_dir: Path, url_prefix: str, label: str = "Image") -> dict:
     extension = validate_upload_file(file, allowed_extensions={"jpg", "jpeg", "png", "webp"}, max_bytes=8 * 1024 * 1024, label=label)
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -5664,6 +5733,7 @@ async def upload_image_file(file: UploadFile, *, upload_dir: Path, url_prefix: s
         contents = await file.read()
         if len(contents) > 8 * 1024 * 1024:
             raise HTTPException(status_code=400, detail=f"{label} exceeds the maximum supported size")
+        validate_upload_content_signature(contents[:512], extension, label=label)
         path.write_bytes(contents)
     finally:
         await file.close()
@@ -5692,21 +5762,36 @@ async def log_scan_health_issue(release_id: str, message: str, *, audio_path: Op
     await append_system_health_log(f"{context} {message}")
 
 
-async def stream_upload_file_to_path(file: UploadFile, path: Path, *, max_bytes: int, chunk_size: int = UPLOAD_STREAM_CHUNK_SIZE_BYTES, size_error_detail: str = "Uploaded file exceeds the maximum supported size") -> int:
+async def stream_upload_file_to_path(
+    file: UploadFile,
+    path: Path,
+    *,
+    max_bytes: int,
+    chunk_size: int = UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+    size_error_detail: str = "Uploaded file exceeds the maximum supported size",
+    extension: Optional[str] = None,
+    label: str = "Uploaded file",
+) -> int:
     bytes_written = 0
     path.parent.mkdir(parents=True, exist_ok=True)
+    signature_checked = False
     try:
         async with aiofiles.open(path, "wb") as handle:
             while True:
                 chunk = await file.read(chunk_size)
                 if not chunk:
                     break
+                if extension and not signature_checked:
+                    validate_upload_content_signature(chunk[:512], extension, label=label)
+                    signature_checked = True
                 bytes_written += len(chunk)
                 if bytes_written > max_bytes:
                     raise HTTPException(status_code=400, detail=size_error_detail)
                 await handle.write(chunk)
     finally:
         await file.close()
+    if extension and not signature_checked:
+        raise HTTPException(status_code=400, detail=f"{label} appears to be empty")
     return bytes_written
 
 
@@ -7424,7 +7509,9 @@ def extract_moderation_match_details(result: Optional[dict] = None) -> Optional[
     if not match:
         return None
 
-    matched_audio_url = match.get("audio_url") or build_public_upload_url(match.get("audio_path"))
+    raw_audio_url = str(match.get("audio_url") or "").strip()
+    matched_audio_url = "" if "/uploads/audio/" in urlparse(raw_audio_url).path else raw_audio_url
+    matched_audio_url = matched_audio_url or build_public_upload_url(match.get("audio_path"))
 
     matched_title = match.get("track_title") or match.get("title") or match.get("name") or "Unknown track"
     artist_text = match.get("artist_text") or match.get("artistName") or ""
@@ -8732,7 +8819,9 @@ def _find_best_chromaprint_alignment(query_hashes: list[int], candidate_hashes: 
 def _build_chromaprint_match_result(fpcalc_result: dict, match: dict, *, match_type: str, alignment: Optional[dict] = None) -> dict:
     artist_text = match.get("artist_text") or ""
     title = match.get("track_title") or "Unknown track"
-    audio_url = match.get("audio_url") or build_public_upload_url(match.get("audio_path"))
+    raw_audio_url = str(match.get("audio_url") or "").strip()
+    audio_url = "" if "/uploads/audio/" in urlparse(raw_audio_url).path else raw_audio_url
+    audio_url = audio_url or build_public_upload_url(match.get("audio_path"))
     match_start_seconds = None
     match_end_seconds = None
     match_timeline = None
@@ -15686,6 +15775,34 @@ def require_admin_panel_access(user: dict, panel: str) -> None:
         raise HTTPException(status_code=403, detail="Admin access required")
 
 
+def require_safe_admin_user_update(admin: dict, target: dict, target_id: str, body: dict) -> None:
+    admin_role = get_user_role_key(admin)
+    target_role = get_user_role_key(target)
+    is_owner = admin_role == "owner"
+    admin_id = str(admin.get("_id") or "")
+
+    privileged_fields = {"role", "power_level", "seat_title", "seat_department", "seat_status"}
+    if str(target_id) == admin_id and privileged_fields.intersection(body.keys()):
+        raise HTTPException(status_code=403, detail="Admins cannot change their own role or seat privileges")
+
+    if target_role == "owner" and not is_owner:
+        raise HTTPException(status_code=403, detail="Only an owner can modify an owner account")
+
+    requested_role = str(body.get("role") or "").strip().lower() if "role" in body else None
+    if requested_role:
+        if requested_role == "owner" and not is_owner:
+            raise HTTPException(status_code=403, detail="Only an owner can grant owner access")
+        if requested_role in INTERNAL_ROLES and requested_role != target_role and not is_owner:
+            raise HTTPException(status_code=403, detail="Only an owner can change internal staff roles")
+
+    if "power_level" in body:
+        requested_power = normalize_power_level(body.get("power_level"))
+        if not is_owner and requested_power >= BOARD_ACCESS_MIN_LEVEL:
+            raise HTTPException(status_code=403, detail="Only an owner can grant board-level power")
+        if not is_owner and requested_power > get_user_power_level(admin):
+            raise HTTPException(status_code=403, detail="Cannot grant power above your own level")
+
+
 def require_owner_vault_role(user: dict) -> None:
     if not has_admin_panel_access(user, "owner_vault"):
         raise HTTPException(status_code=403, detail="Owner access required")
@@ -16455,16 +16572,18 @@ def _sourceaudio_display_filename(release: dict, track: dict) -> str:
 
 def _sourceaudio_track_audio_url(release: dict, track: dict) -> str:
     audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
-    if audio_url:
+    if audio_url and "/uploads/audio/" not in urlparse(audio_url).path:
         return audio_url
+    release_id = str(release.get("id") or "").strip()
+    track_number = int(track.get("track_number") or 0) if str(track.get("track_number") or "").strip().isdigit() else None
     audio_path = resolve_track_audio_path(str(release.get("id") or ""), track)
     if audio_path:
-        return build_public_upload_url(audio_path)
+        return build_track_audio_url(release_id, track_number) or ""
     release_tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
     if release_tracks and track == release_tracks[0]:
         release_audio_path = resolve_release_audio_path(release)
         if release_audio_path:
-            return build_public_upload_url(release_audio_path)
+            return build_release_audio_url(release_id) or ""
     return ""
 
 
@@ -16507,7 +16626,7 @@ def _content_id_track_for_release(release: dict, track_number: Optional[int] = N
         "isrc": release.get("isrc"),
         "primary_artists": release.get("primary_artists"),
         "audio_path": release.get("audio_path"),
-        "audio_url": build_public_upload_url(release.get("audio_path")),
+        "audio_url": build_release_audio_url(release.get("id")) if release.get("audio_path") else None,
     }
 
 
@@ -17199,7 +17318,7 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "lyrics_origin": case_doc.get("lyrics_origin"),
         "ai_rights_attestation": bool(case_doc.get("ai_rights_attestation")),
         "content_id_audio_source": case_doc.get("content_id_audio_source") or "existing",
-        "content_id_audio_url": case_doc.get("content_id_audio_url") or (build_public_upload_url(case_doc.get("content_id_audio_path")) if case_doc.get("content_id_audio_path") else None),
+        "content_id_audio_url": None,
         "content_id_audio_original_filename": case_doc.get("content_id_audio_original_filename"),
         "content_id_audio_size_bytes": case_doc.get("content_id_audio_size_bytes"),
         "content_id_audio_uploaded_at": case_doc.get("content_id_audio_uploaded_at"),
@@ -17900,14 +18019,16 @@ def serialize_release(release: dict) -> dict:
         {
             **_json_safe_value(track),
             "isrc": sanitize_display_code(track.get("isrc")),
-            "audio_url": build_public_upload_url(track.get("audio_path")),
+            "audio_url": build_track_audio_url(serialized.get("id"), track.get("track_number") or index + 1)
+            if track.get("audio_path")
+            else None,
         }
-        for track in (serialized.get("tracks") or [])
+        for index, track in enumerate(serialized.get("tracks") or [])
     ]
     serialized.update(build_release_urls(serialized))
-    serialized["download_audio_url"] = build_public_upload_url(serialized.get("audio_path"))
+    serialized["download_audio_url"] = build_release_audio_url(serialized.get("id")) if serialized.get("audio_path") else None
     serialized["download_artwork_url"] = build_public_upload_url(serialized.get("artwork_path"))
-    serialized["download_video_url"] = build_public_upload_url(serialized.get("video_path"))
+    serialized["download_video_url"] = build_release_video_url(serialized.get("id")) if serialized.get("video_path") else None
     serialized["agreement_document_url"] = (
         f"/api/releases/{serialized['id']}/agreement-document"
         if serialized.get("id") and serialized.get("agreement_document_path")
@@ -19880,7 +20001,15 @@ async def serve_public_upload(category: str, filename: str):
         ".mov": "video/quicktime",
         ".m4v": "video/x-m4v",
     }.get(path.suffix.lower(), "application/octet-stream")
-    return FileResponse(path, media_type=media_type, filename=path.name)
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=path.name,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
 
 
 @app.get("/robots.txt", include_in_schema=False)
@@ -20413,6 +20542,7 @@ async def upload_compliance_document(request: Request, file: UploadFile = File(.
     await file.close()
     if not contents:
         raise HTTPException(status_code=400, detail="Compliance document is empty")
+    validate_upload_content_signature(contents[:512], extension.lstrip("."), label="Compliance document")
 
     COMPLIANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     stored_path.write_bytes(encrypt_compliance_document(contents))
@@ -20556,14 +20686,11 @@ async def reset_password(data: ResetPasswordRequest):
 async def create_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     plan = body.get("plan", "label")
     referral_slug = (body.get("referral_slug") or "").strip().lower()
     promo_code_input = (body.get("promo_code") or "").strip()
     application_id = (body.get("application_id") or "").strip()
-    
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     
     plan_config = get_paid_plan_config(plan)
     if not STRIPE_API_KEY:
@@ -20739,11 +20866,9 @@ async def create_podcasting_checkout(request: Request):
 async def create_signup_card_check_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     next_path = (body.get("next_path") or "/onboarding/plan").strip() or "/onboarding/plan"
 
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     if not next_path.startswith("/") or next_path.startswith("//"):
         next_path = "/onboarding/plan"
     if not STRIPE_API_KEY:
@@ -20813,12 +20938,10 @@ async def create_signup_card_check_checkout(request: Request):
 async def create_video_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
     promo_code_input = (body.get("promo_code") or "").strip()
 
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     if not release_id:
         raise HTTPException(status_code=400, detail="Release ID required")
 
@@ -20930,12 +21053,10 @@ async def create_video_checkout(request: Request):
 async def create_vevo_channel_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
     promo_code_input = (body.get("promo_code") or "").strip()
 
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     vevo_config = get_vevo_channel_creation_config()
     is_release_flow = bool(release_id)
     if is_release_flow:
@@ -21058,11 +21179,8 @@ async def create_vevo_channel_checkout(request: Request):
 async def create_vevo_channel_signup_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     promo_code_input = (body.get("promo_code") or "").strip()
-
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
 
     vevo_config = get_vevo_channel_creation_config()
     signup_id = str(uuid.uuid4())
@@ -21168,11 +21286,9 @@ async def create_vevo_channel_signup_checkout(request: Request):
 async def create_artist_site_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     site_slug = (body.get("site_slug") or "").strip().lower()
 
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     require_artist_site_plan(user)
 
     site = await load_artist_site_for_user(user)
@@ -21279,11 +21395,9 @@ async def create_artist_site_checkout(request: Request):
 async def create_priority_release_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
 
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     if not release_id:
         raise HTTPException(status_code=400, detail="Release ID required")
     if not STRIPE_API_KEY:
@@ -21394,13 +21508,11 @@ async def create_priority_release_checkout(request: Request):
 async def create_release_addons_checkout(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    origin_url = body.get("origin_url", "")
+    origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
     priority_release_selected = bool(body.get("priority_release"))
     cover_song_license_selected = bool(body.get("cover_song_license"))
 
-    if not origin_url:
-        raise HTTPException(status_code=400, detail="Origin URL required")
     if not release_id:
         raise HTTPException(status_code=400, detail="Release ID required")
     if not STRIPE_API_KEY:
@@ -22394,7 +22506,7 @@ async def stripe_webhook(request: Request):
     
     try:
         if not STRIPE_API_KEY or StripeCheckout is None:
-            return {"status": "error", "message": "Stripe not configured"}
+            return JSONResponse(status_code=503, content={"status": "error", "message": "Stripe not configured"})
 
         host_url = str(request.base_url).rstrip("/")
         webhook_url = f"{host_url}api/webhook/stripe"
@@ -22586,8 +22698,9 @@ async def stripe_webhook(request: Request):
 
         return {"status": "ok"}
     except Exception as e:
-        logger.error(f"Stripe webhook error: {e}")
-        return {"status": "error", "message": str(e)}
+        logger.exception("Stripe webhook processing failed")
+        status_code = 400 if "signature" in str(e).lower() else 500
+        return JSONResponse(status_code=status_code, content={"status": "error"})
 
 # Onboarding routes
 @api_router.post("/onboarding/plan")
@@ -22811,6 +22924,7 @@ async def submit_career_application(
         resume_content = await resume_file.read()
         if len(resume_content) > 10 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Resume exceeds the 10MB upload limit")
+        validate_upload_content_signature(resume_content[:512], resume_extension, label="Resume")
 
         application_id = str(uuid.uuid4())
         RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -25252,6 +25366,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
         content = await file.read()
         if len(content) > 15 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Artwork exceeds the 15MB upload limit")
+        validate_upload_content_signature(content[:512], ext, label="Artwork")
 
         for existing_path in get_artwork_file_candidates(release_id):
             remove_file_if_exists(existing_path)
@@ -25325,6 +25440,8 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
                 temp_path,
                 max_bytes=5 * 1024 * 1024 * 1024,
                 size_error_detail="Video file exceeds the 5GB upload limit",
+                extension=ext,
+                label="Video file",
             )
             os.replace(temp_path, path)
         except Exception:
@@ -25351,12 +25468,33 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
         if release.get("edit_baseline_snapshot"):
             await sync_release_edit_change_summary(release_id)
 
-        return {"message": "Video uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+        return {"message": "Video uploaded", "path": stored_path, "url": build_release_video_url(release_id)}
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Video upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Video upload failed: {exc}")
+
+
+@api_router.get("/releases/{release_id}/video")
+async def download_release_video(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    stored_path = str(release.get("video_path") or "").strip()
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Video file not found")
+    return FileResponse(
+        path,
+        media_type=media_type_for_upload_path(path),
+        filename=release.get("video_original_filename") or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @api_router.get("/releases/{release_id}/agreement-document")
@@ -25409,6 +25547,7 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
         content = await file.read()
         if len(content) > 20 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Agreement document exceeds the 20MB upload limit")
+        validate_upload_content_signature(content[:512], ext, label="Agreement document")
 
         for existing_path in get_release_document_file_candidates(release_id):
             remove_file_if_exists(existing_path)
@@ -25449,12 +25588,57 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
                 force=True,
             )
 
-        return {"message": "Agreement document uploaded", "path": stored_path, "url": build_public_upload_url(stored_path)}
+        return {"message": "Agreement document uploaded", "path": stored_path, "url": f"/api/releases/{release_id}/agreement-document"}
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Agreement document upload failed for release %s", release_id)
         raise HTTPException(status_code=500, detail=f"Agreement document upload failed: {exc}")
+
+
+@api_router.get("/releases/{release_id}/audio")
+async def download_release_audio(release_id: str, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    stored_path = resolve_release_audio_path(release)
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    return FileResponse(
+        path,
+        media_type=media_type_for_upload_path(path),
+        filename=release.get("audio_original_filename") or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@api_router.get("/releases/{release_id}/tracks/{track_number}/audio")
+async def download_track_audio(release_id: str, track_number: int, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    tracks = release.get("tracks") or []
+    if not isinstance(tracks, list) or track_number < 1 or track_number > len(tracks):
+        raise HTTPException(status_code=404, detail="Track not found")
+    track = tracks[track_number - 1] if isinstance(tracks[track_number - 1], dict) else {}
+    stored_path = resolve_track_audio_path(release_id, track)
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Track audio file not found")
+    return FileResponse(
+        path,
+        media_type=media_type_for_upload_path(path),
+        filename=track.get("audio_original_filename") or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @api_router.post("/releases/{release_id}/tracks/{track_number}/audio")
@@ -25492,6 +25676,8 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
                 max_bytes=200 * 1024 * 1024,
                 chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
                 size_error_detail="Audio file exceeds the 200MB upload limit",
+                extension=extension,
+                label="Audio file",
             )
             os.replace(temp_path, path)
         except Exception:
@@ -25504,7 +25690,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
         stored_path = str(path)
         track_entry["audio_path"] = stored_path
         track_entry["audio_uploaded"] = True
-        track_entry["audio_url"] = build_public_upload_url(stored_path)
+        track_entry["audio_url"] = build_track_audio_url(release_id, track_number)
         track_entry["audio_original_filename"] = file.filename
         uploaded_at = datetime.now(timezone.utc).isoformat()
         track_entry["audio_size_bytes"] = bytes_written
@@ -25546,7 +25732,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
             "task_id": task_id,
             "status": "processing",
             "path": stored_path,
-            "url": build_public_upload_url(stored_path),
+            "url": build_track_audio_url(release_id, track_number),
             "scan_status": "queued" if not release.get("owner_approval_required") else "pending_owner_approval",
         }
     except HTTPException:
@@ -27604,6 +27790,9 @@ async def upload_site_staff_image(request: Request, file: UploadFile = File(...)
     path = image_dir / filename
     try:
         contents = await file.read()
+        if len(contents) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Image exceeds the maximum supported size")
+        validate_upload_content_signature(contents[:512], extension, label="Image")
         path.write_bytes(contents)
     finally:
         await file.close()
@@ -27875,6 +28064,9 @@ async def upload_admin_affiliate_image(request: Request, file: UploadFile = File
     path = image_dir / filename
     try:
         contents = await file.read()
+        if len(contents) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Image exceeds the maximum supported size")
+        validate_upload_content_signature(contents[:512], extension, label="Image")
         path.write_bytes(contents)
     finally:
         await file.close()
@@ -29362,6 +29554,8 @@ async def create_tools_content_id_application_with_audio(
                 max_bytes=200 * 1024 * 1024,
                 chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
                 size_error_detail="Content ID audio file exceeds the 200MB upload limit",
+                extension=extension,
+                label="Content ID audio file",
             )
             os.replace(temp_path, path)
         except Exception:
@@ -29395,7 +29589,7 @@ async def create_tools_content_id_application_with_audio(
         "processing_target": "sourceaudio",
         "content_id_audio_source": normalized_audio_source,
         "content_id_audio_path": content_id_audio_path,
-        "content_id_audio_url": build_public_upload_url(content_id_audio_path) if content_id_audio_path else existing_audio_url,
+        "content_id_audio_url": existing_audio_url if not content_id_audio_path else None,
         "content_id_audio_original_filename": content_id_audio_original_filename or existing_audio_filename,
         "content_id_audio_size_bytes": content_id_audio_size_bytes,
         "content_id_audio_uploaded_at": now if content_id_audio_path else None,
@@ -30251,6 +30445,8 @@ async def create_admin_acrcloud_scan(
             max_bytes=200 * 1024 * 1024,
             chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
             size_error_detail="Audio file exceeds the 200MB upload limit",
+            extension=extension,
+            label="Audio file",
         )
         os.replace(temp_path, path)
         result = await acrcloud_identify_audio(str(path))
@@ -33501,6 +33697,7 @@ async def upload_artist_award_asset_admin(request: Request, file: UploadFile = F
         contents = await file.read()
         if len(contents) > 12 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Award image exceeds the maximum supported size")
+        validate_upload_content_signature(contents[:512], extension, label="Award image")
         path.write_bytes(contents)
     finally:
         await file.close()
@@ -33868,6 +34065,7 @@ async def update_user(user_id: str, request: Request):
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    require_safe_admin_user_update(admin, target, user_id, body)
     
     allowed_plans = ["artist", "partner", "manager", "growth", "label", "enterprise"]
     allowed_roles = [
@@ -33877,7 +34075,7 @@ async def update_user(user_id: str, request: Request):
     ]
     
     # Prevent owner from accidentally downgrading themselves
-    if user_id == admin["_id"] and "role" in body and body["role"] != "owner":
+    if str(user_id) == str(admin["_id"]) and "role" in body and body["role"] != "owner":
         raise HTTPException(status_code=400, detail="Cannot change your own owner role")
     
     if "plan" in body and body["plan"] in allowed_plans:
@@ -34542,6 +34740,7 @@ async def admin_create_full_ddex_test_release(request: Request):
         content = await artwork_file.read()
         if len(content) > 15 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Artwork exceeds the 15MB upload limit")
+        validate_upload_content_signature(content[:512], ext, label="Artwork")
         path = ARTWORK_UPLOAD_DIR / f"{release_id}_artwork.{ext}"
         path.write_bytes(content)
         artwork_path = str(path)
@@ -34578,13 +34777,15 @@ async def admin_create_full_ddex_test_release(request: Request):
                     max_bytes=200 * 1024 * 1024,
                     chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
                     size_error_detail=f"Track {index} audio file exceeds the 200MB upload limit",
+                    extension=extension,
+                    label=f"Track {index} audio file",
                 )
                 os.replace(temp_path, path)
             except Exception:
                 remove_file_if_exists(temp_path)
                 raise
             audio_path = str(path)
-            audio_url = build_public_upload_url(audio_path)
+            audio_url = build_track_audio_url(release_id, index)
             audio_original_filename = audio_file.filename
             audio_size_bytes = bytes_written
             audio_uploaded_at = now_iso
@@ -38771,7 +38972,6 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=build_cors_allow_origins(),
-    allow_origin_regex=r"^https://([a-z0-9-]+\.)?(therecordbase\.com|base44\.app)$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
