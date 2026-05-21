@@ -61,8 +61,8 @@ function MafaMark() {
 
 function FloatingNav() {
   return (
-    <header className="fixed left-0 right-0 top-4 z-40 px-4 sm:px-6">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 rounded-2xl border border-white/10 bg-[#0b0f17]/88 px-5 py-3 shadow-[0_16px_60px_rgba(0,0,0,0.38)] backdrop-blur-xl">
+    <header className="fixed left-0 right-0 top-5 z-40 px-4 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 rounded-[28px] border border-white/10 bg-[#0b0f17]/90 px-5 py-4 shadow-[0_20px_70px_rgba(0,0,0,0.44)] backdrop-blur-xl">
         <MafaMark />
         <nav className="hidden items-center gap-7 lg:flex">
           {navItems.map(([href, label]) => (
@@ -73,12 +73,12 @@ function FloatingNav() {
         </nav>
         <div className="flex items-center gap-3">
           <a href="#join-mafa">
-            <Button className="rounded-lg bg-[#0070f3] px-5 text-xs font-bold uppercase tracking-[0.14em] text-white hover:bg-[#328bf6]">
+            <Button className="rounded-full bg-[#0070f3] px-6 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#328bf6]">
               Join Us
             </Button>
           </a>
           <Link to="/contact?topic=mafa" className="hidden sm:block">
-            <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 px-5 text-xs font-bold uppercase tracking-[0.14em] text-white hover:bg-white/10">
+            <Button className="rounded-full bg-[#0070f3] px-6 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#328bf6]">
               Contact Us
             </Button>
           </Link>
@@ -90,15 +90,15 @@ function FloatingNav() {
 
 function LogoTile({ item, fallbackIcon: Icon }) {
   return (
-    <article className="flex min-h-[210px] flex-col items-center justify-center rounded-lg border border-white/10 bg-surface p-6 text-center transition-colors hover:border-[#0070f3]/45 hover:bg-surface-elevated">
-      <div className="flex min-h-[72px] items-center justify-center">
+    <article className="flex min-h-[230px] flex-col items-center justify-center rounded-xl border border-white/10 bg-black/45 p-6 text-center transition-colors hover:border-[#0070f3]/55 hover:bg-[#07111f]">
+      <div className="flex min-h-[82px] items-center justify-center">
         {item.image_url ? (
           <img src={item.image_url} alt="" className="max-h-16 max-w-[160px] object-contain opacity-60 grayscale" />
         ) : (
-          <Icon className="h-10 w-10 text-white/35" />
+          <Icon className="h-12 w-12 text-white/30" />
         )}
       </div>
-      <h3 className="mt-6 text-xl font-semibold text-white">{item.name}</h3>
+      <h3 className="mt-7 text-2xl font-black leading-tight text-white">{item.name}</h3>
       {item.title && <p className="mt-2 text-xs font-black uppercase tracking-[0.18em] text-gray-400">{item.title}</p>}
     </article>
   );
@@ -106,19 +106,22 @@ function LogoTile({ item, fallbackIcon: Icon }) {
 
 function PersonTile({ item }) {
   return (
-    <article className="rounded-lg border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/45 hover:bg-surface-elevated">
-      <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#66a8ff]">{String(item.category || 'Leadership').replace(/_/g, ' ')}</p>
-      <h3 className="mt-4 text-2xl font-black leading-tight text-white">{item.name}</h3>
-      <p className="mt-3 text-sm font-semibold text-gray-200">{item.title || item.category}</p>
-      {item.description && <p className="mt-4 text-sm leading-7 text-gray-400">{item.description}</p>}
+    <article className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-white/10 bg-black/45 p-6 text-center transition-colors hover:border-[#0070f3]/55 hover:bg-[#07111f]">
+      {item.image_url && (
+        <img src={item.image_url} alt="" className="mb-5 h-16 w-16 rounded-full object-cover" />
+      )}
+      <h3 className="max-w-[260px] text-2xl font-black leading-tight text-white">{item.name}</h3>
+      <p className="mt-4 text-sm font-black uppercase tracking-[0.18em] text-white">{item.title || item.category}</p>
+      {item.category && item.title && <p className="mt-3 text-xs font-bold uppercase tracking-[0.18em] text-gray-500">{String(item.category).replace(/_/g, ' ')}</p>}
+      {item.description && <p className="mt-5 max-w-[280px] text-sm leading-6 text-gray-500">{item.description}</p>}
     </article>
   );
 }
 
 function InitiativeTile({ item }) {
   return (
-    <article className="rounded-lg border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/45 hover:bg-surface-elevated">
-      <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-lg bg-[#0070f3]/15">
+    <article className="rounded-xl border border-white/10 bg-black/45 p-6 transition-colors hover:border-[#0070f3]/55 hover:bg-[#07111f]">
+      <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#0070f3]/15">
         <Radar className="h-5 w-5 text-[#7fa3ff]" />
       </div>
       <p className="text-xs font-black uppercase tracking-[0.18em] text-gray-500">{String(item.category || 'Initiative').replace(/_/g, ' ')}</p>
@@ -131,9 +134,9 @@ function InitiativeTile({ item }) {
 
 function SectionShell({ id, title, children, topBorder = true }) {
   return (
-    <section id={id} className={`${topBorder ? 'border-t border-white/10' : ''} px-4 py-20 sm:px-6 lg:px-8`}>
+    <section id={id} className={`${topBorder ? 'border-t border-white/10' : ''} px-4 py-24 sm:px-6 lg:px-8`}>
       <div className="mx-auto max-w-7xl">
-        <h2 className="mb-10 font-unbounded text-3xl font-black text-white sm:text-4xl">{title}</h2>
+        <h2 className="mb-14 text-center font-unbounded text-4xl font-black text-white sm:text-6xl">{title}</h2>
         {children}
       </div>
     </section>
@@ -217,62 +220,45 @@ export default function Mafa() {
       <FloatingNav />
 
       <main>
-        <section id="about" className="relative overflow-hidden px-4 pb-24 pt-40 sm:px-6 lg:px-8">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_15%,rgba(0,112,243,0.24),transparent_34%),linear-gradient(180deg,rgba(255,255,255,0.04),transparent_42%)]" />
-          <div className="relative mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.95fr_1.05fr] lg:items-end">
-            <div>
-              <p className="mb-5 text-xs font-black uppercase tracking-[0.3em] text-[#7fa3ff]">The Music Anti-Fraud Agency</p>
-              <h1 className="font-unbounded text-4xl font-black tracking-tight text-white sm:text-6xl">
-                Network integrity for independent music.
-              </h1>
-              <p className="mt-7 max-w-2xl text-lg leading-8 text-gray-300">
+        <section id="about" className="relative flex min-h-screen items-center overflow-hidden px-4 pb-20 pt-40 sm:px-6 lg:px-8">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_15%,rgba(0,112,243,0.22),transparent_34%),radial-gradient(circle_at_70%_20%,rgba(255,255,255,0.05),transparent_18%)]" />
+          <div className="relative mx-auto max-w-4xl text-center">
+            <p className="mb-5 text-xs font-black uppercase tracking-[0.3em] text-[#7fa3ff]">The Music Anti-Fraud Agency</p>
+            <h1 className="font-unbounded text-4xl font-black tracking-tight text-white sm:text-6xl">
+              The Origins of MAFA
+            </h1>
+            <div className="mx-auto mt-8 max-w-3xl space-y-6 text-lg leading-8 text-gray-400">
+              <p>
+                Streaming fraud, metadata abuse, and copyright theft do not stay inside one platform. They move through the same delivery rails, catalogs, and royalty systems that honest independent music depends on.
+              </p>
+              <p>
                 MAFA is The Record Base anti-fraud initiative for cleaner catalog intake, safer company alignment, and better signals around music fraud.
               </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <a href="#join-mafa">
-                  <Button className="rounded-lg bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                    Join Us
-                    <ArrowRight className="ml-2 h-4 w-4" />
-                  </Button>
-                </a>
-                <Link to="/contact?topic=mafa">
-                  <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 text-white hover:bg-white/10">
-                    Contact Us
-                  </Button>
-                </Link>
-              </div>
             </div>
-            <div className="rounded-lg border border-white/10 bg-surface p-6">
-              <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#66a8ff]">Agency brief</p>
-              <h2 className="mt-4 font-unbounded text-2xl text-white">Built for B2B trust and safety operations.</h2>
-              <div className="mt-5 space-y-4 text-sm leading-7 text-gray-400">
-                <p>
-                  Streaming fraud, metadata abuse, and copyright theft move through the same delivery rails, catalogs, and royalty systems that honest independent music depends on.
-                </p>
-                <p>
-                  MAFA organizes leadership, members, partners, initiatives, and news into one public standard while applications route into an admin review dashboard.
-                </p>
-              </div>
+            <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
+              <a href="#leadership">
+                <Button variant="outline" className="rounded-full border-[#0070f3] bg-black px-8 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#0070f3]/20">
+                  Our Leadership
+                </Button>
+              </a>
+              <a href="#members">
+                <Button variant="outline" className="rounded-full border-[#0070f3] bg-black px-8 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#0070f3]/20">
+                  Our Members
+                </Button>
+              </a>
+              <a href="#partners">
+                <Button variant="outline" className="rounded-full border-[#0070f3] bg-black px-8 text-xs font-black uppercase tracking-[0.16em] text-white hover:bg-[#0070f3]/20">
+                  Our Partners
+                </Button>
+              </a>
             </div>
-          </div>
-          <div className="relative mx-auto mt-16 grid max-w-7xl gap-4 md:grid-cols-3">
-            {[
-              ['Pre-ingestion focus', 'Catalog and company review before downstream harm spreads.'],
-              ['Editable public registry', 'Leadership, members, partners, initiatives, and news managed from admin.'],
-              ['No public scan API yet', 'V1 is institutional presence and review workflow, not external automation.'],
-            ].map(([title, body]) => (
-              <div key={title} className="rounded-lg border border-white/10 bg-black/30 p-5">
-                <h3 className="font-semibold text-white">{title}</h3>
-                <p className="mt-2 text-sm leading-6 text-gray-400">{body}</p>
-              </div>
-            ))}
           </div>
         </section>
 
-        <SectionShell id="leadership" title="Leadership">
+        <SectionShell id="leadership" title="Our Leadership">
           {leadership.length === 0 ? (
-            <div className="rounded-lg border border-white/10 bg-surface p-8 text-gray-400">
-              Leadership profiles will appear here once they are added and activated in the MAFA admin dashboard.
+            <div className="rounded-xl border border-white/10 bg-black/45 p-8 text-center text-gray-400">
+              Leadership profiles will appear here once published.
             </div>
           ) : (
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
@@ -281,22 +267,22 @@ export default function Mafa() {
           )}
         </SectionShell>
 
-        <SectionShell id="initiatives" title="Fraud Detection Initiatives">
+        <SectionShell id="initiatives" title="Our Initiatives">
           <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
             {initiatives.map((item) => <InitiativeTile key={item.id || item.name} item={item} />)}
           </div>
         </SectionShell>
 
-        <SectionShell id="members" title="Member Companies">
+        <SectionShell id="members" title="Our Members">
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {members.map((item) => <LogoTile key={item.id || item.name} item={item} fallbackIcon={Building2} />)}
           </div>
         </SectionShell>
 
-        <SectionShell id="partners" title="Partners">
+        <SectionShell id="partners" title="Our Partners">
           {partners.length === 0 ? (
-            <div className="rounded-lg border border-white/10 bg-surface p-8 text-gray-400">
-              MAFA partners will appear here once they are added and activated in the MAFA admin dashboard.
+            <div className="rounded-xl border border-white/10 bg-black/45 p-8 text-center text-gray-400">
+              No MAFA partners are listed yet.
             </div>
           ) : (
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -305,19 +291,19 @@ export default function Mafa() {
           )}
         </SectionShell>
 
-        <SectionShell id="news" title="MAFA News">
+        <SectionShell id="news" title="News">
           {loading ? (
             <div className="flex justify-center py-14">
               <Loader2 className="h-8 w-8 animate-spin text-[#7fa3ff]" />
             </div>
           ) : (payload.news || []).length === 0 ? (
-            <div className="rounded-lg border border-white/10 bg-surface p-8 text-gray-400">
-              MAFA news will appear here once published from the admin dashboard.
+            <div className="rounded-xl border border-white/10 bg-black/45 p-8 text-center text-gray-400">
+              MAFA news will appear here once published.
             </div>
           ) : (
             <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
               {payload.news.map((post) => (
-                <article key={post.id} className="rounded-lg border border-white/10 bg-surface p-6">
+                <article key={post.id} className="rounded-xl border border-white/10 bg-black/45 p-6">
                   <Newspaper className="h-5 w-5 text-[#7fa3ff]" />
                   <p className="mt-4 text-xs font-black uppercase tracking-[0.18em] text-gray-500">{String(post.category || 'news').replace(/_/g, ' ')}</p>
                   <h3 className="mt-3 text-2xl font-black text-white">{post.title}</h3>
@@ -346,7 +332,7 @@ export default function Mafa() {
                 <div className="flex min-h-[420px] flex-col items-start justify-center">
                   <CheckCircle2 className="h-10 w-10 text-emerald-300" />
                   <h3 className="mt-5 font-unbounded text-2xl text-white">Application received.</h3>
-                  <p className="mt-3 text-sm leading-7 text-gray-400">MAFA will review your organization and follow up from the admin queue.</p>
+                  <p className="mt-3 text-sm leading-7 text-gray-400">MAFA will review your organization and follow up soon.</p>
                   <Link to="/contact?topic=mafa" className="mt-6">
                     <Button variant="outline" className="rounded-lg border-white/10 bg-white/5 text-white hover:bg-white/10">Contact Us</Button>
                   </Link>
