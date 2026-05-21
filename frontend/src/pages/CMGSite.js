@@ -73,7 +73,7 @@ export default function CMGSite() {
     };
   }, []);
 
-  const site = { ...fallbackSite, ...(payload?.site || {}) };
+  const site = useMemo(() => ({ ...fallbackSite, ...(payload?.site || {}) }), [payload?.site]);
   const labels = payload?.labels || [];
   const artists = payload?.artists || [];
   const releases = payload?.releases || [];
