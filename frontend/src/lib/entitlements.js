@@ -60,6 +60,7 @@ export function hasPaidSubscription(user) {
 
 export function hasBrandingAccess(user) {
   const plan = getEffectivePlan(user);
+  if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
   if (!BRANDING_ENABLED_PLANS.has(plan)) return false;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {
     return hasPaidSubscription(user) && user?.active_paid_plan === plan;

@@ -81,6 +81,19 @@ def test_pre_save_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in pre_save.keys()})
 
 
+def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
+    audio_file = audio_dir / "sourceaudio-track.mp3"
+    audio_file.write_bytes(b"ID3")
+    monkeypatch.setitem(server.PUBLIC_UPLOAD_DIRECTORIES, "audio", audio_dir)
+
+    response = asyncio.run(server.serve_public_upload("audio", audio_file.name))
+
+    assert response.path == str(audio_file)
+    assert response.media_type == "audio/mpeg"
+
+
 def test_sanitize_export_code_treats_placeholders_as_missing():
     assert server.sanitize_export_code("Not Assigned") == ""
     assert server.sanitize_export_code("  QZTB-3266-8768  ") == "QZTB32668768"

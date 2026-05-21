@@ -66,8 +66,8 @@ import { SUPPORT_CENTER_URL } from '../lib/support';
 const sectionMeta = {
   overview: {
     eyebrow: 'Overview',
-    title: 'Dashboard Overview',
-    subtitle: 'A clean command layer for revenue, catalog health, and live delivery status.',
+    title: 'Dashboard',
+    subtitle: 'Your enterprise home base for uploads, catalog work, team access, payouts, support, and release status.',
   },
   catalog: {
     eyebrow: 'Catalog',
@@ -244,7 +244,7 @@ function SectionHeader({ eyebrow, title, body, action }) {
 
 function MetricCard({ label, value, helper, icon: Icon, tone = 'text-white' }) {
   return (
-    <Card className="border-[#1f1f1f] bg-[#0a0a0a] text-white shadow-[0_0_0_1px_rgba(255,255,255,0.02)]">
+    <Card className="rounded-lg border-white/10 bg-surface text-white">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-white/60">
           {Icon ? <Icon className={cn('h-4 w-4', tone)} /> : null}
@@ -263,7 +263,7 @@ function MetricCard({ label, value, helper, icon: Icon, tone = 'text-white' }) {
 
 function PortalPanel({ children, className = '' }) {
   return (
-    <div className={cn('rounded-[1.75rem] border border-[#1f1f1f] bg-[#0a0a0a] shadow-[0_0_0_1px_rgba(255,255,255,0.02)]', className)}>
+    <div className={cn('rounded-lg border border-white/10 bg-surface shadow-[0_12px_40px_rgba(0,0,0,0.18)]', className)}>
       {children}
     </div>
   );
@@ -1045,7 +1045,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
       <PortalPanel>
         <div className="grid gap-4 p-5 lg:grid-cols-[1fr_auto] lg:items-center">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.32em] text-[#bdbdbd]">Workspace Launchpad</p>
+            <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff]">Workspace Launchpad</p>
             <h3 className="mt-2 font-unbounded text-xl text-white">Start the next job fast</h3>
             <p className="mt-2 text-sm leading-6 text-white/55">
               Upload, review catalog health, manage seats, update the public access page, or open support from one row.
@@ -1085,6 +1085,83 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
           </div>
         </div>
       </PortalPanel>
+
+      <div className="grid gap-4 lg:grid-cols-4">
+        <PortalPanel>
+          <div className="p-5">
+            <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[#0070f3]/15">
+              <Building2 className="h-5 w-5 text-[#66a8ff]" />
+            </div>
+            <p className="text-xs uppercase tracking-[0.2em] text-white/45">Brand</p>
+            <p className="mt-2 truncate text-xl font-semibold text-white">{portalLabelName}</p>
+            <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">Company name, logo, access page, and public label website.</p>
+            <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/website">
+                <Globe className="mr-2 h-4 w-4" />
+                Manage Brand
+              </Link>
+            </Button>
+          </div>
+        </PortalPanel>
+
+        <PortalPanel>
+          <div className="p-5">
+            <div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-lg ${hasW9 ? 'bg-emerald-500/15' : 'bg-amber-500/15'}`}>
+              {hasW9 ? <ShieldCheck className="h-5 w-5 text-emerald-300" /> : <Clock className="h-5 w-5 text-amber-300" />}
+            </div>
+            <p className="text-xs uppercase tracking-[0.2em] text-white/45">Compliance</p>
+            <p className="mt-2 text-xl font-semibold text-white">{hasW9 ? 'Verified' : 'W-9 Needed'}</p>
+            <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">Identity, tax, and payout readiness for the workspace.</p>
+            {!hasW9 && (
+              <form onSubmit={handleComplianceUpload} className="mt-4 space-y-2">
+                <Input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  onChange={(event) => setComplianceFile(event.target.files?.[0] || null)}
+                  className="border-white/10 bg-surface-elevated text-white"
+                />
+                <Button type="submit" disabled={!complianceFile || complianceSaving} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                  {complianceSaving ? 'Uploading...' : 'Upload W-9'}
+                </Button>
+              </form>
+            )}
+          </div>
+        </PortalPanel>
+
+        <PortalPanel>
+          <div className="p-5">
+            <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/15">
+              <Wallet className="h-5 w-5 text-emerald-300" />
+            </div>
+            <p className="text-xs uppercase tracking-[0.2em] text-white/45">Wallet</p>
+            <p className="mt-2 text-xl font-semibold text-white">{formatMoney(stats?.wallet_balance ?? bankSummary?.wallet_balance ?? bankSummary?.bank_balance ?? 0)}</p>
+            <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">Available balance, withdrawals, and recent financial activity.</p>
+            <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/finance">
+                <DollarSign className="mr-2 h-4 w-4" />
+                Open Finance
+              </Link>
+            </Button>
+          </div>
+        </PortalPanel>
+
+        <PortalPanel>
+          <div className="p-5">
+            <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-[#0070f3]/15">
+              <Fingerprint className="h-5 w-5 text-[#66a8ff]" />
+            </div>
+            <p className="text-xs uppercase tracking-[0.2em] text-white/45">Release Codes</p>
+            <p className="mt-2 truncate text-xl font-semibold text-white">{displayUpc}</p>
+            <p className="mt-2 min-h-10 text-sm leading-5 text-white/55">UPC and ISRC references from the newest catalog item.</p>
+            <Button asChild variant="outline" className="mt-4 w-full justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
+              <Link to="/catalog">
+                <Music2 className="mr-2 h-4 w-4" />
+                View Catalog
+              </Link>
+            </Button>
+          </div>
+        </PortalPanel>
+      </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
         <PortalPanel className="overflow-hidden">

@@ -354,6 +354,7 @@ DEFAULT_CORS_ORIGINS = (
 )
 
 PUBLIC_UPLOAD_DIRECTORIES = {
+    "audio": AUDIO_UPLOAD_DIR,
     "artwork": ARTWORK_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
@@ -3065,6 +3066,8 @@ def media_type_for_upload_path(path: Path) -> str:
         ".wav": "audio/wav",
         ".flac": "audio/flac",
         ".m4a": "audio/mp4",
+        ".aif": "audio/aiff",
+        ".aiff": "audio/aiff",
         ".mp4": "video/mp4",
         ".mov": "video/quicktime",
         ".m4v": "video/x-m4v",
@@ -15800,6 +15803,8 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
 
 def has_branding_access(user: dict) -> bool:
     plan = get_user_plan(user)
+    if user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"):
+        return True
     if plan not in BRANDING_ENABLED_PLANS:
         return False
     if plan in SELF_SERVE_PAID_PLANS:
