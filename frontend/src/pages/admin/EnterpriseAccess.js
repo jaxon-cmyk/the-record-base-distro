@@ -6,7 +6,9 @@ import { adminAPI } from '../../lib/api';
 import { buildPublicSiteUrl } from '../../lib/backendUrl';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Building2, Crown, ExternalLink, Globe2, Loader2, RefreshCw, Save, Search, ShieldCheck, ToggleLeft, ToggleRight } from 'lucide-react';
+import { Textarea } from '../../components/ui/textarea';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Building2, Crown, ExternalLink, Globe2, Image, Loader2, Pencil, RefreshCw, Save, Search, ShieldCheck, ToggleLeft, ToggleRight } from 'lucide-react';
 import { getEffectivePlan, hasEnterprisePortalAccess } from '../../lib/entitlements';
 
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
@@ -26,10 +28,17 @@ function fallbackSlug(user) {
 }
 
 function makeDraft(user) {
+  const site = user?.enterprise_access_site || {};
+  const distributorName = fallbackDistributorName(user);
   return {
-    distributorName: fallbackDistributorName(user),
+    distributorName,
     slug: fallbackSlug(user),
     seatLimit: normalizeSeatDraft(user?.team_seat_limit ?? user?.seat_limit ?? user?.max_team_seats ?? ''),
+    logoUrl: site.logo_url || '',
+    heroImageUrl: site.hero_image_url || '',
+    headline: site.headline || (distributorName ? `${distributorName} enterprise access` : ''),
+    about: site.about || 'Sign in to access this enterprise workspace on The Record Base.',
+    contactEmail: site.contact_email || user?.email || '',
   };
 }
 
@@ -76,6 +85,8 @@ export default function AdminEnterpriseAccess() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [profileDrafts, setProfileDrafts] = useState({});
+  const [editingUserId, setEditingUserId] = useState(null);
+  const [uploadingImageKey, setUploadingImageKey] = useState('');
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -130,6 +141,11 @@ export default function AdminEnterpriseAccess() {
         distributor_name: draft.distributorName.trim(),
         slug: draft.slug.trim() || undefined,
         active: true,
+        logo_url: draft.logoUrl.trim() || null,
+        hero_image_url: draft.heroImageUrl.trim() || null,
+        headline: draft.headline.trim() || undefined,
+        about: draft.about.trim() || undefined,
+        contact_email: draft.contactEmail.trim() || undefined,
       });
       setMessage(`${draft.distributorName.trim()} enterprise access profile saved.`);
       await loadUsers();
@@ -139,6 +155,23 @@ export default function AdminEnterpriseAccess() {
       return false;
     } finally {
       setSavingProfileUserId(null);
+    }
+  };
+
+  const uploadBrandImage = async (userId, field, file) => {
+    if (!file) return;
+    const imageKey = `${userId}:${field}`;
+    setUploadingImageKey(imageKey);
+    setError('');
+    try {
+      const { data } = await adminAPI.uploadEnterpriseAccessImage(file);
+      const imageUrl = data?.image_url || '';
+      if (!imageUrl) throw new Error('Image upload did not return a URL.');
+      updateDraft(userId, field, imageUrl);
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Failed to upload image.');
+    } finally {
+      setUploadingImageKey('');
     }
   };
 
@@ -190,6 +223,11 @@ export default function AdminEnterpriseAccess() {
       labelScoped: labelScopedAccess,
     };
   }, [users]);
+
+  const editingUser = useMemo(() => (
+    users.find((user) => user.id === editingUserId) || null
+  ), [editingUserId, users]);
+  const editingDraft = editingUser ? (profileDrafts[editingUser.id] || makeDraft(editingUser)) : null;
 
   return (
     <Layout>
@@ -306,12 +344,26 @@ export default function AdminEnterpriseAccess() {
                       </td>
                       <td className="px-4 py-4 align-top">
                         <div className="grid gap-2">
-                          <Input
-                            value={draft.distributorName}
-                            onChange={(event) => updateDraft(user.id, 'distributorName', event.target.value)}
-                            placeholder="Holy House Records"
-                            className="w-72 border-white/10 bg-surface text-white"
-                          />
+                          <div className="flex items-center gap-2">
+                            <Input
+                              value={draft.distributorName}
+                              onChange={(event) => updateDraft(user.id, 'distributorName', event.target.value)}
+                              placeholder="Holy House Records"
+                              className="w-72 border-white/10 bg-surface text-white"
+                            />
+                            {draft.distributorName.trim() && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setEditingUserId(user.id)}
+                                className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+                              >
+                                <Pencil className="mr-2 h-4 w-4" />
+                                Edit
+                              </Button>
+                            )}
+                          </div>
                           <Input
                             value={draft.slug}
                             onChange={(event) => updateDraft(user.id, 'slug', event.target.value)}
@@ -388,6 +440,138 @@ export default function AdminEnterpriseAccess() {
             </table>
           </div>
         )}
+
+        <Dialog open={Boolean(editingUser)} onOpenChange={(open) => !open && setEditingUserId(null)}>
+          <DialogContent className="border-white/10 bg-[#090909] text-white sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle className="font-unbounded text-white">Edit Branded Access Page</DialogTitle>
+            </DialogHeader>
+            {editingUser && editingDraft && (
+              <div className="space-y-5">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="text-sm text-gray-300">Distributor Name</label>
+                    <Input
+                      value={editingDraft.distributorName}
+                      onChange={(event) => updateDraft(editingUser.id, 'distributorName', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-300">Access Slug</label>
+                    <Input
+                      value={editingDraft.slug}
+                      onChange={(event) => updateDraft(editingUser.id, 'slug', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="holyhouserecords"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-sm text-gray-300">Headline</label>
+                  <Input
+                    value={editingDraft.headline}
+                    onChange={(event) => updateDraft(editingUser.id, 'headline', event.target.value)}
+                    className="mt-2 border-white/10 bg-surface text-white"
+                    placeholder="Access your private enterprise workspace"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-sm text-gray-300">Intro Copy</label>
+                  <Textarea
+                    value={editingDraft.about}
+                    onChange={(event) => updateDraft(editingUser.id, 'about', event.target.value)}
+                    className="mt-2 min-h-24 border-white/10 bg-surface text-white"
+                    placeholder="Sign in to manage releases, catalog, finance, and team workflows."
+                  />
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="text-sm text-gray-300">Logo URL</label>
+                    <Input
+                      value={editingDraft.logoUrl}
+                      onChange={(event) => updateDraft(editingUser.id, 'logoUrl', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="https://..."
+                    />
+                    <div className="mt-2 flex items-center gap-3">
+                      <Input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImageKey === `${editingUser.id}:logoUrl`}
+                        onChange={(event) => uploadBrandImage(editingUser.id, 'logoUrl', event.target.files?.[0])}
+                        className="border-white/10 bg-surface text-white file:mr-3 file:rounded file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:text-white"
+                      />
+                      {uploadingImageKey === `${editingUser.id}:logoUrl` && <Loader2 className="h-4 w-4 animate-spin text-[#66a8ff]" />}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-sm text-gray-300">Hero Image URL</label>
+                    <Input
+                      value={editingDraft.heroImageUrl}
+                      onChange={(event) => updateDraft(editingUser.id, 'heroImageUrl', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                      placeholder="https://..."
+                    />
+                    <div className="mt-2 flex items-center gap-3">
+                      <Input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImageKey === `${editingUser.id}:heroImageUrl`}
+                        onChange={(event) => uploadBrandImage(editingUser.id, 'heroImageUrl', event.target.files?.[0])}
+                        className="border-white/10 bg-surface text-white file:mr-3 file:rounded file:border-0 file:bg-[#0070f3] file:px-3 file:py-2 file:text-sm file:text-white"
+                      />
+                      {uploadingImageKey === `${editingUser.id}:heroImageUrl` && <Loader2 className="h-4 w-4 animate-spin text-[#66a8ff]" />}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+                  <div>
+                    <label className="text-sm text-gray-300">Contact Email</label>
+                    <Input
+                      type="email"
+                      value={editingDraft.contactEmail}
+                      onChange={(event) => updateDraft(editingUser.id, 'contactEmail', event.target.value)}
+                      className="mt-2 border-white/10 bg-surface text-white"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={async () => {
+                      const saved = await saveProfile(editingUser);
+                      if (saved) setEditingUserId(null);
+                    }}
+                    disabled={savingProfileUserId === editingUser.id}
+                    className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+                  >
+                    {savingProfileUserId === editingUser.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                    Save Branding
+                  </Button>
+                </div>
+
+                {(editingDraft.logoUrl || editingDraft.heroImageUrl) && (
+                  <div className="grid gap-4 rounded-lg border border-white/10 bg-white/[0.03] p-4 md:grid-cols-2">
+                    <div>
+                      <p className="mb-2 inline-flex items-center gap-2 text-xs uppercase tracking-[0.18em] text-gray-500">
+                        <Image className="h-3.5 w-3.5" />
+                        Logo
+                      </p>
+                      {editingDraft.logoUrl ? <img src={editingDraft.logoUrl} alt="" className="h-20 max-w-full rounded bg-white object-contain p-2" /> : <p className="text-sm text-gray-500">No logo yet.</p>}
+                    </div>
+                    <div>
+                      <p className="mb-2 text-xs uppercase tracking-[0.18em] text-gray-500">Hero</p>
+                      {editingDraft.heroImageUrl ? <img src={editingDraft.heroImageUrl} alt="" className="h-24 w-full rounded object-cover" /> : <p className="text-sm text-gray-500">No hero image yet.</p>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     </Layout>
   );

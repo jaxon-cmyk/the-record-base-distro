@@ -19552,6 +19552,11 @@ class EnterpriseAccessProfileUpdate(BaseModel):
     distributor_name: Optional[str] = None
     slug: Optional[str] = None
     active: Optional[bool] = True
+    logo_url: Optional[str] = None
+    hero_image_url: Optional[str] = None
+    headline: Optional[str] = None
+    about: Optional[str] = None
+    contact_email: Optional[EmailStr] = None
 
 
 class ArtistSiteCreate(BaseModel):
@@ -34430,7 +34435,17 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
     owner_key = resolve_label_site_owner(target)
     existing_site = await db.label_sites.find_one({"owner_key": owner_key}, {"_id": 0})
 
-    should_update_site = any(field in body for field in ("distributor_name", "slug", "active"))
+    site_fields = {
+        "distributor_name",
+        "slug",
+        "active",
+        "logo_url",
+        "hero_image_url",
+        "headline",
+        "about",
+        "contact_email",
+    }
+    should_update_site = any(field in body for field in site_fields)
     if should_update_site:
         label_name = (
             distributor_name
@@ -34450,19 +34465,22 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
         await ensure_public_slug_available(slug, owner_key=owner_key)
 
         active = bool(body.get("active") if "active" in body else (existing_site or {}).get("active", True))
+        headline = str(body.get("headline") or (existing_site or {}).get("headline") or f"{label_name} enterprise access").strip()
+        about = str(body.get("about") or (existing_site or {}).get("about") or "Sign in to access this enterprise workspace on The Record Base.").strip()
         merged_site = {
             **(existing_site or {}),
             "id": (existing_site or {}).get("id") or str(uuid.uuid4()),
             "slug": slug,
             "label_name": label_name,
-            "headline": (existing_site or {}).get("headline") or f"{label_name} enterprise access",
-            "about": (existing_site or {}).get("about") or "Sign in to access this enterprise workspace on The Record Base.",
-            "hero_image_url": (existing_site or {}).get("hero_image_url"),
+            "headline": headline or f"{label_name} enterprise access",
+            "about": about or "Sign in to access this enterprise workspace on The Record Base.",
+            "logo_url": body.get("logo_url") if "logo_url" in body else (existing_site or {}).get("logo_url"),
+            "hero_image_url": body.get("hero_image_url") if "hero_image_url" in body else (existing_site or {}).get("hero_image_url"),
             "website_url": (existing_site or {}).get("website_url"),
             "instagram_url": (existing_site or {}).get("instagram_url"),
             "tiktok_url": (existing_site or {}).get("tiktok_url"),
             "youtube_url": (existing_site or {}).get("youtube_url"),
-            "contact_email": (existing_site or {}).get("contact_email") or target.get("email"),
+            "contact_email": str(body.get("contact_email")) if body.get("contact_email") else ((existing_site or {}).get("contact_email") or target.get("email")),
             "active": active,
             "staff": (existing_site or {}).get("staff", []),
             "artists": (existing_site or {}).get("artists", []),
@@ -34487,6 +34505,13 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
         "user": updated,
         "enterprise_access_site": serialize_label_site(label_site) if label_site else None,
     }
+
+
+@api_router.post("/admin/enterprise-access/upload-image")
+async def upload_enterprise_access_image(request: Request, file: UploadFile = File(...)):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+    return await upload_image_file(file, upload_dir=LABEL_SITE_UPLOAD_DIR, url_prefix="/uploads/label-sites", label="Enterprise access image")
 
 
 @api_router.patch("/admin/users/{user_id}")

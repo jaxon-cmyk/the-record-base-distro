@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Loader2, LockKeyhole, Mail, Globe, Instagram, Youtube, Users, Music2, Sparkles, ExternalLink, Radio, ShieldCheck } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowRight, Eye, EyeOff, Loader2, LockKeyhole, Mail, Globe, Instagram, Youtube, Users, Music2, Sparkles, ExternalLink, Radio, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
@@ -12,12 +12,30 @@ import { useAuth } from '../contexts/AuthContext';
 import { hasEnterprisePortalAccess } from '../lib/entitlements';
 
 function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
-  const signedIn = Boolean(user && user !== false);
+  const navigate = useNavigate();
+  const { login, logout } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const signedIn = !authLoading && Boolean(user && user !== false);
   const canEnter = signedIn && hasEnterprisePortalAccess(user);
-  const denied = signedIn && !canEnter;
-  const actionTarget = canEnter ? '/overview' : denied ? '/enterprise/access-denied' : '/login';
-  const actionLabel = canEnter ? 'Enter Dashboard' : denied ? 'Access Denied' : 'Sign In';
-  const actionState = !signedIn ? { enterpriseAccess: true, enterpriseSlug: slug, from: { pathname: `/${slug}` } } : undefined;
+  const denied = !authLoading && signedIn && !canEnter;
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setLoginError('');
+    try {
+      const nextUser = await login(email, password);
+      navigate(hasEnterprisePortalAccess(nextUser) ? '/overview' : '/enterprise/access-denied', { replace: true });
+    } catch (err) {
+      setLoginError(err.message || 'Login failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#050505] text-white">
@@ -31,9 +49,13 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
         <div className="relative mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between border-b border-white/10 pb-5">
             <Link to="/" className="flex items-center gap-2">
-              <div className="flex h-9 w-9 items-center justify-center rounded bg-[#0070f3]">
-                <Music2 className="h-5 w-5 text-white" />
-              </div>
+              {site.logo_url ? (
+                <img src={site.logo_url} alt={site.label_name} className="h-10 w-10 rounded bg-white object-contain p-1" />
+              ) : (
+                <div className="flex h-9 w-9 items-center justify-center rounded bg-[#0070f3]">
+                  <Music2 className="h-5 w-5 text-white" />
+                </div>
+              )}
               <span className="font-unbounded text-sm font-bold text-white sm:text-base">The Record Base</span>
             </Link>
             <div className="hidden items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200 sm:flex">
@@ -42,40 +64,116 @@ function BrandedEnterpriseAccess({ site, slug, user, authLoading }) {
             </div>
           </div>
 
-          <div className="flex flex-1 items-center py-12">
+          <div className="grid flex-1 gap-8 py-12 lg:grid-cols-[minmax(0,1fr)_420px] lg:items-center">
             <div className="max-w-3xl">
+              {site.logo_url && (
+                <img src={site.logo_url} alt={site.label_name} className="mb-6 h-16 max-w-[220px] rounded-lg bg-white object-contain p-2" />
+              )}
               <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/10 px-3 py-1 text-xs uppercase tracking-[0.22em] text-white/70">
                 <LockKeyhole className="h-3.5 w-3.5" />
                 Private workspace
               </div>
-              <h1 className="font-unbounded text-4xl font-black leading-tight text-white sm:text-6xl">
-                {site.label_name}
-              </h1>
+              <h1 className="font-unbounded text-4xl font-black leading-tight text-white sm:text-6xl">{site.label_name}</h1>
               <p className="mt-5 max-w-2xl text-lg leading-8 text-white/72">
                 {site.headline || `Access the ${site.label_name} enterprise workspace.`}
               </p>
-              {site.about && (
-                <p className="mt-4 max-w-2xl text-sm leading-7 text-white/55">
-                  {site.about}
-                </p>
-              )}
+              {site.about && <p className="mt-4 max-w-2xl text-sm leading-7 text-white/55">{site.about}</p>}
+            </div>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Button asChild disabled={authLoading} className="bg-[#0070f3] px-5 text-white hover:bg-[#328bf6]">
-                  <Link to={actionTarget} state={actionState}>
-                    {authLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
-                    {actionLabel}
-                  </Link>
-                </Button>
-                {site.contact_email && (
-                  <Button asChild variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                    <a href={`mailto:${site.contact_email}`}>
-                      <Mail className="mr-2 h-4 w-4" />
-                      Contact
-                    </a>
+            <div className="rounded-xl border border-white/10 bg-black/55 p-6 shadow-2xl shadow-black/30 backdrop-blur">
+              {authLoading ? (
+                <div className="flex items-center justify-center py-16">
+                  <Loader2 className="h-8 w-8 animate-spin text-[#66a8ff]" />
+                </div>
+              ) : canEnter ? (
+                <div>
+                  <p className="text-xs uppercase tracking-[0.22em] text-emerald-300">Signed in</p>
+                  <h2 className="mt-2 font-unbounded text-2xl text-white">Your workspace is ready.</h2>
+                  <Button asChild className="mt-6 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                    <Link to="/overview">
+                      <ArrowRight className="mr-2 h-4 w-4" />
+                      Enter Dashboard
+                    </Link>
                   </Button>
-                )}
-              </div>
+                </div>
+              ) : denied ? (
+                <div>
+                  <p className="text-xs uppercase tracking-[0.22em] text-red-300">Access denied</p>
+                  <h2 className="mt-2 font-unbounded text-2xl text-white">This account is not enabled.</h2>
+                  <p className="mt-3 text-sm leading-6 text-white/60">
+                    Sign out and use an account with access to {site.label_name}, or contact the workspace owner.
+                  </p>
+                  <Button asChild className="mt-6 w-full bg-white text-black hover:bg-white/90">
+                    <Link to="/enterprise/access-denied">View Details</Link>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={logout}
+                    className="mt-3 w-full text-white/70 hover:bg-white/5 hover:text-white"
+                  >
+                    Sign in with another account
+                  </Button>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-5">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Secure login</p>
+                    <h2 className="mt-2 font-unbounded text-2xl text-white">{site.label_name}</h2>
+                  </div>
+                  {loginError && (
+                    <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+                      {loginError}
+                    </div>
+                  )}
+                  <div>
+                    <label htmlFor="enterprise-email" className="text-sm text-white/75">Email</label>
+                    <input
+                      id="enterprise-email"
+                      type="email"
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      required
+                      className="mt-2 h-11 w-full rounded-md border border-white/10 bg-white/5 px-3 text-white outline-none transition-colors placeholder:text-white/30 focus:border-[#66a8ff]"
+                      placeholder="you@example.com"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="enterprise-password" className="text-sm text-white/75">Password</label>
+                    <div className="relative mt-2">
+                      <input
+                        id="enterprise-password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        required
+                        className="h-11 w-full rounded-md border border-white/10 bg-white/5 px-3 pr-10 text-white outline-none transition-colors placeholder:text-white/30 focus:border-[#66a8ff]"
+                        placeholder="Password"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((current) => !current)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <Button type="submit" disabled={submitting} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                    {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
+                    Sign In
+                  </Button>
+                  <div className="flex items-center justify-between text-sm">
+                    <Link to="/forgot-password" className="text-white/50 hover:text-[#66a8ff]">Forgot password?</Link>
+                    {site.contact_email && (
+                      <a href={`mailto:${site.contact_email}`} className="inline-flex items-center gap-1 text-white/50 hover:text-[#66a8ff]">
+                        <Mail className="h-3.5 w-3.5" />
+                        Contact
+                      </a>
+                    )}
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

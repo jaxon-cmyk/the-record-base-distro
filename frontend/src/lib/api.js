@@ -677,6 +677,13 @@ export const adminAPI = {
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
   getUsers: () => api.get('/admin/users'),
   updateEnterpriseAccessProfile: (id, data) => api.patch(`/admin/enterprise-access/${id}`, data),
+  uploadEnterpriseAccessImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/admin/enterprise-access/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getDemoAccounts: () => api.get('/admin/demo/accounts'),
   createDemoAccount: (data) => api.post('/admin/demo/accounts', data),
   updateDemoAccount: (id, data) => api.patch(`/admin/demo/accounts/${id}`, data),
