@@ -194,6 +194,8 @@ export const publicAPI = {
   getArtistAwardWall: (limit) => api.get('/public/artist-awards/wall', { params: limit ? { limit } : {} }),
   getFrontPageArtistAwards: (limit) => api.get('/public/artist-awards/front-page', { params: limit ? { limit } : {} }),
   getArtistAward: (awardId) => api.get(`/public/artist-awards/${awardId}`),
+  getMafa: () => api.get('/public/mafa'),
+  submitMafaApplication: (data) => api.post('/public/mafa/apply', data),
 };
 
 export const statusAPI = {
@@ -727,6 +729,13 @@ export const adminAPI = {
   createNewsPost: (data) => api.post('/admin/news', data),
   updateNewsPost: (id, data) => api.patch(`/admin/news/${id}`, data),
   deleteNewsPost: (id) => api.delete(`/admin/news/${id}`),
+  getMafa: () => api.get('/admin/mafa'),
+  updateMafaApplication: (id, data) => api.patch(`/admin/mafa/applications/${id}`, data),
+  createMafaContent: (kind, data) => api.post(`/admin/mafa/${kind}`, data),
+  updateMafaContent: (kind, id, data) => api.patch(`/admin/mafa/${kind}/${id}`, data),
+  deleteMafaContent: (kind, id) => api.delete(`/admin/mafa/${kind}/${id}`),
+  createMafaNews: (data) => api.post('/admin/mafa-news', data),
+  updateMafaNews: (id, data) => api.patch(`/admin/mafa-news/${id}`, data),
   getRoadmapItems: () => api.get('/admin/roadmap'),
   createRoadmapItem: (data) => api.post('/admin/roadmap', data),
   updateRoadmapItem: (id, data) => api.patch(`/admin/roadmap/${id}`, data),

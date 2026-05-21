@@ -1649,6 +1649,18 @@ async def ensure_unique_news_slug(base_slug: str, post_id: Optional[str] = None)
         suffix += 1
 
 
+async def ensure_unique_mafa_news_slug(base_slug: str, post_id: Optional[str] = None) -> str:
+    normalized = slugify_text(base_slug) or f"mafa-news-{uuid.uuid4().hex[:6]}"
+    slug = normalized
+    suffix = 2
+    while True:
+        existing = await db.mafa_news.find_one({"slug": slug}, {"id": 1})
+        if not existing or existing.get("id") == post_id:
+            return slug
+        slug = f"{normalized}-{suffix}"
+        suffix += 1
+
+
 ROADMAP_STATUSES = {"shipped", "in_progress", "planned", "researching"}
 
 DEFAULT_ROADMAP_ITEMS = [
@@ -1806,6 +1818,30 @@ def serialize_news_post(post: dict) -> dict:
     if "_id" in serialized:
         serialized["_id"] = str(serialized["_id"])
     return serialized
+
+
+def serialize_mafa_doc(doc: dict) -> dict:
+    serialized = dict(doc or {})
+    serialized.pop("_id", None)
+    return serialized
+
+
+def normalize_mafa_category(value: Optional[str], fallback: str = "general") -> str:
+    return (value or fallback).strip().lower().replace(" ", "_") or fallback
+
+
+def mafa_collection_for(kind: str):
+    collections = {
+        "leadership": db.mafa_leadership,
+        "members": db.mafa_members,
+        "partners": db.mafa_partners,
+        "initiatives": db.mafa_initiatives,
+        "news": db.mafa_news,
+    }
+    collection = collections.get(kind)
+    if collection is None:
+        raise HTTPException(status_code=404, detail="MAFA content type not found")
+    return collection
 
 
 def serialize_roadmap_item(item: dict, *, include_internal: bool = False) -> dict:
@@ -15620,6 +15656,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "site_staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "account_managers": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo", "support_agent"},
     "marketing": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "mafa": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "compliance": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo"},
     "affiliates": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
     "news": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
@@ -19039,6 +19076,76 @@ class NewsPostUpdate(BaseModel):
     summary: Optional[str] = None
     body: Optional[str] = None
     cover_image_url: Optional[str] = None
+    featured: Optional[bool] = None
+    published: Optional[bool] = None
+
+
+class MafaApplicationCreate(BaseModel):
+    organization_name: str
+    contact_name: str
+    contact_email: EmailStr
+    website: Optional[str] = None
+    company_type: Optional[str] = None
+    catalog_size: Optional[str] = None
+    expected_yearly_volume: Optional[str] = None
+    desired_role: Optional[str] = None
+    fraud_concerns: str
+    notes: Optional[str] = None
+
+
+class MafaApplicationUpdate(BaseModel):
+    status: Optional[str] = None
+    admin_notes: Optional[str] = None
+    decision_reason: Optional[str] = None
+    create_member_draft: bool = False
+
+
+class MafaDirectoryItemCreate(BaseModel):
+    name: str
+    title: Optional[str] = None
+    category: Optional[str] = "general"
+    description: str
+    website_url: Optional[str] = None
+    image_url: Optional[str] = None
+    order_index: int = 0
+    active: bool = True
+    featured: bool = False
+
+
+class MafaDirectoryItemUpdate(BaseModel):
+    name: Optional[str] = None
+    title: Optional[str] = None
+    category: Optional[str] = None
+    description: Optional[str] = None
+    website_url: Optional[str] = None
+    image_url: Optional[str] = None
+    order_index: Optional[int] = None
+    active: Optional[bool] = None
+    featured: Optional[bool] = None
+
+
+class MafaNewsCreate(BaseModel):
+    title: str
+    slug: Optional[str] = None
+    category: Optional[str] = "agency"
+    summary: str
+    body: str
+    image_url: Optional[str] = None
+    order_index: int = 0
+    active: bool = True
+    featured: bool = False
+    published: bool = True
+
+
+class MafaNewsUpdate(BaseModel):
+    title: Optional[str] = None
+    slug: Optional[str] = None
+    category: Optional[str] = None
+    summary: Optional[str] = None
+    body: Optional[str] = None
+    image_url: Optional[str] = None
+    order_index: Optional[int] = None
+    active: Optional[bool] = None
     featured: Optional[bool] = None
     published: Optional[bool] = None
 
@@ -27786,6 +27893,283 @@ async def sync_admin_affiliate_stripe(page_id: str, request: Request):
     merged = {**page, **synced, "updated_at": datetime.now(timezone.utc).isoformat()}
     await db.affiliate_pages.update_one({"id": page["id"]}, {"$set": merged}, upsert=True)
     return serialize_affiliate_page(merged)
+
+
+async def get_public_mafa_payload() -> dict:
+    sort_order = [("featured", -1), ("order_index", 1), ("updated_at", -1)]
+    leadership = await db.mafa_leadership.find({"active": True}, {"_id": 0}).sort(sort_order).to_list(100)
+    members = await db.mafa_members.find({"active": True}, {"_id": 0}).sort(sort_order).to_list(100)
+    partners = await db.mafa_partners.find({"active": True}, {"_id": 0}).sort(sort_order).to_list(100)
+    initiatives = await db.mafa_initiatives.find({"active": True}, {"_id": 0}).sort(sort_order).to_list(100)
+    news = await db.mafa_news.find({"active": True, "published": True}, {"_id": 0}).sort(
+        [("featured", -1), ("published_at", -1), ("order_index", 1), ("updated_at", -1)]
+    ).to_list(12)
+    return {
+        "leadership": [serialize_mafa_doc(item) for item in leadership],
+        "members": [serialize_mafa_doc(item) for item in members],
+        "partners": [serialize_mafa_doc(item) for item in partners],
+        "initiatives": [serialize_mafa_doc(item) for item in initiatives],
+        "news": [serialize_mafa_doc(item) for item in news],
+    }
+
+
+def build_mafa_directory_doc(payload: MafaDirectoryItemCreate, user: dict) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    name = payload.name.strip()
+    description = payload.description.strip()
+    if not name or not description:
+        raise HTTPException(status_code=400, detail="Name and description are required")
+    return {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "title": (payload.title or "").strip() or None,
+        "category": normalize_mafa_category(payload.category),
+        "description": description,
+        "website_url": (payload.website_url or "").strip() or None,
+        "image_url": (payload.image_url or "").strip() or None,
+        "order_index": int(payload.order_index or 0),
+        "active": bool(payload.active),
+        "featured": bool(payload.featured),
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+async def create_mafa_member_draft_from_application(application: dict, user: dict) -> Optional[dict]:
+    organization_name = (application.get("organization_name") or "").strip()
+    if not organization_name:
+        return None
+    existing = await db.mafa_members.find_one({"source_application_id": application.get("id")}, {"_id": 0})
+    if existing:
+        return serialize_mafa_doc(existing)
+    now = datetime.now(timezone.utc).isoformat()
+    member_doc = {
+        "id": str(uuid.uuid4()),
+        "name": organization_name,
+        "title": (application.get("company_type") or "Member organization").strip(),
+        "category": normalize_mafa_category(application.get("desired_role"), "member"),
+        "description": (application.get("fraud_concerns") or "MAFA member organization pending public profile copy.").strip(),
+        "website_url": (application.get("website") or "").strip() or None,
+        "image_url": None,
+        "order_index": 0,
+        "active": False,
+        "featured": False,
+        "source_application_id": application.get("id"),
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.mafa_members.insert_one(member_doc)
+    return serialize_mafa_doc(member_doc)
+
+
+@api_router.get("/public/mafa")
+async def get_public_mafa():
+    return await get_public_mafa_payload()
+
+
+@api_router.post("/public/mafa/apply")
+async def submit_mafa_application(payload: MafaApplicationCreate, request: Request):
+    user = await get_current_user_optional(request)
+    contact_email = str(payload.contact_email).strip().lower()
+    organization_name = payload.organization_name.strip()
+    contact_name = payload.contact_name.strip()
+    fraud_concerns = payload.fraud_concerns.strip()
+    if not organization_name or not contact_name or not fraud_concerns:
+        raise HTTPException(status_code=400, detail="Organization, contact, and fraud concerns are required")
+
+    existing_query = {"contact_email": contact_email, "status": {"$in": ["pending", "contacted", "approved"]}}
+    if user:
+        existing_query = {"$or": [existing_query, {"user_id": user.get("_id"), "status": {"$in": ["pending", "contacted", "approved"]}}]}
+    existing = await db.mafa_applications.find_one(existing_query, {"_id": 0})
+    if existing:
+        raise HTTPException(status_code=400, detail="A MAFA application for this contact is already in review.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    application_doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user.get("_id") if user else None,
+        "user_email": (user.get("email") or "").strip().lower() if user else None,
+        "organization_name": organization_name,
+        "contact_name": contact_name,
+        "contact_email": contact_email,
+        "website": (payload.website or "").strip() or None,
+        "company_type": (payload.company_type or "").strip() or None,
+        "catalog_size": (payload.catalog_size or "").strip() or None,
+        "expected_yearly_volume": (payload.expected_yearly_volume or "").strip() or None,
+        "desired_role": (payload.desired_role or "").strip() or None,
+        "fraud_concerns": fraud_concerns,
+        "notes": (payload.notes or "").strip() or None,
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.mafa_applications.insert_one(application_doc)
+    return {"message": "MAFA application submitted", "application": serialize_mafa_doc(application_doc)}
+
+
+@api_router.get("/admin/mafa")
+async def admin_get_mafa(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    applications = await db.mafa_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    all_content = {
+        "leadership": await db.mafa_leadership.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500),
+        "members": await db.mafa_members.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500),
+        "partners": await db.mafa_partners.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500),
+        "initiatives": await db.mafa_initiatives.find({}, {"_id": 0}).sort([("order_index", 1), ("updated_at", -1)]).to_list(500),
+        "news": await db.mafa_news.find({}, {"_id": 0}).sort([("published_at", -1), ("updated_at", -1)]).to_list(500),
+    }
+    return {
+        "applications": [serialize_mafa_doc(item) for item in applications],
+        **{key: [serialize_mafa_doc(item) for item in value] for key, value in all_content.items()},
+    }
+
+
+@api_router.patch("/admin/mafa/applications/{application_id}")
+async def admin_update_mafa_application(application_id: str, payload: MafaApplicationUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    application = await db.mafa_applications.find_one({"id": application_id}, {"_id": 0})
+    if not application:
+        raise HTTPException(status_code=404, detail="MAFA application not found")
+
+    allowed_statuses = {"pending", "contacted", "approved", "rejected"}
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None and key != "create_member_draft"}
+    if "status" in update_dict:
+        status = (update_dict["status"] or "").strip().lower()
+        if status not in allowed_statuses:
+            raise HTTPException(status_code=400, detail="Invalid MAFA application status")
+        update_dict["status"] = status
+        update_dict["processed_at"] = datetime.now(timezone.utc).isoformat()
+        update_dict["processed_by"] = user.get("email")
+    if "admin_notes" in update_dict:
+        update_dict["admin_notes"] = (update_dict["admin_notes"] or "").strip() or None
+    if "decision_reason" in update_dict:
+        update_dict["decision_reason"] = (update_dict["decision_reason"] or "").strip() or None
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.mafa_applications.update_one({"id": application_id}, {"$set": update_dict})
+    updated = await db.mafa_applications.find_one({"id": application_id}, {"_id": 0})
+    member_draft = None
+    if payload.create_member_draft and updated.get("status") == "approved":
+        member_draft = await create_mafa_member_draft_from_application(updated, user)
+    return {"application": serialize_mafa_doc(updated), "member_draft": member_draft}
+
+
+@api_router.post("/admin/mafa/{kind}")
+async def admin_create_mafa_content(kind: str, payload: MafaDirectoryItemCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    if kind == "news":
+        raise HTTPException(status_code=400, detail="Use the MAFA news endpoint for news posts")
+    collection = mafa_collection_for(kind)
+    doc = build_mafa_directory_doc(payload, user)
+    await collection.insert_one(doc)
+    return serialize_mafa_doc(doc)
+
+
+@api_router.patch("/admin/mafa/{kind}/{item_id}")
+async def admin_update_mafa_content(kind: str, item_id: str, payload: MafaDirectoryItemUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    if kind == "news":
+        raise HTTPException(status_code=400, detail="Use the MAFA news endpoint for news posts")
+    collection = mafa_collection_for(kind)
+    existing = await collection.find_one({"id": item_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="MAFA content item not found")
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "name" in update_dict:
+        update_dict["name"] = update_dict["name"].strip()
+    if "title" in update_dict:
+        update_dict["title"] = (update_dict["title"] or "").strip() or None
+    if "description" in update_dict:
+        update_dict["description"] = update_dict["description"].strip()
+    if "category" in update_dict:
+        update_dict["category"] = normalize_mafa_category(update_dict["category"])
+    if "website_url" in update_dict:
+        update_dict["website_url"] = (update_dict["website_url"] or "").strip() or None
+    if "image_url" in update_dict:
+        update_dict["image_url"] = (update_dict["image_url"] or "").strip() or None
+    if "order_index" in update_dict:
+        update_dict["order_index"] = int(update_dict["order_index"] or 0)
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await collection.update_one({"id": item_id}, {"$set": update_dict})
+    updated = await collection.find_one({"id": item_id}, {"_id": 0})
+    return serialize_mafa_doc(updated)
+
+
+@api_router.delete("/admin/mafa/{kind}/{item_id}")
+async def admin_delete_mafa_content(kind: str, item_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    collection = mafa_collection_for(kind)
+    result = await collection.delete_one({"id": item_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="MAFA content item not found")
+    return {"message": "MAFA content item deleted"}
+
+
+@api_router.post("/admin/mafa-news")
+async def admin_create_mafa_news(payload: MafaNewsCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    now = datetime.now(timezone.utc).isoformat()
+    title = payload.title.strip()
+    summary = payload.summary.strip()
+    body = payload.body.strip()
+    if not title or not summary or not body:
+        raise HTTPException(status_code=400, detail="Title, summary, and body are required")
+    published = bool(payload.published)
+    doc = {
+        "id": str(uuid.uuid4()),
+        "title": title,
+        "slug": await ensure_unique_mafa_news_slug(payload.slug or title),
+        "category": normalize_mafa_category(payload.category, "agency"),
+        "summary": summary,
+        "body": body,
+        "image_url": (payload.image_url or "").strip() or None,
+        "order_index": int(payload.order_index or 0),
+        "active": bool(payload.active),
+        "featured": bool(payload.featured),
+        "published": published,
+        "published_at": now if published else None,
+        "created_by": user.get("email"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.mafa_news.insert_one(doc)
+    return serialize_mafa_doc(doc)
+
+
+@api_router.patch("/admin/mafa-news/{item_id}")
+async def admin_update_mafa_news(item_id: str, payload: MafaNewsUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "mafa")
+    existing = await db.mafa_news.find_one({"id": item_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="MAFA news post not found")
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+    if "title" in update_dict:
+        update_dict["title"] = update_dict["title"].strip()
+    if "slug" in update_dict:
+        update_dict["slug"] = await ensure_unique_mafa_news_slug(update_dict["slug"] or update_dict.get("title") or existing.get("title"), item_id)
+    if "category" in update_dict:
+        update_dict["category"] = normalize_mafa_category(update_dict["category"], "agency")
+    for field in ["summary", "body"]:
+        if field in update_dict:
+            update_dict[field] = update_dict[field].strip()
+    if "image_url" in update_dict:
+        update_dict["image_url"] = (update_dict["image_url"] or "").strip() or None
+    if "order_index" in update_dict:
+        update_dict["order_index"] = int(update_dict["order_index"] or 0)
+    if "published" in update_dict and bool(update_dict["published"]) and not existing.get("published_at"):
+        update_dict["published_at"] = datetime.now(timezone.utc).isoformat()
+    update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.mafa_news.update_one({"id": item_id}, {"$set": update_dict})
+    updated = await db.mafa_news.find_one({"id": item_id}, {"_id": 0})
+    return serialize_mafa_doc(updated)
 
 
 @api_router.get("/public/news")
@@ -38474,6 +38858,8 @@ async def startup():
     await db.artist_awards.create_index([("award_key", 1), ("user_id", 1)])
     await db.help_articles.create_index("slug", unique=True)
     await db.news_posts.create_index("slug", unique=True)
+    await db.mafa_applications.create_index("contact_email")
+    await db.mafa_news.create_index("slug", unique=True)
     await db.site_settings.create_index("key", unique=True)
     await db.career_applications.update_many(
         {"$or": [

@@ -40,6 +40,7 @@ import Roadmap from "./pages/Roadmap";
 import Stores from "./pages/Stores";
 import ApiDocs from "./pages/ApiDocs";
 import Developer from "./pages/Developer";
+import Mafa from "./pages/Mafa";
 import CMGSite from "./pages/CMGSite";
 import CMGAdmin from "./pages/CMGAdmin";
 const PublicDemo = lazy(() => import("./pages/PublicDemo"));
@@ -119,6 +120,7 @@ const AdminUsers = lazy(() => import("./pages/admin/Users"));
 import AdminLyrics from "./pages/admin/Lyrics";
 const AdminCareers = lazy(() => import("./pages/admin/Careers"));
 import AdminMarketing from "./pages/admin/Marketing";
+import AdminMafa from "./pages/admin/Mafa";
 const AdminAffiliates = lazy(() => import("./pages/admin/Affiliates"));
 import AdminNews from "./pages/admin/News";
 import AdminRoadmap from "./pages/admin/Roadmap";
@@ -348,6 +350,7 @@ function App() {
           <Route path="/api-docs" element={<ApiDocs />} />
           <Route path="/developer" element={<Developer />} />
           <Route path="/developers" element={<Developer />} />
+          <Route path="/mafa" element={<Mafa />} />
           <Route path="/cmg" element={<CMGSite />} />
           <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
           <Route path="/dummy-store" element={
@@ -709,6 +712,11 @@ function App() {
           <Route path="/admin/marketing" element={
             <AdminRoute requiredRoles={adminPanelRoles.marketing}>
               <AdminMarketing />
+            </AdminRoute>
+          } />
+          <Route path="/admin/mafa" element={
+            <AdminRoute requiredRoles={adminPanelRoles.mafa}>
+              <AdminMafa />
             </AdminRoute>
           } />
           <Route path="/admin/artist-awards" element={
