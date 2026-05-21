@@ -19106,6 +19106,7 @@ class MafaApplicationUpdate(BaseModel):
 class MafaDirectoryItemCreate(BaseModel):
     name: str
     title: Optional[str] = None
+    company_name: Optional[str] = None
     category: Optional[str] = "general"
     description: str
     website_url: Optional[str] = None
@@ -19118,6 +19119,7 @@ class MafaDirectoryItemCreate(BaseModel):
 class MafaDirectoryItemUpdate(BaseModel):
     name: Optional[str] = None
     title: Optional[str] = None
+    company_name: Optional[str] = None
     category: Optional[str] = None
     description: Optional[str] = None
     website_url: Optional[str] = None
@@ -27926,6 +27928,7 @@ def build_mafa_directory_doc(payload: MafaDirectoryItemCreate, user: dict) -> di
         "id": str(uuid.uuid4()),
         "name": name,
         "title": (payload.title or "").strip() or None,
+        "company_name": (payload.company_name or "").strip() or None,
         "category": normalize_mafa_category(payload.category),
         "description": description,
         "website_url": (payload.website_url or "").strip() or None,
@@ -28094,6 +28097,8 @@ async def admin_update_mafa_content(kind: str, item_id: str, payload: MafaDirect
         update_dict["name"] = update_dict["name"].strip()
     if "title" in update_dict:
         update_dict["title"] = (update_dict["title"] or "").strip() or None
+    if "company_name" in update_dict:
+        update_dict["company_name"] = (update_dict["company_name"] or "").strip() or None
     if "description" in update_dict:
         update_dict["description"] = update_dict["description"].strip()
     if "category" in update_dict:

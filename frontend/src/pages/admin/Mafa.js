@@ -17,6 +17,7 @@ const tabs = [
 const emptyContentForm = {
   name: '',
   title: '',
+  company_name: '',
   category: '',
   description: '',
   website_url: '',
@@ -108,6 +109,7 @@ export default function AdminMafa() {
     setContentForm({
       name: item.name || '',
       title: item.title || '',
+      company_name: item.company_name || '',
       category: item.category || '',
       description: item.description || '',
       website_url: item.website_url || '',
@@ -167,6 +169,7 @@ export default function AdminMafa() {
         ...contentForm,
         order_index: Number(contentForm.order_index || 0),
         title: contentForm.title.trim() || null,
+        company_name: contentForm.company_name.trim() || null,
         category: contentForm.category.trim() || 'general',
         website_url: contentForm.website_url.trim() || null,
         image_url: contentForm.image_url.trim() || null,
@@ -387,6 +390,7 @@ function ContentList({ items, kind, onOpen, onDelete, actionId }) {
                 </div>
                 <div>
                   <p className="font-semibold text-white">{item.name || item.title}</p>
+                  {item.company_name && <p className="mt-1 text-sm font-medium text-gray-200">{item.company_name}</p>}
                   <p className="mt-1 text-xs uppercase tracking-[0.2em] text-[#66a8ff]">{(item.category || 'general').replace(/_/g, ' ')}</p>
                   {item.title && item.name && <p className="mt-2 text-sm text-gray-300">{item.title}</p>}
                   {item.website_url && <p className="mt-1 text-xs text-gray-500">{item.website_url}</p>}
@@ -459,6 +463,7 @@ function ContentForm({ kind, form, setForm, selectedId, saving, onSave, onNew, s
       <div className="space-y-4">
         <Input required placeholder="Name or company" value={form.name} onChange={(e) => update('name', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <Input placeholder="Title" value={form.title} onChange={(e) => update('title', e.target.value)} className="border-white/10 bg-black/30 text-white" />
+        <Input placeholder="Affiliated company" value={form.company_name} onChange={(e) => update('company_name', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <Input placeholder="Category" value={form.category} onChange={(e) => update('category', e.target.value)} className="border-white/10 bg-black/30 text-white" />
         <textarea required placeholder="Description" value={form.description} onChange={(e) => update('description', e.target.value)} className="min-h-28 w-full rounded-md border border-white/10 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-gray-500 focus:border-[#0070f3]" />
         <Input placeholder="Website URL" value={form.website_url} onChange={(e) => update('website_url', e.target.value)} className="border-white/10 bg-black/30 text-white" />
