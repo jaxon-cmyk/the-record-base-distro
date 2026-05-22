@@ -18349,7 +18349,7 @@ async def load_account_compliance_data(target: dict) -> dict:
     release_query = {"$or": release_clauses} if len(release_clauses) > 1 else (release_clauses[0] if release_clauses else {"user_id": user_key})
 
     strikes = await db.account_risk_strikes.find({"user_id": user_key}, {"_id": 0}).sort("created_at", -1).to_list(100)
-    releases = await db.releases.find(release_query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    releases = await db.releases.find(add_release_catalog_visibility_filter(release_query), {"_id": 0}).sort("created_at", -1).to_list(100)
     notifications = await db.notifications.find(
         {
             "$or": [
@@ -19213,6 +19213,7 @@ class CMGReleaseAssociationUpdate(BaseModel):
     artist_id: Optional[str] = None
     public: Optional[bool] = None
     featured: Optional[bool] = None
+    include_related_label_releases: bool = False
 
 
 class CMGUploadReleaseCreate(BaseModel):
@@ -22175,7 +22176,7 @@ async def get_vevo_eligible_artist_options(user: dict) -> List[dict]:
         ],
     }
     releases = await db.releases.find(
-        paid_release_query,
+        add_release_catalog_visibility_filter(paid_release_query),
         {"_id": 0, "id": 1, "primary_artists": 1, "assigned_artist_name": 1},
     ).to_list(200)
     for release in releases:
@@ -23802,7 +23803,7 @@ async def get_releases(
 @api_router.get("/releases/{release_id}")
 async def get_release(release_id: str, request: Request):
     user = await get_current_user(request)
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    release = await db.releases.find_one(add_release_catalog_visibility_filter({"id": release_id}), {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     
@@ -23832,7 +23833,7 @@ async def mobile_get_release(release_id: str, request: Request):
     user = await get_current_user(request)
     scope_query = get_mobile_release_scope_query(user)
     query = {"$and": [{"id": release_id}, scope_query]} if any(key in scope_query for key in ("$or", "$and")) else {**scope_query, "id": release_id}
-    release_doc = await db.releases.find_one(query, {"_id": 0})
+    release_doc = await db.releases.find_one(add_release_catalog_visibility_filter(query), {"_id": 0})
     if not release_doc:
         raise HTTPException(status_code=404, detail="Release not found")
     release = serialize_release(release_doc)
@@ -23847,7 +23848,7 @@ async def get_my_collaborator_split_invites(request: Request, status: Optional[s
         return []
 
     releases = await db.releases.find(
-        {"collaborator_splits.email": email},
+        add_release_catalog_visibility_filter({"collaborator_splits.email": email}),
         {"_id": 0}
     ).sort("updated_at", -1).to_list(100)
 
@@ -24602,7 +24603,7 @@ async def get_pre_save_audience(request: Request, release_id: Optional[str] = No
     if release_id:
         release_query["id"] = release_id
 
-    releases = await db.releases.find(release_query, {"_id": 0, "id": 1, "title": 1, "release_date": 1, "primary_artists": 1}).to_list(500)
+    releases = await db.releases.find(add_release_catalog_visibility_filter(release_query), {"_id": 0, "id": 1, "title": 1, "release_date": 1, "primary_artists": 1}).to_list(500)
     if not releases:
         return {
             "summary": {
@@ -24785,7 +24786,7 @@ async def get_artist_library(request: Request):
     user = await get_current_user(request)
 
     releases = await db.releases.find(
-        get_release_scope_query(user),
+        add_release_catalog_visibility_filter(get_release_scope_query(user)),
         {"_id": 0, "primary_artists_full": 1, "featured_artists_full": 1}
     ).to_list(500)
 
@@ -24887,7 +24888,7 @@ async def get_public_artist_profile(artist_ref: str):
         raise HTTPException(status_code=404, detail="Artist profile not found")
 
     release_candidates = await db.releases.find(
-        {"status": {"$in": ["approved", "distributed", "takedown_requested"]}},
+        add_release_catalog_visibility_filter({"status": {"$in": ["approved", "distributed", "takedown_requested"]}}),
         {"_id": 0}
     ).sort("release_date", -1).to_list(1000)
 
@@ -24993,7 +24994,7 @@ async def get_enterprise_artists(request: Request):
         artist["public_slug"] = generated_slug
 
     releases = await db.releases.find(
-        get_release_scope_query(user),
+        add_release_catalog_visibility_filter(get_release_scope_query(user)),
         {"_id": 0, "id": 1, "title": 1, "release_date": 1, "status": 1, "assigned_artist_name": 1, "primary_artists": 1}
     ).to_list(1000)
 
@@ -25038,7 +25039,7 @@ async def get_enterprise_catalog(request: Request):
 
     releases = []
     cursor = db.releases.find(
-        get_release_scope_query(user),
+        add_release_catalog_visibility_filter(get_release_scope_query(user)),
         {"_id": 0},
     ).sort("created_at", -1)
     async for release in cursor:
@@ -26199,18 +26200,23 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         query = {}
     else:
         query = get_release_scope_query(user)
+    show_hidden_releases = user["role"] in INTERNAL_ROLES and not owned_only
+
+    def dashboard_release_query(extra: Optional[dict] = None) -> dict:
+        merged = {**query, **(extra or {})}
+        return merged if show_hidden_releases else add_release_catalog_visibility_filter(merged)
     
-    total_releases = await db.releases.count_documents(query)
-    approved_releases = await db.releases.count_documents({**query, "status": {"$in": ["approved", "distributed"]}})
-    pending_releases = await db.releases.count_documents({**query, "status": {"$in": ["draft", "owner_review", "pending", "processing"]}})
-    owner_review_releases = await db.releases.count_documents({**query, "status": "owner_review"})
+    total_releases = await db.releases.count_documents(dashboard_release_query())
+    approved_releases = await db.releases.count_documents(dashboard_release_query({"status": {"$in": ["approved", "distributed"]}}))
+    pending_releases = await db.releases.count_documents(dashboard_release_query({"status": {"$in": ["draft", "owner_review", "pending", "processing"]}}))
+    owner_review_releases = await db.releases.count_documents(dashboard_release_query({"status": "owner_review"}))
     roster_query = get_artist_profile_scope_query(user) if user["role"] not in INTERNAL_ROLES or owned_only else {}
     roster_total = await db.artist_profiles.count_documents(roster_query)
     roster_ready = await db.artist_profiles.count_documents({**roster_query, "status": "ready"})
     roster_active = await db.artist_profiles.count_documents({**roster_query, "status": "active"})
 
     assigned_pipeline = [
-        {"$match": {**query, "assigned_artist_name": {"$nin": [None, ""]}}},
+        {"$match": dashboard_release_query({"assigned_artist_name": {"$nin": [None, ""]}})},
         {"$group": {"_id": "$assigned_artist_name", "count": {"$sum": 1}}},
         {"$sort": {"count": -1, "_id": 1}},
         {"$limit": 5},
@@ -27243,7 +27249,7 @@ async def load_cmg_public_payload() -> dict:
     release_ids = [item.get("release_id") for item in associations if item.get("release_id")]
     release_map = {}
     if release_ids:
-        release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
+        release_docs = await db.releases.find(add_release_catalog_visibility_filter({"id": {"$in": release_ids}}), {"_id": 0}).to_list(len(release_ids))
         release_map = {release.get("id"): release for release in release_docs}
     releases = []
     for assoc in associations:
@@ -27307,14 +27313,14 @@ async def get_cmg_admin_summary(request: Request):
     user, access = await require_cmg_access(request)
     labels_count = await db.cmg_labels.count_documents({})
     artists_count = await db.cmg_artists.count_documents({})
-    releases_count = await db.cmg_release_associations.count_documents({})
     team_count = await db.cmg_team_members.count_documents({"status": "active"})
     associations = await db.cmg_release_associations.find({}, {"_id": 0, "release_id": 1}).to_list(1000)
     release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
     release_docs = await db.releases.find(
-        {"id": {"$in": release_ids}},
+        add_release_catalog_visibility_filter({"id": {"$in": release_ids}}),
         {"_id": 0},
     ).to_list(len(release_ids)) if release_ids else []
+    release_ids = [release.get("id") for release in release_docs if release.get("id")]
     content_cases = await db.youtube_content_id_cases.find(
         {"release_id": {"$in": release_ids}},
         {"_id": 0, "id": 1, "release_id": 1, "status": 1},
@@ -27330,7 +27336,7 @@ async def get_cmg_admin_summary(request: Request):
         "counts": {
             "labels": labels_count,
             "artists": artists_count,
-            "releases": releases_count,
+            "releases": len(release_docs),
             "team": team_count + 1,
             "public_releases": len(public_payload.get("releases", [])),
             "uploaded_releases": sum(1 for release in release_docs if release.get("audio_path") or any((track or {}).get("audio_path") for track in release.get("tracks") or [])),
@@ -27531,14 +27537,14 @@ async def search_cmg_platform_artists(request: Request, q: Optional[str] = Query
         })
 
     release_docs = await db.releases.find(
-        {
+        add_release_catalog_visibility_filter({
             "$or": [
                 {"assigned_artist_name": search_regex},
                 {"primary_artists": search_regex},
                 {"primary_artists_full.name": search_regex},
                 {"featured_artists_full.name": search_regex},
             ],
-        },
+        }),
         {"_id": 0, "id": 1, "title": 1, "assigned_artist_name": 1, "primary_artists": 1, "primary_artists_full": 1, "featured_artists_full": 1, "genre": 1},
     ).sort("created_at", -1).to_list(100)
     lowered_query = search_text.lower()
@@ -27712,6 +27718,118 @@ def summarize_cmg_content_id_cases(cases: list[dict]) -> dict:
     }
 
 
+def normalize_cmg_match_text(value: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").strip().lower()).strip()
+
+
+def extract_cmg_release_label_names(release: dict) -> set[str]:
+    fields = (
+        "label_name",
+        "sublabel_name",
+        "brand_name",
+        "publisher",
+        "copyright_holder",
+        "p_line",
+        "c_line",
+    )
+    return {
+        normalized
+        for field in fields
+        for normalized in [normalize_cmg_match_text(release.get(field))]
+        if normalized
+    }
+
+
+def extract_cmg_release_artist_names(release: dict) -> set[str]:
+    names: set[str] = set()
+    for field in ("assigned_artist_name", "artist", "artist_name"):
+        normalized = normalize_cmg_match_text(release.get(field))
+        if normalized:
+            names.add(normalized)
+    for value in release.get("primary_artists") or []:
+        normalized = normalize_cmg_match_text(value)
+        if normalized:
+            names.add(normalized)
+    for artist in (release.get("primary_artists_full") or []) + (release.get("featured_artists_full") or []):
+        if isinstance(artist, dict):
+            normalized = normalize_cmg_match_text(artist.get("name"))
+            if normalized:
+                names.add(normalized)
+    return names
+
+
+def build_cmg_related_release_query(anchor_release: dict, label: Optional[dict] = None, artist: Optional[dict] = None) -> dict:
+    owner_clauses = []
+    for key in ("user_id", "team_id"):
+        value = anchor_release.get(key)
+        if value not in (None, ""):
+            owner_clauses.append({key: value})
+    user_email = (anchor_release.get("user_email") or anchor_release.get("owner_email") or "").strip()
+    if user_email:
+        owner_clauses.append({"user_email": user_email})
+
+    label_names = extract_cmg_release_label_names(anchor_release)
+    if label and label.get("name"):
+        label_names.add(normalize_cmg_match_text(label.get("name")))
+
+    artist_names = extract_cmg_release_artist_names(anchor_release)
+    if artist and artist.get("name"):
+        artist_names.add(normalize_cmg_match_text(artist.get("name")))
+
+    match_clauses = [{"id": anchor_release.get("id")}]
+    for label_name in sorted(label_names):
+        if not label_name:
+            continue
+        label_regex = {"$regex": re.escape(label_name), "$options": "i"}
+        match_clauses.extend([
+            {"label_name": label_regex},
+            {"sublabel_name": label_regex},
+            {"brand_name": label_regex},
+            {"p_line": label_regex},
+            {"c_line": label_regex},
+        ])
+    for artist_name in sorted(artist_names):
+        if not artist_name:
+            continue
+        artist_regex = {"$regex": re.escape(artist_name), "$options": "i"}
+        match_clauses.extend([
+            {"assigned_artist_name": artist_regex},
+            {"artist": artist_regex},
+            {"artist_name": artist_regex},
+            {"primary_artists": artist_regex},
+            {"primary_artists_full.name": artist_regex},
+        ])
+
+    relationship_query: dict = {"$or": match_clauses}
+    if owner_clauses:
+        query = {"$or": [{"$or": owner_clauses}, relationship_query]}
+    else:
+        query = relationship_query
+    return add_release_catalog_visibility_filter(query)
+
+
+async def upsert_cmg_release_association(release_id: str, payload: CMGReleaseAssociationUpdate, now: str) -> tuple[dict, bool]:
+    existing = await db.cmg_release_associations.find_one({"release_id": release_id}, {"_id": 0})
+    update = {
+        "release_id": release_id,
+        "label_id": payload.label_id,
+        "artist_id": payload.artist_id,
+        "public": True if payload.public is None else bool(payload.public),
+        "featured": bool(payload.featured),
+        "updated_at": now,
+    }
+    created = False
+    if existing:
+        update = {**existing, **{key: value for key, value in update.items() if value is not None}, "updated_at": now}
+    else:
+        update["id"] = str(uuid.uuid4())
+        update["sort_order"] = await db.cmg_release_associations.count_documents({})
+        update["created_at"] = now
+        created = True
+    await db.cmg_release_associations.update_one({"release_id": release_id}, {"$set": update}, upsert=True)
+    return update, created
+
+
 def serialize_cmg_release_row(assoc: dict, release: Optional[dict], labels_by_id: dict, artists_by_id: dict, content_cases_by_release_id: Optional[dict] = None) -> dict:
     release = release or {}
     primary_artists = release.get("primary_artists")
@@ -27843,8 +27961,10 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
     release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
     release_map = {}
     if release_ids:
-        release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
+        release_docs = await db.releases.find(add_release_catalog_visibility_filter({"id": {"$in": release_ids}}), {"_id": 0}).to_list(len(release_ids))
         release_map = {release.get("id"): release for release in release_docs}
+    associations = [assoc for assoc in associations if assoc.get("release_id") in release_map]
+    release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
     content_cases_by_release_id = {}
     if release_ids:
         content_cases = await db.youtube_content_id_cases.find(
@@ -27890,8 +28010,29 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
         if user.get("email", "").strip().lower() == CMG_OWNER_EMAIL:
             candidate_or.extend(build_release_user_id_clauses(user))
     candidates = await db.releases.find(
-        {"$or": candidate_or},
-        {"_id": 0, "id": 1, "title": 1, "primary_artists": 1, "artist": 1, "artist_name": 1, "assigned_artist_name": 1, "upc": 1, "upc_code": 1, "status": 1, "release_date": 1},
+        add_release_catalog_visibility_filter({"$or": candidate_or}),
+        {
+            "_id": 0,
+            "id": 1,
+            "user_id": 1,
+            "team_id": 1,
+            "user_email": 1,
+            "owner_email": 1,
+            "title": 1,
+            "primary_artists": 1,
+            "primary_artists_full": 1,
+            "featured_artists_full": 1,
+            "artist": 1,
+            "artist_name": 1,
+            "assigned_artist_name": 1,
+            "label_name": 1,
+            "sublabel_name": 1,
+            "brand_name": 1,
+            "upc": 1,
+            "upc_code": 1,
+            "status": 1,
+            "release_date": 1,
+        },
     ).sort("created_at", -1).to_list(100)
     return {
         "releases": rows,
@@ -27912,8 +28053,10 @@ async def get_cmg_content_id_summary(request: Request):
     release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
     release_map = {}
     if release_ids:
-        release_docs = await db.releases.find({"id": {"$in": release_ids}}, {"_id": 0}).to_list(len(release_ids))
+        release_docs = await db.releases.find(add_release_catalog_visibility_filter({"id": {"$in": release_ids}}), {"_id": 0}).to_list(len(release_ids))
         release_map = {release.get("id"): release for release in release_docs}
+    associations = [assoc for assoc in associations if assoc.get("release_id") in release_map]
+    release_ids = [assoc.get("release_id") for assoc in associations if assoc.get("release_id")]
 
     cases = await db.youtube_content_id_cases.find(
         {"release_id": {"$in": release_ids}},
@@ -27951,28 +28094,58 @@ async def get_cmg_content_id_summary(request: Request):
 @api_router.patch("/cmg/admin/releases")
 async def update_cmg_release_association(payload: CMGReleaseAssociationUpdate, request: Request):
     user, _access = await require_cmg_access(request, CMG_EDIT_ROLES)
-    release = await db.releases.find_one({"id": payload.release_id}, {"_id": 0})
+    release = await db.releases.find_one(add_release_catalog_visibility_filter({"id": payload.release_id}), {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
-    existing = await db.cmg_release_associations.find_one({"release_id": payload.release_id}, {"_id": 0})
     now = datetime.now(timezone.utc).isoformat()
-    update = {
+    label = await db.cmg_labels.find_one({"id": payload.label_id}, {"_id": 0}) if payload.label_id else None
+    artist = await db.cmg_artists.find_one({"id": payload.artist_id}, {"_id": 0}) if payload.artist_id else None
+
+    if payload.include_related_label_releases:
+        related_query = build_cmg_related_release_query(release, label=label, artist=artist)
+        related_releases = await db.releases.find(
+            related_query,
+            {"_id": 0, "id": 1, "title": 1},
+        ).sort("created_at", -1).to_list(500)
+        if not any(item.get("id") == payload.release_id for item in related_releases):
+            related_releases.insert(0, {"id": payload.release_id, "title": release.get("title")})
+    else:
+        related_releases = [{"id": payload.release_id, "title": release.get("title")}]
+
+    changed = []
+    created_count = 0
+    for related_release in related_releases:
+        related_release_id = related_release.get("id")
+        if not related_release_id:
+            continue
+        assoc, created = await upsert_cmg_release_association(related_release_id, payload, now)
+        changed.append(assoc)
+        if created:
+            created_count += 1
+
+    action = "release_catalog_merged" if payload.include_related_label_releases else "release_updated"
+    message = (
+        f"Merged {len(changed)} matching releases into CMG from {release.get('title') or payload.release_id}."
+        if payload.include_related_label_releases
+        else f"Updated CMG release {release.get('title') or payload.release_id}."
+    )
+    await log_cmg_activity(user, action, message, {
         "release_id": payload.release_id,
+        "release_ids": [assoc.get("release_id") for assoc in changed],
         "label_id": payload.label_id,
         "artist_id": payload.artist_id,
-        "public": True if payload.public is None else bool(payload.public),
-        "featured": bool(payload.featured),
-        "updated_at": now,
+        "created_count": created_count,
+        "updated_count": max(len(changed) - created_count, 0),
+    })
+    primary = next((assoc for assoc in changed if assoc.get("release_id") == payload.release_id), changed[0] if changed else None)
+    return {
+        "message": "Matching label catalog merged into CMG" if payload.include_related_label_releases else "CMG release updated",
+        "association": primary,
+        "items": changed,
+        "count": len(changed),
+        "created_count": created_count,
+        "updated_count": max(len(changed) - created_count, 0),
     }
-    if existing:
-        update = {**existing, **{key: value for key, value in update.items() if value is not None}, "updated_at": now}
-    else:
-        update["id"] = str(uuid.uuid4())
-        update["sort_order"] = await db.cmg_release_associations.count_documents({})
-        update["created_at"] = now
-    await db.cmg_release_associations.update_one({"release_id": payload.release_id}, {"$set": update}, upsert=True)
-    await log_cmg_activity(user, "release_updated", f"Updated CMG release {release.get('title') or payload.release_id}.", {"release_id": payload.release_id})
-    return await db.cmg_release_associations.find_one({"release_id": payload.release_id}, {"_id": 0})
 
 
 @api_router.post("/cmg/admin/releases/reorder")
@@ -30235,7 +30408,7 @@ async def get_my_content_id_applications(request: Request):
     user_id = str(user.get("_id") or "")
     user_email = user.get("email")
     scope_query = get_release_scope_query(user)
-    accessible_releases = await db.releases.find(scope_query, {"_id": 0, "id": 1}).to_list(1000)
+    accessible_releases = await db.releases.find(add_release_catalog_visibility_filter(scope_query), {"_id": 0, "id": 1}).to_list(1000)
     accessible_release_ids = [release.get("id") for release in accessible_releases if release.get("id")]
     ownership_filters = [{"created_by_user_id": user_id}]
     if user_email:
@@ -30831,7 +31004,7 @@ async def get_vault(request: Request):
     scope_query = get_release_scope_query(user)
     scope_query["status"] = {"$ne": "deleted"}
     releases = await db.releases.find(
-        scope_query,
+        add_release_catalog_visibility_filter(scope_query),
         {"_id": 0, "id": 1, "title": 1, "artwork_path": 1, "audio_path": 1}
     ).sort("created_at", -1).to_list(500)
     return [serialize_release(release) for release in releases]
@@ -34244,7 +34417,7 @@ async def get_artist_awards_admin(request: Request):
         {"_id": 1, "name": 1, "artist_name": 1, "email": 1, "account_priority_level": 1},
     ).sort("created_at", -1).to_list(1000)
     releases = await db.releases.find(
-        {"status": {"$ne": "deleted"}},
+        add_release_catalog_visibility_filter({"status": {"$ne": "deleted"}}),
         {"_id": 0, "id": 1, "title": 1, "user_id": 1, "streams": 1, "primary_artists": 1, "tracks": 1},
     ).sort("updated_at", -1).to_list(1000)
     return {

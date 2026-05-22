@@ -233,6 +233,30 @@ def test_release_catalog_visibility_filter_excludes_hidden_releases():
     }
 
 
+def test_cmg_related_release_query_uses_anchor_label_owner_and_visibility():
+    query = server.build_cmg_related_release_query(
+        {
+            "id": "release-1",
+            "user_id": "user-1",
+            "team_id": "team-1",
+            "label_name": "Holy House Records",
+            "primary_artists": ["CMG Artist"],
+        },
+        label={"id": "label-1", "name": "Holy House Records"},
+        artist={"id": "artist-1", "name": "CMG Artist"},
+    )
+
+    assert query["$and"][0]["$or"][0]["$or"] == [{"user_id": "user-1"}, {"team_id": "team-1"}]
+    assert query["$and"][1] == {
+        "catalog_hidden": {"$ne": True},
+        "hidden_from_catalog": {"$ne": True},
+    }
+    match_clause = query["$and"][0]["$or"][1]["$or"]
+    assert {"id": "release-1"} in match_clause
+    assert any(item.get("label_name", {}).get("$regex") == "holy\\ house\\ records" for item in match_clause)
+    assert any(item.get("primary_artists", {}).get("$regex") == "cmg\\ artist" for item in match_clause)
+
+
 def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()

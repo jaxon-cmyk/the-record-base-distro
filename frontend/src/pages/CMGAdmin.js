@@ -165,7 +165,7 @@ export default function CMGAdmin() {
   const [labelDraft, setLabelDraft] = useState(blankLabel);
   const [artistDraft, setArtistDraft] = useState(blankArtist);
   const [inviteDraft, setInviteDraft] = useState(blankInvite);
-  const [releaseDraft, setReleaseDraft] = useState({ release_id: '', label_id: '', artist_id: '', public: true, featured: false });
+  const [releaseDraft, setReleaseDraft] = useState({ release_id: '', label_id: '', artist_id: '', public: true, featured: false, include_related_label_releases: true });
   const [labelSearch, setLabelSearch] = useState('');
   const [artistSearch, setArtistSearch] = useState('');
   const [platformArtistSearch, setPlatformArtistSearch] = useState('');
@@ -416,13 +416,13 @@ export default function CMGAdmin() {
     if (!rosterEditable || !releaseDraft.release_id) return;
     setSaving(true);
     try {
-      await cmgAPI.updateRelease({
+      const { data } = await cmgAPI.updateRelease({
         ...releaseDraft,
         label_id: releaseDraft.label_id || null,
         artist_id: releaseDraft.artist_id || null,
       });
-      setReleaseDraft({ release_id: '', label_id: '', artist_id: '', public: true, featured: false });
-      setMessage('Release added to CMG.');
+      setReleaseDraft({ release_id: '', label_id: '', artist_id: '', public: true, featured: false, include_related_label_releases: true });
+      setMessage(data?.count > 1 ? `${data.count} matching releases merged into CMG.` : 'Release added to CMG.');
       await loadAll();
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to update release.');
@@ -878,7 +878,7 @@ export default function CMGAdmin() {
                         <button
                           key={release.id}
                           type="button"
-                          onClick={() => setReleaseDraft({ ...releaseDraft, release_id: release.id })}
+	                          onClick={() => setReleaseDraft({ ...releaseDraft, release_id: release.id })}
                           className={`w-full rounded-lg border p-4 text-left transition ${selected ? 'border-[#f4a100] bg-[#f4a100]/10' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'}`}
                         >
                           <div className="flex items-start justify-between gap-4">
@@ -920,14 +920,27 @@ export default function CMGAdmin() {
                           {artists.map((artist) => <option key={artist.id} value={artist.id}>{artist.name}</option>)}
                         </select>
                       </label>
-                      <div className="flex flex-wrap gap-3">
-                        <Toggle label="Public" checked={releaseDraft.public} disabled={!rosterEditable} onChange={(value) => setReleaseDraft({ ...releaseDraft, public: value })} />
-                        <Toggle label="Featured" checked={releaseDraft.featured} disabled={!rosterEditable} onChange={(value) => setReleaseDraft({ ...releaseDraft, featured: value })} />
-                      </div>
-                      <button onClick={saveReleaseAssociation} disabled={!rosterEditable || saving || !releaseDraft.release_id} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#348cff] px-5 font-bold text-white disabled:opacity-50">
-                        {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                        Add To CMG
-                      </button>
+	                      <div className="flex flex-wrap gap-3">
+	                        <Toggle label="Public" checked={releaseDraft.public} disabled={!rosterEditable} onChange={(value) => setReleaseDraft({ ...releaseDraft, public: value })} />
+	                        <Toggle label="Featured" checked={releaseDraft.featured} disabled={!rosterEditable} onChange={(value) => setReleaseDraft({ ...releaseDraft, featured: value })} />
+	                      </div>
+	                      <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-white/70">
+	                        <input
+	                          type="checkbox"
+	                          checked={releaseDraft.include_related_label_releases}
+	                          disabled={!rosterEditable}
+	                          onChange={(event) => setReleaseDraft({ ...releaseDraft, include_related_label_releases: event.target.checked })}
+	                          className="mt-1 h-4 w-4 accent-[#f4a100]"
+	                        />
+	                        <span>
+	                          <span className="block font-bold text-white">Merge matching label catalog</span>
+	                          <span className="mt-1 block leading-6">Same owner, label, or roster artist.</span>
+	                        </span>
+	                      </label>
+	                      <button onClick={saveReleaseAssociation} disabled={!rosterEditable || saving || !releaseDraft.release_id} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#348cff] px-5 font-bold text-white disabled:opacity-50">
+	                        {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+	                        {releaseDraft.include_related_label_releases ? 'Merge Into CMG' : 'Add To CMG'}
+	                      </button>
                     </div>
                   </div>
                 </div>
