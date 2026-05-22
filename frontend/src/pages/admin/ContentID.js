@@ -99,6 +99,18 @@ function getSourceAudioQueueSummary(item) {
   return `${items.length} queued item${items.length === 1 ? '' : 's'}${statusText ? ` (${statusText})` : ''}`;
 }
 
+function formatClaimIds(value) {
+  if (Array.isArray(value)) return value.filter(Boolean).join(', ');
+  return String(value || '').trim();
+}
+
+function parseClaimIds(value) {
+  return String(value || '')
+    .split(/[\s,;]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 function AcrCloudSummary({ item }) {
   const status = item?.content_id_acrcloud_status;
   if (!status) return null;
@@ -394,6 +406,8 @@ export default function AdminContentID() {
   const [logSearch, setLogSearch] = useState('');
   const [notesById, setNotesById] = useState({});
   const [sourceAudioById, setSourceAudioById] = useState({});
+  const [sourceAudioClaimsById, setSourceAudioClaimsById] = useState({});
+  const [claimSyncWorkingId, setClaimSyncWorkingId] = useState('');
   const [sourceAudioPreviewById, setSourceAudioPreviewById] = useState({});
   const [sourceAudioMetaEditsById, setSourceAudioMetaEditsById] = useState({});
   const [sourceAudioEditOpenById, setSourceAudioEditOpenById] = useState({});
@@ -422,6 +436,7 @@ export default function AdminContentID() {
     account_email: '',
     sourceaudio_track_id: '',
     sourceaudio_import_job_id: '',
+    sourceaudio_claim_ids: '',
     rights_owner_name: '',
     rights_owner_email: '',
     notes: '',
@@ -520,6 +535,7 @@ export default function AdminContentID() {
         status,
         notes: notesById[item.id] || undefined,
         sourceaudio_track_id: sourceAudioById[item.id] || item.sourceaudio_track_id || undefined,
+        sourceaudio_claim_ids: parseClaimIds(sourceAudioClaimsById[item.id] || formatClaimIds(item.sourceaudio_claim_ids)),
         sourceaudio_metadata_overrides: status === 'SOURCEAUDIO_SUBMITTED' && metadataOverrides ? metadataOverrides : undefined,
       });
       toast.success(
@@ -672,6 +688,7 @@ export default function AdminContentID() {
         account_email: manualImport.account_email.trim() || undefined,
         sourceaudio_track_id: manualImport.sourceaudio_track_id.trim() || undefined,
         sourceaudio_import_job_id: manualImport.sourceaudio_import_job_id.trim() || undefined,
+        sourceaudio_claim_ids: parseClaimIds(manualImport.sourceaudio_claim_ids),
         rights_owner_name: manualImport.rights_owner_name.trim() || selectedManualRelease?.owner_name || undefined,
         rights_owner_email: manualImport.rights_owner_email.trim() || selectedManualRelease?.owner_email || undefined,
         notes: manualImport.notes.trim() || undefined,
@@ -683,6 +700,7 @@ export default function AdminContentID() {
         account_email: '',
         sourceaudio_track_id: '',
         sourceaudio_import_job_id: '',
+        sourceaudio_claim_ids: '',
         rights_owner_name: '',
         rights_owner_email: '',
         notes: '',
@@ -776,6 +794,29 @@ export default function AdminContentID() {
       toast.error(extractErrorDetail(err, 'Could not load SourceAudio claims.'));
     } finally {
       setSourceAudioWorking('');
+    }
+  };
+
+  const syncCaseClaims = async (item) => {
+    const manualClaimIds = parseClaimIds(sourceAudioClaimsById[item.id] || formatClaimIds(item.sourceaudio_claim_ids));
+    setClaimSyncWorkingId(item.id);
+    try {
+      const payload = {};
+      if (manualClaimIds.length) payload.claim_ids = manualClaimIds;
+      const { data } = await adminAPI.syncSourceAudioClaimsForCase(item.id, payload);
+      const count = data?.claim_ids?.length || data?.item?.sourceaudio_claim_ids?.length || 0;
+      if (data?.sync_error && !count) {
+        toast.error(data.sync_error);
+      } else if (count) {
+        toast.success(`${count} SourceAudio claim ID${count === 1 ? '' : 's'} saved.`);
+      } else {
+        toast.success('No SourceAudio claims found yet.');
+      }
+      await loadCenter();
+    } catch (err) {
+      toast.error(extractErrorDetail(err, 'Could not sync SourceAudio claims.'));
+    } finally {
+      setClaimSyncWorkingId('');
     }
   };
 
@@ -921,9 +962,10 @@ export default function AdminContentID() {
               <Input
                 value={manualImport.sourceaudio_track_id}
                 onChange={(event) => setManualImport((current) => ({ ...current, sourceaudio_track_id: event.target.value }))}
-                placeholder="Optional track id"
+                placeholder="Published track id, not import id"
                 className="mt-1 bg-surface-elevated border-white/10 text-white"
               />
+              <p className="mt-1 text-xs text-gray-500">Use the published SourceAudio track ID. Import/upload IDs are different.</p>
             </div>
             <div>
               <Label className="text-gray-300">Import Job ID</Label>
@@ -931,6 +973,15 @@ export default function AdminContentID() {
                 value={manualImport.sourceaudio_import_job_id}
                 onChange={(event) => setManualImport((current) => ({ ...current, sourceaudio_import_job_id: event.target.value }))}
                 placeholder="Optional job id"
+                className="mt-1 bg-surface-elevated border-white/10 text-white"
+              />
+            </div>
+            <div>
+              <Label className="text-gray-300">Claim IDs</Label>
+              <Input
+                value={manualImport.sourceaudio_claim_ids}
+                onChange={(event) => setManualImport((current) => ({ ...current, sourceaudio_claim_ids: event.target.value }))}
+                placeholder="Actual claim IDs, comma separated"
                 className="mt-1 bg-surface-elevated border-white/10 text-white"
               />
             </div>
@@ -1218,6 +1269,7 @@ export default function AdminContentID() {
                       <p><span className="text-gray-500">AI use:</span> {(item.ai_usage || 'none').replace(/_/g, ' ')}{item.ai_tool ? ` · ${item.ai_tool}` : ''}</p>
                       <p><span className="text-gray-500">AI plan:</span> {item.ai_plan ? item.ai_plan.replace(/_/g, ' ') : 'N/A'}</p>
                       <p><span className="text-gray-500">SourceAudio track:</span> {item.sourceaudio_track_id || 'Not submitted yet'}</p>
+                      <p><span className="text-gray-500">Claim IDs:</span> {formatClaimIds(item.sourceaudio_claim_ids) || 'Not synced yet'}</p>
                       <p><span className="text-gray-500">Import job:</span> {item.sourceaudio_import_job_id || 'Not uploaded yet'}</p>
                     </div>
                     {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
@@ -1292,9 +1344,34 @@ export default function AdminContentID() {
                       <Input
                         value={sourceAudioById[item.id] || item.sourceaudio_track_id || ''}
                         onChange={(event) => setSourceAudioById((current) => ({ ...current, [item.id]: event.target.value }))}
-                        placeholder="Optional SourceAudio track id"
+                        placeholder="Published SourceAudio track id"
                         className="mt-1 bg-surface-elevated border-white/10 text-white"
                       />
+                      <p className="mt-1 text-xs text-gray-500">Do not paste the import job or upload ID here.</p>
+                    </div>
+                    <div>
+                      <Label className="text-gray-300">Actual Claim IDs</Label>
+                      <div className="mt-1 flex gap-2">
+                        <Input
+                          value={sourceAudioClaimsById[item.id] || formatClaimIds(item.sourceaudio_claim_ids)}
+                          onChange={(event) => setSourceAudioClaimsById((current) => ({ ...current, [item.id]: event.target.value }))}
+                          placeholder="Comma separated claim IDs"
+                          className="bg-surface-elevated border-white/10 text-white"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => syncCaseClaims(item)}
+                          disabled={claimSyncWorkingId === item.id || Boolean(workingId) || bulkWorking}
+                          className="shrink-0 border-white/10 text-gray-200 hover:bg-white/10"
+                        >
+                          {claimSyncWorkingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                          Sync
+                        </Button>
+                      </div>
+                      {item.sourceaudio_claim_sync_error && (
+                        <p className="mt-1 text-xs text-amber-200">{item.sourceaudio_claim_sync_error}</p>
+                      )}
                     </div>
                     <div className="rounded-lg border border-white/10 bg-black/20 p-3">
                       <div className="flex items-center justify-between gap-3">
@@ -1490,7 +1567,33 @@ export default function AdminContentID() {
                     <p><span className="text-gray-500">Content ID terms:</span> {item.content_id_terms_accepted ? `Accepted (${item.content_id_revenue_share_percent || 70}% net)` : 'Not accepted'}</p>
                     <p><span className="text-gray-500">AI use:</span> {(item.ai_usage || 'none').replace(/_/g, ' ')}{item.ai_tool ? ` · ${item.ai_tool}` : ''}</p>
                     <p><span className="text-gray-500">SourceAudio track:</span> {item.sourceaudio_track_id || 'Pending'}</p>
+                    <p><span className="text-gray-500">Claim IDs:</span> {formatClaimIds(item.sourceaudio_claim_ids) || 'Not synced yet'}</p>
                     <p><span className="text-gray-500">Import job:</span> {item.sourceaudio_import_job_id || 'Pending'}</p>
+                  </div>
+                  <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                    <Label className="text-gray-300">Actual Claim IDs</Label>
+                    <div className="mt-2 flex gap-2">
+                      <Input
+                        value={sourceAudioClaimsById[item.id] || formatClaimIds(item.sourceaudio_claim_ids)}
+                        onChange={(event) => setSourceAudioClaimsById((current) => ({ ...current, [item.id]: event.target.value }))}
+                        placeholder="Comma separated claim IDs"
+                        className="bg-surface-elevated border-white/10 text-white"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => syncCaseClaims(item)}
+                        disabled={claimSyncWorkingId === item.id}
+                        className="shrink-0 border-white/10 text-gray-200 hover:bg-white/10"
+                      >
+                        {claimSyncWorkingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                        Sync
+                      </Button>
+                    </div>
+                    <p className="mt-2 text-xs text-gray-500">Sync searches SourceAudio by published track ID. If this record only has an import/upload ID, paste the real claim IDs here.</p>
+                    {item.sourceaudio_claim_sync_error && (
+                      <p className="mt-2 text-xs text-amber-200">{item.sourceaudio_claim_sync_error}</p>
+                    )}
                   </div>
                   {Array.isArray(item.sourceaudio_import_uploads) && item.sourceaudio_import_uploads.length > 0 && (
                     <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">

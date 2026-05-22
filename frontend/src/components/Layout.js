@@ -70,7 +70,7 @@ const adminNavItems = [
   { path: '/admin/content-id', label: 'Content ID Apps', roles: adminPanelRoles.contentId, icon: Video, group: 'Security' },
   { path: '/admin/acrcloud-scanner', label: 'ACRCloud Scanner', roles: adminPanelRoles.acrCloud, icon: Search, group: 'Security' },
   { path: '/admin/owner-vault', label: 'Owner Area', roles: adminPanelRoles.ownerVault, icon: Crown, group: 'Security' },
-  { path: '/admin/enterprise-access', label: 'Enterprise Access', roles: adminPanelRoles.enterpriseAccess, icon: Building2, group: 'Enterprise' },
+  { path: '/admin/enterprise-access-portals', label: 'Enterprise Access Portals', roles: adminPanelRoles.enterpriseAccess, icon: Building2, group: 'Enterprise' },
 ];
 
 let notificationsCache = {

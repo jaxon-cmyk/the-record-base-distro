@@ -30,6 +30,7 @@ function fallbackSlug(user) {
 function makeDraft(user) {
   const site = user?.enterprise_access_site || {};
   const distributorName = fallbackDistributorName(user);
+  const inheritedTeamAccess = Boolean(user?.team_id || ['label_owner', 'label_manager'].includes(user?.role));
   return {
     distributorName,
     slug: fallbackSlug(user),
@@ -39,6 +40,7 @@ function makeDraft(user) {
     headline: site.headline || (distributorName ? `${distributorName} enterprise access` : ''),
     about: site.about || 'Sign in to access this enterprise workspace on The Record Base.',
     contactEmail: site.contact_email || user?.email || '',
+    teamAccess: Boolean(user?.team_access_enabled || inheritedTeamAccess),
   };
 }
 
@@ -66,11 +68,13 @@ function accessState(user) {
   const plan = getEffectivePlan(user);
   const explicit = Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
   const portalAccess = hasEnterprisePortalAccess(user);
+  const teamAccess = Boolean(user?.team_access_enabled || user?.team_id || ['label_owner', 'label_manager'].includes(user?.role));
   const inherited = portalAccess && (plan === 'enterprise' || (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id));
   return {
     plan,
     explicit,
     portalAccess,
+    teamAccess,
     inherited,
     locked: INTERNAL_ROLES.has(user?.role) || plan === 'enterprise' || (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id),
   };
@@ -137,6 +141,7 @@ export default function AdminEnterpriseAccess() {
         enterprise_portal_enabled: nextEnabled,
         enterprise_access_enabled: nextEnabled,
         enterprise_partner: nextEnabled,
+        team_access_enabled: Boolean(draft.teamAccess),
         team_seat_limit: seatLimit,
         distributor_name: draft.distributorName.trim(),
         slug: draft.slug.trim() || undefined,
@@ -235,9 +240,9 @@ export default function AdminEnterpriseAccess() {
         <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="mb-2 text-xs uppercase tracking-[0.25em] text-amber-300">Enterprise</p>
-            <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Center</h1>
+            <h1 className="font-unbounded text-3xl font-bold text-white">Enterprise Access Portals</h1>
             <p className="mt-2 max-w-4xl text-gray-400">
-              Grant private portal access and assign each distributor a branded entry path like therecordbase.com/holyhouserecords.
+              See who has portal access, grant enterprise and team portals, and assign each distributor a branded entry path like therecordbase.com/holyhouserecords.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -300,7 +305,7 @@ export default function AdminEnterpriseAccess() {
               <thead>
                 <tr className="border-b border-white/10 bg-surface-elevated">
                   <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Account</th>
-                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Distributor Access</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Portal Access</th>
                   <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">URL</th>
                   <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Seats</th>
                   <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-[0.2em] text-gray-400">Actions</th>
@@ -370,6 +375,30 @@ export default function AdminEnterpriseAccess() {
                             placeholder="holyhouserecords"
                             className="w-72 border-white/10 bg-surface text-white"
                           />
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <label className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
+                              <input
+                                type="checkbox"
+                                checked={state.explicit}
+                                onChange={(event) => updateAccess(user, event.target.checked)}
+                                disabled={actionDisabled}
+                                className="h-3.5 w-3.5 accent-emerald-400"
+                              />
+                              Enterprise
+                            </label>
+                            <label className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(draft.teamAccess)}
+                                onChange={(event) => updateDraft(user.id, 'teamAccess', event.target.checked)}
+                                className="h-3.5 w-3.5 accent-[#66a8ff]"
+                              />
+                              Team
+                            </label>
+                            {state.teamAccess && !user?.team_access_enabled && (
+                              <span className="rounded-full bg-[#0070f3]/10 px-3 py-1 text-xs text-[#66a8ff]">Inherited team portal</span>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td className="px-4 py-4 align-top">

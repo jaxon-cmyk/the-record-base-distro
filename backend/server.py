@@ -16552,6 +16552,43 @@ def _sourceaudio_import_items(response_data: Any) -> list[dict]:
     return []
 
 
+def _sourceaudio_claim_items(response_data: Any) -> list[dict]:
+    if not isinstance(response_data, dict):
+        return []
+    claims = response_data.get("claim")
+    if claims is None:
+        claims = response_data.get("claims")
+    if isinstance(claims, dict):
+        return [claims]
+    if isinstance(claims, list):
+        return [claim for claim in claims if isinstance(claim, dict)]
+    return []
+
+
+def _sourceaudio_claim_ids_from_value(value: Any) -> list[str]:
+    if value in (None, ""):
+        return []
+    if isinstance(value, str):
+        pieces = re.split(r"[\s,;]+", value)
+    elif isinstance(value, list):
+        pieces = []
+        for item in value:
+            if isinstance(item, dict):
+                pieces.append(str(item.get("claim_id") or item.get("id") or ""))
+            else:
+                pieces.append(str(item or ""))
+    else:
+        pieces = [str(value)]
+    return list(dict.fromkeys(piece.strip() for piece in pieces if piece and piece.strip()))
+
+
+def _sourceaudio_case_claim_payload(case_doc: dict) -> dict:
+    raw_track_id = str(case_doc.get("sourceaudio_track_id") or "").strip()
+    if raw_track_id.isdigit():
+        return {"track_id": int(raw_track_id), "show": 100}
+    return {}
+
+
 def _sourceaudio_upload_match_score(item: dict, audio_url: str, track: dict) -> int:
     filename = Path(urlparse(audio_url).path).name.lower()
     stem = Path(filename).stem
@@ -17430,6 +17467,10 @@ def serialize_youtube_resolution_case(case_doc: dict) -> dict:
         "content_id_acrcloud_warnings": case_doc.get("content_id_acrcloud_warnings") or [],
         "content_id_acrcloud_scanned_at": case_doc.get("content_id_acrcloud_scanned_at"),
         "sourceaudio_track_id": case_doc.get("sourceaudio_track_id"),
+        "sourceaudio_claim_ids": _sourceaudio_claim_ids_from_value(case_doc.get("sourceaudio_claim_ids")),
+        "sourceaudio_claims": _sourceaudio_claim_items({"claim": case_doc.get("sourceaudio_claims") or []}),
+        "sourceaudio_claim_synced_at": case_doc.get("sourceaudio_claim_synced_at"),
+        "sourceaudio_claim_sync_error": case_doc.get("sourceaudio_claim_sync_error"),
         "sourceaudio_submitted_at": case_doc.get("sourceaudio_submitted_at"),
         "sourceaudio_submitted_by": case_doc.get("sourceaudio_submitted_by"),
         "sourceaudio_import_job_id": case_doc.get("sourceaudio_import_job_id"),
@@ -19575,6 +19616,7 @@ class EnterpriseAccessProfileUpdate(BaseModel):
     enterprise_portal_enabled: Optional[bool] = None
     enterprise_access_enabled: Optional[bool] = None
     enterprise_partner: Optional[bool] = None
+    team_access_enabled: Optional[bool] = None
     team_seat_limit: Optional[int] = None
     distributor_name: Optional[str] = None
     slug: Optional[str] = None
@@ -26742,6 +26784,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     
     team_id = user.get("team_id") or user["_id"]
     label_name = user.get("label_name") or user.get("artist_name") or "The Record Base"
+    grants_enterprise_access = await team_grants_enterprise_portal_access(team_id)
     invite_id = str(uuid.uuid4())
     invite_link = f"{FRONTEND_URL}/invite/{invite_id}"
 
@@ -26754,6 +26797,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
         "status": "pending",
         "invited_by": user["_id"],
         "label_name": label_name,
+        "grants_enterprise_access": grants_enterprise_access,
         "invite_link": invite_link,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -26770,15 +26814,16 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
     await create_user_notification(
         user_email=invite_doc["email"],
         title=f'Invitation to join {label_name}',
-        body=f'You were invited as a {invite_doc["role"].replace("_", " ")}.',
+        body=f'You were invited as a {invite_doc["role"].replace("_", " ")}{" with enterprise portal access" if grants_enterprise_access else ""}.',
         notification_type="team_invite",
         link=f'/invite/{invite_doc["id"]}',
-        metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"]},
+        metadata={"invite_id": invite_doc["id"], "role": invite_doc["role"], "grants_enterprise_access": grants_enterprise_access},
     )
     return {
         "message": "Invite sent",
         "id": invite_doc["id"],
         "invite_link": invite_link,
+        "grants_enterprise_access": grants_enterprise_access,
         "email_sent": email_result.get("sent", False),
         "cao_email_sent": cao_email_result.get("sent", False),
     }
@@ -26811,9 +26856,13 @@ async def update_team_member(member_id: str, request: Request):
     if str(member.get("_id")) == str(user.get("_id")) and user.get("role") in {"label_manager", "admin"}:
         raise HTTPException(status_code=400, detail="You cannot change your own team role")
 
+    update_fields = {"role": new_role, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if await team_grants_enterprise_portal_access(team_id):
+        update_fields["enterprise_portal_enabled"] = True
+        update_fields["enterprise_access_enabled"] = True
     await db.users.update_one(
         {"_id": member["_id"]},
-        {"$set": {"role": new_role}}
+        {"$set": update_fields}
     )
     await log_activity_event(
         action="team_member_role_updated",
@@ -26847,9 +26896,14 @@ async def update_team_invite(invite_id: str, request: Request):
     if invite.get("status") != "pending":
         raise HTTPException(status_code=400, detail="Only pending invites can be edited")
 
+    grants_enterprise_access = bool(invite.get("grants_enterprise_access")) or await team_grants_enterprise_portal_access(team_id)
     await db.team_invites.update_one(
         {"id": invite_id},
-        {"$set": {"role": new_role, "updated_at": datetime.now(timezone.utc).isoformat()}}
+        {"$set": {
+            "role": new_role,
+            "grants_enterprise_access": grants_enterprise_access,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }}
     )
     await log_activity_event(
         action="team_invite_updated",
@@ -26903,7 +26957,7 @@ async def get_team_invite(invite_id: str):
     if invite.get("status") != "pending":
         raise HTTPException(status_code=400, detail="Invite is no longer available")
 
-    grants_enterprise_access = await team_grants_enterprise_portal_access(invite.get("team_id"))
+    grants_enterprise_access = bool(invite.get("grants_enterprise_access")) or await team_grants_enterprise_portal_access(invite.get("team_id"))
 
     return {
         "id": invite["id"],
@@ -26940,7 +26994,7 @@ async def accept_team_invite(invite_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Internal staff accounts cannot accept label invites")
 
     accepted_at = datetime.now(timezone.utc).isoformat()
-    grants_enterprise_access = await team_grants_enterprise_portal_access(invite.get("team_id"))
+    grants_enterprise_access = bool(invite.get("grants_enterprise_access")) or await team_grants_enterprise_portal_access(invite.get("team_id"))
     user_update = {
         "team_id": invite.get("team_id"),
         "role": invite.get("role", user.get("role", "artist")),
@@ -27164,6 +27218,7 @@ CMG_OWNER_EMAIL = "jaxon@jaxonwestmusic.com"
 CMG_ROLES = {"cmg_owner", "cmg_admin", "cmg_manager", "cmg_viewer"}
 CMG_EDIT_ROLES = {"cmg_owner", "cmg_admin", "cmg_manager"}
 CMG_ADMIN_ROLES = {"cmg_owner", "cmg_admin"}
+CMG_INTERNAL_OWNER_ROLES = {"owner", "coo", "aceo", "acoo", "admin"}
 
 
 def get_default_cmg_site_settings() -> dict:
@@ -27212,11 +27267,16 @@ def normalize_cmg_role(role: str) -> str:
 
 async def get_cmg_access_for_user(user: dict) -> Optional[dict]:
     email = (user.get("email") or "").strip().lower()
-    if email == CMG_OWNER_EMAIL:
+    role = (user.get("role") or "").strip().lower()
+    try:
+        power_level = int(user.get("power_level") or 0)
+    except (TypeError, ValueError):
+        power_level = 0
+    if email == CMG_OWNER_EMAIL or role in CMG_INTERNAL_OWNER_ROLES or power_level >= 8:
         return {
             "id": "cmg-owner",
             "email": email,
-            "name": user.get("name") or "CMG Owner",
+            "name": user.get("name") or user.get("artist_name") or "CMG Owner",
             "role": "cmg_owner",
             "status": "active",
         }
@@ -29835,6 +29895,7 @@ class YoutubeResolutionUpdateRequest(BaseModel):
     status: str
     notes: Optional[str] = None
     sourceaudio_track_id: Optional[str] = None
+    sourceaudio_claim_ids: Optional[List[str]] = None
     sourceaudio_metadata_overrides: Optional[dict] = None
 
 
@@ -29844,6 +29905,7 @@ class ManualSourceAudioImportRequest(BaseModel):
     account_email: Optional[EmailStr] = None
     sourceaudio_track_id: Optional[str] = None
     sourceaudio_import_job_id: Optional[str] = None
+    sourceaudio_claim_ids: Optional[List[str]] = None
     rights_owner_name: Optional[str] = None
     rights_owner_email: Optional[EmailStr] = None
     notes: Optional[str] = None
@@ -29880,6 +29942,11 @@ class SourceAudioClaimsQueryRequest(BaseModel):
     claim_id: Optional[str] = None
     video_id: Optional[str] = None
     channel_id: Optional[str] = None
+    track_id: Optional[int] = None
+
+
+class SourceAudioCaseClaimSyncRequest(BaseModel):
+    claim_ids: Optional[List[str]] = None
     track_id: Optional[int] = None
 
 
@@ -30589,6 +30656,29 @@ async def sourceaudio_claims_request(payload: dict) -> Any:
     return {"claim": [], "claims": [], "res": {"count": 0}}
 
 
+async def sourceaudio_claims_request_for_claim_ids(claim_ids: list[str]) -> dict:
+    claims = []
+    errors = []
+    for claim_id in _sourceaudio_claim_ids_from_value(claim_ids):
+        try:
+            response = await sourceaudio_claims_request({"claim_id": claim_id})
+            claims.extend(_sourceaudio_claim_items(response))
+        except HTTPException as exc:
+            errors.append({"claim_id": claim_id, "error": exc.detail})
+    unique_claims = list({
+        str(claim.get("claim_id") or claim.get("id") or index): claim
+        for index, claim in enumerate(claims)
+    }.values())
+    result = {
+        "claim": unique_claims,
+        "claims": unique_claims,
+        "res": {"count": len(unique_claims)},
+    }
+    if errors:
+        result["errors"] = errors
+    return result
+
+
 @api_router.post("/tools/content-id/claims/query")
 async def query_my_content_id_claims(data: ArtistContentIdClaimsQueryRequest, request: Request):
     user = await get_current_user(request)
@@ -30604,6 +30694,8 @@ async def query_my_content_id_claims(data: ArtistContentIdClaimsQueryRequest, re
         payload["track_id"] = data.track_id
     elif _sourceaudio_track_id_from_case(case_doc):
         payload["track_id"] = _sourceaudio_track_id_from_case(case_doc)
+    if not payload and _sourceaudio_claim_ids_from_value(case_doc.get("sourceaudio_claim_ids")):
+        return await sourceaudio_claims_request_for_claim_ids(case_doc.get("sourceaudio_claim_ids") or [])
     if not payload:
         raise HTTPException(status_code=400, detail="Enter a claim ID, video ID, channel ID, or SourceAudio track ID.")
 
@@ -31273,6 +31365,7 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
         assigned_user = await db.users.find_one({"email": str(data.account_email).strip().lower()}, {"password_hash": 0})
     sourceaudio_track_id = (data.sourceaudio_track_id or "").strip() or None
     sourceaudio_import_job_id = (data.sourceaudio_import_job_id or "").strip() or None
+    sourceaudio_claim_ids = _sourceaudio_claim_ids_from_value(data.sourceaudio_claim_ids)
     rights_owner_name = (
         (data.rights_owner_name or "").strip()
         or (assigned_user or {}).get("name")
@@ -31334,6 +31427,9 @@ async def create_manual_sourceaudio_import(data: ManualSourceAudioImportRequest,
         },
         "updated_at": now,
     }
+    if sourceaudio_claim_ids:
+        update_doc["sourceaudio_claim_ids"] = sourceaudio_claim_ids
+        update_doc["claim_id"] = sourceaudio_claim_ids[0]
 
     existing_case = await db.youtube_content_id_cases.find_one(
         {
@@ -31578,6 +31674,60 @@ async def query_sourceaudio_claims(data: SourceAudioClaimsQueryRequest, request:
             payload[key] = str(payload[key]).strip()
 
     return await sourceaudio_claims_request(payload)
+
+
+@api_router.post("/admin/youtube-resolution/{case_id}/sourceaudio-claims/sync")
+async def sync_sourceaudio_claims_for_case(case_id: str, data: SourceAudioCaseClaimSyncRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "content_id")
+
+    case_doc = await db.youtube_content_id_cases.find_one({"id": case_id, "type": "application"}, {"_id": 0})
+    if not case_doc:
+        raise HTTPException(status_code=404, detail="Content ID application not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    manual_claim_ids = _sourceaudio_claim_ids_from_value(data.claim_ids)
+    payload = {"track_id": data.track_id, "show": 100} if data.track_id else _sourceaudio_case_claim_payload(case_doc)
+
+    claims_response = {"claim": [], "claims": [], "res": {"count": 0}}
+    sync_error = None
+    if payload:
+        try:
+            claims_response = await sourceaudio_claims_request(payload)
+        except HTTPException as exc:
+            sync_error = str(exc.detail)
+    elif not manual_claim_ids:
+        sync_error = "No SourceAudio track ID is saved for this application. Enter the real claim ID manually or paste the published SourceAudio track ID."
+
+    claim_rows = _sourceaudio_claim_items(claims_response)
+    claim_ids = _sourceaudio_claim_ids_from_value([claim.get("claim_id") or claim.get("id") for claim in claim_rows])
+    claim_ids = list(dict.fromkeys([*manual_claim_ids, *claim_ids]))
+    update_doc = {
+        "sourceaudio_claim_ids": claim_ids,
+        "sourceaudio_claims": claim_rows,
+        "sourceaudio_claim_synced_at": now,
+        "sourceaudio_claim_sync_error": sync_error,
+        "updated_at": now,
+    }
+    if claim_ids:
+        update_doc["claim_id"] = claim_ids[0]
+
+    await db.youtube_content_id_cases.update_one({"id": case_id}, {"$set": update_doc})
+    updated_case = {**case_doc, **update_doc}
+    await log_audit_event(
+        actor_user=user,
+        action="SOURCEAUDIO_CLAIMS_SYNC",
+        subject=f"Synced SourceAudio claims for {case_doc.get('content_id_track_title') or case_doc.get('release_title') or case_id}",
+        note=f"{len(claim_ids)} claim ID(s) stored",
+        department="Content ID",
+    )
+    return {
+        "message": "SourceAudio claim IDs updated" if claim_ids else "No SourceAudio claims found yet",
+        "item": serialize_youtube_resolution_case(updated_case),
+        "claims": claims_response,
+        "claim_ids": claim_ids,
+        "sync_error": sync_error,
+    }
 
 
 @api_router.post("/admin/sourceaudio/claims/release")
@@ -31837,6 +31987,10 @@ async def resolve_youtube_resolution_case(case_id: str, data: YoutubeResolutionU
         "updated_at": now,
     }
     sourceaudio_track_id = (data.sourceaudio_track_id or "").strip()
+    sourceaudio_claim_ids = _sourceaudio_claim_ids_from_value(data.sourceaudio_claim_ids)
+    if sourceaudio_claim_ids:
+        update_doc["sourceaudio_claim_ids"] = sourceaudio_claim_ids
+        update_doc["claim_id"] = sourceaudio_claim_ids[0]
     should_submit_sourceaudio_import = (
         case_type == "application"
         and normalized_status in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"}
@@ -35039,6 +35193,7 @@ async def get_public_artist_award(award_id: str):
 
 
 @api_router.patch("/admin/enterprise-access/{user_id}")
+@api_router.patch("/admin/enterprise-access-portals/{user_id}")
 async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAccessProfileUpdate, request: Request):
     admin = await get_current_user(request)
     require_admin_panel_access(admin, "users_admin")
@@ -35058,7 +35213,7 @@ async def update_enterprise_access_profile(user_id: str, payload: EnterpriseAcce
     now = datetime.now(timezone.utc).isoformat()
     user_updates = {"updated_at": now}
 
-    for field in ("enterprise_portal_enabled", "enterprise_access_enabled", "enterprise_partner"):
+    for field in ("enterprise_portal_enabled", "enterprise_access_enabled", "enterprise_partner", "team_access_enabled"):
         if field in body:
             user_updates[field] = bool(body[field])
 

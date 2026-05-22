@@ -99,7 +99,7 @@ const sections = [
     title: 'Enterprise',
     description: 'Enterprise access approvals and internal program controls.',
     items: [
-      { label: 'Enterprise Access', href: '/admin/enterprise-access', icon: Building2, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.enterpriseAccess },
+      { label: 'Enterprise Access Portals', href: '/admin/enterprise-access-portals', icon: Building2, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.enterpriseAccess },
       { label: 'Lyrics', href: '/admin/lyrics', icon: Headphones, tone: 'from-rose-500/20 to-red-400/10', roles: adminPanelRoles.lyrics },
     ],
   },

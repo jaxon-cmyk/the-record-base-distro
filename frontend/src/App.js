@@ -836,6 +836,11 @@ function App() {
               <AdminEnterpriseAccess />
             </AdminRoute>
           } />
+          <Route path="/admin/enterprise-access-portals" element={
+            <AdminRoute requiredRoles={adminPanelRoles.enterpriseAccess}>
+              <AdminEnterpriseAccess />
+            </AdminRoute>
+          } />
           <Route path="/admin/owner-vault" element={
             <AdminRoute requiredRoles={adminPanelRoles.ownerVault}>
               <AdminOwnerVault />

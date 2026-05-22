@@ -257,6 +257,54 @@ def test_cmg_related_release_query_uses_anchor_label_owner_and_visibility():
     assert any(item.get("primary_artists", {}).get("$regex") == "cmg\\ artist" for item in match_clause)
 
 
+def test_cmg_access_allows_internal_owner_roles(monkeypatch):
+    class FakeTeamMembers:
+        async def find_one(self, *_args, **_kwargs):
+            return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(cmg_team_members=FakeTeamMembers()))
+
+    access = asyncio.run(server.get_cmg_access_for_user({
+        "_id": "admin-1",
+        "email": "owner@example.com",
+        "name": "TRB Owner",
+        "role": "owner",
+    }))
+
+    assert access["role"] == "cmg_owner"
+    assert access["email"] == "owner@example.com"
+
+
+def test_enterprise_access_portals_alias_and_team_access_payload_are_exposed():
+    spec = server.app.openapi()
+    paths = spec.get("paths", {})
+
+    assert "PATCH" in {method.upper() for method in paths.get("/api/admin/enterprise-access/{user_id}", {}).keys()}
+    assert "PATCH" in {method.upper() for method in paths.get("/api/admin/enterprise-access-portals/{user_id}", {}).keys()}
+
+    payload = server.EnterpriseAccessProfileUpdate(team_access_enabled=True)
+    assert payload.model_dump()["team_access_enabled"] is True
+
+
+def test_team_enterprise_grant_detects_enterprise_owner(monkeypatch):
+    class FakeCursor:
+        async def to_list(self, _limit):
+            return []
+
+    class FakeUsers:
+        async def find_one(self, query, *_args, **_kwargs):
+            if query == {"_id": "team-1"}:
+                return {"_id": "team-1", "enterprise_access_enabled": True}
+            return None
+
+        def find(self, *_args, **_kwargs):
+            return FakeCursor()
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=FakeUsers()))
+
+    assert asyncio.run(server.team_grants_enterprise_portal_access("team-1")) is True
+
+
 def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()
@@ -5324,6 +5372,26 @@ def test_sourceaudio_claims_request_falls_back_when_configured_endpoint_is_empty
     assert calls[0][1] == {"track_id": 7640946}
     assert result["claim"] == result["claims"]
     assert result["claim"][0]["claim_id"] == "claim-1"
+
+
+def test_sourceaudio_claim_helpers_keep_claim_ids_separate_from_import_ids():
+    assert server._sourceaudio_upload_id_from_response({"upload_id": 51223}) == "51223"
+    assert server._sourceaudio_claim_ids_from_value("claim-1, claim-2; claim-1") == ["claim-1", "claim-2"]
+
+    serialized = server.serialize_youtube_resolution_case({
+        "id": "case-1",
+        "type": "application",
+        "status": "SOURCEAUDIO_SUBMITTED",
+        "sourceaudio_track_id": "51223",
+        "sourceaudio_import_job_id": "job-1",
+        "sourceaudio_claim_ids": ["real-claim-1"],
+        "sourceaudio_claims": [{"claim_id": "real-claim-1", "video_id": "video-1"}],
+    })
+
+    assert serialized["sourceaudio_track_id"] == "51223"
+    assert serialized["sourceaudio_import_job_id"] == "job-1"
+    assert serialized["sourceaudio_claim_ids"] == ["real-claim-1"]
+    assert serialized["sourceaudio_claims"][0]["claim_id"] == "real-claim-1"
 
 
 def test_release_update_is_split_only_allows_unchanged_full_payload():

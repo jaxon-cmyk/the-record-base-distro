@@ -662,6 +662,11 @@ export default function ContentIDDashboard() {
                             Job {item.sourceaudio_import_job_id}
                           </span>
                         )}
+                        {Array.isArray(item.sourceaudio_claim_ids) && item.sourceaudio_claim_ids.length > 0 && (
+                          <span className="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
+                            Claim {item.sourceaudio_claim_ids[0]}
+                          </span>
+                        )}
                       </div>
                       <p className="font-medium text-white">{item.content_id_track_title || item.release_title || item.release?.title || 'Untitled track'}</p>
                       <p className="mt-1 text-sm text-gray-400">Rights owner: {item.rights_owner_name || 'N/A'}</p>
@@ -729,7 +734,7 @@ export default function ContentIDDashboard() {
               <section className="grid gap-6 lg:grid-cols-2">
                 <div className="rounded-xl border border-white/10 bg-surface p-5">
                   <h2 className="font-unbounded text-lg text-white">Claim Lookup</h2>
-                  <p className="mt-1 text-sm text-gray-400">Select an approved song, then search by claim, video, channel, or SourceAudio track ID.</p>
+                  <p className="mt-1 text-sm text-gray-400">Select an approved song, then search by claim, video, channel, or published SourceAudio track ID.</p>
                   <div className="mt-4 space-y-4">
                     <div>
                       <Label className="text-gray-300">Approved Song</Label>
@@ -756,7 +761,7 @@ export default function ContentIDDashboard() {
                           <Input
                             value={claimFilters[key]}
                             onChange={(event) => setClaimFilters((current) => ({ ...current, [key]: event.target.value }))}
-                            placeholder={key === 'track_id' ? selectedApplication?.sourceaudio_track_id || 'Optional' : 'Optional'}
+                            placeholder={key === 'track_id' ? selectedApplication?.sourceaudio_track_id || 'Published track ID' : key === 'claim_id' ? selectedApplication?.sourceaudio_claim_ids?.[0] || 'Actual claim ID' : 'Optional'}
                             className="mt-1 bg-surface-elevated border-white/10 text-white"
                           />
                         </div>
@@ -819,7 +824,7 @@ export default function ContentIDDashboard() {
 
                 <div className="rounded-xl border border-white/10 bg-surface p-5">
                   <h2 className="font-unbounded text-lg text-white">Release A Claim</h2>
-                  <p className="mt-1 text-sm text-gray-400">Use the claim, video, channel, or track ID from SourceAudio to release the claim.</p>
+                  <p className="mt-1 text-sm text-gray-400">Use the actual claim ID, video ID, channel ID, or published SourceAudio track ID to release the claim.</p>
                   <div className="mt-4 space-y-4">
                     <div>
                       <Label className="text-gray-300">Release by</Label>
@@ -840,7 +845,7 @@ export default function ContentIDDashboard() {
                       <Input
                         value={releaseId}
                         onChange={(event) => setReleaseId(event.target.value)}
-                        placeholder={releaseType === 'track' ? selectedApplication?.sourceaudio_track_id || 'Track ID' : 'Paste ID'}
+                        placeholder={releaseType === 'track' ? selectedApplication?.sourceaudio_track_id || 'Published track ID' : releaseType === 'claim' ? selectedApplication?.sourceaudio_claim_ids?.[0] || 'Actual claim ID' : 'Paste ID'}
                         className="mt-1 bg-surface-elevated border-white/10 text-white"
                       />
                     </div>
