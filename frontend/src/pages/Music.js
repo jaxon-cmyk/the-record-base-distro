@@ -938,29 +938,31 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                       )}
 
                       {!isViewer && !release.imported_from_catalog && (
-                        canDeleteReleaseFromCatalog(release) ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDeleteRelease(release.id, release.title)}
-                            className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
-                            data-testid={`delete-release-${release.id}`}
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Delete
-                          </Button>
-                        ) : canRequestReleaseTakedown(release) ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleRequestTakedown(release.id, release.title)}
-                            className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
-                            data-testid={`request-takedown-${release.id}`}
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Request takedown
-                          </Button>
-                        ) : null)
+                        <>
+                          {canDeleteReleaseFromCatalog(release) ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteRelease(release.id, release.title)}
+                              className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                              data-testid={`delete-release-${release.id}`}
+                            >
+                              <Trash2 className="w-4 h-4 mr-2" />
+                              Delete
+                            </Button>
+                          ) : canRequestReleaseTakedown(release) ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleRequestTakedown(release.id, release.title)}
+                              className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                              data-testid={`request-takedown-${release.id}`}
+                            >
+                              <Trash2 className="w-4 h-4 mr-2" />
+                              Request takedown
+                            </Button>
+                          ) : null}
+                        </>
                       )}
                     </div>
                   </div>
