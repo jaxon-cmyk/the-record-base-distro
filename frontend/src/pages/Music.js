@@ -81,6 +81,11 @@ const canRequestReleaseTakedown = (release) => {
   return ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(status) || Boolean(release?.exported_at || release?.distributed_at || release?.live_at);
 };
 
+const canDeleteReleaseFromWebsite = (release) => {
+  const status = (release?.status || '').toLowerCase();
+  return ['takedown_requested', 'takedown_completed'].includes(status);
+};
+
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
@@ -278,13 +283,16 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
     }
   };
 
-  const handleDeleteRelease = async (releaseId, title) => {
-    if (!window.confirm(`Delete "${title}"? This permanently removes the release from your catalog. Use request takedown instead for releases that have already been delivered to stores.`)) return;
+  const handleDeleteRelease = async (releaseId, title, options = {}) => {
+    const message = options.websiteOnly
+      ? `Delete "${title}" from the website? This hides it from your Music page while keeping the takedown request in the admin queue.`
+      : `Delete "${title}"? This permanently removes the release from your catalog. Use request takedown instead for releases that have already been delivered to stores.`;
+    if (!window.confirm(message)) return;
     setErrorMessage('');
     setSuccessMessage('');
     try {
       const { data } = await releasesAPI.delete(releaseId);
-      setSuccessMessage(data?.message || 'Release deleted.');
+      setSuccessMessage(data?.message || (options.websiteOnly ? 'Release deleted from website.' : 'Release deleted.'));
       await loadReleases();
     } catch (err) {
       console.error('Failed to delete release:', err);
@@ -960,6 +968,17 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                             >
                               <Trash2 className="w-4 h-4 mr-2" />
                               Request takedown
+                            </Button>
+                          ) : canDeleteReleaseFromWebsite(release) ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteRelease(release.id, release.title, { websiteOnly: true })}
+                              className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                              data-testid={`delete-release-from-website-${release.id}`}
+                            >
+                              <Trash2 className="w-4 h-4 mr-2" />
+                              Delete from website
                             </Button>
                           ) : null}
                         </>

@@ -18140,6 +18140,16 @@ def serialize_release(release: dict) -> dict:
     return serialized
 
 
+def add_release_catalog_visibility_filter(query: dict) -> dict:
+    visible_clause = {
+        "catalog_hidden": {"$ne": True},
+        "hidden_from_catalog": {"$ne": True},
+    }
+    if not query:
+        return visible_clause
+    return {"$and": [query, visible_clause]}
+
+
 def normalize_release_format_label(value: Optional[str]) -> Optional[str]:
     normalized = (value or "").strip()
     if not normalized:
@@ -23786,7 +23796,7 @@ async def get_releases(
         if status:
             query["status"] = status
     
-    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    releases = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
     return [serialize_release(release) for release in releases]
 
 @api_router.get("/releases/{release_id}")
@@ -23812,7 +23822,7 @@ async def mobile_get_releases(
     query = get_mobile_release_scope_query(user)
     if status:
         query = {"$and": [query, {"status": status}]} if any(key in query for key in ("$or", "$and")) else {**query, "status": status}
-    releases = await db.releases.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    releases = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
     releases = [serialize_release(release) for release in releases]
     return {"releases": releases, "items": releases, "count": len(releases)}
 
@@ -25671,7 +25681,20 @@ async def delete_release(release_id: str, request: Request):
         return {"message": "Release deleted"}
 
     if release.get("status") in {"takedown_requested", "takedown_completed"}:
-        return {"message": "Takedown already recorded", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
+        if release.get("catalog_hidden") or release.get("hidden_from_catalog"):
+            return {"message": "Release already deleted from website", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
+        hidden_at = datetime.now(timezone.utc).isoformat()
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "catalog_hidden": True,
+                "hidden_from_catalog": True,
+                "catalog_hidden_at": hidden_at,
+                "catalog_hidden_by": str(user.get("_id") or ""),
+                "updated_at": hidden_at,
+            }}
+        )
+        return {"message": "Release deleted from website", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
 
     raise HTTPException(status_code=400, detail="This release has been delivered or made live. Use request takedown instead of delete.")
 

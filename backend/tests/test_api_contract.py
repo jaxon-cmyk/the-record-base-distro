@@ -183,6 +183,56 @@ def test_admin_takedown_panel_includes_unexported_requested_releases(monkeypatch
     assert fake_releases.query == {"status": "takedown_requested"}
 
 
+def test_delete_takedown_release_hides_it_from_catalog(monkeypatch):
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.update = None
+
+        async def find_one(self, query, *_args, **_kwargs):
+            if query == {"id": "release-1"}:
+                return {
+                    "id": "release-1",
+                    "user_id": "user-1",
+                    "status": "takedown_requested",
+                    "takedown_date": "2026-05-21T00:00:00+00:00",
+                }
+            return None
+
+        async def update_one(self, query, update):
+            self.update = (query, update)
+
+    fake_releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "role": "artist"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+
+    result = asyncio.run(server.delete_release("release-1", SimpleNamespace()))
+
+    assert result["message"] == "Release deleted from website"
+    assert fake_releases.update[0] == {"id": "release-1"}
+    assert fake_releases.update[1]["$set"]["catalog_hidden"] is True
+    assert fake_releases.update[1]["$set"]["hidden_from_catalog"] is True
+
+
+def test_release_catalog_visibility_filter_excludes_hidden_releases():
+    query = server.add_release_catalog_visibility_filter({"user_id": "user-1"})
+
+    assert query == {
+        "$and": [
+            {"user_id": "user-1"},
+            {
+                "catalog_hidden": {"$ne": True},
+                "hidden_from_catalog": {"$ne": True},
+            },
+        ]
+    }
+
+
 def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()
