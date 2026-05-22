@@ -25330,10 +25330,11 @@ async def update_release(
     update_data: ReleaseUpdate,
     request: Request,
     background_tasks: Optional[BackgroundTasks] = None,
+    acting_user: Optional[dict] = None,
 ):
     if background_tasks is None:
         background_tasks = BackgroundTasks()
-    user = await get_current_user(request)
+    user = acting_user or await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot edit releases")
     release = await db.releases.find_one({"id": release_id})
     if not release:
@@ -32211,6 +32212,37 @@ async def get_admin_release_library(request: Request):
     sections.sort(key=lambda section: (section.get("plan_rank", len(ADMIN_PLAN_ORDER)), section["label"].lower()))
 
     return sections
+
+
+@api_router.get("/admin/releases/{release_id}")
+async def get_admin_release_for_edit(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    return serialize_release(release)
+
+
+@api_router.patch("/admin/releases/{release_id}")
+async def update_admin_release_for_edit(
+    release_id: str,
+    update_data: ReleaseUpdate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    owner = await get_release_owner(release)
+    edit_user = owner or user
+    edit_user["_admin_editor"] = True
+    edit_user["_admin_actor"] = user
+    return await update_release(release_id, update_data, request, background_tasks, acting_user=edit_user)
 
 
 def get_release_acrcloud_queue_rank(release: dict) -> int:

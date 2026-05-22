@@ -1582,6 +1582,13 @@ def test_admin_ai_summary_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in ai_summary.keys()})
 
 
+def test_admin_release_edit_routes_are_exposed_in_openapi():
+    spec = server.app.openapi()
+    release_edit = spec.get("paths", {}).get("/api/admin/releases/{release_id}")
+    assert release_edit is not None, "Admin release edit route should exist in OpenAPI"
+    assert {"GET", "PATCH"}.issubset({method.upper() for method in release_edit.keys()})
+
+
 def test_admin_release_library_handles_mixed_owner_id_types(monkeypatch):
     owner_id = "0123456789abcdef01234567"
     second_owner_id = "abcdef0123456789abcdef01"

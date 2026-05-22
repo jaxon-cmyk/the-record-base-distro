@@ -909,7 +909,7 @@ export default function AdminReleases() {
 
                               <div className="flex flex-wrap gap-2">
                                 {!release.imported_from_catalog && (
-                                  <Link to={`/upload?releaseId=${release.id}`}>
+                                  <Link to={`/upload?releaseId=${release.id}&adminEdit=1&returnTo=/admin/releases`}>
                                     <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                                       <Pencil className="w-4 h-4 mr-2" />
                                       Edit Release

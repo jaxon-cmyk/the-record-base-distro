@@ -30,7 +30,7 @@ import {
   ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
+import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
@@ -505,6 +505,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const editingReleaseId = searchParams.get('releaseId');
+  const adminEditMode = searchParams.get('adminEdit') === '1';
+  const adminReturnTo = searchParams.get('returnTo') || '/admin/releases';
   const isEditMode = Boolean(editingReleaseId);
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -567,7 +569,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         ? 'Create a video delivery submission from the enterprise workspace.'
         : 'Build a new enterprise release without leaving the private portal.')
     : (isEditMode
-      ? 'Update release metadata, assets, and promo details'
+      ? (adminEditMode ? 'Admin edit mode. Changes save for the release owner and existing assets stay attached unless replaced.' : 'Update release metadata, assets, and promo details')
       : isVideoDistribution
         ? 'Prepare a TRB video delivery request'
         : 'Distribute your music to 450+ platforms');
@@ -809,7 +811,9 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
       setInitializingEdit(true);
       try {
-        const { data } = await releasesAPI.getOne(editingReleaseId);
+        const { data } = adminEditMode
+          ? await adminAPI.getReleaseForEdit(editingReleaseId)
+          : await releasesAPI.getOne(editingReleaseId);
         setExistingRelease(data);
         setTitle(data.title || '');
         setGenre(data.genre || '');
@@ -922,7 +926,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     };
 
     loadReleaseForEdit();
-  }, [editingReleaseId, isEditMode, user?.artist_name]);
+  }, [adminEditMode, editingReleaseId, isEditMode, user?.artist_name]);
 
   useEffect(() => {
     const primaryNames = primaryArtists.filter((artist) => artist.name.trim()).map((artist) => artist.name.trim());
@@ -1735,7 +1739,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
 
       let releaseId = editingReleaseId;
       if (isEditMode) {
-        await releasesAPI.update(editingReleaseId, releaseData);
+        if (adminEditMode) {
+          await adminAPI.updateReleaseForEdit(editingReleaseId, releaseData);
+        } else {
+          await releasesAPI.update(editingReleaseId, releaseData);
+        }
         createdReleaseId = editingReleaseId;
         setReleaseId(editingReleaseId);
       } else {
@@ -1855,14 +1863,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         if (isVideoDistribution) {
           setUploadPhase('Submitting release...');
           setUploadProgress(90);
-          await releasesAPI.submit(editingReleaseId);
+          if (adminEditMode) {
+            await adminAPI.resubmitRelease(editingReleaseId);
+          } else {
+            await releasesAPI.submit(editingReleaseId);
+          }
           setUploadPhase('Submission successful');
           setUploadProgress(100);
-          setSuccessMessage('Your video release has been submitted for review.');
+          setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Your video release has been submitted for review.');
           setTimeout(() => {
-            navigate('/music', {
+            navigate(adminEditMode ? adminReturnTo : '/music', {
               state: {
-                successMessage: 'Your video release has been submitted for review.'
+                successMessage: adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Your video release has been submitted for review.'
               }
             });
           }, 1200);
@@ -1870,11 +1882,11 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         }
         setUploadPhase('Changes saved');
         setUploadProgress(100);
-        setSuccessMessage('Release changes saved and sent back into review.');
+        setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Release changes saved and sent back into review.');
         setTimeout(() => {
-          navigate('/music', {
+          navigate(adminEditMode ? adminReturnTo : '/music', {
             state: {
-              successMessage: 'Release changes saved and sent back into review.'
+              successMessage: adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Release changes saved and sent back into review.'
             }
           });
         }, 1200);
@@ -4043,6 +4055,17 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               {pageSubtitle}
             </p>
           </div>
+          {adminEditMode && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => navigate(adminReturnTo)}
+              className="border-white/10 text-white hover:bg-white/5"
+            >
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Admin Releases
+            </Button>
+          )}
           {!isEditMode && !cmgMode && (
             <div className="flex flex-col sm:items-end gap-3">
               <div className="flex gap-2">
