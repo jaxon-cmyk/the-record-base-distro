@@ -149,6 +149,40 @@ def test_developer_api_scopes_cover_documented_v1_surface():
     assert expected_scopes.issubset(server.DEVELOPER_API_ALLOWED_SCOPES)
 
 
+def test_admin_takedown_panel_includes_unexported_requested_releases(monkeypatch):
+    class FakeCursor:
+        def __init__(self, docs):
+            self.docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.docs)
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.query = None
+
+        def find(self, query):
+            self.query = query
+            return FakeCursor([{"id": "api-release", "status": "takedown_requested", "exported_at": None}])
+
+    fake_releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "admin-1", "role": "admin"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+
+    result = asyncio.run(server.get_admin_takedowns(SimpleNamespace()))
+
+    assert result[0]["id"] == "api-release"
+    assert fake_releases.query == {"status": "takedown_requested"}
+
+
 def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()

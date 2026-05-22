@@ -23217,6 +23217,9 @@ async def revoke_my_developer_api_key(key_id: str, payload: DeveloperApiKeyRevok
     }, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Developer API key not found")
+    if (existing.get("status") or "").lower() in {"revoked", "deleted"}:
+        existing.pop("key_hash", None)
+        return {"message": "Developer API key already deleted", "api_key": serialize_developer_api_key(existing)}
 
     now = datetime.now(timezone.utc).isoformat()
     await db.developer_api_keys.update_one(
@@ -23225,11 +23228,13 @@ async def revoke_my_developer_api_key(key_id: str, payload: DeveloperApiKeyRevok
             "status": "revoked",
             "revoked_at": now,
             "revoked_by": user_id,
-            "revocation_reason": (payload.reason or "").strip() or "Revoked by account owner",
+            "deleted_at": now,
+            "deleted_by": user_id,
+            "revocation_reason": (payload.reason or "").strip() or "Deleted by account owner",
         }},
     )
     updated = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0, "key_hash": 0})
-    return {"message": "Developer API key revoked", "api_key": serialize_developer_api_key(updated)}
+    return {"message": "Developer API key deleted", "api_key": serialize_developer_api_key(updated)}
 
 
 # Careers
@@ -25643,7 +25648,7 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
 @api_router.delete("/releases/{release_id}")
 async def delete_release(release_id: str, request: Request):
     user = await get_current_user(request)
-    require_non_viewer(user, "Viewer accounts cannot manage takedowns")
+    require_non_viewer(user, "Viewer accounts cannot delete releases")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -25651,30 +25656,24 @@ async def delete_release(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    if release.get("status") == "draft":
+    status = (release.get("status") or "").strip().lower()
+    has_store_delivery = bool(release.get("exported_at") or release.get("distributed_at") or release.get("live_at"))
+    deletable_statuses = {"draft", "owner_review", "pending", "rejected", "store_rejected"}
+    can_delete_release = status in deletable_statuses or (status == "approved" and not has_store_delivery)
+
+    if can_delete_release:
         cleanup_release_files(release)
         await db.releases.delete_one({"id": release_id})
         for collection_name in ("royalty_splits", "release_comments", "release_approval_requests", "activity_events", "pre_save_signups"):
             collection = getattr(db, collection_name, None)
             if collection is not None:
                 await collection.delete_many({"release_id": release_id})
-        return {"message": "Draft release deleted"}
+        return {"message": "Release deleted"}
 
     if release.get("status") in {"takedown_requested", "takedown_completed"}:
         return {"message": "Takedown already recorded", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
 
-    request_date = datetime.now(timezone.utc).isoformat()
-    await db.releases.update_one(
-        {"id": release_id},
-        {"$set": {
-            "status": "takedown_requested",
-            "takedown_date": request_date,
-            "takedown_request_date": request_date,
-            "updated_at": request_date
-        }}
-    )
-    await send_takedown_requested_email(release)
-    return {"message": "Takedown requested", "status": "takedown_requested", "takedown_date": request_date}
+    raise HTTPException(status_code=400, detail="This release has been delivered or made live. Use request takedown instead of delete.")
 
 
 @api_router.post("/releases/{release_id}/request-takedown")
@@ -25688,8 +25687,9 @@ async def request_takedown(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    if release.get("status") in {"draft", "owner_review", "pending", "rejected", "store_rejected"}:
-        raise HTTPException(status_code=400, detail="Only distributed releases can be sent to the takedown queue")
+    takedown_eligible_statuses = {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}
+    if (release.get("status") or "").strip().lower() not in takedown_eligible_statuses:
+        raise HTTPException(status_code=400, detail="Only delivered, approved, or live releases can be sent to the takedown queue")
 
     if release.get("status") in {"takedown_requested", "takedown_completed"}:
         return {"message": "Takedown already recorded", "status": release.get("status"), "takedown_date": release.get("takedown_date")}
@@ -32495,7 +32495,6 @@ async def get_admin_takedowns(request: Request):
 
     releases = await db.releases.find({
         "status": "takedown_requested",
-        "exported_at": {"$nin": [None, ""]},
     }).sort("takedown_date", 1).to_list(200)
     return [serialize_release(release) for release in releases]
 
@@ -32507,7 +32506,6 @@ async def get_admin_takedown_summary(request: Request):
 
     release_count = await db.releases.count_documents({
         "status": "takedown_requested",
-        "exported_at": {"$nin": [None, ""]},
     })
     public_count = await db.public_takedown_requests.count_documents({"status": "open"})
     return {
@@ -33042,6 +33040,9 @@ async def admin_revoke_developer_api_key(key_id: str, payload: DeveloperApiKeyRe
     existing = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Developer API key not found")
+    if (existing.get("status") or "").lower() in {"revoked", "deleted"}:
+        existing.pop("key_hash", None)
+        return {"message": "Developer API key already deleted", "api_key": serialize_developer_api_key(existing)}
     now = datetime.now(timezone.utc).isoformat()
     await db.developer_api_keys.update_one(
         {"id": key_id},
@@ -33049,6 +33050,8 @@ async def admin_revoke_developer_api_key(key_id: str, payload: DeveloperApiKeyRe
             "status": "revoked",
             "revoked_at": now,
             "revoked_by": str(user.get("_id") or ""),
+            "deleted_at": now,
+            "deleted_by": str(user.get("_id") or ""),
             "revocation_reason": (payload.reason or "").strip() or None,
         }},
     )

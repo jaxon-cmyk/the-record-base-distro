@@ -25,7 +25,7 @@ const authFlow = [
     title: 'Scoped access',
     method: 'HEADER',
     path: 'X-API-Key: trb_live_...',
-    note: 'API keys are scoped to the same Record Base account and can be revoked at any time.',
+    note: 'API keys are scoped to the same Record Base account and can be deleted at any time.',
   },
 ];
 
@@ -37,7 +37,7 @@ const endpointGroups = [
       ['GET', '/v1/account', 'Return the API key account profile.'],
       ['GET', '/developer/me', 'List your developer keys from the signed-in web account.'],
       ['POST', '/developer/keys', 'Create a test or live API key from the web session.'],
-      ['POST', '/developer/keys/{key_id}/revoke', 'Revoke one of your keys.'],
+      ['POST', '/developer/keys/{key_id}/revoke', 'Delete one of your keys so it stops working.'],
     ],
   },
   {
@@ -197,7 +197,7 @@ export default function ApiDocs() {
       title={<>The Record Base API for mobile and app builders.</>}
       description="Use these endpoints when connecting Base44, FlutterFlow, Expo, or any mobile app to the real TRB backend. This page documents the artist-facing mobile API, auth flow, and safe integration rules."
       primaryCta={{ to: '/login', label: 'Log In' }}
-      secondaryCta={{ to: '/developer', label: 'Apply for a Key' }}
+      secondaryCta={{ to: '/developer', label: 'Get API Key' }}
       navLinks={[
         { to: '/developer', label: 'Developer' },
         { to: '/product-suite', label: 'Product Suite' },
@@ -211,7 +211,7 @@ export default function ApiDocs() {
             <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Base URL</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Connect to production.</h2>
             <p className="mt-4 text-sm leading-7 text-gray-400">
-              All routes below are relative to the production API base URL. Protected routes require a bearer token from the mobile login endpoint.
+              All routes below are relative to the production API base URL. Use developer API keys for /v1 routes, or mobile login tokens for /mobile routes.
             </p>
           </div>
           <div className="space-y-4">
@@ -411,7 +411,7 @@ curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/tracks/1/audio \\
               </div>
               <h2 className="font-unbounded text-3xl font-black text-white">Do not share production tokens in prompts or screenshots.</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                App builders should save keys and tokens in secure storage. If a key leaks, revoke it from the Developer page and create a new one.
+                App builders should save keys and tokens in secure storage. If a key leaks, delete it from the Developer page and create a new one.
               </p>
             </div>
             <Link to="/contact">

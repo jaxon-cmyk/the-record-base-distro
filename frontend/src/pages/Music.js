@@ -68,6 +68,19 @@ const sortReleasesForRoster = (items, selectedArtistKey) => {
   });
 };
 
+const canDeleteReleaseFromCatalog = (release) => {
+  const status = (release?.status || '').toLowerCase();
+  const hasStoreDelivery = Boolean(release?.exported_at || release?.distributed_at || release?.live_at);
+  return ['draft', 'owner_review', 'pending', 'rejected', 'store_rejected'].includes(status) || (status === 'approved' && !hasStoreDelivery);
+};
+
+const canRequestReleaseTakedown = (release) => {
+  const status = (release?.status || '').toLowerCase();
+  if (['takedown_requested', 'takedown_completed'].includes(status)) return false;
+  if (canDeleteReleaseFromCatalog(release)) return false;
+  return ['approved', 'dummy_store_accepted', 'pending_distribution', 'distributed', 'live'].includes(status) || Boolean(release?.exported_at || release?.distributed_at || release?.live_at);
+};
+
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
@@ -253,21 +266,29 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
 
   const handleRequestTakedown = async (releaseId, title) => {
     if (!window.confirm(`Request takedown for "${title}"? This will request a takedown from all stores. This process can take 2-5 business days. Proceed?`)) return;
+    setErrorMessage('');
+    setSuccessMessage('');
     try {
-      await releasesAPI.requestTakedown(releaseId);
-      loadReleases();
+      const { data } = await releasesAPI.requestTakedown(releaseId);
+      setSuccessMessage(data?.message || 'Takedown requested. The release is now in the admin takedown queue.');
+      await loadReleases();
     } catch (err) {
       console.error('Failed to request takedown:', err);
+      setErrorMessage(err.response?.data?.detail || 'Unable to request takedown right now.');
     }
   };
 
   const handleDeleteRelease = async (releaseId, title) => {
-    if (!window.confirm(`Delete "${title}"? Drafts are permanently removed. Submitted or delivered releases stay in your catalog and are marked as takedown pending.`)) return;
+    if (!window.confirm(`Delete "${title}"? This permanently removes the release from your catalog. Use request takedown instead for releases that have already been delivered to stores.`)) return;
+    setErrorMessage('');
+    setSuccessMessage('');
     try {
-      await releasesAPI.delete(releaseId);
-      loadReleases();
+      const { data } = await releasesAPI.delete(releaseId);
+      setSuccessMessage(data?.message || 'Release deleted.');
+      await loadReleases();
     } catch (err) {
       console.error('Failed to delete release:', err);
+      setErrorMessage(err.response?.data?.detail || 'Unable to delete this release right now.');
     }
   };
 
@@ -916,8 +937,8 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </a>
                       )}
 
-                      {!isViewer && (
-                        (['draft', 'owner_review', 'pending', 'approved', 'rejected', 'store_rejected'].includes((release.status || '').toLowerCase()) ? (
+                      {!isViewer && !release.imported_from_catalog && (
+                        canDeleteReleaseFromCatalog(release) ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -925,9 +946,10 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                             className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
                             data-testid={`delete-release-${release.id}`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-4 h-4 mr-2" />
+                            Delete
                           </Button>
-                        ) : !['takedown_requested', 'takedown_completed'].includes(release.status) ? (
+                        ) : canRequestReleaseTakedown(release) ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -935,7 +957,8 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                             className="text-gray-500 hover:text-red-400 hover:bg-red-500/10"
                             data-testid={`request-takedown-${release.id}`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-4 h-4 mr-2" />
+                            Request takedown
                           </Button>
                         ) : null)
                       )}
