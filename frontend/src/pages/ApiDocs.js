@@ -10,95 +10,127 @@ const API_BASE_URL = 'https://therecordbase.com/api';
 
 const authFlow = [
   {
-    title: 'Log in',
+    title: 'Developer API key',
+    method: 'HEADER',
+    path: 'Authorization: Bearer trb_test_...',
+    note: 'Use keys created from /developer for server-to-server integrations and the /v1 API.',
+  },
+  {
+    title: 'User-session login',
     method: 'POST',
     path: '/mobile/auth/login',
-    note: 'Send email and password. Store the returned access token and refresh token securely.',
+    note: 'Use email/password login only for mobile apps where the account holder signs in directly.',
   },
   {
-    title: 'Attach bearer token',
+    title: 'Scoped access',
     method: 'HEADER',
-    path: 'Authorization: Bearer ACCESS_TOKEN',
-    note: 'Every protected mobile endpoint needs this header.',
-  },
-  {
-    title: 'Refresh session',
-    method: 'POST',
-    path: '/mobile/auth/refresh',
-    note: 'Use the refresh token when the short-lived access token expires.',
+    path: 'X-API-Key: trb_live_...',
+    note: 'API keys are scoped to the same Record Base account and can be revoked at any time.',
   },
 ];
 
 const endpointGroups = [
   {
-    title: 'Authentication',
+    title: 'Developer Account',
     icon: KeyRound,
     endpoints: [
-      ['POST', '/mobile/auth/login', 'Create an access token and refresh token.'],
-      ['GET', '/mobile/auth/me', 'Return the signed-in user profile.'],
-      ['POST', '/mobile/auth/refresh', 'Rotate tokens with a refresh token.'],
-      ['POST', '/mobile/auth/logout', 'Invalidate the refresh token.'],
+      ['GET', '/v1/account', 'Return the API key account profile.'],
+      ['GET', '/developer/me', 'List your developer keys from the signed-in web account.'],
+      ['POST', '/developer/keys', 'Create a test or live API key from the web session.'],
+      ['POST', '/developer/keys/{key_id}/revoke', 'Revoke one of your keys.'],
     ],
   },
   {
-    title: 'Dashboard and Catalog',
+    title: 'Music Library',
     icon: Smartphone,
     endpoints: [
-      ['GET', '/mobile/dashboard', 'Mobile dashboard summary and recent releases.'],
-      ['GET', '/mobile/releases', 'Scoped release list for the signed-in account.'],
-      ['GET', '/mobile/releases/{release_id}', 'Open one scoped release.'],
-      ['POST', '/mobile/releases', 'Create a draft release.'],
-      ['PATCH', '/mobile/releases/{release_id}', 'Update a draft or editable release.'],
-      ['POST', '/mobile/releases/{release_id}/submit', 'Submit a release for review.'],
+      ['GET', '/v1/releases', 'List releases in the key owner’s library.'],
+      ['POST', '/v1/releases', 'Create a draft release in that library.'],
+      ['GET', '/v1/releases/{release_id}', 'Open one release scoped to the account.'],
+      ['PATCH', '/v1/releases/{release_id}', 'Update a draft or editable release.'],
+      ['POST', '/v1/releases/{release_id}/submit', 'Submit a complete release for TRB review.'],
     ],
   },
   {
     title: 'Uploads',
     icon: Database,
     endpoints: [
-      ['POST', '/mobile/releases/{release_id}/artwork', 'Upload release artwork with multipart/form-data.'],
-      ['POST', '/mobile/releases/{release_id}/tracks/{track_number}/audio', 'Upload track audio with multipart/form-data.'],
+      ['POST', '/v1/releases/{release_id}/artwork', 'Upload artwork with multipart/form-data.'],
+      ['POST', '/v1/releases/{release_id}/tracks/{track_number}/audio', 'Upload track audio with multipart/form-data.'],
     ],
   },
   {
     title: 'Analytics and Money',
     icon: Server,
     endpoints: [
-      ['GET', '/mobile/analytics/streams', 'Stream and earnings overview.'],
-      ['GET', '/mobile/analytics/releases/{release_id}', 'Release-level stream and revenue summary.'],
-      ['GET', '/mobile/bank/summary', 'Wallet, payouts, transactions, and payout profile summary.'],
-      ['GET', '/mobile/bank/transactions', 'Bank transaction list.'],
-      ['GET', '/mobile/bank/payouts', 'Payout request list.'],
+      ['GET', '/v1/analytics/streams', 'Stream and earnings overview.'],
+      ['GET', '/v1/analytics/releases/{release_id}', 'Release-level stream and revenue summary.'],
+      ['GET', '/v1/bank/summary', 'Wallet, payouts, transactions, and payout profile summary.'],
+      ['GET', '/v1/bank/transactions', 'Bank transaction list.'],
+      ['GET', '/v1/bank/payouts', 'Payout request list.'],
+      ['GET', '/v1/billing/summary', 'Billing plan and subscription summary.'],
     ],
   },
   {
-    title: 'Artist Tools',
+    title: 'Artist Tools and Sites',
     icon: ShieldCheck,
     endpoints: [
-      ['GET', '/mobile/awards', 'Artist awards and badge center data.'],
-      ['PATCH', '/mobile/awards/{award_id}/display', 'Toggle public award visibility.'],
-      ['GET', '/mobile/content-id', 'Content ID applications and accepted tracks.'],
-      ['GET', '/mobile/notifications', 'Recent account notifications.'],
-      ['PATCH', '/mobile/notifications/{notification_id}/read', 'Mark a notification as read.'],
+      ['GET', '/v1/awards', 'Artist awards and badge center data.'],
+      ['PATCH', '/v1/awards/{award_id}/display', 'Toggle public award visibility.'],
+      ['GET', '/v1/content-id', 'Content ID applications and accepted tracks.'],
+      ['POST', '/v1/content-id/applications', 'Create a Content ID application.'],
+      ['POST', '/v1/content-id/disputes', 'Create a Content ID dispute request.'],
+      ['GET/PUT', '/v1/artist-site', 'Read or update the artist site configuration.'],
+      ['GET/PUT', '/v1/label-site', 'Read or update the label site configuration.'],
+      ['GET', '/v1/team', 'Read team members and pending invites.'],
     ],
   },
   {
-    title: 'Support',
+    title: 'Support and Video',
     icon: LockKeyhole,
     endpoints: [
-      ['GET', '/mobile/support/tickets', 'List the signed-in account support tickets.'],
-      ['POST', '/mobile/support/tickets', 'Create a support ticket.'],
-      ['GET', '/mobile/support/tickets/{ticket_id}', 'Open one support ticket.'],
-      ['POST', '/mobile/support/tickets/{ticket_id}/reply', 'Reply to a support ticket.'],
+      ['GET', '/v1/support/tickets', 'List account support tickets.'],
+      ['POST', '/v1/support/tickets', 'Create a support ticket.'],
+      ['GET', '/v1/support/tickets/{ticket_id}', 'Open one support ticket.'],
+      ['POST', '/v1/support/tickets/{ticket_id}/reply', 'Reply to a support ticket.'],
+      ['GET', '/v1/vevo/channel-signups/me', 'Return TRB Managed Channel signup status.'],
+      ['POST', '/v1/vevo/channel-signups', 'Submit a paid TRB Managed Channel request.'],
+      ['POST', '/v1/tools/youtube-oac-request', 'Create a YouTube OAC support request.'],
     ],
   },
 ];
 
+const mobileSessionEndpoints = [
+  ['POST', '/mobile/auth/login', 'Create a user access token and refresh token.'],
+  ['GET', '/mobile/auth/me', 'Return the signed-in mobile user profile.'],
+  ['POST', '/mobile/auth/refresh', 'Rotate mobile user tokens.'],
+  ['POST', '/mobile/auth/logout', 'Invalidate the mobile refresh token.'],
+  ['GET/POST/PATCH', '/mobile/releases*', 'User-session release library, upload, and submit routes.'],
+  ['GET/POST', '/mobile/support/tickets*', 'User-session support ticket routes.'],
+];
+
 const integrationNotes = [
-  'Use /api/mobile/* for Base44, FlutterFlow, Expo, and other app builders. Do not use the web/admin /api/releases endpoint for artist-facing apps.',
-  'Mobile release endpoints are scoped to the signed-in account. Label owners and label managers can see their label/team catalog.',
+  'Use /api/v1/* with API keys for server-to-server integrations. Use /api/mobile/* only when a user signs in inside a mobile app.',
+  'Developer API keys are scoped to the owning Record Base account. They do not grant admin access.',
   'Preview builders such as Base44 may need their preview origin added to CORS before browser requests will work.',
-  'Never hard-code a user token into an app. Tokens should come from the login response for the person using the app.',
+  'Uploads create draft releases in the account library and still go through TRB review before distribution.',
+];
+
+const scopes = [
+  ['account:read', 'Read account profile and key context.'],
+  ['releases:read', 'List and open releases in the account library.'],
+  ['releases:write', 'Create and update draft/editable releases.'],
+  ['uploads:write', 'Upload artwork and audio files.'],
+  ['releases:submit', 'Submit completed releases for TRB review.'],
+  ['analytics:read', 'Read streams and earnings summaries.'],
+  ['bank:read', 'Read bank summary, transactions, and payout requests.'],
+  ['support:read / support:write', 'Read, create, and reply to support tickets.'],
+  ['awards:read / awards:write', 'Read awards and update public display settings.'],
+  ['content_id:read / content_id:write', 'Read Content ID status and create applications/disputes.'],
+  ['sites:read / sites:write', 'Read and update artist or label site settings.'],
+  ['team:read', 'Read team members and pending invites.'],
+  ['vevo:read / vevo:write', 'Read and submit TRB Managed Channel requests.'],
+  ['billing:read', 'Read billing summary only.'],
 ];
 
 function CodeBlock({ children }) {
@@ -202,28 +234,70 @@ Content-Type: application/json`}</CodeBlock>
       <section className="border-y border-white/10 bg-white/[0.02]">
         <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
           <div className="mb-10 max-w-3xl">
-            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Auth example</p>
-            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Start every app session with mobile login.</h2>
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Auth modes</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Choose API keys or user-session login.</h2>
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <CodeBlock>{`POST ${API_BASE_URL}/mobile/auth/login
+            <CodeBlock>{`# Developer-key auth for /v1 endpoints
+curl ${API_BASE_URL}/v1/account \\
+  -H "Authorization: Bearer trb_test_your_key"`}</CodeBlock>
+            <CodeBlock>{`# User-session auth for mobile app builders
+POST ${API_BASE_URL}/mobile/auth/login
 
 {
   "email": "artist@example.com",
   "password": "artist-password"
 }`}</CodeBlock>
-            <CodeBlock>{`{
-  "access_token": "...",
-  "refresh_token": "...",
-  "token_type": "bearer",
-  "expires_in": 3600,
-  "user": {
-    "email": "artist@example.com",
-    "artist_name": "Artist Name"
-  }
-}`}</CodeBlock>
           </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Upload quickstart</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Upload songs to your own TRB library.</h2>
+          <p className="mt-4 text-sm leading-7 text-gray-400">
+            These calls create a draft in the API key owner’s library, attach artwork and audio, then submit it for TRB review. Uploading does not bypass moderation, rights checks, or distribution approval.
+          </p>
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-2">
+          <CodeBlock>{`curl -X POST ${API_BASE_URL}/v1/releases \\
+  -H "Authorization: Bearer trb_test_your_key" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "title": "Midnight Demo",
+    "primary_artists": ["Artist Name"],
+    "release_date": "2026-06-19",
+    "genre": "Hip-Hop/Rap",
+    "language": "EN",
+    "tracks": [
+      {
+        "title": "Midnight Demo",
+        "primary_artists": ["Artist Name"],
+        "track_number": 1,
+        "explicit": false
+      }
+    ]
+  }'`}</CodeBlock>
+          <CodeBlock>{`curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/artwork \\
+  -H "Authorization: Bearer trb_test_your_key" \\
+  -F "file=@cover-art.png"
+
+curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/tracks/1/audio \\
+  -H "Authorization: Bearer trb_test_your_key" \\
+  -F "file=@song.wav"`}</CodeBlock>
+          <CodeBlock>{`curl -X PATCH ${API_BASE_URL}/v1/releases/{release_id} \\
+  -H "Authorization: Bearer trb_test_your_key" \\
+  -H "Content-Type: application/json" \\
+  -d '{"label_name": "My Label", "copyright_year": 2026}'`}</CodeBlock>
+          <CodeBlock>{`curl -X POST ${API_BASE_URL}/v1/releases/{release_id}/submit \\
+  -H "Authorization: Bearer trb_test_your_key"`}</CodeBlock>
+        </div>
+
+        <div className="mt-6 rounded-2xl border border-white/10 bg-surface p-5 text-sm leading-7 text-gray-300">
+          Artwork accepts JPG, JPEG, PNG, or WebP up to 15MB. Audio accepts WAV, MP3, FLAC, or M4A up to 200MB per track.
         </div>
       </section>
 
@@ -266,6 +340,46 @@ Content-Type: application/json`}</CodeBlock>
         </div>
       </section>
 
+      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div className="mb-10 max-w-3xl">
+          <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Scopes</p>
+          <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Grant only what the integration needs.</h2>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {scopes.map(([scope, description]) => (
+            <div key={scope} className="rounded-2xl border border-white/10 bg-surface p-4">
+              <p className="font-mono text-sm text-[#9cc7ff]">{scope}</p>
+              <p className="mt-2 text-sm leading-6 text-gray-400">{description}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-white/[0.02]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.85fr_1.15fr] lg:px-8">
+          <div>
+            <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Mobile sessions</p>
+            <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Use `/mobile` when the user signs in.</h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400">
+              Mobile routes use the artist’s own email/password session. For server-side integrations, use `/v1` and a developer API key instead.
+            </p>
+          </div>
+          <div className="divide-y divide-white/10 rounded-3xl border border-white/10 bg-surface p-6">
+            {mobileSessionEndpoints.map(([method, path, description]) => (
+              <div key={`${method}-${path}`} className="grid gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[116px_1fr]">
+                <span className="w-fit rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-bold text-white">
+                  {method}
+                </span>
+                <div>
+                  <p className="break-all font-mono text-sm text-[#9cc7ff]">{path}</p>
+                  <p className="mt-1 text-sm leading-6 text-gray-400">{description}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       <section className="border-y border-white/10 bg-white/[0.02]">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-16 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:px-8">
           <div>
@@ -297,7 +411,7 @@ Content-Type: application/json`}</CodeBlock>
               </div>
               <h2 className="font-unbounded text-3xl font-black text-white">Do not share production tokens in prompts or screenshots.</h2>
               <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-                App builders should save tokens in their secure auth/session storage and call the API with the current user token. If a preview app leaks a token, log out or rotate it.
+                App builders should save keys and tokens in secure storage. If a key leaks, revoke it from the Developer page and create a new one.
               </p>
             </div>
             <Link to="/contact">

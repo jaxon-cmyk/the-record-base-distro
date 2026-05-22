@@ -12931,6 +12931,9 @@ async def serialize_auth_user(user: dict) -> dict:
     }
 
 async def get_current_user(request: Request) -> dict:
+    state_user = getattr(request.state, "current_user", None)
+    if state_user:
+        return state_user
     token = request.cookies.get("access_token")
     if not token:
         auth_header = request.headers.get("Authorization", "")
@@ -19800,9 +19803,18 @@ DEVELOPER_API_ALLOWED_SCOPES = {
     "releases:write",
     "uploads:write",
     "releases:submit",
+    "analytics:read",
     "awards:read",
+    "awards:write",
     "bank:read",
     "content_id:read",
+    "content_id:write",
+    "sites:read",
+    "sites:write",
+    "team:read",
+    "vevo:read",
+    "vevo:write",
+    "billing:read",
     "support:read",
     "support:write",
 }
@@ -19905,6 +19917,55 @@ async def get_developer_api_key_from_request(request: Request, required_scopes: 
         {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}},
     )
     return key_doc
+
+
+async def resolve_developer_api_user(api_key: dict) -> dict:
+    user_id = str(api_key.get("user_id") or "").strip()
+    contact_email = str(api_key.get("contact_email") or "").strip().lower()
+    user = None
+    if user_id:
+        if ObjectId.is_valid(user_id):
+            user = await db.users.find_one({"_id": ObjectId(user_id)})
+        if not user:
+            user = await db.users.find_one({"_id": user_id})
+    if not user and contact_email:
+        user = await db.users.find_one({"email": contact_email})
+    if not user:
+        raise HTTPException(status_code=401, detail="API key account not found")
+
+    ban_message = get_active_ban_message(user)
+    if ban_message:
+        raise HTTPException(status_code=403, detail=ban_message)
+    user["_id"] = str(user["_id"])
+    user.pop("password_hash", None)
+    subscription = await get_active_paid_subscription_best_effort(user)
+    await reconcile_trial_offer_after_paid_subscription(user, subscription)
+    user["active_paid_plan"] = subscription.get("plan") if subscription else None
+    user["has_paid_subscription"] = bool(subscription)
+    user["subscription_expires_at"] = subscription.get("expires_at") if subscription else None
+    trial_offer = get_trial_offer_state(user)
+    user["trial_offer_plan"] = trial_offer.get("plan") if trial_offer else user.get("trial_offer_plan")
+    user["trial_offer_status"] = trial_offer.get("status") if trial_offer else user.get("trial_offer_status")
+    user["trial_offer_expires_at"] = trial_offer.get("expires_at") if trial_offer else user.get("trial_offer_expires_at")
+    user["trial_offer_granted_at"] = trial_offer.get("granted_at") if trial_offer else user.get("trial_offer_granted_at")
+    user["trial_offer_dismissed_for_date"] = trial_offer.get("dismissed_for_date") if trial_offer else user.get("trial_offer_dismissed_for_date")
+    user["trial_offer_visible"] = bool(trial_offer and trial_offer.get("visible"))
+    user["compliance_status"] = get_compliance_status(user)
+    user["agreement_version_accepted"] = get_agreement_version_accepted(user)
+    user.update(get_user_power_context(user))
+    user["developer_api_context"] = True
+    if user.get("role") in INTERNAL_ROLES:
+        user["developer_api_original_role"] = user.get("role")
+        user["role"] = "artist"
+    return user
+
+
+async def set_developer_api_user(request: Request, required_scopes: Optional[List[str]] = None) -> tuple[dict, dict]:
+    api_key = await get_developer_api_key_from_request(request, required_scopes)
+    user = await resolve_developer_api_user(api_key)
+    request.state.current_user = user
+    request.state.developer_api_key = api_key
+    return user, api_key
 
 
 def serialize_developer_application(application: dict) -> dict:
@@ -34428,6 +34489,220 @@ async def update_my_artist_award_visibility(award_id: str, payload: dict, reques
 @api_router.patch("/mobile/awards/{award_id}/display")
 async def mobile_artist_award_display(award_id: str, payload: dict, request: Request):
     return await update_my_artist_award_visibility(award_id, payload, request)
+
+
+@api_router.get("/v1/account")
+async def developer_v1_account(request: Request):
+    user, api_key = await set_developer_api_user(request, ["account:read"])
+    return {
+        "user": await serialize_auth_user(user),
+        "api_key": serialize_developer_api_key(api_key),
+    }
+
+
+@api_router.get("/v1/releases")
+async def developer_v1_get_releases(
+    request: Request,
+    status: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=5000),
+):
+    await set_developer_api_user(request, ["releases:read"])
+    return await mobile_get_releases(request, status=status, limit=limit)
+
+
+@api_router.post("/v1/releases")
+async def developer_v1_create_release(release_data: ReleaseCreate, request: Request):
+    await set_developer_api_user(request, ["releases:write"])
+    return await create_release(release_data, request)
+
+
+@api_router.get("/v1/releases/{release_id}")
+async def developer_v1_get_release(release_id: str, request: Request):
+    await set_developer_api_user(request, ["releases:read"])
+    return await mobile_get_release(release_id, request)
+
+
+@api_router.patch("/v1/releases/{release_id}")
+async def developer_v1_update_release(
+    release_id: str,
+    update_data: ReleaseUpdate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    await set_developer_api_user(request, ["releases:write"])
+    return await update_release(release_id, update_data, request, background_tasks)
+
+
+@api_router.post("/v1/releases/{release_id}/artwork")
+async def developer_v1_upload_artwork(release_id: str, request: Request, file: UploadFile = File(...)):
+    await set_developer_api_user(request, ["uploads:write"])
+    return await upload_artwork(release_id, request, file)
+
+
+@api_router.post("/v1/releases/{release_id}/tracks/{track_number}/audio")
+async def developer_v1_upload_track_audio(
+    release_id: str,
+    track_number: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    await set_developer_api_user(request, ["uploads:write"])
+    return await upload_track_audio(release_id, track_number, request, background_tasks, file)
+
+
+@api_router.post("/v1/releases/{release_id}/submit")
+async def developer_v1_submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
+    await set_developer_api_user(request, ["releases:submit"])
+    return await submit_release(release_id, request, background_tasks)
+
+
+@api_router.get("/v1/analytics/streams")
+async def developer_v1_stream_analytics(request: Request):
+    await set_developer_api_user(request, ["analytics:read"])
+    return await mobile_stream_analytics(request)
+
+
+@api_router.get("/v1/analytics/releases/{release_id}")
+async def developer_v1_release_analytics(release_id: str, request: Request):
+    await set_developer_api_user(request, ["analytics:read"])
+    return await mobile_release_analytics(release_id, request)
+
+
+@api_router.get("/v1/bank/summary")
+async def developer_v1_bank_summary(request: Request):
+    await set_developer_api_user(request, ["bank:read"])
+    return await get_bank_summary(request)
+
+
+@api_router.get("/v1/bank/transactions")
+async def developer_v1_bank_transactions(request: Request):
+    await set_developer_api_user(request, ["bank:read"])
+    return await mobile_bank_transactions(request)
+
+
+@api_router.get("/v1/bank/payouts")
+async def developer_v1_bank_payouts(request: Request):
+    await set_developer_api_user(request, ["bank:read"])
+    return await mobile_bank_payouts(request)
+
+
+@api_router.get("/v1/support/tickets")
+async def developer_v1_support_tickets(request: Request):
+    await set_developer_api_user(request, ["support:read"])
+    return await mobile_support_tickets(request)
+
+
+@api_router.post("/v1/support/tickets")
+async def developer_v1_create_ticket(ticket_data: TicketCreate, request: Request):
+    await set_developer_api_user(request, ["support:write"])
+    return await create_ticket(ticket_data, request)
+
+
+@api_router.get("/v1/support/tickets/{ticket_id}")
+async def developer_v1_support_ticket(ticket_id: str, request: Request):
+    await set_developer_api_user(request, ["support:read"])
+    return await mobile_support_ticket(ticket_id, request)
+
+
+@api_router.post("/v1/support/tickets/{ticket_id}/reply")
+async def developer_v1_support_ticket_reply(ticket_id: str, payload: TicketReplyCreate, request: Request):
+    await set_developer_api_user(request, ["support:write"])
+    return await mobile_support_ticket_reply(ticket_id, payload, request)
+
+
+@api_router.get("/v1/awards")
+async def developer_v1_artist_awards(request: Request):
+    await set_developer_api_user(request, ["awards:read"])
+    return await get_my_artist_awards(request)
+
+
+@api_router.patch("/v1/awards/{award_id}/display")
+async def developer_v1_artist_award_display(award_id: str, payload: dict, request: Request):
+    await set_developer_api_user(request, ["awards:write"])
+    return await update_my_artist_award_visibility(award_id, payload, request)
+
+
+@api_router.get("/v1/content-id")
+async def developer_v1_content_id(request: Request):
+    await set_developer_api_user(request, ["content_id:read"])
+    return await get_my_content_id_applications(request)
+
+
+@api_router.post("/v1/content-id/applications")
+async def developer_v1_create_content_id_application(
+    data: ContentIdApplicationCreateRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    await set_developer_api_user(request, ["content_id:write"])
+    return await create_tools_content_id_application(data, request, background_tasks)
+
+
+@api_router.post("/v1/content-id/disputes")
+async def developer_v1_create_content_id_dispute(data: YoutubeDisputeCreateRequest, request: Request):
+    await set_developer_api_user(request, ["content_id:write"])
+    return await create_tools_content_id_dispute(data, request)
+
+
+@api_router.get("/v1/team")
+async def developer_v1_team(request: Request):
+    await set_developer_api_user(request, ["team:read"])
+    return await get_team(request)
+
+
+@api_router.get("/v1/artist-site")
+async def developer_v1_artist_site(request: Request):
+    await set_developer_api_user(request, ["sites:read"])
+    return await get_my_artist_site(request)
+
+
+@api_router.put("/v1/artist-site")
+async def developer_v1_save_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request: Request):
+    await set_developer_api_user(request, ["sites:write"])
+    return await save_my_artist_site(site, request)
+
+
+@api_router.get("/v1/label-site")
+async def developer_v1_label_site(request: Request):
+    await set_developer_api_user(request, ["sites:read"])
+    return await get_my_label_site(request)
+
+
+@api_router.put("/v1/label-site")
+async def developer_v1_save_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: Request):
+    await set_developer_api_user(request, ["sites:write"])
+    return await save_my_label_site(site, request)
+
+
+@api_router.get("/v1/vevo/channel-signups/me")
+async def developer_v1_vevo_channel_signup(request: Request):
+    await set_developer_api_user(request, ["vevo:read"])
+    return await get_my_vevo_channel_signup(request)
+
+
+@api_router.get("/v1/vevo/artist-options")
+async def developer_v1_vevo_artist_options(request: Request):
+    await set_developer_api_user(request, ["vevo:read"])
+    return await get_vevo_artist_options(request)
+
+
+@api_router.post("/v1/vevo/channel-signups")
+async def developer_v1_submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: Request):
+    await set_developer_api_user(request, ["vevo:write"])
+    return await submit_vevo_channel_signup(payload, request)
+
+
+@api_router.get("/v1/billing/summary")
+async def developer_v1_billing_summary(request: Request):
+    await set_developer_api_user(request, ["billing:read"])
+    return await get_billing_summary(request)
+
+
+@api_router.post("/v1/tools/youtube-oac-request")
+async def developer_v1_youtube_oac_request(data: YoutubeOacRequest, request: Request):
+    await set_developer_api_user(request, ["content_id:write"])
+    return await youtube_oac_request(data, request)
 
 
 @api_router.get("/public/artist-awards/summary")

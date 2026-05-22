@@ -81,6 +81,74 @@ def test_pre_save_route_exposes_get_and_post():
     assert {"GET", "POST"}.issubset({method.upper() for method in pre_save.keys()})
 
 
+def test_developer_v1_routes_are_exposed_in_openapi():
+    spec = server.app.openapi()
+    paths = spec.get("paths", {})
+    expected = {
+        "/api/v1/account": {"GET"},
+        "/api/v1/releases": {"GET", "POST"},
+        "/api/v1/releases/{release_id}": {"GET", "PATCH"},
+        "/api/v1/releases/{release_id}/artwork": {"POST"},
+        "/api/v1/releases/{release_id}/tracks/{track_number}/audio": {"POST"},
+        "/api/v1/releases/{release_id}/submit": {"POST"},
+        "/api/v1/analytics/streams": {"GET"},
+        "/api/v1/analytics/releases/{release_id}": {"GET"},
+        "/api/v1/bank/summary": {"GET"},
+        "/api/v1/bank/transactions": {"GET"},
+        "/api/v1/bank/payouts": {"GET"},
+        "/api/v1/support/tickets": {"GET", "POST"},
+        "/api/v1/support/tickets/{ticket_id}": {"GET"},
+        "/api/v1/support/tickets/{ticket_id}/reply": {"POST"},
+        "/api/v1/awards": {"GET"},
+        "/api/v1/awards/{award_id}/display": {"PATCH"},
+        "/api/v1/content-id": {"GET"},
+        "/api/v1/content-id/applications": {"POST"},
+        "/api/v1/content-id/disputes": {"POST"},
+        "/api/v1/team": {"GET"},
+        "/api/v1/artist-site": {"GET", "PUT"},
+        "/api/v1/label-site": {"GET", "PUT"},
+        "/api/v1/vevo/channel-signups/me": {"GET"},
+        "/api/v1/vevo/artist-options": {"GET"},
+        "/api/v1/vevo/channel-signups": {"POST"},
+        "/api/v1/billing/summary": {"GET"},
+        "/api/v1/tools/youtube-oac-request": {"POST"},
+    }
+
+    missing = []
+    for path, methods in expected.items():
+        available = {method.upper() for method in paths.get(path, {}).keys()}
+        if not methods.issubset(available):
+            missing.append((path, sorted(methods - available)))
+
+    assert not missing, f"Developer v1 routes missing from OpenAPI: {missing}"
+
+
+def test_developer_api_scopes_cover_documented_v1_surface():
+    expected_scopes = {
+        "account:read",
+        "releases:read",
+        "releases:write",
+        "uploads:write",
+        "releases:submit",
+        "analytics:read",
+        "bank:read",
+        "support:read",
+        "support:write",
+        "awards:read",
+        "awards:write",
+        "content_id:read",
+        "content_id:write",
+        "sites:read",
+        "sites:write",
+        "team:read",
+        "vevo:read",
+        "vevo:write",
+        "billing:read",
+    }
+
+    assert expected_scopes.issubset(server.DEVELOPER_API_ALLOWED_SCOPES)
+
+
 def test_public_upload_route_serves_sourceaudio_audio_files(tmp_path, monkeypatch):
     audio_dir = tmp_path / "audio"
     audio_dir.mkdir()
