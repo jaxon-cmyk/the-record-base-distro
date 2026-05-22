@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from fastapi import Response
+from fastapi import BackgroundTasks, Response
 
 
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
@@ -217,6 +217,53 @@ def test_delete_takedown_release_hides_it_from_catalog(monkeypatch):
     assert fake_releases.update[0] == {"id": "release-1"}
     assert fake_releases.update[1]["$set"]["catalog_hidden"] is True
     assert fake_releases.update[1]["$set"]["hidden_from_catalog"] is True
+
+
+def test_admin_resubmit_release_preserves_existing_artwork_and_audio(monkeypatch):
+    original_release = {
+        "id": "release-1",
+        "user_id": "user-1",
+        "title": "Rejected Song",
+        "status": "rejected",
+        "artwork_path": "uploads/artwork/release-1.jpg",
+        "tracks": [{"track_number": 1, "title": "Rejected Song", "audio_path": "uploads/audio/release-1.wav"}],
+        "rejection_reason": "Needs fixes",
+        "rejected_at": "2026-05-21T00:00:00+00:00",
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.update = None
+
+        async def find_one(self, query, *_args, **_kwargs):
+            if query == {"id": "release-1"}:
+                return dict(original_release)
+            return None
+
+        async def update_one(self, query, update):
+            self.update = (query, update)
+
+    fake_releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "admin-1", "email": "admin@example.com", "role": "admin"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_admin_panel_access", lambda *_args, **_kwargs: None)
+
+    result = asyncio.run(server.admin_resubmit_release("release-1", SimpleNamespace(), BackgroundTasks()))
+
+    assert result["status"] == "pending"
+    assert fake_releases.update[0] == {"id": "release-1"}
+    update_fields = fake_releases.update[1]["$set"]
+    assert update_fields["status"] == "pending"
+    assert update_fields["rejection_reason"] is None
+    assert "artwork_path" not in update_fields
+    assert "audio_path" not in update_fields
+    assert "tracks" not in update_fields
+    assert original_release["artwork_path"] == "uploads/artwork/release-1.jpg"
+    assert original_release["tracks"][0]["audio_path"] == "uploads/audio/release-1.wav"
 
 
 def test_release_catalog_visibility_filter_excludes_hidden_releases():

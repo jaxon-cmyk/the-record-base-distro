@@ -590,6 +590,7 @@ export const adminAPI = {
   approveRelease: (id, force = false) => api.post(`/admin/releases/${id}/approve`, null, {
     params: force ? { force: true } : undefined,
   }),
+  resubmitRelease: (id) => api.post(`/admin/releases/${id}/resubmit`),
   rescanReleaseModeration: (id) => api.post(`/admin/releases/${id}/rescan-moderation`),
   runReleaseChromaprintScan: (id) => api.post(`/admin/releases/${id}/chromaprint-scan`, null, { timeout: 120000 }),
   requestVerification: (id) => api.post(`/admin/releases/${id}/request-verification`),

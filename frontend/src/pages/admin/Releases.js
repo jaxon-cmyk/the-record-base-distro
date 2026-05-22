@@ -61,6 +61,10 @@ const getReleaseStatusLabel = (release) => (
     ? 'Priority Pending'
     : (statusLabels[release?.status] || release?.status)
 );
+const canAdminResubmitRelease = (release) => (
+  !release?.imported_from_catalog
+  && ['draft', 'rejected', 'store_rejected', 'takedown_requested', 'takedown_completed'].includes(release?.status)
+);
 
 const getGroupPlan = (group) => group?.owner?.plan || group?.owner?.subscription_plan || group?.owner?.current_plan || 'artist';
 const getCatalogPreviewKey = (item) => [
@@ -220,6 +224,24 @@ export default function AdminReleases() {
     } catch (err) {
       console.error('Failed to mark release as accepted by stores:', err);
       setError(err.response?.data?.detail || 'Failed to mark the release as accepted by stores.');
+    } finally {
+      setActionLoadingId('');
+    }
+  };
+
+  const handleResubmitRelease = async (release) => {
+    if (!window.confirm(`Resubmit "${release.title}" for review? Existing artwork and audio files will be preserved.`)) {
+      return;
+    }
+
+    setActionLoadingId(release.id);
+    setError('');
+    try {
+      await adminAPI.resubmitRelease(release.id);
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to resubmit release:', err);
+      setError(err.response?.data?.detail || 'Failed to resubmit the release.');
     } finally {
       setActionLoadingId('');
     }
@@ -901,6 +923,21 @@ export default function AdminReleases() {
                                     className="border-emerald-500/20 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/10"
                                   >
                                     Sent to Stores
+                                  </Button>
+                                )}
+                                {canAdminResubmitRelease(release) && (
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => handleResubmitRelease(release)}
+                                    disabled={actionLoadingId === release.id}
+                                    className="border-[#0070f3]/20 text-[#8fc2ff] hover:bg-[#0070f3]/10"
+                                  >
+                                    {actionLoadingId === release.id ? (
+                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    ) : (
+                                      <CheckCheck className="w-4 h-4 mr-2" />
+                                    )}
+                                    Resubmit for Review
                                   </Button>
                                 )}
                                 {release.status === 'store_rejected' ? (

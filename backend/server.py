@@ -33001,6 +33001,80 @@ async def approve_release(release_id: str, request: Request, force: bool = Query
     return {"message": "Release approved"}
 
 
+@api_router.post("/admin/releases/{release_id}/resubmit")
+async def admin_resubmit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("imported_from_catalog"):
+        raise HTTPException(status_code=400, detail="Imported catalog releases cannot be resubmitted for review")
+
+    distribution_mode = (release.get("distribution_mode") or "music").strip().lower()
+    tracks = release.get("tracks") if isinstance(release.get("tracks"), list) else []
+    if distribution_mode == "video":
+        if not release.get("video_path"):
+            raise HTTPException(status_code=400, detail="A video file is required before resubmitting this release")
+    else:
+        if not release.get("artwork_path"):
+            raise HTTPException(status_code=400, detail="Artwork must be uploaded before resubmitting this release")
+        if tracks and any(not track.get("audio_path") for track in tracks if isinstance(track, dict)):
+            raise HTTPException(status_code=400, detail="Every track must have uploaded audio before resubmitting this release")
+        if not tracks and not release.get("audio_path"):
+            raise HTTPException(status_code=400, detail="Audio must be uploaded before resubmitting this release")
+
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "status": "pending",
+        "edit_pending_review": False,
+        "admin_resubmitted_at": now,
+        "admin_resubmitted_by": user.get("_id"),
+        "submitted_at": now,
+        "updated_at": now,
+        "store_rejection_reason": None,
+        "store_rejected_at": None,
+        "store_rejected_by": None,
+        "rejection_reason": None,
+        "rejected_at": None,
+        "rejected_by": None,
+        "takedown_date": None,
+        "takedown_reason": None,
+        "takedown_requested_at": None,
+        "takedown_requested_by": None,
+        "takedown_completed_at": None,
+        "takedown_completed_by": None,
+        "store_removal_confirmed_at": None,
+        "catalog_hidden": False,
+        "hidden_from_catalog": False,
+    }
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = {**release, **update_fields}
+    await log_activity_event(
+        action="admin_resubmitted_release",
+        message=f'Resubmitted "{release.get("title", "Untitled Release")}" for review while preserving existing assets.',
+        actor=user,
+        release=updated_release,
+        metadata={"status": "pending", "preserved_assets": True},
+    )
+    owner = await get_release_owner(release)
+    if owner and owner.get("email"):
+        await create_user_notification(
+            user_email=owner["email"],
+            title=f'Release resubmitted: {release.get("title", "Your release")}',
+            body='An admin resubmitted this release for review. Existing artwork and audio were preserved.',
+            notification_type="release_resubmitted",
+            link='/music',
+            metadata={"release_id": release_id},
+        )
+    if is_video_distribution_release(updated_release):
+        background_tasks.add_task(run_video_distribution_moderation_pipeline, release_id)
+    else:
+        background_tasks.add_task(run_release_moderation_pipeline, release_id)
+    return {"message": "Release resubmitted for review", "status": "pending", "resubmitted_at": now}
+
+
 @api_router.post("/admin/releases/{release_id}/rescan-moderation")
 async def rescan_release_moderation(release_id: str, request: Request):
     user = await get_current_user(request)
