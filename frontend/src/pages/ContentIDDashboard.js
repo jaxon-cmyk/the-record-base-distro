@@ -524,7 +524,7 @@ export default function ContentIDDashboard() {
     setDashboardWorking(true);
     setClaimsResult(null);
     try {
-      const payload = { application_id: selectedApplication.id };
+      const payload = { application_id: selectedApplication.id, show: 100 };
       Object.entries(claimFilters).forEach(([key, value]) => {
         const trimmed = String(value || '').trim();
         if (trimmed) payload[key] = key === 'track_id' ? Number(trimmed) : trimmed;
@@ -534,6 +534,31 @@ export default function ContentIDDashboard() {
         return;
       }
       const { data } = await toolsAPI.queryContentIdClaims(payload);
+      setClaimsResult(data);
+    } catch (err) {
+      setClaimsResult({ error: err.response?.data?.detail || 'Could not load claims.' });
+    } finally {
+      setDashboardWorking(false);
+    }
+  };
+
+  const queryClaimsForApplication = async (item) => {
+    if (!item) return;
+    const trackId = Number(String(item.sourceaudio_track_id || '').trim());
+    setSelectedApplicationId(item.id);
+    setClaimFilters({ claim_id: '', video_id: '', channel_id: '', track_id: String(item.sourceaudio_track_id || '') });
+    setClaimsResult(null);
+    if (!trackId || Number.isNaN(trackId)) {
+      setClaimsResult({ error: 'No published SourceAudio Track ID is saved for this song yet.' });
+      return;
+    }
+    setDashboardWorking(true);
+    try {
+      const { data } = await toolsAPI.queryContentIdClaims({
+        application_id: item.id,
+        track_id: trackId,
+        show: 100,
+      });
       setClaimsResult(data);
     } catch (err) {
       setClaimsResult({ error: err.response?.data?.detail || 'Could not load claims.' });
@@ -681,19 +706,32 @@ export default function ContentIDDashboard() {
                       )}
                       <AcrCloudSummary item={item} />
 	                      <p className="mt-1 text-xs text-gray-500">Submitted {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'recently'}</p>
-	                      <Button
-	                        type="button"
-	                        size="sm"
-	                        variant="outline"
-	                        onClick={() => deleteApplication(item)}
-	                        disabled={deletingId === item.id}
-	                        className="mt-3 border-red-500/30 text-red-300 hover:bg-red-500/10"
-	                      >
-	                        {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
-	                        Delete Song
-	                      </Button>
-	                    </div>
-	                  ))}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => queryClaimsForApplication(item)}
+                          disabled={dashboardWorking || !item.sourceaudio_track_id}
+                          className="border-white/10 text-gray-200 hover:bg-white/10"
+                        >
+                          {dashboardWorking && selectedApplicationId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                          Grab Claims
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => deleteApplication(item)}
+                          disabled={deletingId === item.id}
+                          className="border-red-500/30 text-red-300 hover:bg-red-500/10"
+                        >
+                          {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                          Delete Song
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </section>
             )}

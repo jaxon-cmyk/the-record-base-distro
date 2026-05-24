@@ -19906,6 +19906,16 @@ class DeveloperApiKeyGrantRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class AdminDeveloperApiKeyCreate(BaseModel):
+    owner_email: EmailStr
+    project_name: str
+    name: Optional[str] = None
+    mode: str = "test"
+    scopes: List[str] = Field(default_factory=lambda: list(DEVELOPER_API_DEFAULT_SCOPES))
+    notes: Optional[str] = None
+    app_type: Optional[str] = "first_party_app"
+
+
 class DeveloperApiKeyCreate(BaseModel):
     name: Optional[str] = None
     mode: str = "test"
@@ -29966,6 +29976,7 @@ class ArtistContentIdClaimsQueryRequest(BaseModel):
     video_id: Optional[str] = None
     channel_id: Optional[str] = None
     track_id: Optional[int] = None
+    show: Optional[int] = None
 
 
 class ArtistContentIdClaimReleaseRequest(BaseModel):
@@ -30473,28 +30484,27 @@ async def get_my_content_id_applications(request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
 
-    user_id = str(user.get("_id") or "")
-    user_email = user.get("email")
-    scope_query = get_release_scope_query(user)
-    accessible_releases = await db.releases.find(add_release_catalog_visibility_filter(scope_query), {"_id": 0, "id": 1}).to_list(1000)
-    accessible_release_ids = [release.get("id") for release in accessible_releases if release.get("id")]
-    ownership_filters = [{"created_by_user_id": user_id}]
-    if user_email:
-        ownership_filters.append({"created_by_email": user_email})
-    if accessible_release_ids:
-        ownership_filters.append({"release_id": {"$in": accessible_release_ids}})
+    scoped_query = await build_content_id_application_scope_query(user)
     query = {
-        "type": "application",
-        "status": {"$ne": "REJECTED"},
-        "$or": ownership_filters,
+        "$and": [
+            scoped_query,
+            {"status": {"$ne": "REJECTED"}},
+        ],
     }
     cases = await db.youtube_content_id_cases.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
     serialized_cases = [serialize_youtube_resolution_case(case) for case in cases]
+    active_base_query = {
+        "$and": [
+            scoped_query,
+            {"status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]}},
+        ],
+    }
     active_isrc_docs = await db.youtube_content_id_cases.find(
         {
-            "type": "application",
-            "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
-            "content_id_track_isrc": {"$nin": [None, ""]},
+            "$and": [
+                active_base_query,
+                {"content_id_track_isrc": {"$nin": [None, ""]}},
+            ],
         },
         {"_id": 0, "content_id_track_isrc": 1},
     ).to_list(1000)
@@ -30505,11 +30515,14 @@ async def get_my_content_id_applications(request: Request):
     })
     active_title_docs = await db.youtube_content_id_cases.find(
         {
-            "type": "application",
-            "status": {"$in": ["CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"]},
-            "$or": [
-                {"content_id_track_title_normalized": {"$nin": [None, ""]}},
-                {"content_id_track_title": {"$nin": [None, ""]}},
+            "$and": [
+                active_base_query,
+                {
+                    "$or": [
+                        {"content_id_track_title_normalized": {"$nin": [None, ""]}},
+                        {"content_id_track_title": {"$nin": [None, ""]}},
+                    ],
+                },
             ],
         },
         {"_id": 0, "content_id_track_title": 1, "content_id_track_title_normalized": 1},
@@ -30528,6 +30541,25 @@ async def get_my_content_id_applications(request: Request):
             (case.get("status") or "").upper() in {"CONTENT_ID_ACCEPTED", "SOURCEAUDIO_SUBMITTED"}
             for case in serialized_cases
         ),
+    }
+
+
+async def build_content_id_application_scope_query(user: dict) -> dict:
+    """Scope Content ID cases to the current account and releases it can access."""
+
+    user_id = str(user.get("_id") or "")
+    user_email = user.get("email")
+    scope_query = get_release_scope_query(user)
+    accessible_releases = await db.releases.find(add_release_catalog_visibility_filter(scope_query), {"_id": 0, "id": 1}).to_list(1000)
+    accessible_release_ids = [release.get("id") for release in accessible_releases if release.get("id")]
+    ownership_filters = [{"created_by_user_id": user_id}]
+    if user_email:
+        ownership_filters.append({"created_by_email": user_email})
+    if accessible_release_ids:
+        ownership_filters.append({"release_id": {"$in": accessible_release_ids}})
+    return {
+        "type": "application",
+        "$or": ownership_filters,
     }
 
 
@@ -30699,6 +30731,8 @@ async def query_my_content_id_claims(data: ArtistContentIdClaimsQueryRequest, re
         return await sourceaudio_claims_request_for_claim_ids(case_doc.get("sourceaudio_claim_ids") or [])
     if not payload:
         raise HTTPException(status_code=400, detail="Enter a claim ID, video ID, channel ID, or SourceAudio track ID.")
+    if data.show is not None:
+        payload["show"] = max(1, min(int(data.show), 100))
 
     return await sourceaudio_claims_request(payload)
 
@@ -31710,6 +31744,8 @@ async def sync_sourceaudio_claims_for_case(case_id: str, data: SourceAudioCaseCl
         "sourceaudio_claim_sync_error": sync_error,
         "updated_at": now,
     }
+    if data.track_id:
+        update_doc["sourceaudio_track_id"] = str(data.track_id)
     if claim_ids:
         update_doc["claim_id"] = claim_ids[0]
 
@@ -33463,6 +33499,58 @@ async def admin_grant_developer_api_key(application_id: str, payload: DeveloperA
     )
     return {
         "message": "Developer API key granted. Save this key now; it will not be shown again.",
+        "api_key": {**serialize_developer_api_key(key_doc), "key": raw_key},
+    }
+
+
+@api_router.post("/admin/developer/keys")
+async def admin_create_developer_api_key(payload: AdminDeveloperApiKeyCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "developer")
+
+    owner_email = str(payload.owner_email).strip().lower()
+    owner = await db.users.find_one({"email": owner_email})
+    if not owner:
+        raise HTTPException(status_code=404, detail="Owner account not found. Create or choose the Record Base account this app key should belong to.")
+    owner_id = str(owner.get("_id") or "")
+    if not owner_id:
+        raise HTTPException(status_code=400, detail="Owner account is missing an ID.")
+
+    mode = normalize_developer_api_mode(payload.mode)
+    scopes = normalize_developer_api_scopes(payload.scopes)
+    project_name = payload.project_name.strip()
+    if not project_name:
+        raise HTTPException(status_code=400, detail="Project name is required.")
+
+    raw_key = create_developer_api_key(mode)
+    now = datetime.now(timezone.utc).isoformat()
+    key_name = (payload.name or f"{project_name} API Key").strip() or f"{project_name} API Key"
+    key_doc = {
+        "id": str(uuid.uuid4()),
+        "application_id": None,
+        "user_id": owner_id,
+        "contact_email": owner_email,
+        "contact_name": owner.get("name") or owner.get("artist_name") or owner_email,
+        "project_name": project_name,
+        "name": key_name,
+        "prefix": raw_key[:20],
+        "key_hash": hash_developer_api_key(raw_key),
+        "mode": mode,
+        "scopes": scopes,
+        "status": "active",
+        "created_at": now,
+        "created_by": str(user.get("_id") or ""),
+        "created_by_email": (user.get("email") or "").strip().lower() or None,
+        "last_used_at": None,
+        "notes": (payload.notes or "").strip() or None,
+        "admin_issued": True,
+        "first_party": True,
+        "key_type": "first_party_app",
+        "app_type": (payload.app_type or "first_party_app").strip() or "first_party_app",
+    }
+    await db.developer_api_keys.insert_one(key_doc)
+    return {
+        "message": "App API key issued. Save this key now; it will not be shown again.",
         "api_key": {**serialize_developer_api_key(key_doc), "key": raw_key},
     }
 

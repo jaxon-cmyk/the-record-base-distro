@@ -72,7 +72,7 @@ const sections = [
     description: 'Public-facing content, partnerships, and label publishing operations.',
     items: [
       { label: 'Partners', href: '/admin/partners', icon: HeartHandshake, tone: 'from-indigo-500/20 to-blue-400/10', roles: adminPanelRoles.partners },
-      { label: 'Developer', href: '/admin/developer', icon: KeyRound, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.developer },
+      { label: 'Developer Keys', href: '/admin/developer', icon: KeyRound, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.developer },
       { label: 'Careers', href: '/admin/careers', icon: BookOpen, tone: 'from-fuchsia-500/20 to-pink-400/10', roles: adminPanelRoles.careers },
       { label: 'News', href: '/admin/news', icon: Megaphone, tone: 'from-orange-500/20 to-amber-400/10', roles: adminPanelRoles.news },
       { label: 'Marketing', href: '/admin/marketing', icon: Megaphone, tone: 'from-rose-500/20 to-pink-400/10', roles: adminPanelRoles.marketing },

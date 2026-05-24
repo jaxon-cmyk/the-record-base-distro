@@ -799,10 +799,19 @@ export default function AdminContentID() {
 
   const syncCaseClaims = async (item) => {
     const manualClaimIds = parseClaimIds(sourceAudioClaimsById[item.id] || formatClaimIds(item.sourceaudio_claim_ids));
+    const trackIdValue = String(sourceAudioById[item.id] || item.sourceaudio_track_id || '').trim();
     setClaimSyncWorkingId(item.id);
     try {
       const payload = {};
       if (manualClaimIds.length) payload.claim_ids = manualClaimIds;
+      if (trackIdValue) {
+        const trackId = Number(trackIdValue);
+        if (!trackId || Number.isNaN(trackId)) {
+          toast.error('SourceAudio Track ID must be a number.');
+          return;
+        }
+        payload.track_id = trackId;
+      }
       const { data } = await adminAPI.syncSourceAudioClaimsForCase(item.id, payload);
       const count = data?.claim_ids?.length || data?.item?.sourceaudio_claim_ids?.length || 0;
       if (data?.sync_error && !count) {
@@ -1366,9 +1375,10 @@ export default function AdminContentID() {
                           className="shrink-0 border-white/10 text-gray-200 hover:bg-white/10"
                         >
                           {claimSyncWorkingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
-                          Sync
+                          Grab Claims
                         </Button>
                       </div>
+                      <p className="mt-1 text-xs text-gray-500">This searches SourceAudio by the published Track ID above, like 65116930, and saves any actual claim IDs it finds.</p>
                       {item.sourceaudio_claim_sync_error && (
                         <p className="mt-1 text-xs text-amber-200">{item.sourceaudio_claim_sync_error}</p>
                       )}
@@ -1571,6 +1581,15 @@ export default function AdminContentID() {
                     <p><span className="text-gray-500">Import job:</span> {item.sourceaudio_import_job_id || 'Pending'}</p>
                   </div>
                   <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                    <div className="mb-3">
+                      <Label className="text-gray-300">SourceAudio Track ID</Label>
+                      <Input
+                        value={sourceAudioById[item.id] || item.sourceaudio_track_id || ''}
+                        onChange={(event) => setSourceAudioById((current) => ({ ...current, [item.id]: event.target.value }))}
+                        placeholder="Published track id, like 65116930"
+                        className="mt-1 bg-surface-elevated border-white/10 text-white"
+                      />
+                    </div>
                     <Label className="text-gray-300">Actual Claim IDs</Label>
                     <div className="mt-2 flex gap-2">
                       <Input
@@ -1587,10 +1606,10 @@ export default function AdminContentID() {
                         className="shrink-0 border-white/10 text-gray-200 hover:bg-white/10"
                       >
                         {claimSyncWorkingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
-                        Sync
+                        Grab Claims
                       </Button>
                     </div>
-                    <p className="mt-2 text-xs text-gray-500">Sync searches SourceAudio by published track ID. If this record only has an import/upload ID, paste the real claim IDs here.</p>
+                    <p className="mt-2 text-xs text-gray-500">This searches SourceAudio by the published Track ID, like 65116930. If this record only has an import/upload ID, paste the real claim IDs here.</p>
                     {item.sourceaudio_claim_sync_error && (
                       <p className="mt-2 text-xs text-amber-200">{item.sourceaudio_claim_sync_error}</p>
                     )}

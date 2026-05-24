@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, KeyRound, Loader2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { AppWindow, Copy, KeyRound, Loader2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -41,7 +41,17 @@ export default function AdminDeveloper() {
   const [error, setError] = useState('');
   const [grantingApp, setGrantingApp] = useState(null);
   const [grantForm, setGrantForm] = useState({ name: '', mode: 'test', scopes: ['account:read', 'releases:read', 'releases:write', 'uploads:write', 'releases:submit'], notes: '' });
+  const [appKeyForm, setAppKeyForm] = useState({
+    owner_email: '',
+    project_name: 'The Record Base Mobile App',
+    name: 'TRB Mobile App API Key',
+    mode: 'live',
+    scopes: ['account:read', 'releases:read', 'analytics:read', 'support:read', 'support:write', 'content_id:read'],
+    notes: 'First-party app key for the mobile app build.',
+    app_type: 'mobile_app',
+  });
   const [newKey, setNewKey] = useState(null);
+  const [issuedAppKey, setIssuedAppKey] = useState(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -53,6 +63,10 @@ export default function AdminDeveloper() {
       setAllowedScopes(data.allowed_scopes || fallbackScopes);
       if (data.default_scopes?.length) {
         setGrantForm((current) => ({ ...current, scopes: data.default_scopes }));
+        setAppKeyForm((current) => ({
+          ...current,
+          scopes: current.scopes?.length ? current.scopes.filter((scope) => data.default_scopes.includes(scope) || (data.allowed_scopes || []).includes(scope)) : data.default_scopes,
+        }));
       }
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to load developer dashboard.');
@@ -70,7 +84,8 @@ export default function AdminDeveloper() {
     const approved = applications.filter((app) => app.status === 'approved').length;
     const active = apiKeys.filter((key) => key.status === 'active').length;
     const revoked = apiKeys.filter((key) => key.status === 'revoked').length;
-    return { pending, approved, active, revoked };
+    const appKeys = apiKeys.filter((key) => key.first_party || key.admin_issued || key.key_type === 'first_party_app').length;
+    return { pending, approved, active, revoked, appKeys };
   }, [applications, apiKeys]);
 
   const openGrant = (app) => {
@@ -93,6 +108,43 @@ export default function AdminDeveloper() {
       }
       return { ...current, scopes: Array.from(next) };
     });
+  };
+
+  const toggleAppScope = (scope) => {
+    setAppKeyForm((current) => {
+      const next = new Set(current.scopes || []);
+      if (next.has(scope)) {
+        next.delete(scope);
+      } else {
+        next.add(scope);
+      }
+      return { ...current, scopes: Array.from(next) };
+    });
+  };
+
+  const issueAppKey = async () => {
+    if (!appKeyForm.owner_email.trim() || !appKeyForm.project_name.trim()) {
+      setError('Owner account email and project name are required.');
+      return;
+    }
+    setActionLoading('issue-app-key');
+    setError('');
+    setIssuedAppKey(null);
+    try {
+      const { data } = await adminAPI.createDeveloperApiKey({
+        ...appKeyForm,
+        owner_email: appKeyForm.owner_email.trim(),
+        project_name: appKeyForm.project_name.trim(),
+        name: appKeyForm.name.trim() || `${appKeyForm.project_name.trim()} API Key`,
+        notes: appKeyForm.notes.trim() || undefined,
+      });
+      setIssuedAppKey(data.api_key);
+      await loadData();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to issue app API key.');
+    } finally {
+      setActionLoading('');
+    }
   };
 
   const grantKey = async () => {
@@ -145,6 +197,11 @@ export default function AdminDeveloper() {
     await navigator.clipboard.writeText(newKey.key);
   };
 
+  const copyIssuedAppKey = async () => {
+    if (!issuedAppKey?.key || !navigator?.clipboard) return;
+    await navigator.clipboard.writeText(issuedAppKey.key);
+  };
+
   return (
     <Layout>
       <div className="min-h-screen bg-[#050505] px-4 py-8 text-white sm:px-6 lg:px-8">
@@ -157,7 +214,7 @@ export default function AdminDeveloper() {
               </div>
               <h1 className="font-unbounded text-3xl font-black text-white">Developer Access</h1>
               <p className="mt-3 max-w-3xl text-sm leading-7 text-gray-400">
-                Review API access requests, grant test/live keys, and revoke external integrations. Keys are not self-serve.
+                Review API access requests, issue first-party app keys, and revoke external integrations.
               </p>
             </div>
             <Button onClick={loadData} variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
@@ -177,7 +234,7 @@ export default function AdminDeveloper() {
               ['Pending requests', counts.pending],
               ['Approved projects', counts.approved],
               ['Active keys', counts.active],
-              ['Revoked keys', counts.revoked],
+              ['App keys', counts.appKeys],
             ].map(([label, value]) => (
               <div key={label} className="rounded-2xl border border-white/10 bg-surface p-5">
                 <p className="text-sm text-gray-400">{label}</p>
@@ -185,6 +242,122 @@ export default function AdminDeveloper() {
               </div>
             ))}
           </div>
+
+          <section className="mb-8 rounded-3xl border border-white/10 bg-surface">
+            <div className="border-b border-white/10 p-6">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                  <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">
+                    <AppWindow className="h-3.5 w-3.5" />
+                    First-party apps
+                  </div>
+                  <h2 className="mt-3 font-unbounded text-2xl text-white">Issue App API Key</h2>
+                  <p className="mt-2 max-w-3xl text-sm leading-6 text-gray-400">
+                    Use this for server-side pieces of TRB-owned apps, including an Emergent-built mobile app backend. The key is still scoped to one Record Base owner/service account; normal mobile users should sign in through the mobile auth routes.
+                  </p>
+                </div>
+                <Button
+                  onClick={issueAppKey}
+                  disabled={actionLoading === 'issue-app-key'}
+                  className="bg-emerald-500 text-white hover:bg-emerald-600"
+                >
+                  {actionLoading === 'issue-app-key' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
+                  Issue App Key
+                </Button>
+              </div>
+            </div>
+            <div className="grid gap-5 p-6 xl:grid-cols-[0.95fr_1.05fr]">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="text-sm font-semibold text-gray-300">Owner account email</label>
+                  <Input
+                    type="email"
+                    value={appKeyForm.owner_email}
+                    onChange={(event) => setAppKeyForm((current) => ({ ...current, owner_email: event.target.value }))}
+                    placeholder="service-account@therecordbase.com"
+                    className="mt-2 border-white/10 bg-black/30 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-semibold text-gray-300">Project</label>
+                  <Input
+                    value={appKeyForm.project_name}
+                    onChange={(event) => setAppKeyForm((current) => ({ ...current, project_name: event.target.value }))}
+                    placeholder="The Record Base Mobile App"
+                    className="mt-2 border-white/10 bg-black/30 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-semibold text-gray-300">Key name</label>
+                  <Input
+                    value={appKeyForm.name}
+                    onChange={(event) => setAppKeyForm((current) => ({ ...current, name: event.target.value }))}
+                    placeholder="TRB Mobile App API Key"
+                    className="mt-2 border-white/10 bg-black/30 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-semibold text-gray-300">App type</label>
+                  <Input
+                    value={appKeyForm.app_type}
+                    onChange={(event) => setAppKeyForm((current) => ({ ...current, app_type: event.target.value }))}
+                    placeholder="mobile_app"
+                    className="mt-2 border-white/10 bg-black/30 text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <p className="text-sm font-semibold text-gray-300">Mode</p>
+                  <div className="mt-2 grid grid-cols-2 gap-3">
+                    {['test', 'live'].map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setAppKeyForm((current) => ({ ...current, mode }))}
+                        className={`rounded-2xl border p-4 text-left text-sm ${appKeyForm.mode === mode ? 'border-[#66a8ff] bg-[#0070f3]/15 text-white' : 'border-white/10 bg-black/20 text-gray-400'}`}
+                      >
+                        <span className="block font-semibold capitalize">{mode}</span>
+                        <span className="mt-1 block text-xs">trb_{mode}_...</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-sm font-semibold text-gray-300">Internal notes</label>
+                  <textarea
+                    value={appKeyForm.notes}
+                    onChange={(event) => setAppKeyForm((current) => ({ ...current, notes: event.target.value }))}
+                    placeholder="What this app key is for"
+                    className="mt-2 min-h-24 w-full rounded-md border border-white/10 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-gray-500 focus:border-[#0070f3]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-white">Scopes</p>
+                <div className="mt-3 grid max-h-80 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {allowedScopes.map((scope) => (
+                    <label key={scope} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
+                      <input type="checkbox" checked={(appKeyForm.scopes || []).includes(scope)} onChange={() => toggleAppScope(scope)} className="h-4 w-4 accent-[#0070f3]" />
+                      <span className="font-mono text-xs">{scope}</span>
+                    </label>
+                  ))}
+                </div>
+                {issuedAppKey?.key && (
+                  <div className="mt-5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5">
+                    <p className="font-semibold text-emerald-100">App key issued. Save this now.</p>
+                    <p className="mt-2 text-sm text-emerald-100/80">The raw key is shown once, then only the prefix is stored.</p>
+                    <div className="mt-4 break-all rounded-xl border border-white/10 bg-black/40 p-4 font-mono text-sm text-white">
+                      {issuedAppKey.key}
+                    </div>
+                    <Button onClick={copyIssuedAppKey} className="mt-4 bg-emerald-500 text-white hover:bg-emerald-600">
+                      <Copy className="mr-2 h-4 w-4" />
+                      Copy App Key
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
 
           {loading ? (
             <div className="flex min-h-[360px] items-center justify-center rounded-3xl border border-white/10 bg-surface">
@@ -253,9 +426,15 @@ export default function AdminDeveloper() {
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="font-semibold text-white">{key.name}</h3>
                             <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${statusTone(key.status)}`}>{key.status}</span>
+                            {(key.first_party || key.admin_issued || key.key_type === 'first_party_app') && (
+                              <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-200">App key</span>
+                            )}
+                            {key.self_serve && (
+                              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold text-gray-300">Self-serve</span>
+                            )}
                           </div>
                           <p className="mt-2 font-mono text-xs text-[#9cc7ff]">{key.prefix}...</p>
-                          <p className="mt-2 text-sm text-gray-400">{key.project_name || key.contact_email}</p>
+                          <p className="mt-2 text-sm text-gray-400">{key.project_name || key.contact_email}{key.contact_email ? ` · ${key.contact_email}` : ''}</p>
                         </div>
                         {key.status === 'active' && (
                           <Button onClick={() => revokeKey(key)} disabled={actionLoading === `revoke-${key.id}`} variant="outline" className="border-red-500/30 bg-red-500/10 text-red-100 hover:bg-red-500/20">

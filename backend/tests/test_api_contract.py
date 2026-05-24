@@ -149,6 +149,96 @@ def test_developer_api_scopes_cover_documented_v1_surface():
     assert expected_scopes.issubset(server.DEVELOPER_API_ALLOWED_SCOPES)
 
 
+def test_content_id_applications_scope_active_references_to_current_account(monkeypatch):
+    def matches_query(doc, query):
+        if not query:
+            return True
+        for key, expected in query.items():
+            if key == "$and":
+                if not all(matches_query(doc, clause) for clause in expected):
+                    return False
+                continue
+            if key == "$or":
+                if not any(matches_query(doc, clause) for clause in expected):
+                    return False
+                continue
+            value = doc.get(key)
+            if isinstance(expected, dict):
+                if "$ne" in expected and value == expected["$ne"]:
+                    return False
+                if "$in" in expected and value not in expected["$in"]:
+                    return False
+                if "$nin" in expected and value in expected["$nin"]:
+                    return False
+                continue
+            if value != expected:
+                return False
+        return True
+
+    class FakeCursor:
+        def __init__(self, docs):
+            self.docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        async def to_list(self, _limit):
+            return list(self.docs)
+
+    class FakeCollection:
+        def __init__(self, docs):
+            self.docs = list(docs)
+            self.queries = []
+
+        def find(self, query, *_args, **_kwargs):
+            self.queries.append(query)
+            return FakeCursor([doc for doc in self.docs if matches_query(doc, query)])
+
+    releases = FakeCollection([
+        {"id": "owned-release", "user_id": "user-1"},
+        {"id": "other-release", "user_id": "user-2"},
+    ])
+    content_cases = FakeCollection([
+        {
+            "id": "owned-case",
+            "type": "application",
+            "status": "CONTENT_ID_ACCEPTED",
+            "created_by_user_id": "user-1",
+            "release_id": "owned-release",
+            "content_id_track_title": "Owned Song",
+            "content_id_track_title_normalized": "owned song",
+            "content_id_track_isrc": "OWNED123",
+            "sourceaudio_claim_ids": ["owned-claim"],
+        },
+        {
+            "id": "other-case",
+            "type": "application",
+            "status": "CONTENT_ID_ACCEPTED",
+            "created_by_user_id": "user-2",
+            "release_id": "other-release",
+            "content_id_track_title": "Other Song",
+            "content_id_track_title_normalized": "other song",
+            "content_id_track_isrc": "OTHER999",
+            "sourceaudio_claim_ids": ["other-claim"],
+        },
+    ])
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist"}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases, youtube_content_id_cases=content_cases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+
+    result = asyncio.run(server.get_my_content_id_applications(SimpleNamespace()))
+
+    assert [item["id"] for item in result["items"]] == ["owned-case"]
+    assert result["active_isrcs"] == ["OWNED123"]
+    assert result["active_track_titles"] == ["owned song"]
+    assert "OTHER999" not in result["active_isrcs"]
+    assert "other song" not in result["active_track_titles"]
+
+
 def test_admin_takedown_panel_includes_unexported_requested_releases(monkeypatch):
     class FakeCursor:
         def __init__(self, docs):

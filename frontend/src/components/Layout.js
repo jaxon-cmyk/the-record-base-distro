@@ -52,7 +52,7 @@ const adminNavItems = [
   { path: '/admin/special-access', label: 'Special Access', roles: adminPanelRoles.specialAccess, group: 'Operations' },
   { path: '/admin/lyrics', label: 'Lyrics', roles: adminPanelRoles.lyrics, group: 'Operations' },
   { path: '/admin/partners', label: 'Plans', roles: adminPanelRoles.partners, group: 'Publishing' },
-  { path: '/admin/developer', label: 'Developer', roles: adminPanelRoles.developer, icon: FileText, group: 'Publishing' },
+  { path: '/admin/developer', label: 'Developer Keys', roles: adminPanelRoles.developer, icon: FileText, group: 'Publishing' },
   { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers, group: 'Publishing' },
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
   { path: '/admin/roadmap', label: 'Roadmap', roles: adminPanelRoles.roadmap, icon: Rocket, group: 'Publishing' },
