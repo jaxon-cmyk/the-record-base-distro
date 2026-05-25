@@ -25637,7 +25637,27 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
     next_priority = get_release_queue_priority_for_user(user)
-    update_fields = {"status": next_status, "submitted_at": now, "updated_at": now}
+    update_fields = {
+        "status": next_status,
+        "edit_pending_review": False,
+        "submitted_at": now,
+        "updated_at": now,
+        "store_rejection_reason": None,
+        "store_rejected_at": None,
+        "store_rejected_by": None,
+        "rejection_reason": None,
+        "rejected_at": None,
+        "rejected_by": None,
+        "moderation_status": "PENDING" if next_status == "owner_review" else "PROCESSING",
+        "moderation_reason": None,
+        "moderation_checked_at": None,
+        "moderation_details": None,
+        "verification_status": None,
+        "verification_requested_at": None,
+        "verification_notes": None,
+        "verification_response_at": None,
+        "verification_response_message": None,
+    }
     if next_priority:
         update_fields["admin_priority"] = next_priority
     await db.releases.update_one(

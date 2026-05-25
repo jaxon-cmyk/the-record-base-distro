@@ -1880,7 +1880,13 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           }, 1200);
           return;
         }
-        setUploadPhase('Changes saved');
+        if (adminEditMode) {
+          setUploadPhase('Resubmitting release...');
+          await adminAPI.resubmitRelease(editingReleaseId);
+        } else {
+          setUploadPhase('Submitting release...');
+          await releasesAPI.submit(editingReleaseId);
+        }
         setUploadProgress(100);
         setSuccessMessage(adminEditMode ? 'Release changes saved and resubmitted from admin.' : 'Release changes saved and sent back into review.');
         setTimeout(() => {

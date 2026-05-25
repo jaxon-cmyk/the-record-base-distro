@@ -356,6 +356,65 @@ def test_admin_resubmit_release_preserves_existing_artwork_and_audio(monkeypatch
     assert original_release["tracks"][0]["audio_path"] == "uploads/audio/release-1.wav"
 
 
+def test_user_submit_rejected_release_clears_needs_fixes_state(monkeypatch):
+    original_release = {
+        "id": "release-1",
+        "user_id": "user-1",
+        "title": "Rejected Song",
+        "status": "rejected",
+        "artwork_path": "uploads/artwork/release-1.jpg",
+        "tracks": [{"track_number": 1, "title": "Rejected Song", "audio_path": "uploads/audio/release-1.wav"}],
+        "rejection_reason": "ACRCloud audio match found.",
+        "rejected_at": "2026-05-21T00:00:00+00:00",
+        "rejected_by": "trb_audio_rights_scan",
+        "moderation_status": "FLAGGED",
+        "moderation_reason": "ACRCloud audio match found.",
+        "moderation_checked_at": "2026-05-21T00:00:00+00:00",
+        "moderation_details": {"scan_decision": {"scan_status": "source_mismatch"}},
+    }
+
+    class FakeReleaseCollection:
+        def __init__(self):
+            self.update = None
+
+        async def find_one(self, query, *_args, **_kwargs):
+            if query == {"id": "release-1"}:
+                return dict(original_release)
+            return None
+
+        async def update_one(self, query, update):
+            self.update = (query, update)
+
+    fake_releases = FakeReleaseCollection()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "email": "artist@example.com", "role": "artist"}
+
+    async def fake_log_activity_event(**_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=fake_releases))
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "require_non_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "can_access_release", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+
+    result = asyncio.run(server.submit_release("release-1", SimpleNamespace(), BackgroundTasks()))
+
+    assert result["message"] == "Release submitted for review"
+    assert fake_releases.update[0] == {"id": "release-1"}
+    update_fields = fake_releases.update[1]["$set"]
+    assert update_fields["status"] == "pending"
+    assert update_fields["edit_pending_review"] is False
+    assert update_fields["rejection_reason"] is None
+    assert update_fields["rejected_at"] is None
+    assert update_fields["rejected_by"] is None
+    assert update_fields["moderation_status"] == "PROCESSING"
+    assert update_fields["moderation_reason"] is None
+    assert update_fields["moderation_checked_at"] is None
+    assert update_fields["moderation_details"] is None
+
+
 def test_release_catalog_visibility_filter_excludes_hidden_releases():
     query = server.add_release_catalog_visibility_filter({"user_id": "user-1"})
 
