@@ -10,7 +10,7 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
-from typing import Any, List, Optional
+from typing import Any, Iterable, List, Optional
 from urllib.parse import quote_plus, unquote, urlparse, urlencode
 from urllib.request import Request as UrlRequest, urlopen
 from urllib.error import HTTPError, URLError
@@ -83,7 +83,7 @@ db = client[os.environ['DB_NAME']]
 
 # JWT Config
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "900") or 900))
+ACCESS_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("ACCESS_TOKEN_TTL_SECONDS", "3600") or 3600))
 REFRESH_TOKEN_TTL_SECONDS = max(60 * 60 * 24, int(os.environ.get("REFRESH_TOKEN_TTL_SECONDS", str(60 * 60 * 24 * 30)) or (60 * 60 * 24 * 30)))
 OWNER_VAULT_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_TOKEN_TTL_SECONDS", "900") or 900))
 OWNER_VAULT_FILE_TOKEN_TTL_SECONDS = max(300, int(os.environ.get("OWNER_VAULT_FILE_TOKEN_TTL_SECONDS", "900") or 900))
@@ -4834,6 +4834,64 @@ def release_update_is_split_only(update_dict: dict, existing_release: dict) -> b
     if normalize_release_value_for_change_compare(proposed_snapshot) != normalize_release_value_for_change_compare(existing_snapshot):
         return False
     return True
+
+
+SERVER_OWNED_RELEASE_UPDATE_FIELDS = {
+    "admin_priority",
+    "approved_at",
+    "approved_by",
+    "delivered_at",
+    "edit_baseline_snapshot",
+    "edit_pending_review",
+    "edit_revision_count",
+    "edit_submitted_at",
+    "exported_at",
+    "internal_notes",
+    "is_exported",
+    "live_at",
+    "moderation_checked_at",
+    "moderation_details",
+    "moderation_reason",
+    "moderation_status",
+    "owner_approval_required",
+    "rejected_at",
+    "rejected_by",
+    "rejection_reason",
+    "status",
+    "store_rejected_at",
+    "store_rejected_by",
+    "store_rejection_reason",
+    "submitted_at",
+    "vevo_channel_checkout_session_id",
+    "vevo_channel_paid_at",
+    "vevo_channel_payment_status",
+    "vevo_channel_price_id",
+    "vevo_channel_product_id",
+    "vevo_channel_review_notes",
+    "vevo_channel_review_status",
+    "vevo_channel_reviewed_at",
+    "vevo_channel_reviewed_by",
+    "verification_notes",
+    "verification_requested_at",
+    "verification_response_at",
+    "verification_response_message",
+    "verification_status",
+    "video_distribution_amount_total",
+    "video_distribution_checkout_session_id",
+    "video_distribution_currency",
+    "video_distribution_paid_at",
+    "video_distribution_payment_status",
+}
+
+
+def remove_server_owned_release_update_fields(update_dict: dict, user: dict) -> dict:
+    if user.get("_admin_editor"):
+        return update_dict
+    return {
+        key: value
+        for key, value in update_dict.items()
+        if key not in SERVER_OWNED_RELEASE_UPDATE_FIELDS
+    }
 
 
 def capture_release_edit_snapshot(release: dict) -> dict:
@@ -12866,20 +12924,59 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: Optio
         response.set_cookie(key="refresh_token", value=refresh_token, **refresh_cookie_kwargs)
 
 
+def set_access_cookie(response: Response, access_token: str) -> None:
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite=COOKIE_SAMESITE,
+        path="/",
+        max_age=ACCESS_TOKEN_TTL_SECONDS,
+    )
+
+
 async def persist_refresh_token_id(user_id: Any, refresh_token_id: Optional[str]) -> None:
     resolved_user_id = resolve_user_record_id(user_id)
-    update_doc = {
-        "$set": {"updated_at": utc_now().isoformat()},
-        "$unset": {"refresh_token_jti": ""},
-    }
-    if refresh_token_id:
-        update_doc = {
-            "$set": {
-                "refresh_token_jti": refresh_token_id,
-                "updated_at": utc_now().isoformat(),
-            }
-        }
-    await db.users.update_one({"_id": resolved_user_id}, update_doc)
+    if not refresh_token_id:
+        await db.users.update_one(
+            {"_id": resolved_user_id},
+            {"$set": {"updated_at": utc_now().isoformat()}, "$unset": {"refresh_token_jti": "", "refresh_token_jtis": ""}},
+        )
+        return
+
+    await db.users.update_one(
+        {"_id": resolved_user_id},
+        {
+            "$set": {"refresh_token_jti": refresh_token_id, "updated_at": utc_now().isoformat()},
+            "$push": {"refresh_token_jtis": {"$each": [refresh_token_id], "$slice": -20}},
+        },
+    )
+
+
+def refresh_token_id_is_valid(payload: dict, user: dict) -> bool:
+    token_id = (payload.get("jti") or "").strip()
+    if not token_id:
+        return False
+    if token_id == (user.get("refresh_token_jti") or ""):
+        return True
+    return token_id in set(user.get("refresh_token_jtis") or [])
+
+
+async def revoke_refresh_token_id(user_id: Any, refresh_token_id: Optional[str]) -> None:
+    token_id = (refresh_token_id or "").strip()
+    if not token_id:
+        return
+    resolved_user_id = resolve_user_record_id(user_id)
+    now = utc_now().isoformat()
+    await db.users.update_one(
+        {"_id": resolved_user_id},
+        {"$pull": {"refresh_token_jtis": token_id}, "$set": {"updated_at": now}},
+    )
+    await db.users.update_one(
+        {"_id": resolved_user_id, "refresh_token_jti": token_id},
+        {"$unset": {"refresh_token_jti": ""}, "$set": {"updated_at": now}},
+    )
 
 
 async def issue_auth_tokens(user_id: Any, email: str) -> tuple[str, str]:
@@ -16118,6 +16215,21 @@ def build_compliance_storage_path(stored_name: str) -> Path:
     return COMPLIANCE_UPLOAD_DIR / f"{stored_name}.enc"
 
 
+def _resolve_confined_path(path: Path, allowed_roots: Iterable[Path]) -> Optional[Path]:
+    try:
+        resolved = path.resolve()
+    except Exception:
+        return None
+
+    for root in allowed_roots:
+        try:
+            resolved.relative_to(root.resolve())
+            return resolved
+        except ValueError:
+            continue
+    return None
+
+
 def resolve_compliance_document_path(user: dict) -> Optional[Path]:
     stored_path = (user.get("compliance_document_path") or user.get("w9_document_path") or "").strip()
     if not stored_path:
@@ -16126,12 +16238,12 @@ def resolve_compliance_document_path(user: dict) -> Optional[Path]:
         return None
     candidate = Path(stored_path)
     if candidate.is_absolute():
-        return candidate
+        return _resolve_confined_path(candidate, [COMPLIANCE_UPLOAD_DIR, SECURE_DOCS_ROOT])
     if stored_path.startswith("secure_docs/"):
-        return Path(stored_path)
+        return _resolve_confined_path(candidate, [COMPLIANCE_UPLOAD_DIR, SECURE_DOCS_ROOT])
     if stored_path.startswith("uploads/"):
-        return UPLOADS_ROOT / stored_path.removeprefix("uploads/")
-    return SECURE_DOCS_ROOT / candidate
+        return _resolve_confined_path(UPLOADS_ROOT / stored_path.removeprefix("uploads/"), [UPLOADS_ROOT])
+    return _resolve_confined_path(SECURE_DOCS_ROOT / candidate, [COMPLIANCE_UPLOAD_DIR, SECURE_DOCS_ROOT])
 
 
 def get_compliance_drive_file_id(user: dict) -> Optional[str]:
@@ -17797,7 +17909,6 @@ class ReleaseCreate(BaseModel):
 
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
-    status: Optional[str] = None
     distribution_mode: Optional[str] = None
     genre: Optional[str] = None
     language: Optional[str] = None
@@ -17835,7 +17946,6 @@ class ReleaseUpdate(BaseModel):
     internal_notes: Optional[str] = None
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
-    vevo_channel_review_status: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
     marketing_settings: Optional[MarketingSettings] = None
 
@@ -20380,6 +20490,15 @@ async def maintenance_mode_middleware(request: Request, call_next):
 @api_router.post("/auth/register")
 async def register(user_data: UserRegister, response: Response, request: Request):
     email = user_data.email.lower()
+    register_identifiers = [
+        f"register:email:{email}",
+        f"register:ip:{get_request_client_host(request)}",
+    ]
+    if any([await security_attempt_is_locked(identifier, max_attempts=5) for identifier in register_identifiers]):
+        raise HTTPException(status_code=429, detail="Too many registration attempts. Please try again later.")
+    for identifier in register_identifiers:
+        await increment_security_attempts(identifier, lockout_minutes=60)
+
     existing = await db.users.find_one({"email": email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -20611,12 +20730,12 @@ async def mobile_refresh_token(payload: MobileRefreshRequest):
         user = await db.users.find_one({"_id": ObjectId(decoded["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        if not decoded.get("jti") or decoded.get("jti") != (user.get("refresh_token_jti") or ""):
+        if not refresh_token_id_is_valid(decoded, user):
             raise HTTPException(status_code=401, detail="Invalid refresh token")
-        access_token, next_refresh_token = await issue_auth_tokens(user["_id"], user["email"])
+        access_token = create_access_token(str(user["_id"]), user["email"])
         return {
             "access_token": access_token,
-            "refresh_token": next_refresh_token,
+            "refresh_token": refresh_tok,
             "token_type": "bearer",
             "expires_in": ACCESS_TOKEN_TTL_SECONDS,
             "refresh_expires_in": REFRESH_TOKEN_TTL_SECONDS,
@@ -20635,7 +20754,7 @@ async def mobile_logout(payload: MobileRefreshRequest):
         try:
             decoded = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
             if decoded.get("type") == "refresh" and decoded.get("sub"):
-                await persist_refresh_token_id(decoded["sub"], None)
+                await revoke_refresh_token_id(decoded["sub"], decoded.get("jti"))
         except jwt.InvalidTokenError:
             pass
     return {"message": "Logged out"}
@@ -20690,7 +20809,7 @@ async def logout(request: Request, response: Response):
         try:
             payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
             if payload.get("type") == "refresh" and payload.get("sub"):
-                await persist_refresh_token_id(payload["sub"], None)
+                await revoke_refresh_token_id(payload["sub"], payload.get("jti"))
         except jwt.InvalidTokenError:
             pass
     response.delete_cookie("access_token", path="/")
@@ -20904,10 +21023,10 @@ async def refresh_token(request: Request, response: Response):
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        if not payload.get("jti") or payload.get("jti") != (user.get("refresh_token_jti") or ""):
+        if not refresh_token_id_is_valid(payload, user):
             raise HTTPException(status_code=401, detail="Invalid refresh token")
-        access_token, next_refresh_token = await issue_auth_tokens(user["_id"], user["email"])
-        set_auth_cookies(response, access_token, next_refresh_token)
+        access_token = create_access_token(str(user["_id"]), user["email"])
+        set_access_cookie(response, access_token)
         return {"message": "Token refreshed"}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")
@@ -20918,19 +21037,20 @@ async def refresh_token(request: Request, response: Response):
 @api_router.post("/auth/forgot-password")
 async def forgot_password(data: ForgotPasswordRequest, request: Request):
     email = data.email.lower()
-    reset_identifiers = [
-        f"password_reset:email:{email}",
-        f"password_reset:ip:{get_request_client_host(request)}",
-    ]
-    if any([await security_attempt_is_locked(identifier, max_attempts=3) for identifier in reset_identifiers]):
+    ip_identifier = f"password_reset:ip:{get_request_client_host(request)}"
+    if await security_attempt_is_locked(ip_identifier, max_attempts=5):
         return {"message": "If that email exists, a reset link has been sent."}
-    for identifier in reset_identifiers:
-        await increment_security_attempts(identifier, lockout_minutes=30)
+    await increment_security_attempts(ip_identifier, lockout_minutes=30)
 
     user = await db.users.find_one({"email": email})
     # Always return success to prevent email enumeration
     if not user:
         return {"message": "If that email exists, a reset link has been sent."}
+
+    email_identifier = f"password_reset:email:{email}"
+    if await security_attempt_is_locked(email_identifier, max_attempts=3):
+        return {"message": "If that email exists, a reset link has been sent."}
+    await increment_security_attempts(email_identifier, lockout_minutes=30)
     
     # Generate reset token (expires in 1 hour)
     reset_token = secrets.token_urlsafe(32)
@@ -21001,9 +21121,10 @@ async def reset_password(data: ResetPasswordRequest):
     hashed = hash_password(data.password)
     await db.users.update_one(
         {"email": record["email"]},
-        {"$set": {"password_hash": hashed}, "$unset": {"refresh_token_jti": ""}},
+        {"$set": {"password_hash": hashed}, "$unset": {"refresh_token_jti": "", "refresh_token_jtis": ""}},
     )
     await db.password_resets.update_one({"_id": record["_id"]}, {"$set": {"used": True}, "$unset": {"token": ""}})
+    await clear_security_attempts(f"password_reset:email:{record['email'].lower()}")
     
     return {"message": "Password reset successfully. You can now log in."}
 
@@ -21996,192 +22117,28 @@ async def check_payment_status(session_id: str, request: Request):
     payment_method_id = extract_stripe_object_id(get_stripe_object_field(setup_intent, "payment_method")) if setup_intent else None
     subscription_id = extract_stripe_object_id(getattr(session, "subscription", None))
     
-    # Update payment transaction
     txn = await db.payment_transactions.find_one({"session_id": session_id})
+    if not txn:
+        raise HTTPException(status_code=404, detail="Checkout session not found")
     if txn and str(txn.get("user_id")) != str(user["_id"]):
         raise HTTPException(status_code=403, detail="This checkout session does not belong to the current account")
-    purpose = (txn.get("purpose") or "plan_subscription").strip().lower() if txn else ""
-    is_signup_card_check_complete = bool(
-        purpose == "signup_card_check"
-        and (status or "").strip().lower() in {"complete", "completed"}
-    )
-    if txn and txn.get("payment_status") not in {"paid", "verified"}:
-        await db.payment_transactions.update_one(
-            {"session_id": session_id},
-            {"$set": {
-                "payment_status": "verified" if is_signup_card_check_complete else payment_status,
-                "status": status,
-                "amount_total": 0 if is_signup_card_check_complete else amount_total,
-                "currency": currency,
-                "payment_intent": payment_intent_id,
-                "setup_intent": setup_intent_id,
-                "payment_method": payment_method_id,
-                "subscription_id": subscription_id,
-                "updated_at": datetime.now(timezone.utc).isoformat()
-            }}
-        )
-
-        if payment_status == "paid" or is_signup_card_check_complete:
-            if purpose == "video_distribution":
-                release_id = (txn.get("release_id") or "").strip()
-                if release_id:
-                    await db.releases.update_one(
-                        {"id": release_id},
-                        {"$set": {
-                            "video_distribution_payment_status": "paid",
-                            "video_distribution_paid_at": datetime.now(timezone.utc).isoformat(),
-                            "video_distribution_checkout_session_id": session_id,
-                            "video_distribution_amount_total": amount_total,
-                            "video_distribution_currency": currency,
-                            "updated_at": datetime.now(timezone.utc).isoformat(),
-                        }}
-                    )
-            elif purpose == "vevo_channel_creation":
-                release_id = (txn.get("release_id") or "").strip()
-                if release_id:
-                    await db.releases.update_one(
-                        {"id": release_id},
-                        {"$set": {
-                            "vevo_channel_payment_status": "paid",
-                            "vevo_channel_paid_at": datetime.now(timezone.utc).isoformat(),
-                            "vevo_channel_checkout_session_id": session_id,
-                            "updated_at": datetime.now(timezone.utc).isoformat(),
-                        }}
-                    )
-            elif purpose == "vevo_channel_signup":
-                signup_id = (txn.get("signup_id") or "").strip()
-                if signup_id:
-                    await db.vevo_channel_signups.update_one(
-                        {"id": signup_id},
-                        {"$set": {
-                            "payment_status": "paid",
-                            "paid_at": datetime.now(timezone.utc).isoformat(),
-                            "checkout_session_id": session_id,
-                            "updated_at": datetime.now(timezone.utc).isoformat(),
-                        }},
-                    )
-            elif purpose == "artist_site_purchase":
-                site_id = (txn.get("artist_site_id") or "").strip()
-                site_slug = (txn.get("artist_site_slug") or "").strip()
-                site_query = {"id": site_id} if site_id else {"slug": site_slug}
-                if site_query:
-                    await db.artist_sites.update_one(
-                        site_query,
-                        {"$set": {
-                            "payment_status": "paid",
-                            "active": True,
-                            "paid_at": datetime.now(timezone.utc).isoformat(),
-                            "checkout_session_id": session_id,
-                            "payment_amount": amount_total,
-                            "payment_currency": currency,
-                            "updated_at": datetime.now(timezone.utc).isoformat(),
-                        }},
-                    )
-            elif purpose == "priority_release":
-                await apply_priority_release_checkout(
-                    txn,
-                    amount_total=amount_total,
-                    currency=currency,
-                    session_id=session_id,
-                )
-            elif purpose == "release_addons":
-                await apply_release_addons_checkout(
-                    txn,
-                    amount_total=amount_total,
-                    currency=currency,
-                    session_id=session_id,
-                )
-            elif purpose == "signup_card_check":
-                await apply_signup_card_check_checkout(
-                    {
-                        **txn,
-                        "setup_intent": setup_intent_id,
-                        "payment_method": payment_method_id,
-                    },
-                    session_id=session_id,
-                    setup_intent_id=setup_intent_id,
-                    payment_method_id=payment_method_id,
-                )
-            elif purpose == "podcasting_addon":
-                await db.payment_transactions.update_one(
-                    {"id": txn["id"]},
-                    {"$set": {
-                        "subscription_id": subscription_id,
-                        "subscription_status": "removed",
-                        "payment_status": "ignored",
-                        "status": "removed",
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }},
-                )
-            else:
-                # Upgrade user to label plan if paid (only once)
-                plan = (txn.get("plan") or "label").strip().lower()
-                if plan not in SELF_SERVE_PAID_PLANS:
-                    plan = "label"
-                activated_at = datetime.now(timezone.utc).isoformat()
-                await db.users.update_one(
-                    {"_id": ObjectId(txn["user_id"])},
-                    {"$set": get_paid_subscription_activation_update(plan, activated_at, "active")}
-                )
-                if (txn.get("upgrade_from_transaction_id") or "").strip():
-                    await maybe_refund_previous_plan_for_upgrade(
-                        {**txn, "payment_intent": payment_intent_id, "subscription_id": subscription_id},
-                        plan,
-                    )
-                referral_slug = (txn.get("referral_slug") or "").strip().lower()
-                if referral_slug:
-                    await db.affiliate_pages.update_one(
-                        {"slug": referral_slug},
-                        {
-                            "$inc": {"conversion_count": 1},
-                            "$set": {"last_converted_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
-                        },
-                    )
-            if purpose in {"priority_release", "release_addons"}:
-                await send_priority_release_alert_email_for_transaction(
-                    {
-                        **txn,
-                        "amount_total": amount_total,
-                        "currency": currency,
-                        "payment_status": payment_status,
-                        "status": status,
-                        "payment_intent": payment_intent_id,
-                        "subscription_id": subscription_id,
-                    }
-                )
-    if txn and is_signup_card_check_complete:
-        await apply_signup_card_check_checkout(
-            {
-                **txn,
-                "setup_intent": setup_intent_id,
-                "payment_method": payment_method_id,
-            },
-            session_id=session_id,
-            setup_intent_id=setup_intent_id,
-            payment_method_id=payment_method_id,
-        )
-    if txn and payment_status == "paid" and (txn.get("purpose") or "").strip().lower() != "signup_card_check":
-        await send_payment_receipt_email_for_transaction(
-            {
-                **txn,
-                "amount_total": amount_total,
-                "currency": currency,
-                "payment_status": payment_status,
-                "status": status,
-                "payment_intent": payment_intent_id,
-                "subscription_id": subscription_id,
-            }
-        )
     
     return {
         "status": status,
         "payment_status": payment_status,
         "amount_total": amount_total,
         "currency": currency,
+        "payment_intent": payment_intent_id,
+        "setup_intent": setup_intent_id,
+        "payment_method": payment_method_id,
+        "subscription_id": subscription_id,
         "plan": txn.get("plan") if txn else None,
         "purpose": txn.get("purpose") if txn else None,
         "refund_status": txn.get("refund_status") if txn else None,
-        "card_check_status": "verified" if is_signup_card_check_complete else txn.get("signup_card_check_status") if txn else None,
+        "card_check_status": txn.get("signup_card_check_status") if txn else None,
+        "transaction_status": txn.get("status") if txn else None,
+        "transaction_payment_status": txn.get("payment_status") if txn else None,
+        "fulfillment_status": "processed" if txn and txn.get("payment_status") in {"paid", "verified"} else "pending",
         "release_id": txn.get("release_id") if txn else None,
         "signup_id": txn.get("signup_id") if txn else None,
         "distribution_mode": txn.get("distribution_mode") if txn else None,
@@ -22899,6 +22856,23 @@ async def stripe_webhook(request: Request):
                             "payment_status": "paid",
                             "paid_at": datetime.now(timezone.utc).isoformat(),
                             "checkout_session_id": webhook_response.session_id,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }},
+                    )
+            elif purpose == "artist_site_purchase":
+                site_id = (metadata.get("artist_site_id") or "").strip()
+                site_slug = (metadata.get("artist_site_slug") or "").strip()
+                site_query = {"id": site_id} if site_id else {"slug": site_slug}
+                if site_id or site_slug:
+                    await db.artist_sites.update_one(
+                        site_query,
+                        {"$set": {
+                            "payment_status": "paid",
+                            "active": True,
+                            "paid_at": datetime.now(timezone.utc).isoformat(),
+                            "checkout_session_id": webhook_response.session_id,
+                            "payment_amount": getattr(webhook_response, "amount_total", None),
+                            "payment_currency": getattr(webhook_response, "currency", None),
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }},
                     )
@@ -25356,6 +25330,7 @@ async def update_release(
         raise HTTPException(status_code=400, detail="Imported catalog releases are read-only")
 
     update_dict = {k: v for k, v in update_data.model_dump(by_alias=True).items() if v is not None}
+    update_dict = remove_server_owned_release_update_fields(update_dict, user)
     now = datetime.now(timezone.utc).isoformat()
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_plan(user))

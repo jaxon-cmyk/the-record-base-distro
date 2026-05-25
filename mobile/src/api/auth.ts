@@ -1,4 +1,4 @@
-import { api, clearAccessToken, saveAccessToken } from './client';
+import { api, clearTokens, getRefreshToken, saveAccessToken, saveRefreshToken } from './client';
 import type { User } from '@/types';
 
 type LoginResponse = {
@@ -8,23 +8,26 @@ type LoginResponse = {
 };
 
 export async function login(email: string, password: string) {
-  const { data } = await api.post<LoginResponse>('/auth/login', { email, password });
+  const { data } = await api.post<LoginResponse>('/mobile/auth/login', { email, password });
   const token = data.access_token || data.token;
   if (token) {
     await saveAccessToken(token);
+  }
+  if (data.refresh_token) {
+    await saveRefreshToken(data.refresh_token);
   }
   return data.user || null;
 }
 
 export async function logout() {
   try {
-    await api.post('/auth/logout');
+    await api.post('/mobile/auth/logout', { refresh_token: await getRefreshToken() });
   } finally {
-    await clearAccessToken();
+    await clearTokens();
   }
 }
 
 export async function getCurrentUser() {
-  const { data } = await api.get<User>('/auth/me');
-  return data;
+  const { data } = await api.get<{ user: User }>('/mobile/auth/me');
+  return data.user;
 }
