@@ -5,10 +5,7 @@ import { Music, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { paymentsAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-
-const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
-  ? 'Artist+'
-  : (plan || '').charAt(0).toUpperCase() + (plan || '').slice(1));
+import { formatPlanName } from '../lib/entitlements';
 
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
@@ -254,11 +251,15 @@ export default function PaymentSuccess() {
               <>
                 <h1 className="font-unbounded text-2xl font-bold text-white mb-2">Welcome to {formatPlanName(plan)} Plan</h1>
                 <p className="text-gray-400 mb-8">
-                  {plan === 'manager'
-                    ? 'Your account has been upgraded. You now have a light annual upgrade with extra convenience tools and profile perks.'
-                    : plan === 'growth'
-                    ? 'Your account has been upgraded. You now have stronger analytics, release control, and priority support for growing releases.'
-                    : 'Your account has been upgraded. You now have 100% royalties, custom branding, team management, and royalty split tools on top of the artist-access features included for every plan.'}
+                  {plan === 'musician'
+                    ? 'Your account has been upgraded. You now have all-store distribution and 100% royalties for one artist.'
+                    : plan === 'musician_pro'
+                    ? 'Your account has been upgraded. You now have five artist profiles, custom label branding, all-store distribution, and 100% royalties.'
+                    : plan === 'api_portal'
+                    ? 'Your account has been upgraded. You now have API keys, ingestion rails, one primary label node, and five artist profiles.'
+                    : plan === 'label'
+                    ? 'Your account has been upgraded. You now have unlimited roster artists, custom branding, team tools, and 100% royalties.'
+                    : 'Your account has been upgraded. Your new plan access is active.'}
                 </p>
                 <Link to="/dashboard">
                   <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white px-8" data-testid="payment-go-dashboard">

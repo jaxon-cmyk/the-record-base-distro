@@ -175,6 +175,14 @@ const createEmptyTrack = (trackNumber = 1) => ({
   title: '',
   isrc: '',
   audioFile: null,
+  atmosEnabled: false,
+  atmosFile: null,
+  atmosSecondaryIsrc: '',
+  atmosSourceCertified: false,
+  atmosSyncConfirmed: false,
+  existingAtmosUrl: '',
+  atmosQcStatus: '',
+  atmosQcDetails: null,
   aiUsage: 'none',
   aiTool: '',
   aiPlan: 'none',
@@ -282,6 +290,7 @@ const buildArtistPrefill = (artist = {}, fallbackName = '') => ({
 const getDisplayTrackTitle = (track, index) => track.title?.trim() || `Track ${index + 1}`;
 const MAX_ARTWORK_BYTES = 15 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+const MAX_ATMOS_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_AGREEMENT_BYTES = 20 * 1024 * 1024;
 
@@ -299,6 +308,14 @@ const validateAudioFile = (file) => {
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (!['wav', 'mp3', 'flac', 'm4a'].includes(extension || '')) return 'Audio must be WAV, MP3, FLAC, or M4A.';
   if (file.size > MAX_AUDIO_BYTES) return 'Audio must be 200MB or smaller.';
+  return '';
+};
+
+const validateAtmosFile = (file) => {
+  if (!file) return '';
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  if (extension !== 'wav') return 'Dolby Atmos must be an ADM BWF WAV file.';
+  if (file.size > MAX_ATMOS_BYTES) return 'Dolby Atmos file must be 2GB or smaller.';
   return '';
 };
 
@@ -629,6 +646,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const bulkAudioRef = useRef(null);
   const audioPollingRef = useRef(null);
   const [trackUploadStatus, setTrackUploadStatus] = useState({});
+  const [atmosUploadStatus, setAtmosUploadStatus] = useState({});
   const [artworkUploadStatus, setArtworkUploadStatus] = useState({ state: 'idle', message: '' });
   const [agreementUploadStatus, setAgreementUploadStatus] = useState({ state: 'idle', message: '' });
   const [collaboratorSplits, setCollaboratorSplits] = useState([]);
@@ -888,6 +906,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             isrc: track.isrc && track.isrc !== 'Not Assigned' ? track.isrc : '',
             audioFile: null,
             existingAudioUrl: track.audio_url || '',
+            atmosEnabled: Boolean(track.dolby_atmos_enabled),
+            atmosFile: null,
+            atmosSecondaryIsrc: track.atmos_secondary_isrc || '',
+            atmosSourceCertified: Boolean(track.atmos_source_certified),
+            atmosSyncConfirmed: Boolean(track.atmos_sync_confirmed),
+            existingAtmosUrl: track.atmos_audio_url || '',
+            atmosQcStatus: track.atmos_qc_status || '',
+            atmosQcDetails: track.atmos_qc_details || null,
             ...normalizeAiTrackState(track),
             credits: Array.isArray(track.credits) ? track.credits.reduce((acc, credit) => {
               const existingCredit = acc.find((entry) => entry.name === credit.name);
@@ -1132,6 +1158,26 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     updatedTracks[index] = { ...updatedTracks[index], audioFile: file };
     setTracks(updatedTracks);
     setTrackUploadStatus((current) => ({
+      ...current,
+      [index]: { state: 'ready', message: `${file.name} queued.` },
+    }));
+  };
+
+  const handleTrackAtmosChange = (index, file) => {
+    if (!file) return;
+    const atmosValidationError = validateAtmosFile(file);
+    if (atmosValidationError) {
+      setError(`Track ${index + 1}: ${atmosValidationError}`);
+      setAtmosUploadStatus((current) => ({
+        ...current,
+        [index]: { state: 'error', message: atmosValidationError },
+      }));
+      return;
+    }
+    const updatedTracks = [...tracks];
+    updatedTracks[index] = { ...updatedTracks[index], atmosFile: file, atmosEnabled: true };
+    setTracks(updatedTracks);
+    setAtmosUploadStatus((current) => ({
       ...current,
       [index]: { state: 'ready', message: `${file.name} queued.` },
     }));
@@ -1553,6 +1599,23 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
             const audioValidationError = validateAudioFile(track.audioFile);
             if (audioValidationError) { setError(`Track ${index + 1}: ${audioValidationError}`); return false; }
           }
+          if (track.atmosEnabled) {
+            const stereoIsrc = (track.isrc || '').trim().toUpperCase();
+            const atmosIsrc = (track.atmosSecondaryIsrc || '').trim().toUpperCase();
+            if (!atmosIsrc) { setError(`Track ${index + 1} needs a secondary ISRC for Dolby Atmos.`); return false; }
+            if (stereoIsrc && atmosIsrc === stereoIsrc) { setError(`Track ${index + 1} Dolby Atmos secondary ISRC must be different from the stereo ISRC.`); return false; }
+            if (!track.atmosSourceCertified) { setError(`Track ${index + 1}: confirm the Atmos file was created from multitracks or stems.`); return false; }
+            if (!track.atmosSyncConfirmed) { setError(`Track ${index + 1}: confirm the Atmos file is synced to the stereo master.`); return false; }
+            if (!track.atmosFile && !track.existingAtmosUrl) { setError(`Track ${index + 1} needs an ADM BWF WAV file for Dolby Atmos.`); return false; }
+            if (track.atmosFile) {
+              const atmosValidationError = validateAtmosFile(track.atmosFile);
+              if (atmosValidationError) { setError(`Track ${index + 1}: ${atmosValidationError}`); return false; }
+            }
+            if (!track.atmosFile && track.existingAtmosUrl && track.atmosQcStatus !== 'passed') {
+              setError(`Track ${index + 1} Dolby Atmos QC must pass before submission.`);
+              return false;
+            }
+          }
         }
         break;
       default:
@@ -1657,6 +1720,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           songwriter_names: (track.songwriterNames || []).filter((name) => name.trim()),
           genre: track.inheritedGenre || effectiveGenre,
           language: track.inheritedLanguage || language,
+          dolby_atmos_enabled: Boolean(track.atmosEnabled),
+          atmos_secondary_isrc: track.atmosEnabled ? (track.atmosSecondaryIsrc || '').trim() || null : null,
+          atmos_source_certified: Boolean(track.atmosEnabled && track.atmosSourceCertified),
+          atmos_sync_confirmed: Boolean(track.atmosEnabled && track.atmosSyncConfirmed),
           track_number: index + 1,
         };
       });
@@ -1857,6 +1924,41 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
           });
           return next;
         });
+      }
+
+      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
+        const track = tracks[trackIndex];
+        if (!track.atmosEnabled || !track.atmosFile) continue;
+        setUploadPhase(`Uploading Dolby Atmos track ${trackIndex + 1} of ${tracks.length}...`);
+        setUploadProgress(78 + Math.round(((trackIndex + 1) / tracks.length) * 10));
+        setAtmosUploadStatus((current) => ({
+          ...current,
+          [trackIndex]: { state: 'uploading', message: 'Uploading Dolby Atmos file...' },
+        }));
+        const { data: atmosResult } = await uploadWithRetry(
+          (attempt) => releasesAPI.uploadTrackAtmos(releaseId, trackIndex + 1, track.atmosFile, (progress) => {
+            setAtmosUploadStatus((current) => ({
+              ...current,
+              [trackIndex]: { state: 'uploading', message: `${progress}% uploaded${attempt > 1 ? ` on attempt ${attempt}` : ''}` },
+            }));
+          }),
+          (attempt) => setAtmosUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'retrying', message: `Retrying Dolby Atmos upload (${attempt + 1}/3)...` },
+          })),
+        );
+        if (atmosResult?.qc_status !== 'passed') {
+          const reason = atmosResult?.qc_details?.reason || 'Dolby Atmos QC did not pass.';
+          setAtmosUploadStatus((current) => ({
+            ...current,
+            [trackIndex]: { state: 'error', message: reason },
+          }));
+          throw new Error(`Track ${trackIndex + 1}: ${reason}`);
+        }
+        setAtmosUploadStatus((current) => ({
+          ...current,
+          [trackIndex]: { state: 'done', message: 'Dolby Atmos uploaded and QC passed.' },
+        }));
       }
 
       if (isEditMode) {
@@ -3230,6 +3332,143 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   </div>
 
                   <div className="rounded-lg border border-white/10 bg-surface p-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-white">Dolby Atmos / Spatial Audio</p>
+                        <p className="mt-1 text-xs text-gray-500">
+                          Optional and free. Upload an ADM BWF WAV only if this track has a real Atmos master.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={Boolean(track.atmosEnabled)}
+                        onCheckedChange={(checked) => {
+                          updateTrackFields(trackIndex, checked
+                            ? { atmosEnabled: true }
+                            : {
+                              atmosEnabled: false,
+                              atmosFile: null,
+                              atmosSecondaryIsrc: '',
+                              atmosSourceCertified: false,
+                              atmosSyncConfirmed: false,
+                            });
+                          if (!checked) {
+                            setAtmosUploadStatus((current) => ({
+                              ...current,
+                              [trackIndex]: { state: 'idle', message: '' },
+                            }));
+                          }
+                        }}
+                        data-testid={`track-${trackIndex + 1}-atmos-toggle`}
+                      />
+                    </div>
+
+                    {track.atmosEnabled && (
+                      <div className="mt-4 space-y-4">
+                        <div>
+                          <Label className="text-gray-300">Secondary Atmos ISRC *</Label>
+                          <Input
+                            value={track.atmosSecondaryIsrc || ''}
+                            onChange={(event) => updateTrack(trackIndex, 'atmosSecondaryIsrc', event.target.value)}
+                            placeholder="Required, supplied by artist or label"
+                            className="mt-1 bg-surface-elevated border-white/10 text-white"
+                            data-testid={`track-${trackIndex + 1}-atmos-isrc`}
+                          />
+                          <p className="mt-1 text-xs text-gray-500">
+                            The Record Base will not generate this ISRC. It must be different from the stereo ISRC.
+                          </p>
+                        </div>
+
+                        <label
+                          className={`block relative border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
+                            track.atmosFile ? 'border-[#0070f3]/50' : 'border-white/20 hover:border-white/40'
+                          }`}
+                          onDragOver={(event) => event.preventDefault()}
+                          onDrop={(event) => {
+                            event.preventDefault();
+                            handleTrackAtmosChange(trackIndex, event.dataTransfer.files?.[0]);
+                          }}
+                        >
+                          <input
+                            type="file"
+                            accept="audio/wav,audio/x-wav,.wav"
+                            onChange={(event) => handleTrackAtmosChange(trackIndex, event.target.files?.[0])}
+                            className="hidden"
+                            data-testid={`track-${trackIndex + 1}-atmos-file`}
+                          />
+                          {track.atmosFile ? (
+                            <div className="flex items-center gap-4">
+                              <div className="w-14 h-14 bg-[#0070f3]/20 rounded flex items-center justify-center">
+                                <FileAudio className="w-7 h-7 text-[#0070f3]" />
+                              </div>
+                              <div>
+                                <p className="text-white font-medium">{track.atmosFile.name}</p>
+                                <p className="text-sm text-gray-400">Click to change</p>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-center">
+                              <FileAudio className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                              <p className="text-gray-300">Click or drop ADM BWF WAV</p>
+                              <p className="text-xs text-gray-500 mt-1">WAV up to 2GB. Stereo upmixes are not accepted.</p>
+                            </div>
+                          )}
+                        </label>
+                        {!track.atmosFile && track.existingAtmosUrl && (
+                          <p className="text-xs text-emerald-300">
+                            Existing Dolby Atmos file is already attached. Upload a new file only if you want to replace it.
+                          </p>
+                        )}
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                            <Checkbox
+                              checked={Boolean(track.atmosSourceCertified)}
+                              onCheckedChange={(checked) => updateTrack(trackIndex, 'atmosSourceCertified', Boolean(checked))}
+                              className="mt-0.5"
+                              data-testid={`track-${trackIndex + 1}-atmos-source-certified`}
+                            />
+                            <span className="text-sm text-gray-300">Created from multitracks or stems, not a stereo upmix.</span>
+                          </label>
+                          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+                            <Checkbox
+                              checked={Boolean(track.atmosSyncConfirmed)}
+                              onCheckedChange={(checked) => updateTrack(trackIndex, 'atmosSyncConfirmed', Boolean(checked))}
+                              className="mt-0.5"
+                              data-testid={`track-${trackIndex + 1}-atmos-sync-confirmed`}
+                            />
+                            <span className="text-sm text-gray-300">Synced to the stereo master for this track.</span>
+                          </label>
+                        </div>
+
+                        {(atmosUploadStatus[trackIndex]?.message || track.atmosQcStatus) && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {atmosUploadStatus[trackIndex]?.state === 'retrying' && <RefreshCcw className="w-3.5 h-3.5 text-amber-300" />}
+                            {track.atmosQcStatus && !atmosUploadStatus[trackIndex]?.message && (
+                              <Badge className={track.atmosQcStatus === 'passed'
+                                ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                                : 'border-amber-400/30 bg-amber-500/10 text-amber-200'}
+                              >
+                                Atmos QC: {track.atmosQcStatus}
+                              </Badge>
+                            )}
+                            {atmosUploadStatus[trackIndex]?.message && (
+                              <p className={
+                                atmosUploadStatus[trackIndex].state === 'error'
+                                  ? 'text-red-300'
+                                  : atmosUploadStatus[trackIndex].state === 'done'
+                                    ? 'text-emerald-300'
+                                    : 'text-gray-400'
+                              }>
+                                {atmosUploadStatus[trackIndex].message}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-white/10 bg-surface p-4">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className="text-sm font-medium text-white">AI Disclosure</p>
@@ -3767,6 +4006,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                       <div className="text-sm text-gray-400 sm:text-right">
                         <p>ISRC: <span className="text-white">{track.isrc?.trim() || 'Distributor generated'}</span></p>
                         <p className="mt-1">Audio: <span className="text-white">{track.audioFile?.name || (track.existingAudioUrl ? 'Existing audio attached' : 'Missing file')}</span></p>
+                        <p className="mt-1">Dolby Atmos: <span className="text-white">{track.atmosEnabled ? (track.atmosFile?.name || (track.existingAtmosUrl ? `Attached${track.atmosQcStatus ? ` (${track.atmosQcStatus})` : ''}` : 'Missing ADM BWF')) : 'Not selected'}</span></p>
                         <p className="mt-1">AI: <span className="text-white">{aiUsageLabels[track.aiUsage || 'none'] || 'No AI used'}</span></p>
                       </div>
                       </div>

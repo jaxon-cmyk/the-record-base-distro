@@ -357,6 +357,9 @@ export const releasesAPI = {
   getVerificationRequest: (id) => api.get(`/releases/${id}/verification-request`),
   getCommandCenter: (id) => api.get(`/releases/${id}/command-center`),
   getCampaignKit: (id) => api.get(`/releases/${id}/campaign-kit`),
+  refreshSmartLinks: (id, sourceUrl = '') => api.post(`/releases/${id}/smart-links/refresh`, {
+    source_url: sourceUrl || undefined,
+  }),
   addComment: (id, data) => api.post(`/releases/${id}/comments`, data),
   requestApproval: (id, data) => api.post(`/releases/${id}/approval-requests`, data),
   updateApproval: (id, approvalId, data) => api.patch(`/releases/${id}/approval-requests/${approvalId}`, data),
@@ -404,6 +407,14 @@ export const releasesAPI = {
     const formData = new FormData();
     formData.append('file', file);
     return api.post(`/releases/${id}/tracks/${trackNumber}/audio`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: createUploadProgressHandler(onProgress),
+    });
+  },
+  uploadTrackAtmos: (id, trackNumber, file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post(`/releases/${id}/tracks/${trackNumber}/atmos`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       onUploadProgress: createUploadProgressHandler(onProgress),
     });

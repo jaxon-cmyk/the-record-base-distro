@@ -414,9 +414,10 @@ export default function AdminAffiliates() {
                   </SelectTrigger>
                   <SelectContent className="bg-surface border-white/10">
                     <SelectItem value="artist" className="text-white">Artist</SelectItem>
-                    <SelectItem value="partner" className="text-white">Partner</SelectItem>
-                    <SelectItem value="manager" className="text-white">Manager</SelectItem>
+                    <SelectItem value="musician" className="text-white">Musician</SelectItem>
+                    <SelectItem value="musician_pro" className="text-white">Musician Pro</SelectItem>
                     <SelectItem value="label" className="text-white">Label</SelectItem>
+                    <SelectItem value="api_portal" className="text-white">API Portal</SelectItem>
                     <SelectItem value="enterprise" className="text-white">Enterprise</SelectItem>
                   </SelectContent>
                 </Select>

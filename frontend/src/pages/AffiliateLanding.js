@@ -14,31 +14,37 @@ const planCards = {
     label: 'Artist',
     price: '$0',
     note: 'Good for solo creators getting started',
-    bullets: ['Unlimited releases', '90% royalties', 'Release scheduling'],
+    bullets: ['1 artist', '90% royalties', 'Spotify, Apple Music, and YouTube'],
   },
-  partner: {
-    label: 'Partner',
-    price: '$0',
-    note: 'Best for established artists',
-    bullets: ['95% royalties', 'Priority store handling', 'Priority support'],
+  musician: {
+    label: 'Musician',
+    price: '$10.99/year',
+    note: 'Best for solo artists who want all stores',
+    bullets: ['1 artist', 'All stores', '100% royalties'],
   },
-  manager: {
-    label: 'Artist+',
-    price: '$5/year',
-    note: 'Best for artists who want a little more convenience',
-    bullets: ['Saved upload defaults', 'Reusable templates', 'Basic priority support'],
+  musician_pro: {
+    label: 'Musician Pro',
+    price: '$25.99/year',
+    note: 'Best for small rosters with label identity',
+    bullets: ['5 artists', 'Custom label name', '100% royalties'],
   },
   label: {
     label: 'Label',
-    price: '$10/year',
+    price: '$30.99/year',
     note: 'Best value for labels',
-    bullets: ['100% royalties', 'Custom branding', 'Split tools'],
+    bullets: ['Unlimited artists', 'Custom branding', 'Split tools'],
+  },
+  api_portal: {
+    label: 'API Portal',
+    price: '$30.99/month',
+    note: 'Best for API-driven release workflows',
+    bullets: ['Direct API keys', 'Ingestion rails', '5 artists'],
   },
   enterprise: {
     label: 'Enterprise',
-    price: 'Custom',
+    price: '$100/month',
     note: 'Custom support for larger operations',
-    bullets: ['Dedicated support', 'Custom onboarding', 'Tailored workflows'],
+    bullets: ['Private portal', 'Dedicated queue', 'White-label matrix'],
   },
 };
 
@@ -141,7 +147,7 @@ export default function AffiliateLanding() {
   const recommendation = page.recommended_plan_details || planCards[page.recommended_plan] || planCards.artist;
   const siteHighlights = [
     { icon: Music2, title: 'Distribution that stays clear', body: 'Release to 450+ platforms, keep your catalog organized, and track the result in one place.' },
-    { icon: Users, title: 'Built for real teams', body: 'Artist+, label, and enterprise access all stay readable as your roster grows.' },
+    { icon: Users, title: 'Built for real teams', body: 'Musician Pro, Label, API Portal, and Enterprise access all stay readable as your roster grows.' },
     { icon: Wallet, title: 'Royalties and bank tools', body: 'Payouts, earnings, and split tools are designed for creators who want fewer spreadsheets.' },
   ];
 

@@ -9,20 +9,23 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Check, Loader2, Sparkles, Building2, Minus, ArrowRight, Workflow } from 'lucide-react';
+import { Check, Loader2, Building2, Minus, ArrowRight } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
-import { partnerAPI, paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
+import { paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { PublicSiteNav } from '../components/PublicSiteNav';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { publicTestimonials, trustStats } from '../lib/publicProof';
 
-const planComparisonOrder = ['artist', 'partner', 'manager', 'growth', 'label', 'enterprise'];
+const planComparisonOrder = ['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
 
 const planDisplayNames = {
+  musician: 'Musician',
+  musician_pro: 'Musician Pro',
+  api_portal: 'API Portal',
   manager: 'Artist+',
   growth: 'Growth',
 };
@@ -35,21 +38,21 @@ const audienceGuides = [
   {
     eyebrow: 'Artists',
     title: 'Start free',
-    body: 'Use Artist when you want broad distribution and the core release tools without committing to a paid stack first.',
+    body: 'Use Artist when one artist needs Spotify, Apple Music, and YouTube delivery without committing to a paid stack first.',
     planId: 'artist',
     cta: 'Jump to Artist',
   },
   {
     eyebrow: 'Growing creators',
-    title: 'Add more control',
-    body: 'Use Artist+ or Growth when your launches need templates, reminders, analytics, and stronger release visibility.',
-    planId: 'growth',
-    cta: 'Jump to Growth',
+    title: 'Go all stores',
+    body: 'Use Musician or Musician Pro when you need all-store distribution, 100% royalties, and more roster control.',
+    planId: 'musician_pro',
+    cta: 'Jump to Musician Pro',
   },
   {
     eyebrow: 'Labels and teams',
     title: 'Run a roster',
-    body: 'Use Label or Enterprise when branding, splits, permissions, migration, and shared workflow matter.',
+    body: 'Use Label, API Portal, or Enterprise when branding, ingestion, migration, and roster operations matter.',
     planId: 'label',
     cta: 'Jump to Label',
   },
@@ -57,10 +60,12 @@ const audienceGuides = [
 
 const planPerks = {
   artist: [
+    '1 artist',
+    'Spotify, Apple Music, and YouTube delivery',
+    '90% royalties',
+    'Forced label: The Record Base',
     'Unlimited releases',
     'Unlimited lyrics',
-    '450+ streaming platforms',
-    '90% royalties',
     'Bank withdrawals',
     'Release scheduling',
     'Spotify for Artists access',
@@ -72,31 +77,13 @@ const planPerks = {
     'Fan capture tools',
     'Email support',
   ],
-  partner: [
-    'Everything in Artist',
-    '95% royalties',
-    'Priority store delivery',
-    'Priority support',
-    'Faster release handling',
-    'Application review priority',
-    'Release troubleshooting help',
-    'Smart links and pre-save pages',
-    'Fan capture tools',
-    'Spotify for Artists access',
-    'Apple Music artist access',
-    'YouTube Official Artist Channel access',
-    'Bank withdrawals',
-    'Standard store delivery',
-    'Email support',
-  ],
-  manager: [
-    'Everything in Artist',
-    'Custom artist page styling',
-    'Saved upload defaults',
-    'Reusable release templates',
-    'Metadata reuse',
-    'Release reminders',
-    'Basic priority support',
+  musician: [
+    '1 artist',
+    'All-store distribution',
+    '100% royalties',
+    'Forced label: The Record Base',
+    'Unlimited releases',
+    'Unlimited lyrics',
     'Smart links and pre-save pages',
     'Fan capture tools',
     'Spotify for Artists access',
@@ -105,18 +92,15 @@ const planPerks = {
     'Bank withdrawals',
     'Email support',
   ],
-  growth: [
-    'Everything in Artist+',
-    'Enhanced analytics',
-    'Daily streaming stats',
+  musician_pro: [
+    '5 roster artists',
+    'All-store distribution',
+    '100% royalties',
+    'Custom label name',
+    'Custom P-Line and C-Line',
     'Saved release templates',
-    'Metadata reuse',
-    'Release reminders',
-    'Priority support',
-    'Priority store delivery',
     'Smart links and pre-save pages',
     'Fan capture tools',
-    'Profile customization',
     'Spotify for Artists access',
     'Apple Music artist access',
     'YouTube Official Artist Channel access',
@@ -124,9 +108,10 @@ const planPerks = {
     'Email support',
   ],
   label: [
-    'Everything in Artist+',
+    'Unlimited roster artists',
+    'All-store distribution',
     '100% royalties',
-    'Custom label branding (℗ & ©)',
+    'Custom label name',
     'Team management for staff and artists',
     'Royalty split tools',
     'Custom P-Line and C-Line',
@@ -144,8 +129,22 @@ const planPerks = {
     'Centralized catalog visibility',
     'Shared release workflow',
   ],
+  api_portal: [
+    '5 roster artists',
+    '1 primary label node',
+    'Direct API keys',
+    'Ingestion rails',
+    '100% royalties',
+    'Custom label name',
+    'All-store delivery through API workflows',
+    'Developer dashboard',
+    'Smart links and pre-save pages',
+    'Bank withdrawals',
+    'Priority technical support',
+  ],
   enterprise: [
     'Everything in Label',
+    'Unlimited roster artists',
     'Dedicated account help',
     'Custom onboarding and migration',
     'Tailored workflow support',
@@ -182,81 +181,81 @@ const pricingShowcasePlans = [
     badgeTone: 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10',
     surface: 'bg-surface-elevated',
     buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Perfect for independent artists releasing their first tracks.',
+    description: 'Free distribution for one artist to Spotify, Apple Music, and YouTube.',
     cta: 'Get Started',
     ctaAction: 'signup',
     layer: 'launch',
-    bestFor: 'First releases and simple distribution',
-    solves: 'Get music out fast with smart links and pre-save included.',
+    bestFor: 'First releases and simple platform coverage',
+    solves: 'Get music out fast while keeping the label line under The Record Base.',
     features: planPerks.artist,
   },
   {
-    id: 'partner',
-    name: 'Partner',
-    price: '$0',
+    id: 'musician',
+    name: 'Musician',
+    price: '$10.99',
     period: '/year',
-    badge: 'Application',
-    badgeTone: 'border-[#66a8ff]/30 text-[#c7ddff] bg-[#0070f3]/15',
-    surface: 'bg-[#0e1626]',
-    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'For established artists with a proven catalog and growing audiences.',
-    cta: 'Apply Now',
-    ctaAction: 'partner',
-    layer: 'launch',
-    bestFor: 'Artists who need better royalties and faster release help',
-    solves: 'Add priority handling without moving into a full team stack.',
-    features: planPerks.partner,
-  },
-  {
-    id: 'manager',
-    name: 'Artist+',
-    price: '$5',
-    period: '/year',
-    badge: 'Light Upgrade',
+    badge: 'All Stores',
     badgeTone: 'border-sky-500/30 text-sky-200 bg-sky-500/10',
     surface: 'bg-surface-elevated',
     buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'A light annual upgrade for artists who want a few extra conveniences.',
-    cta: 'Start Artist+',
-    ctaAction: 'manager_checkout',
-    layer: 'operations',
-    bestFor: 'Artists who want more release control',
-    solves: 'Add templates, reminders, and reusable workflow without overcomplicating the stack.',
-    features: planPerks.manager,
+    description: 'One artist, all stores, 100% royalties, with The Record Base as the label.',
+    cta: 'Start Musician',
+    ctaAction: 'musician_checkout',
+    layer: 'launch',
+    bestFor: 'Solo artists who want every store',
+    solves: 'Upgrade from limited delivery to full distribution without label branding.',
+    features: planPerks.musician,
   },
   {
-    id: 'growth',
-    name: 'Growth',
-    price: '$7',
+    id: 'musician_pro',
+    name: 'Musician Pro',
+    price: '$25.99',
     period: '/year',
     badge: 'Creator',
     badgeTone: 'border-violet-500/30 text-violet-200 bg-violet-500/10',
     surface: 'bg-[#0f1522]',
-    buttonClass: 'bg-violet-500 hover:bg-violet-400 text-black',
-    description: 'A step up for creators who want analytics, release control, and stronger support.',
-    cta: 'Start Growth',
-    ctaAction: 'growth_checkout',
+    buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
+    description: 'Five roster artists with custom label branding and all-store distribution.',
+    cta: 'Start Musician Pro',
+    ctaAction: 'musician_pro_checkout',
     layer: 'operations',
-    bestFor: 'Creators who want release visibility and stronger analytics',
-    solves: 'Move from simple distribution into a more operational launch workflow.',
-    features: planPerks.growth,
+    bestFor: 'Creators managing a small roster',
+    solves: 'Add artist slots and label identity without jumping into unlimited label operations.',
+    features: planPerks.musician_pro,
   },
   {
     id: 'label',
     name: 'Label',
-    price: '$10',
+    price: '$30.99',
     period: '/year',
     badge: 'Best Value',
     badgeTone: 'border-[#0070f3]/30 text-[#9fc8ff] bg-[#0070f3]/10',
     surface: 'bg-[#0f1726]',
     buttonClass: 'bg-[#0070f3] hover:bg-[#328bf6] text-white',
-    description: 'Run your own label with full team collaboration and custom branding.',
-    cta: 'Go Pro',
+    description: 'Run an unlimited roster with custom branding and all-store distribution.',
+    cta: 'Start Label',
     ctaAction: 'label',
     layer: 'team',
-    bestFor: 'Labels, managers, and roster operators',
+    bestFor: 'Labels, managers, and unlimited roster operators',
     solves: 'Unlock branding, splits, staff access, and a roster-ready release system.',
     features: planPerks.label,
+  },
+  {
+    id: 'api_portal',
+    name: 'API Portal',
+    price: '$30.99',
+    period: '/month',
+    badge: 'API',
+    badgeTone: 'border-cyan-500/30 text-cyan-200 bg-cyan-500/10',
+    surface: 'bg-surface-elevated',
+    buttonClass: 'bg-cyan-500 hover:bg-cyan-400 text-black',
+    description: 'Direct API keys and ingestion rails for technical release workflows.',
+    cta: 'Start API Portal',
+    ctaAction: 'api_portal_checkout',
+    layer: 'operations',
+    bestFor: 'Developers and technical catalog operators',
+    solves: 'Add API access with five artist profiles and one primary label node.',
+    features: planPerks.api_portal,
   },
   {
     id: 'enterprise',
@@ -296,22 +295,6 @@ const suiteLayerMeta = {
 };
 
 const inquiryContent = {
-  partner: {
-    title: 'Apply for Partner',
-    intro: 'Tell us about your music career. Partner gives you 95% royalties, faster release handling, and priority support on top of the artist tools included with every plan.',
-    icon: Sparkles,
-    submitLabel: 'Submit Application',
-    successTitle: 'Application Submitted',
-    successText: "We'll review your Partner application and follow up by email.",
-  },
-  manager: {
-    title: 'Talk About Manager',
-    intro: 'Share your roster setup and release process. We’ll review how the manager path fits your team structure and launch cadence.',
-    icon: Workflow,
-    submitLabel: 'Send Inquiry',
-    successTitle: 'Inquiry Submitted',
-    successText: "We'll review your manager inquiry and follow up by email.",
-  },
   enterprise: {
     title: 'Book an Enterprise Demo',
     intro: 'Tell us about your roster size, migration needs, and white-label goals so we can route you to the right enterprise walkthrough.',
@@ -325,67 +308,51 @@ const inquiryContent = {
 const pricingShowcaseFeatures = [
   {
     label: 'Unlimited releases',
-    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
+    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Unlimited lyrics',
-    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
+    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
-    label: '450+ streaming platforms',
-    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
+    label: 'All-store distribution',
+    values: { artist: false, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Spotify, Apple Music, and YouTube artist access',
-    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
+    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Bank withdrawals',
-    values: { artist: true, partner: true, manager: true, growth: true, label: true, enterprise: true },
+    values: { artist: true, musician: true, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
-    label: 'Priority store delivery',
-    values: { artist: false, partner: true, manager: false, growth: true, label: true, enterprise: true },
+    label: 'Forced TRB label',
+    values: { artist: true, musician: true, musician_pro: false, label: false, api_portal: false, enterprise: false },
   },
   {
-    label: 'Priority support',
-    values: { artist: false, partner: true, manager: true, growth: true, label: true, enterprise: true },
+    label: 'Custom label name',
+    values: { artist: false, musician: false, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
-    label: 'Multi-artist oversight',
-    values: { artist: false, partner: false, manager: true, growth: false, label: true, enterprise: true },
+    label: '5+ artist roster',
+    values: { artist: false, musician: false, musician_pro: true, label: true, api_portal: true, enterprise: true },
   },
   {
     label: 'Team collaboration tools',
-    values: { artist: false, partner: false, manager: true, growth: false, label: true, enterprise: true },
+    values: { artist: false, musician: false, musician_pro: false, label: true, api_portal: false, enterprise: true },
   },
   {
-    label: 'Custom branding',
-    values: { artist: false, partner: false, manager: false, growth: false, label: true, enterprise: true },
+    label: 'API keys',
+    values: { artist: false, musician: false, musician_pro: false, label: false, api_portal: true, enterprise: true },
   },
   {
     label: 'Royalty split tools',
-    values: { artist: false, partner: false, manager: false, growth: false, label: true, enterprise: true },
+    values: { artist: false, musician: false, musician_pro: false, label: true, api_portal: false, enterprise: true },
   },
   {
     label: 'Custom onboarding and migration',
-    values: { artist: false, partner: false, manager: false, growth: false, label: false, enterprise: true },
-  },
-  {
-    label: 'Daily streaming stats',
-    values: { artist: false, partner: false, manager: false, growth: true, label: true, enterprise: true },
-  },
-  {
-    label: 'Saved release templates',
-    values: { artist: false, partner: false, manager: true, growth: true, label: true, enterprise: true },
-  },
-  {
-    label: 'Release reminders',
-    values: { artist: false, partner: false, manager: true, growth: true, label: true, enterprise: true },
-  },
-  {
-    label: 'Profile customization',
-    values: { artist: false, partner: false, manager: true, growth: true, label: true, enterprise: true },
+    values: { artist: false, musician: false, musician_pro: false, label: false, api_portal: false, enterprise: true },
   },
 ];
 
@@ -406,19 +373,19 @@ const competitorComparisonRows = [
     label: 'Team collaboration',
     typicalCompetitor: 'Limited or paid extra',
     patchworkStack: 'Manual coordination across apps',
-    theRecordBase: 'Artist+, Label, and Enterprise ready',
+    theRecordBase: 'Label and Enterprise ready',
   },
   {
     label: 'Custom branding',
     typicalCompetitor: 'Usually reserved for higher tiers',
     patchworkStack: 'Managed manually by the team',
-    theRecordBase: 'Available on Label and Enterprise',
+    theRecordBase: 'Musician Pro, Label, API Portal, and Enterprise',
   },
   {
     label: 'Analytics and release control',
     typicalCompetitor: 'Basic reports only',
     patchworkStack: 'Limited visibility across apps',
-    theRecordBase: 'Growth, Label, and Enterprise ready',
+    theRecordBase: 'Musician Pro, Label, API Portal, and Enterprise ready',
   },
   {
     label: 'Royalty split tools',
@@ -451,10 +418,10 @@ const initialInquiryState = {
 function getPlanCtaAction(planId) {
   return {
     artist: 'signup',
-    partner: 'partner',
-    manager: 'manager_checkout',
-    growth: 'growth_checkout',
+    musician: 'musician_checkout',
+    musician_pro: 'musician_pro_checkout',
     label: 'label',
+    api_portal: 'api_portal_checkout',
     enterprise: 'book_demo',
   }[planId] || 'signup';
 }
@@ -570,9 +537,6 @@ export default function Pricing() {
       case 'signup':
         navigate(`/signup${referralQuery}`, { state: { plan: 'artist' } });
         break;
-      case 'partner':
-        openInquiry(action);
-        break;
       case 'enterprise_checkout':
         if (!user) {
           navigate(`/signup${referralQuery}`, { state: { plan: 'enterprise' } });
@@ -583,24 +547,21 @@ export default function Pricing() {
       case 'book_demo':
         navigate('/book-demo');
         break;
-      case 'manager_checkout':
-      case 'growth_checkout':
+      case 'musician_checkout':
+      case 'musician_pro_checkout':
       case 'label':
+      case 'api_portal_checkout': {
+        const selectedPlan = action === 'label' ? 'label' : action.replace('_checkout', '');
         if (!user) {
           navigate(`/signup${referralQuery}`, {
-            state: action === 'label'
-              ? { plan: 'label' }
-              : action === 'growth_checkout'
-                ? { plan: 'growth' }
-                : { from: { pathname: '/pricing', search: referralQuery } },
+            state: { plan: selectedPlan },
           });
           return;
         }
-        setCheckoutPlan(action === 'label' ? 'label' : action === 'growth_checkout' ? 'growth' : 'manager');
+        setCheckoutPlan(selectedPlan);
         try {
           const origin = window.location.origin;
-          const plan = action === 'label' ? 'label' : action === 'growth_checkout' ? 'growth' : 'manager';
-          const { data } = await paymentsAPI.createCheckout(origin, plan, referralSlug, promoCodeInput.trim());
+          const { data } = await paymentsAPI.createCheckout(origin, selectedPlan, referralSlug, promoCodeInput.trim());
           if (!data?.url) {
             throw new Error('Stripe checkout did not return a redirect URL.');
           }
@@ -609,11 +570,7 @@ export default function Pricing() {
           console.error('Checkout error:', err);
           if (err.response?.status === 401) {
             navigate(`/signup${referralQuery}`, {
-              state: action === 'label'
-                ? { plan: 'label' }
-                : action === 'growth_checkout'
-                  ? { plan: 'growth' }
-                  : { from: { pathname: '/pricing', search: referralQuery } },
+              state: { plan: selectedPlan },
             });
             return;
           }
@@ -622,6 +579,7 @@ export default function Pricing() {
           setCheckoutPlan('');
         }
         break;
+      }
       default:
         navigate('/signup');
     }
@@ -638,38 +596,22 @@ export default function Pricing() {
       setInquiryError('Please tell us about your goals and workflow.');
       return;
     }
-    if (activeInquiry === 'partner' && !user && (!form.contactName.trim() || !form.contactEmail.trim())) {
-      setInquiryError('Please add your name and email so we can follow up.');
-      return;
-    }
 
     setInquiryLoading(true);
     setInquiryError('');
     try {
-      if (activeInquiry === 'partner') {
-        await partnerAPI.apply({
-          contact_name: form.contactName || null,
-          contact_email: form.contactEmail || null,
-          instagram: form.instagram || null,
-          spotify: form.spotify || null,
-          youtube: form.youtube || null,
-          monthly_listeners: form.listeners ? parseInt(form.listeners, 10) : null,
-          description: form.description,
-        });
-      } else {
-        await planInquiryAPI.create({
-          plan_type: activeInquiry,
-          company_name: form.companyName || null,
-          website: form.website || null,
-          team_size: form.teamSize ? parseInt(form.teamSize, 10) : null,
-          roster_size: form.rosterSize ? parseInt(form.rosterSize, 10) : null,
-          monthly_listeners: form.listeners ? parseInt(form.listeners, 10) : null,
-          instagram: form.instagram || null,
-          spotify: form.spotify || null,
-          youtube: form.youtube || null,
-          description: form.description,
-        });
-      }
+      await planInquiryAPI.create({
+        plan_type: activeInquiry,
+        company_name: form.companyName || null,
+        website: form.website || null,
+        team_size: form.teamSize ? parseInt(form.teamSize, 10) : null,
+        roster_size: form.rosterSize ? parseInt(form.rosterSize, 10) : null,
+        monthly_listeners: form.listeners ? parseInt(form.listeners, 10) : null,
+        instagram: form.instagram || null,
+        spotify: form.spotify || null,
+        youtube: form.youtube || null,
+        description: form.description,
+      });
       setInquirySuccess(true);
     } catch (err) {
       setInquiryError(getApiErrorMessage(err, 'Failed to submit inquiry. Please try again.'));
@@ -806,7 +748,7 @@ export default function Pricing() {
               <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Plan logic</p>
               <h2 className="mt-2 font-unbounded text-3xl font-bold text-white">Each upgrade should solve a more serious release problem.</h2>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner cover the basics. Artist+ and Growth add control and visibility. Label adds branding and staff tools. Enterprise adds migration, onboarding, and a private setup.
+                Artist keeps free releases limited. Musician opens all stores. Musician Pro adds roster slots and label identity. Label goes unlimited. API Portal adds ingestion rails. Enterprise adds white-label operations.
               </p>
               <div className="mt-6">
                 <Link to="/product-suite">
@@ -1046,10 +988,10 @@ export default function Pricing() {
                 Built for growth
               </div>
               <h3 className="mt-5 font-unbounded text-2xl font-bold text-white">
-                Label and Enterprise carry more of the load, so lower tiers stay simple.
+                Label, API Portal, and Enterprise carry more of the load, so lower tiers stay simple.
               </h3>
               <p className="mt-4 text-sm leading-7 text-gray-400">
-                Artist and Partner stay light, Artist+ adds convenience, Growth adds analytics and release control, Label adds branding and split tools, and Enterprise adds migration help, custom setup, and more support.
+                Artist stays free and limited, Musician opens all stores, Musician Pro adds more roster control, Label goes unlimited, API Portal adds direct ingestion, and Enterprise adds private white-label operations.
               </p>
               <div className="mt-6 space-y-3">
                 {[
@@ -1126,10 +1068,10 @@ export default function Pricing() {
               <h3 className="font-unbounded text-xl text-white mb-2">Roster workflow</h3>
               <p className="text-sm leading-6 text-gray-400">See how branding, splits, and collaboration work together for labels.</p>
             </Link>
-            <Link to="/managers" className="rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
-              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">Managers</p>
-              <h3 className="font-unbounded text-xl text-white mb-2">Multi-artist oversight</h3>
-              <p className="text-sm leading-6 text-gray-400">Use reusable templates and clearer release visibility across the roster.</p>
+            <Link to="/developer" className="rounded-2xl border border-white/10 bg-surface p-6 transition-colors hover:border-[#0070f3]/40">
+              <p className="text-[11px] uppercase tracking-[0.24em] text-[#66a8ff] mb-3">API Portal</p>
+              <h3 className="font-unbounded text-xl text-white mb-2">Direct ingestion rails</h3>
+              <p className="text-sm leading-6 text-gray-400">Use API keys, a primary label node, and technical release workflows.</p>
             </Link>
           </div>
         </div>
@@ -1145,15 +1087,15 @@ export default function Pricing() {
             {[
               {
                 q: 'Is the Artist plan really free?',
-                a: 'Yes. Artist is completely free and gives independent artists unlimited releases, standard delivery, 90% royalties, bank withdrawals, release scheduling, Spotify for Artists access, Apple Music official artist access, and YouTube Official Artist Channel access.',
+                a: 'Yes. Artist is completely free for one artist, pays 90% royalties, and routes releases to Spotify, Apple Music, and YouTube with The Record Base as the label.',
               },
               {
-                q: "What's the difference between Partner, Artist+, and Growth?",
-                a: 'Partner is for established artists who want better royalties and faster release support. Artist+ is a light annual upgrade with convenience tools and profile extras. Growth adds more analytics, release control, and priority support without jumping into full team tools. Higher tiers add branding, split tools, and custom support, while core artist access stays included on every plan.',
+                q: "What's the difference between Musician, Musician Pro, Label, and API Portal?",
+                a: 'Musician keeps one artist but unlocks all stores and 100% royalties. Musician Pro adds five artist profiles and custom label branding. Label adds unlimited artists. API Portal is monthly and adds direct API keys plus ingestion rails for technical workflows.',
               },
               {
                 q: 'What does the Label plan include?',
-                a: 'Label gives you 100% royalties, custom branding, team management, royalty split tools, and the strongest day-to-day release setup for a yearly Stripe subscription.',
+                a: 'Label gives you unlimited roster artists, 100% royalties, custom branding, team management, royalty split tools, and all-store distribution for a yearly Stripe subscription.',
               },
               {
                 q: 'How does Enterprise work?',
@@ -1161,7 +1103,7 @@ export default function Pricing() {
               },
               {
                 q: 'Can I upgrade later?',
-                a: 'Yes. You can start on a lower tier and move into Artist+, Growth, Label, or Enterprise as your operation grows.',
+                a: 'Yes. You can start on Artist and move into Musician, Musician Pro, Label, API Portal, or Enterprise as your operation grows.',
               }
             ].map((faq, i) => (
               <div key={i} className="border-b border-white/10 pb-6" data-testid={`faq-${i}`}>
@@ -1216,20 +1158,7 @@ export default function Pricing() {
                     {inquiryMeta.intro}
                   </p>
 
-                  {activeInquiry === 'partner' && !user && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <Label className="text-gray-400 text-xs">Name *</Label>
-                        <Input value={form.contactName} onChange={(e) => updateForm('contactName', e.target.value)} placeholder="Your name" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
-                      </div>
-                      <div>
-                        <Label className="text-gray-400 text-xs">Email *</Label>
-                        <Input type="email" value={form.contactEmail} onChange={(e) => updateForm('contactEmail', e.target.value)} placeholder="you@example.com" className="mt-1 bg-surface-elevated border-white/10 text-white text-sm" />
-                      </div>
-                    </div>
-                  )}
-
-                  {(activeInquiry === 'partner' || activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                  {activeInquiry === 'enterprise' && (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <Label className="text-gray-400 text-xs">Instagram</Label>
@@ -1242,7 +1171,7 @@ export default function Pricing() {
                     </div>
                   )}
 
-                  {(activeInquiry === 'partner' || activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                  {activeInquiry === 'enterprise' && (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <Label className="text-gray-400 text-xs">YouTube Channel</Label>
@@ -1255,7 +1184,7 @@ export default function Pricing() {
                     </div>
                   )}
 
-                  {(activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                  {activeInquiry === 'enterprise' && (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <Label className="text-gray-400 text-xs">Company / Brand</Label>
@@ -1268,7 +1197,7 @@ export default function Pricing() {
                     </div>
                   )}
 
-                  {(activeInquiry === 'manager' || activeInquiry === 'enterprise') && (
+                  {activeInquiry === 'enterprise' && (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <Label className="text-gray-400 text-xs">Team Size</Label>

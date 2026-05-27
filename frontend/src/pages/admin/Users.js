@@ -18,11 +18,14 @@ import { motion } from 'framer-motion';
 
 const planOptions = [
   { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
+  { value: 'musician', label: 'Musician', color: 'text-sky-300', bg: 'bg-sky-500/20' },
+  { value: 'musician_pro', label: 'Musician Pro', color: 'text-violet-300', bg: 'bg-violet-500/20' },
+  { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
+  { value: 'api_portal', label: 'API Portal', color: 'text-cyan-300', bg: 'bg-cyan-500/20' },
+  { value: 'enterprise', label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20' },
   { value: 'partner', label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20' },
   { value: 'manager', label: 'Artist+', color: 'text-cyan-400', bg: 'bg-cyan-500/20' },
   { value: 'growth', label: 'Growth', color: 'text-violet-300', bg: 'bg-violet-500/20' },
-  { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
-  { value: 'enterprise', label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20' },
 ];
 
 const roleOptions = [
@@ -392,25 +395,24 @@ export default function AdminUsers() {
             </SelectTrigger>
             <SelectContent className="bg-surface border-white/10">
               <SelectItem value="all" className="text-white hover:bg-white/10">All Plans</SelectItem>
-              <SelectItem value="artist" className="text-white hover:bg-white/10">Artist</SelectItem>
-              <SelectItem value="partner" className="text-white hover:bg-white/10">Partner</SelectItem>
-              <SelectItem value="manager" className="text-white hover:bg-white/10">Artist+</SelectItem>
-              <SelectItem value="growth" className="text-white hover:bg-white/10">Growth</SelectItem>
-              <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
-              <SelectItem value="enterprise" className="text-white hover:bg-white/10">Enterprise</SelectItem>
+              {planOptions.map((plan) => (
+                <SelectItem key={plan.value} value={plan.value} className="text-white hover:bg-white/10">
+                  {plan.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
 
         {/* Stats Bar */}
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-3 mb-6">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-6">
           {[
             { label: 'Total', count: users.length, color: 'text-white' },
             { label: 'Artist', count: users.filter(u => u.plan === 'artist').length, color: 'text-gray-300' },
-            { label: 'Partner', count: users.filter(u => u.plan === 'partner').length, color: 'text-purple-400' },
-            { label: 'Artist+', count: users.filter(u => u.plan === 'manager').length, color: 'text-cyan-400' },
-            { label: 'Growth', count: users.filter(u => u.plan === 'growth').length, color: 'text-violet-300' },
+            { label: 'Musician', count: users.filter(u => u.plan === 'musician').length, color: 'text-sky-300' },
+            { label: 'Musician Pro', count: users.filter(u => u.plan === 'musician_pro').length, color: 'text-violet-300' },
             { label: 'Label', count: users.filter(u => u.plan === 'label').length, color: 'text-[#0070f3]' },
+            { label: 'API Portal', count: users.filter(u => u.plan === 'api_portal').length, color: 'text-cyan-300' },
             { label: 'Enterprise', count: users.filter(u => u.plan === 'enterprise').length, color: 'text-amber-400' },
           ].map(s => (
             <div key={s.label} className="p-3 rounded-lg bg-surface border border-white/10 text-center" data-testid={`stat-${s.label.toLowerCase()}`}>

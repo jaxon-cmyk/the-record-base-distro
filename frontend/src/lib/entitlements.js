@@ -1,8 +1,27 @@
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
-const SELF_SERVE_PAID_PLANS = new Set(['label', 'manager', 'growth']);
-const TEAM_ENABLED_PLANS = new Set(['label', 'manager', 'enterprise']);
-const BRANDING_ENABLED_PLANS = new Set(['label', 'partner', 'enterprise']);
-const PLAN_SORT_ORDER = ['enterprise', 'label', 'growth', 'manager', 'partner', 'artist'];
+export const PLAN_CATALOG = {
+  artist: { label: 'Artist', price: '$0/year', royaltySplit: 90, artistLimit: 1, customBranding: false },
+  musician: { label: 'Musician', price: '$10.99/year', royaltySplit: 100, artistLimit: 1, customBranding: false },
+  musician_pro: { label: 'Musician Pro', price: '$25.99/year', royaltySplit: 100, artistLimit: 5, customBranding: true },
+  label: { label: 'Label', price: '$30.99/year', royaltySplit: 100, artistLimit: null, customBranding: true },
+  api_portal: { label: 'API Portal', price: '$30.99/month', royaltySplit: 100, artistLimit: 5, customBranding: true, apiAccess: true },
+  enterprise: { label: 'Enterprise', price: '$100/month', royaltySplit: 100, artistLimit: null, customBranding: true },
+  partner: { label: 'Partner', price: 'Legacy', royaltySplit: 95, artistLimit: 1, customBranding: false, legacy: true },
+  manager: { label: 'Artist+', price: 'Legacy', royaltySplit: 90, artistLimit: null, customBranding: false, legacy: true },
+  growth: { label: 'Growth', price: 'Legacy', royaltySplit: 90, artistLimit: null, customBranding: false, legacy: true },
+};
+
+export const PUBLIC_PAID_PLANS = ['musician', 'musician_pro', 'label', 'api_portal'];
+const SELF_SERVE_PAID_PLANS = new Set([...PUBLIC_PAID_PLANS, 'manager', 'growth', 'enterprise']);
+const TEAM_ENABLED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
+const ROSTER_ENABLED_PLANS = new Set(['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise', 'manager']);
+const BRANDING_ENABLED_PLANS = new Set(['musician_pro', 'label', 'api_portal', 'enterprise']);
+const PLAN_SORT_ORDER = ['enterprise', 'api_portal', 'label', 'musician_pro', 'musician', 'growth', 'manager', 'partner', 'artist'];
+
+export function formatPlanName(plan) {
+  const normalized = (plan || 'artist').toString().trim().toLowerCase();
+  return PLAN_CATALOG[normalized]?.label || normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
 
 export function getPlanSortRank(plan) {
   const normalized = (plan || '').toString().trim().toLowerCase();
@@ -22,35 +41,12 @@ export function getEffectivePlan(user) {
 
 export function getPlanComplianceRules(user) {
   const plan = getEffectivePlan(user);
-  if (plan === 'partner') {
-    return {
-      royaltySplit: 95,
-      priorityUploadQueue: true,
-      multiArtistProfiles: false,
-      customPlines: false,
-    };
-  }
-  if (plan === 'manager') {
-    return {
-      royaltySplit: 90,
-      priorityUploadQueue: false,
-      multiArtistProfiles: true,
-      customPlines: false,
-    };
-  }
-  if (plan === 'label') {
-    return {
-      royaltySplit: 100,
-      priorityUploadQueue: false,
-      multiArtistProfiles: true,
-      customPlines: true,
-    };
-  }
+  const catalog = PLAN_CATALOG[plan] || PLAN_CATALOG.artist;
   return {
-    royaltySplit: 90,
-    priorityUploadQueue: false,
-    multiArtistProfiles: false,
-    customPlines: false,
+    royaltySplit: catalog.royaltySplit,
+    priorityUploadQueue: ['partner', 'api_portal', 'enterprise'].includes(plan),
+    multiArtistProfiles: catalog.artistLimit !== 1,
+    customPlines: Boolean(catalog.customBranding),
   };
 }
 
@@ -85,7 +81,7 @@ export function hasArtistRosterAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (['label_owner', 'label_manager'].includes(user?.role)) return true;
   const plan = getEffectivePlan(user);
-  if (!TEAM_ENABLED_PLANS.has(plan)) return false;
+  if (!ROSTER_ENABLED_PLANS.has(plan)) return false;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {
     return hasPaidSubscription(user) && user?.active_paid_plan === plan;
   }

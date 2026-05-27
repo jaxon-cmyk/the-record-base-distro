@@ -26,7 +26,7 @@ const defaultPage = {
     },
     {
       title: 'Tiers and Compensation',
-      body: 'Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Artist+ ($5): 90% royalties + light convenience tools. Growth ($7): more analytics and release control. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.',
+      body: 'Artist ($0/year): 90% royalties, 1 artist, The Record Base label line, limited Spotify/Apple Music/YouTube delivery. Musician ($10.99/year): 100% royalties, 1 artist, The Record Base label line, all-store delivery. Musician Pro ($25.99/year): 100% royalties, 5 artists, custom label name, all-store delivery. Label ($30.99/year): 100% royalties, unlimited artists, custom label name, all-store delivery. API Portal ($30.99/month): 100% royalties, 5 artists, 1 primary label node, API keys and ingestion rails. Enterprise ($100/month): 100% royalties, unlimited artists, full white-label matrix, private portal, and dedicated queue. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.',
     },
     {
       title: 'Warranties and Indemnification',

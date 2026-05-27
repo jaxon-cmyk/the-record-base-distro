@@ -1,11 +1,12 @@
 import { Button } from './ui/button';
 import { ArrowRight, Sparkles, X } from 'lucide-react';
+import { formatPlanName } from '../lib/entitlements';
 
 export default function TrialOfferBanner({ trialOffer, onDismiss, onStartTrial, isStartingTrial = false, className = '' }) {
   if (!trialOffer?.visible) return null;
 
-  const planKey = (trialOffer.plan || 'manager').toLowerCase();
-  const planLabel = planKey === 'label' ? 'Label' : planKey === 'growth' ? 'Growth' : 'Artist+';
+  const planKey = (trialOffer.plan || 'musician').toLowerCase();
+  const planLabel = formatPlanName(planKey);
   const expiresAt = trialOffer.expires_at ? new Date(trialOffer.expires_at).toLocaleDateString() : 'soon';
 
   return (

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
-import { Music, Mic2, Users, Building2, ArrowRight, Check } from 'lucide-react';
+import { Music, Mic2, Users, Building2, ArrowRight, Check, KeyRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { onboardingAPI } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -11,55 +11,53 @@ const plans = [
     id: 'artist',
     name: 'Artist',
     icon: Mic2,
-    price: 'Free',
-    description: 'Perfect for independent artists',
-    features: ['Unlimited releases', 'Release scheduling', 'Spotify + Apple artist access', 'YouTube OAC access'],
+    price: '$0/year',
+    description: 'Free launch path for one artist',
+    features: ['1 artist', 'Spotify, Apple Music, and YouTube only', '90% royalties', 'Forced TRB label'],
     ctaLabel: 'Select Artist',
   },
   {
-    id: 'partner',
-    name: 'Partner',
+    id: 'musician',
+    name: 'Musician',
+    icon: Mic2,
+    price: '$10.99/year',
+    description: 'One artist with all-store distribution',
+    features: ['1 artist', 'All stores', '100% royalties', 'Forced TRB label'],
+    disabledMessage: 'Complete checkout from the Pricing page',
+    ctaLabel: 'Buy Musician',
+    ctaHref: '/pricing',
+  },
+  {
+    id: 'musician_pro',
+    name: 'Musician Pro',
     icon: Users,
-    price: 'Free',
-    description: 'For established artists',
-    features: ['95% royalties', 'Priority store delivery', 'Priority support', 'Everything in Artist'],
-    disabled: true,
-    disabledMessage: 'Apply from the Pricing page',
-    ctaLabel: 'Apply for Partner',
+    price: '$25.99/year',
+    description: 'Small roster with custom label identity',
+    features: ['5 artists', 'All stores', '100% royalties', 'Custom label name'],
+    disabledMessage: 'Complete checkout from the Pricing page',
+    ctaLabel: 'Buy Musician Pro',
     ctaHref: '/pricing',
   },
   {
     id: 'label',
     name: 'Label',
     icon: Building2,
-    price: '$10/year',
-    description: 'Run your own label',
-    features: ['100% royalties', 'Custom branding (℗ & ©)', 'Team management', 'Royalty split tools'],
-    ctaLabel: 'Select Label',
+    price: '$30.99/year',
+    description: 'Run an unlimited label roster',
+    features: ['Unlimited artists', 'All stores', '100% royalties', 'Custom branding'],
+    disabledMessage: 'Complete checkout from the Pricing page',
+    ctaLabel: 'Buy Label',
     ctaHref: '/pricing',
   },
   {
-    id: 'manager',
-    name: 'Artist+',
-    icon: Users,
-    price: '$5/year',
-    description: 'A light annual upgrade for artists who want extra convenience',
-    features: ['Saved upload defaults', 'Reusable templates', 'Basic priority support', 'Everything in Artist'],
-    disabled: true,
-    disabledMessage: 'Buy from the Pricing page',
-    ctaLabel: 'Buy Artist+ Plan',
-    ctaHref: '/pricing',
-  },
-  {
-    id: 'growth',
-    name: 'Growth',
-    icon: Users,
-    price: '$7/year',
-    description: 'A creator upgrade for deeper stats and more release control',
-    features: ['Enhanced analytics', 'Daily streaming stats', 'Saved release templates', 'Everything in Artist+'],
-    disabled: true,
-    disabledMessage: 'Buy from the Pricing page',
-    ctaLabel: 'Buy Growth Plan',
+    id: 'api_portal',
+    name: 'API Portal',
+    icon: KeyRound,
+    price: '$30.99/month',
+    description: 'Technical release workflows with API access',
+    features: ['5 artists', '1 primary label node', 'Direct API keys', 'Ingestion rails'],
+    disabledMessage: 'Complete checkout from the Pricing page',
+    ctaLabel: 'Buy API Portal',
     ctaHref: '/pricing',
   },
   {
@@ -68,7 +66,7 @@ const plans = [
     icon: Building2,
     price: '$100/month',
     description: 'White-label service for agencies and labels at scale',
-    features: ['Everything in Label', 'YouTube OAC access', 'White-label portal', 'Dedicated onboarding'],
+    features: ['Unlimited artists', 'White-label matrix', 'Private portal', 'Dedicated queue'],
     disabledMessage: 'Start the enterprise application to continue',
     ctaLabel: 'Start Enterprise',
     ctaHref: '/onboarding/enterprise',
@@ -84,13 +82,14 @@ export default function OnboardingPlan() {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
   const hasPaidAccess = (planId) => user?.has_paid_subscription && user?.active_paid_plan === planId;
+  const paidPlans = ['musician', 'musician_pro', 'label', 'api_portal', 'enterprise'];
 
   const handleContinue = async () => {
     if (!selectedPlan) {
       setError('Please select a plan');
       return;
     }
-    if (['label', 'manager', 'growth', 'enterprise'].includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
+    if (paidPlans.includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
       setError('Please complete payment from the Pricing page before selecting this plan.');
       return;
     }
@@ -143,7 +142,7 @@ export default function OnboardingPlan() {
             Choose Your Plan
           </h1>
           <p className="text-gray-400 mb-8">
-            Select the plan that best fits your music career
+            Select the plan that best fits your release workflow
           </p>
 
           {error && (
@@ -156,7 +155,7 @@ export default function OnboardingPlan() {
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
-              const requiresPaidAccess = ['label', 'manager', 'growth', 'enterprise'].includes(plan.id) && !hasPaidAccess(plan.id);
+              const requiresPaidAccess = paidPlans.includes(plan.id) && !hasPaidAccess(plan.id);
               const isDisabled = requiresPaidAccess;
               
               return (

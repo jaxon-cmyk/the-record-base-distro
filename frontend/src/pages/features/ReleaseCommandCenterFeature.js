@@ -141,9 +141,9 @@ export default function ReleaseCommandCenterFeature() {
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </Link>
-            <Link to="/pricing" state={{ focusPlan: 'growth' }}>
+            <Link to="/pricing" state={{ focusPlan: 'musician_pro' }}>
               <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">
-                View Growth And Label Plans
+                View Musician Pro And Label Plans
               </Button>
             </Link>
           </div>

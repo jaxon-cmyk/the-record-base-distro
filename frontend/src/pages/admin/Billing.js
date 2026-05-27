@@ -16,12 +16,22 @@ import { Loader2, Search, Crown, CreditCard, Users2, Check, RefreshCw, Ban, Shie
 
 const planOptions = [
   { value: 'artist', label: 'Artist', color: 'text-gray-300', bg: 'bg-gray-500/20' },
+  { value: 'musician', label: 'Musician', color: 'text-sky-300', bg: 'bg-sky-500/20' },
+  { value: 'musician_pro', label: 'Musician Pro', color: 'text-violet-300', bg: 'bg-violet-500/20' },
+  { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
+  { value: 'api_portal', label: 'API Portal', color: 'text-cyan-300', bg: 'bg-cyan-500/20' },
+  { value: 'enterprise', label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20' },
   { value: 'partner', label: 'Partner', color: 'text-purple-400', bg: 'bg-purple-500/20' },
   { value: 'manager', label: 'Artist+', color: 'text-cyan-400', bg: 'bg-cyan-500/20' },
   { value: 'growth', label: 'Growth', color: 'text-violet-300', bg: 'bg-violet-500/20' },
-  { value: 'label', label: 'Label', color: 'text-[#0070f3]', bg: 'bg-[#0070f3]/20' },
-  { value: 'enterprise', label: 'Enterprise', color: 'text-amber-400', bg: 'bg-amber-500/20' },
 ];
+const trialPlanOptions = [
+  { value: 'musician', label: 'Musician' },
+  { value: 'musician_pro', label: 'Musician Pro' },
+  { value: 'label', label: 'Label' },
+  { value: 'api_portal', label: 'API Portal' },
+];
+const trialPlanValues = trialPlanOptions.map((plan) => plan.value);
 
 function planBadge(plan) {
   const item = planOptions.find((option) => option.value === plan) || planOptions[0];
@@ -107,7 +117,7 @@ export default function AdminBilling() {
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
   const [selectedPlan, setSelectedPlan] = useState('enterprise');
-  const [selectedTrialPlan, setSelectedTrialPlan] = useState('growth');
+  const [selectedTrialPlan, setSelectedTrialPlan] = useState('musician_pro');
   const [teamAccessEnabled, setTeamAccessEnabled] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -145,10 +155,12 @@ export default function AdminBilling() {
     if (!selectedUser) return;
     setSelectedPlan((selectedUser.plan || 'artist').toLowerCase());
     setTeamAccessEnabled(Boolean(selectedUser.team_access_enabled));
+    const currentTrialPlan = (selectedUser.trial_offer_plan || '').toLowerCase();
+    const currentPlan = (selectedUser.plan || '').toLowerCase();
     setSelectedTrialPlan(
-      ['manager', 'growth', 'label'].includes((selectedUser.trial_offer_plan || '').toLowerCase())
-        ? (selectedUser.trial_offer_plan || '').toLowerCase()
-        : (['manager', 'growth', 'label'].includes((selectedUser.plan || '').toLowerCase()) ? (selectedUser.plan || '').toLowerCase() : 'growth')
+      trialPlanValues.includes(currentTrialPlan)
+        ? currentTrialPlan
+        : (trialPlanValues.includes(currentPlan) ? currentPlan : 'musician_pro')
     );
   }, [selectedUser]);
 
@@ -173,7 +185,7 @@ export default function AdminBilling() {
       canceling: users.filter((user) => (user.subscription_status || '').toLowerCase() === 'canceling').length,
       issues: users.filter((user) => issueStatuses.has((user.subscription_status || '').toLowerCase())).length,
       enterprise: users.filter((user) => (user.plan || '').toLowerCase() === 'enterprise').length,
-      selected: users.filter((user) => ['manager', 'growth', 'label'].includes((user.plan || '').toLowerCase()) && !user.has_paid_subscription).length,
+      selected: users.filter((user) => trialPlanValues.includes((user.plan || '').toLowerCase()) && !user.has_paid_subscription).length,
     };
     return counts;
   }, [users]);
@@ -220,8 +232,8 @@ export default function AdminBilling() {
   const grantTrialOffer = async (user) => {
     if (!user) return;
     const plan = (selectedTrialPlan || '').toLowerCase();
-    if (!['manager', 'growth', 'label'].includes(plan)) {
-      setError('Choose Artist+, Growth, or Label for the trial offer before granting it.');
+    if (!trialPlanValues.includes(plan)) {
+      setError('Choose Musician, Musician Pro, Label, or API Portal for the trial offer before granting it.');
       return;
     }
     if (!window.confirm(`Grant a 7-day free ${plan} trial to ${user.name || user.email}?`)) return;
@@ -498,16 +510,18 @@ export default function AdminBilling() {
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent className="bg-surface border-white/10">
-                              <SelectItem value="manager" className="text-white hover:bg-white/10">Artist+</SelectItem>
-                              <SelectItem value="growth" className="text-white hover:bg-white/10">Growth</SelectItem>
-                              <SelectItem value="label" className="text-white hover:bg-white/10">Label</SelectItem>
+                              {trialPlanOptions.map((plan) => (
+                                <SelectItem key={plan.value} value={plan.value} className="text-white hover:bg-white/10">
+                                  {plan.label}
+                                </SelectItem>
+                              ))}
                             </SelectContent>
                           </Select>
                         </div>
                         <Button
                           type="button"
                           onClick={() => grantTrialOffer(selectedUser)}
-                          disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !['manager', 'growth', 'label'].includes((selectedTrialPlan || '').toLowerCase())}
+                          disabled={!selectedUser || grantingTrialUserId === selectedUser?.id || !trialPlanValues.includes((selectedTrialPlan || '').toLowerCase())}
                           className="bg-cyan-600 hover:bg-cyan-500 text-white border-0"
                         >
                           {grantingTrialUserId === selectedUser?.id ? (
@@ -658,11 +672,11 @@ export default function AdminBilling() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => persistUser(user, 'manager')}
+                                onClick={() => persistUser(user, 'api_portal')}
                                 disabled={!canManageBillingPlans}
                                 className="text-cyan-300 hover:bg-cyan-500/10"
                               >
-                                Artist+
+                                API Portal
                               </Button>
                               <Button
                                 size="sm"

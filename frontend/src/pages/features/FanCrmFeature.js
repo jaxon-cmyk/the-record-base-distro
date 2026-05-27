@@ -97,7 +97,7 @@ export default function FanCrmFeature() {
       eyebrow={suite?.title || 'Audience Suite'}
       title={<>Audience Suite turns launch traffic into a fan list you can actually use.</>}
       description="Pre-save and smart links should do more than send fans to stores. This page shows how labels and artists can keep track of interest, follow up, and carry momentum into the next release."
-      primaryCta={{ to: '/pricing', label: 'See Growth And Label Plans', state: { focusPlan: 'growth' } }}
+      primaryCta={{ to: '/pricing', label: 'See Musician Pro And Label Plans', state: { focusPlan: 'musician_pro' } }}
       secondaryCta={{ to: '/product-suite', label: 'Back To Product Suite' }}
       tertiaryLink={{ to: '/features/support-status', label: 'See Support & Status next' }}
       navLinks={navLinks}

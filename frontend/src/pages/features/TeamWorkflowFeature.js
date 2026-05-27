@@ -180,7 +180,7 @@ export default function TeamWorkflowFeature() {
           <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Plan alignment</p>
             <h2 className="mt-2 font-unbounded text-3xl font-black text-white">Map the product to the plans clearly.</h2>
             <p className="mt-4 max-w-2xl text-sm leading-7 text-gray-300">
-            Artist and Growth cover the lighter launch side. Label adds branding and team tools. Enterprise adds the more hands-on setup.
+            Artist and Musician cover the lighter launch side. Musician Pro adds roster slots and custom branding. Label, API Portal, and Enterprise add the more operational setup.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link to="/features/label-branding">

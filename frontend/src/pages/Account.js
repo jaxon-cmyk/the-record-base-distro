@@ -2,15 +2,11 @@ import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
 import { authAPI, billingAPI, planInquiryAPI, releasesAPI } from '../lib/api';
-import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
+import { formatPlanName, getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent } from 'lucide-react';
-
-const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
-  ? 'Artist+'
-  : (plan || '').charAt(0).toUpperCase() + (plan || '').slice(1));
 
 export default function Account() {
   const { user, refreshUser } = useAuth();
@@ -75,7 +71,8 @@ export default function Account() {
 
   const activePlan = (user?.active_paid_plan || user?.plan || '').toLowerCase();
   const subscriptionStatus = (user?.subscription_status || '').toLowerCase();
-  const canCancelPlan = Boolean(user?.has_paid_subscription && ['manager', 'growth', 'label'].includes(activePlan) && !['canceling', 'canceled'].includes(subscriptionStatus));
+  const cancellablePlans = ['musician', 'musician_pro', 'label', 'api_portal', 'manager', 'growth'];
+  const canCancelPlan = Boolean(user?.has_paid_subscription && cancellablePlans.includes(activePlan) && !['canceling', 'canceled'].includes(subscriptionStatus));
   const activePlanLabel = formatPlanName(activePlan || 'artist');
   const isCanceling = subscriptionStatus === 'canceling' || Boolean(user?.subscription_cancel_at_period_end);
   const showPlanCancellation = canCancelPlan || isCanceling;
@@ -220,8 +217,8 @@ export default function Account() {
                 />
                 <p className="text-xs text-gray-500 mt-2">
                   {canManageLabelBranding
-                    ? 'Label branding applies most strongly on Partner, Label, and Enterprise workflows.'
-                    : 'Custom label branding is available on Partner, Label, and Enterprise plans.'}
+                    ? 'Label branding applies on Musician Pro, Label, API Portal, and Enterprise workflows.'
+                    : 'Custom label branding is available on Musician Pro, Label, API Portal, and Enterprise plans.'}
                 </p>
               </div>
 
@@ -375,7 +372,7 @@ export default function Account() {
                 </div>
                 <div>
                   <h2 className="font-unbounded text-lg text-white">Applications & Waitlist</h2>
-                  <p className="text-sm text-gray-400">Track partner, Artist+, and enterprise requests from your account.</p>
+                  <p className="text-sm text-gray-400">Track plan, API Portal, and enterprise requests from your account.</p>
                 </div>
               </div>
               {inquiries.length === 0 ? (
@@ -416,11 +413,7 @@ export default function Account() {
 
                 <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-4">
                   <p className="text-sm text-red-100">
-                    {activePlan === 'manager'
-                      ? 'Canceling your Artist+ plan will keep your convenience tools active until the end of the billing period.'
-                      : activePlan === 'growth'
-                      ? 'Canceling your Growth plan will keep your creator tools active until the end of the billing period.'
-                      : 'Canceling your Label plan will keep your label tools active until the end of the billing period.'}
+                    Canceling your {activePlanLabel} plan will keep your current tools active until the end of the billing period.
                   </p>
                   <p className="text-xs text-red-200/80 mt-2">
                     If you already see a canceling status, the plan is scheduled to end on the date shown in Billing Center.

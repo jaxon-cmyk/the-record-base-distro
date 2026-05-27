@@ -5,32 +5,21 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
 import { toast } from '../components/ui/sonner';
+import { PLAN_CATALOG as SHARED_PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlements';
 
-const formatPlanName = (plan) => ((plan || '').toLowerCase() === 'manager'
-  ? 'Artist+'
-  : (plan || '').charAt(0).toUpperCase() + (plan || '').slice(1));
-
-const PAID_PLAN_ORDER = ['manager', 'growth', 'label'];
-const PLAN_CATALOG = [
-  {
-    plan: 'manager',
-    label: 'Artist+',
-    price: '$5/year',
-    description: 'Light convenience tools, saved defaults, and reusable templates.',
-  },
-  {
-    plan: 'growth',
-    label: 'Growth',
-    price: '$7/year',
-    description: 'More analytics, daily stats, and stronger release control.',
-  },
-  {
-    plan: 'label',
-    label: 'Label',
-    price: '$10/year',
-    description: '100% royalties, custom branding, team management, and split tools.',
-  },
-];
+const PAID_PLAN_ORDER = ['musician', 'musician_pro', 'label', 'api_portal'];
+const PLAN_DESCRIPTIONS = {
+  musician: '1 artist, all stores, 100% royalties, and The Record Base label line.',
+  musician_pro: '5 roster artists, custom label branding, all stores, and 100% royalties.',
+  label: 'Unlimited roster artists, custom branding, team tools, split tools, and all stores.',
+  api_portal: '5 roster artists, 1 primary label node, direct API keys, and ingestion rails.',
+};
+const PLAN_CATALOG = PUBLIC_PAID_PLANS.map((plan) => ({
+  plan,
+  label: SHARED_PLAN_CATALOG[plan]?.label || formatPlanName(plan),
+  price: SHARED_PLAN_CATALOG[plan]?.price || '',
+  description: PLAN_DESCRIPTIONS[plan],
+}));
 
 const getPlanRank = (plan) => PAID_PLAN_ORDER.indexOf((plan || '').toLowerCase());
 
@@ -67,7 +56,7 @@ export default function Billing() {
   const planActionLabels = {
     upgrade: 'Upgrade',
     downgrade: 'Downgrade',
-    trial: 'Start 7-Day Free Trial',
+    trial: 'Start Trial',
     subscribe: 'Start Subscription',
     current: 'Current Plan',
   };
@@ -238,25 +227,13 @@ export default function Billing() {
               <div className="rounded-xl border border-[#0070f3]/25 bg-[#0070f3]/10 p-5 mb-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff] mb-2">{planStatusLabel}</p>
                 <h3 className="font-unbounded text-3xl text-white capitalize">{displayPlan}</h3>
-                <p className="text-sm text-blue-100 mt-3">
-                  {planStatus === 'active' && displayPlanSlug === 'label'
-                    ? 'You already have the full branded label workflow.'
-                    : planStatus === 'active' && displayPlanSlug === 'manager'
-                    ? 'You have a light annual upgrade with extra convenience tools.'
-                    : planStatus === 'active' && displayPlanSlug === 'growth'
-                    ? 'You have a creator growth plan with stronger analytics and release control.'
-                    : planStatus === 'canceling' && displayPlanSlug === 'label'
-                    ? 'Your Stripe cancellation is scheduled. You keep label access until the billing period ends.'
-                    : planStatus === 'canceling' && displayPlanSlug === 'manager'
-                    ? 'Your Stripe cancellation is scheduled. You keep Artist+ access until the billing period ends.'
-                    : planStatus === 'canceling' && displayPlanSlug === 'growth'
-                    ? 'Your Stripe cancellation is scheduled. You keep Growth access until the billing period ends.'
-                    : planStatus === 'selected' && displayPlanSlug === 'label'
-                    ? 'Label is selected for this account. Complete payment to activate team management and branding tools.'
-                    : planStatus === 'selected' && displayPlanSlug === 'manager'
-                    ? 'Artist+ is selected for this account. Complete payment to activate the light annual upgrade and convenience tools.'
-                    : planStatus === 'selected' && displayPlanSlug === 'growth'
-                    ? 'Growth is selected for this account. Complete payment to activate analytics, release control, and priority support.'
+                  <p className="text-sm text-blue-100 mt-3">
+                  {planStatus === 'active'
+                    ? `Your ${displayPlan} subscription is active. You can switch to another public paid plan below.`
+                    : planStatus === 'canceling'
+                    ? `Your Stripe cancellation is scheduled. You keep ${displayPlan} access until the billing period ends.`
+                    : planStatus === 'selected'
+                    ? `${displayPlan} is selected for this account. Complete payment to activate the plan.`
                     : 'You can upgrade, downgrade, or cancel here when you are ready to change your billing setup.'}
                 </p>
               </div>

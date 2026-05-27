@@ -113,26 +113,99 @@ def require_stripe_checkout() -> None:
         raise HTTPException(status_code=500, detail="Stripe not configured")
 
 
-PAID_PLAN_CONFIG = {
+PLAN_CATALOG = {
+    "artist": {
+        "display_name": "Artist",
+        "price": "$0/year",
+        "interval": "year",
+        "artist_limit": 1,
+        "royalty_split": 90,
+        "custom_branding": False,
+        "distribution_target": "limited",
+        "self_serve_checkout": False,
+    },
+    "musician": {
+        "display_name": "Musician",
+        "price": "$10.99/year",
+        "interval": "year",
+        "price_id": os.environ.get("STRIPE_MUSICIAN_PRICE_ID") or "price_1TbpB1FsKFZProJ1Allixg6F",
+        "artist_limit": 1,
+        "royalty_split": 100,
+        "custom_branding": False,
+        "distribution_target": "all_stores",
+        "self_serve_checkout": True,
+    },
+    "musician_pro": {
+        "display_name": "Musician Pro",
+        "price": "$25.99/year",
+        "interval": "year",
+        "price_id": os.environ.get("STRIPE_MUSICIAN_PRO_PRICE_ID") or "price_1TbpBhFsKFZProJ1e5vM9yik",
+        "artist_limit": 5,
+        "royalty_split": 100,
+        "custom_branding": True,
+        "distribution_target": "all_stores",
+        "self_serve_checkout": True,
+    },
+    "label": {
+        "display_name": "Label",
+        "price": "$30.99/year",
+        "interval": "year",
+        "price_id": os.environ.get("STRIPE_LABEL_YEARLY_PRICE_ID") or os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL") or "price_1TbpCvFsKFZProJ187vquy9F",
+        "artist_limit": None,
+        "royalty_split": 100,
+        "custom_branding": True,
+        "distribution_target": "all_stores",
+        "self_serve_checkout": True,
+    },
+    "api_portal": {
+        "display_name": "API Portal",
+        "price": "$30.99/month",
+        "interval": "month",
+        "price_id": os.environ.get("STRIPE_API_PORTAL_PRICE_ID") or "price_1TbpDQFsKFZProJ1dXnYX74K",
+        "artist_limit": 5,
+        "royalty_split": 100,
+        "custom_branding": True,
+        "distribution_target": "api_ingestion",
+        "self_serve_checkout": True,
+        "api_access": True,
+    },
+    "enterprise": {
+        "display_name": "Enterprise",
+        "price": "$100/month",
+        "interval": "month",
+        "price_id": os.environ.get("STRIPE_ENTERPRISE_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_ENTERPRISE") or "price_1TQXxUFsKFZProJ19ncBN39y",
+        "product_id": os.environ.get("STRIPE_ENTERPRISE_PRODUCT_ID") or os.environ.get("STRIPE_PRODUCT_ID_ENTERPRISE") or "prod_UPMgIqI148EDIm",
+        "artist_limit": None,
+        "royalty_split": 100,
+        "custom_branding": True,
+        "distribution_target": "white_label",
+        "self_serve_checkout": False,
+        "enterprise_access": True,
+    },
+}
+
+LEGACY_PAID_PLAN_CONFIG = {
     "manager": {
         "price_id": os.environ.get("STRIPE_MANAGER_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_MANAGER") or "price_1TK4Q7FsKFZProJ1xb8jo34Y",
         "display_name": "Artist+",
+        "legacy": True,
     },
     "growth": {
         "price_id": os.environ.get("STRIPE_GROWTH_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_GROWTH") or "price_1TQbBtFsKFZProJ1IQUNCIlR",
         "product_id": os.environ.get("STRIPE_GROWTH_PRODUCT_ID") or os.environ.get("STRIPE_PRODUCT_ID_GROWTH") or "prod_UPQ1h5qTi7FvZC",
         "display_name": "Growth",
-    },
-    "label": {
-        "price_id": os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL"),
-        "display_name": "Label",
-    },
-    "enterprise": {
-        "price_id": os.environ.get("STRIPE_ENTERPRISE_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_ENTERPRISE") or "price_1TQXxUFsKFZProJ19ncBN39y",
-        "product_id": os.environ.get("STRIPE_ENTERPRISE_PRODUCT_ID") or os.environ.get("STRIPE_PRODUCT_ID_ENTERPRISE") or "prod_UPMgIqI148EDIm",
-        "display_name": "Enterprise",
+        "legacy": True,
     },
 }
+
+PAID_PLAN_CONFIG = {
+    **{key: value for key, value in PLAN_CATALOG.items() if value.get("price_id")},
+    **LEGACY_PAID_PLAN_CONFIG,
+}
+PUBLIC_SELF_SERVE_PAID_PLANS = {"musician", "musician_pro", "label", "api_portal"}
+LEGACY_PAID_PLANS = {"manager", "growth"}
+GRANDFATHERED_PLAN_SLUGS = LEGACY_PAID_PLANS | {"partner"}
+LIMITED_DISTRIBUTION_STORES = ["spotify", "apple_music", "youtube"]
 
 VIDEO_DISTRIBUTION_CONFIG = {
     "price_id": os.environ.get("STRIPE_TRB_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_VIDEO") or "price_1TXrmoFsKFZProJ1LhFORJaY",
@@ -177,15 +250,63 @@ RSS_COM_AUTH_SCHEME = (os.environ.get("RSS_COM_AUTH_SCHEME") or "").strip()
 RSS_COM_DEFAULT_LANGUAGE = (os.environ.get("RSS_COM_DEFAULT_LANGUAGE") or "en").strip() or "en"
 RSS_COM_DEFAULT_CATEGORY = (os.environ.get("RSS_COM_DEFAULT_CATEGORY") or "Music").strip() or "Music"
 RSS_COM_DEFAULT_CATEGORY_ID = max(1, int((os.environ.get("RSS_COM_DEFAULT_CATEGORY_ID") or "76").strip() or "76"))
+ODESLI_API_BASE_URL = (os.environ.get("ODESLI_API_BASE_URL") or "https://api.song.link/v1-alpha.1").rstrip("/")
+ODESLI_USER_COUNTRY = (os.environ.get("ODESLI_USER_COUNTRY") or "US").strip().upper() or "US"
+ODESLI_API_KEY = (os.environ.get("ODESLI_API_KEY") or "").strip()
 
 
 def get_paid_plan_config(plan: str) -> dict:
-    config = PAID_PLAN_CONFIG.get(plan)
+    normalized = (plan or "").strip().lower()
+    config = PAID_PLAN_CONFIG.get(normalized)
     if not config:
         raise HTTPException(status_code=400, detail="Unsupported paid plan")
     if not config.get("price_id"):
         raise HTTPException(status_code=500, detail=f"Stripe price is not configured for the {plan} plan")
     return config
+
+
+def get_plan_catalog_entry(plan: Optional[str]) -> dict:
+    normalized = (plan or "artist").strip().lower() or "artist"
+    if normalized in PLAN_CATALOG:
+        return PLAN_CATALOG[normalized]
+    legacy_defaults = {
+        "partner": {
+            "display_name": "Partner",
+            "price": "Legacy",
+            "artist_limit": 1,
+            "royalty_split": 95,
+            "custom_branding": False,
+            "distribution_target": "all_stores",
+            "legacy": True,
+        },
+        "manager": {
+            "display_name": "Artist+",
+            "price": "Legacy",
+            "artist_limit": None,
+            "royalty_split": 90,
+            "custom_branding": False,
+            "distribution_target": "all_stores",
+            "legacy": True,
+        },
+        "growth": {
+            "display_name": "Growth",
+            "price": "Legacy",
+            "artist_limit": None,
+            "royalty_split": 90,
+            "custom_branding": False,
+            "distribution_target": "all_stores",
+            "legacy": True,
+        },
+    }
+    return legacy_defaults.get(normalized, PLAN_CATALOG["artist"])
+
+
+def get_plan_artist_limit(plan: Optional[str]) -> Optional[int]:
+    return get_plan_catalog_entry(plan).get("artist_limit")
+
+
+def plan_has_custom_branding(plan: Optional[str]) -> bool:
+    return bool(get_plan_catalog_entry(plan).get("custom_branding"))
 
 
 def get_video_distribution_config() -> dict:
@@ -252,6 +373,7 @@ def get_podcasting_addon_config(interval: str) -> dict:
 
 UPLOADS_ROOT = Path(os.environ.get("UPLOADS_DIR", "uploads"))
 AUDIO_UPLOAD_DIR = UPLOADS_ROOT / "audio"
+ATMOS_UPLOAD_DIR = UPLOADS_ROOT / "atmos"
 ARTWORK_UPLOAD_DIR = UPLOADS_ROOT / "artwork"
 VIDEO_UPLOAD_DIR = UPLOADS_ROOT / "video"
 RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
@@ -401,6 +523,7 @@ def resolve_checkout_origin(origin_url: Optional[str]) -> str:
 
 def ensure_upload_dirs() -> None:
     AUDIO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    ATMOS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTWORK_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     VIDEO_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     RELEASE_DOC_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -814,6 +937,14 @@ def normalize_spotify_artist_uri(value: Optional[str]) -> Optional[str]:
     return trimmed
 
 
+def is_supported_external_url(value: Optional[str]) -> bool:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return False
+    parsed = urlparse(trimmed)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
 def extract_apple_artist_id(value: Optional[str]) -> Optional[str]:
     trimmed = (value or "").strip()
     if not trimmed:
@@ -1082,7 +1213,7 @@ def has_team_access(user: dict) -> bool:
         return True
     if plan not in TEAM_ENABLED_PLANS:
         return False
-    if plan == "label":
+    if plan in {"label", "api_portal"}:
         return True
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
@@ -1152,9 +1283,9 @@ def can_manage_team_members(user: dict) -> bool:
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
     plan = get_user_plan(user)
-    if plan == "label" or plan == "enterprise":
+    if plan in {"label", "api_portal", "enterprise"}:
         return True
-    if plan == "manager":
+    if plan in {"manager", "musician_pro"}:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
     return False
 
@@ -1165,7 +1296,7 @@ def can_manage_artist_earnings(user: dict) -> bool:
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
     plan = get_user_plan(user)
-    if plan not in {"manager", "label", "enterprise"}:
+    if plan not in {"musician_pro", "label", "api_portal", "enterprise", "manager"}:
         return False
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
@@ -1203,7 +1334,7 @@ def has_artist_roster_access(user: dict) -> bool:
     if user.get("role") in {"label_owner", "label_manager"}:
         return True
     plan = get_user_plan(user)
-    if plan not in {"manager", "label", "enterprise"}:
+    if plan not in {"artist", "musician", "musician_pro", "label", "api_portal", "enterprise", "manager"}:
         return False
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
@@ -1254,6 +1385,21 @@ def get_artist_profile_owner_id(user: dict):
     if effective_team_id and ObjectId.is_valid(str(effective_team_id)):
         return ObjectId(str(effective_team_id))
     return user.get("_id")
+
+
+async def enforce_artist_roster_limit(user: dict, *, additional_count: int = 1) -> None:
+    if user.get("role") in INTERNAL_ROLES or user.get("role") in {"label_owner", "label_manager"}:
+        return
+    limit = get_plan_artist_limit(get_user_plan(user))
+    if limit is None:
+        return
+    current_count = await db.artist_profiles.count_documents(get_artist_profile_scope_query(user))
+    requested_count = max(int(additional_count or 0), 0)
+    if current_count + requested_count > limit:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Your plan includes {limit} artist roster profile{'s' if limit != 1 else ''}. Upgrade to add more artists.",
+        )
 
 
 def get_release_scope_query(user: dict) -> dict:
@@ -1480,6 +1626,10 @@ def get_track_audio_file_path(release_id: str, track_number: int, extension: str
     return AUDIO_UPLOAD_DIR / f"{release_id}_track_{track_number}.{extension}"
 
 
+def get_track_atmos_file_path(release_id: str, track_number: int, extension: str = "wav") -> Path:
+    return ATMOS_UPLOAD_DIR / f"{release_id}_track_{max(1, int(track_number or 1))}_atmos.{extension}"
+
+
 def get_audio_file_candidates(release_id: str) -> List[Path]:
     return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_audio.*"))
 
@@ -1488,6 +1638,10 @@ def get_track_audio_file_candidates(release_id: str, track_number: int) -> List[
     if track_number == 1:
         return get_audio_file_candidates(release_id)
     return sorted(AUDIO_UPLOAD_DIR.glob(f"{release_id}_track_{track_number}.*"))
+
+
+def get_track_atmos_file_candidates(release_id: str, track_number: int) -> List[Path]:
+    return sorted(ATMOS_UPLOAD_DIR.glob(f"{release_id}_track_{max(1, int(track_number or 1))}_atmos.*"))
 
 
 def get_artwork_file_candidates(release_id: str) -> List[Path]:
@@ -1534,6 +1688,24 @@ def resolve_track_audio_path(release_id: str, track: Optional[dict]) -> Optional
         return None
 
     for candidate in get_track_audio_file_candidates(release_id, track_number):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def resolve_track_atmos_path(release_id: str, track: Optional[dict]) -> Optional[str]:
+    if not release_id or not isinstance(track, dict):
+        return None
+
+    atmos_path = str(track.get("atmos_audio_path") or "").strip()
+    if atmos_path and Path(atmos_path).exists():
+        return atmos_path
+
+    track_number = int(track.get("track_number") or 0)
+    if track_number <= 0:
+        return None
+
+    for candidate in get_track_atmos_file_candidates(release_id, track_number):
         if candidate.exists():
             return str(candidate)
     return None
@@ -1772,6 +1944,7 @@ def serialize_public_release(release: dict) -> dict:
     is_live = release.get("status") == "distributed" and release_day_reached
     can_stream = is_live and bool(release.get("audio_path"))
     pre_save_eligible = release.get("status") in {"approved", "pending_distribution", "distributed"} and not release_day_reached
+    platform_links = build_platform_links(release)
 
     return {
         "id": release["id"],
@@ -1790,9 +1963,81 @@ def serialize_public_release(release: dict) -> dict:
         "is_live": is_live,
         "promo_slug": release.get("promo_slug"),
         **build_release_urls(release),
-        "platform_links": build_platform_links(release) if is_live else {},
+        "platform_links": platform_links if is_live else {},
+        "platform_redirects": build_platform_redirects(release, platform_links) if is_live else {},
+        "smart_link_lookup": _json_safe_value(release.get("smart_link_lookup") or {}),
         "marketing_settings": normalize_marketing_settings(release.get("marketing_settings")),
     }
+
+
+SMART_LINK_PLATFORM_LABELS = {
+    "spotify": "Spotify",
+    "apple_music": "Apple Music",
+    "itunes": "iTunes",
+    "youtube": "YouTube",
+    "youtube_music": "YouTube Music",
+    "amazon": "Amazon",
+    "amazon_music": "Amazon Music",
+    "deezer": "Deezer",
+    "tidal": "TIDAL",
+    "soundcloud": "SoundCloud",
+    "audiomack": "Audiomack",
+    "boomplay": "Boomplay",
+    "pandora": "Pandora",
+    "bandcamp": "Bandcamp",
+    "napster": "Napster",
+    "qobuz": "Qobuz",
+}
+
+
+ODESLI_PLATFORM_ALIASES = {
+    "appleMusic": "apple_music",
+    "itunes": "itunes",
+    "youtube": "youtube",
+    "youtubeMusic": "youtube_music",
+    "amazon": "amazon",
+    "amazonMusic": "amazon_music",
+    "spotify": "spotify",
+    "deezer": "deezer",
+    "tidal": "tidal",
+    "soundcloud": "soundcloud",
+    "audiomack": "audiomack",
+    "boomplay": "boomplay",
+    "pandora": "pandora",
+    "bandcamp": "bandcamp",
+    "napster": "napster",
+    "qobuz": "qobuz",
+}
+
+
+def normalize_platform_key(value: Optional[str]) -> str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if raw in ODESLI_PLATFORM_ALIASES:
+        return ODESLI_PLATFORM_ALIASES[raw]
+    normalized = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")
+    return {
+        "apple": "apple_music",
+        "applemusic": "apple_music",
+        "apple_music": "apple_music",
+        "youtube_music": "youtube_music",
+        "youtubemusic": "youtube_music",
+        "amazonmusic": "amazon_music",
+        "amazon_music": "amazon_music",
+    }.get(normalized, normalized)
+
+
+def normalize_platform_links(raw_links: Optional[dict]) -> dict:
+    normalized = {}
+    if not isinstance(raw_links, dict):
+        return normalized
+    for key, value in raw_links.items():
+        platform = normalize_platform_key(key)
+        url = (value or "").strip() if isinstance(value, str) else ""
+        if platform and is_supported_external_url(url):
+            normalized[platform] = url
+    return normalized
 
 
 def build_platform_links(release: dict) -> dict:
@@ -1800,7 +2045,146 @@ def build_platform_links(release: dict) -> dict:
         "spotify": (release.get("spotify_release_url") or "").strip(),
         "apple_music": (release.get("apple_music_release_url") or "").strip(),
     }
+    links.update(normalize_platform_links(release.get("platform_links")))
     return {key: value for key, value in links.items() if value}
+
+
+def build_platform_redirects(release: dict, platform_links: Optional[dict] = None) -> dict:
+    release_ref = release.get("promo_slug") or release.get("id")
+    links = platform_links if platform_links is not None else build_platform_links(release)
+    return {
+        platform: f"{PUBLIC_API_BASE_URL}/api/public/releases/{release_ref}/platform/{platform}"
+        for platform in links
+        if release_ref and platform
+    }
+
+
+def pick_release_smart_link_source_url(release: dict) -> Optional[str]:
+    for value in (
+        release.get("spotify_release_url"),
+        release.get("apple_music_release_url"),
+        release.get("spotify_uri"),
+        release.get("apple_uri"),
+    ):
+        candidate = (value or "").strip()
+        if candidate and (is_supported_external_url(candidate) or candidate.startswith(("spotify:", "music:"))):
+            return candidate
+    for _platform, url in build_platform_links(release).items():
+        if url:
+            return url
+    return None
+
+
+def extract_odesli_platform_links(payload: Optional[dict]) -> dict:
+    links = {}
+    raw_links = (payload or {}).get("linksByPlatform") or {}
+    if not isinstance(raw_links, dict):
+        return links
+    for platform, entry in raw_links.items():
+        platform_key = normalize_platform_key(platform)
+        url = (entry or {}).get("url") if isinstance(entry, dict) else None
+        if platform_key and is_supported_external_url((url or "").strip()):
+            links[platform_key] = url.strip()
+    return links
+
+
+def score_smart_link_lookup(release: dict, payload: Optional[dict], platform_links: dict) -> dict:
+    score = 40 if platform_links else 0
+    reasons = []
+    release_upc = sanitize_export_code(release.get("upc"))
+    release_isrc = sanitize_export_code(release.get("isrc") or ((release.get("tracks") or [{}])[0] or {}).get("isrc"))
+    entities = (payload or {}).get("entitiesByUniqueId") or {}
+    entity_values = entities.values() if isinstance(entities, dict) else []
+    found_isrcs = {
+        sanitize_export_code(entity.get("isrc"))
+        for entity in entity_values
+        if isinstance(entity, dict) and entity.get("isrc")
+    }
+    found_upcs = {
+        sanitize_export_code(entity.get("upc"))
+        for entity in entity_values
+        if isinstance(entity, dict) and entity.get("upc")
+    }
+    if release_isrc and release_isrc in found_isrcs:
+        score += 45
+        reasons.append("ISRC matched")
+    if release_upc and release_upc in found_upcs:
+        score += 45
+        reasons.append("UPC matched")
+    if len(platform_links) >= 3:
+        score += 10
+        reasons.append("Multiple platform links found")
+    if not reasons and platform_links:
+        reasons.append("Links matched from source URL")
+    score = min(score, 100)
+    status = "matched" if score >= 85 else "needs_review" if score >= 60 else "found_low_confidence" if platform_links else "failed"
+    return {
+        "confidence": score,
+        "status": status,
+        "reasons": reasons,
+        "found_isrcs": sorted([value for value in found_isrcs if value]),
+        "found_upcs": sorted([value for value in found_upcs if value]),
+    }
+
+
+async def odesli_lookup_platform_links(source_url: str, *, user_country: str = ODESLI_USER_COUNTRY) -> dict:
+    if not source_url:
+        return {}
+    params = {
+        "url": source_url,
+        "userCountry": user_country or "US",
+    }
+    if ODESLI_API_KEY:
+        params["key"] = ODESLI_API_KEY
+    url = f"{ODESLI_API_BASE_URL}/links?{urlencode(params)}"
+
+    def _request():
+        response = requests.get(url, timeout=15)
+        response.raise_for_status()
+        return response.json()
+
+    return await asyncio.to_thread(_request)
+
+
+async def refresh_release_smart_links_from_odesli(release: dict, *, source_url: Optional[str] = None) -> dict:
+    source = source_url or pick_release_smart_link_source_url(release)
+    now = datetime.now(timezone.utc).isoformat()
+    existing_links = build_platform_links(release)
+    if not source:
+        return {
+            "status": "missing_source",
+            "message": "Add a Spotify, Apple Music, YouTube, or other DSP URL before auto-detecting platform links.",
+            "platform_links": existing_links,
+            "updated_at": now,
+        }
+
+    payload = await odesli_lookup_platform_links(source)
+    detected_links = extract_odesli_platform_links(payload)
+    merged_links = {**existing_links, **detected_links}
+    score = score_smart_link_lookup(release, payload, detected_links)
+    lookup = {
+        **score,
+        "source": "odesli",
+        "source_url": source,
+        "platform_count": len(merged_links),
+        "detected_platform_count": len(detected_links),
+        "updated_at": now,
+    }
+    update_fields = {
+        "platform_links": merged_links,
+        "smart_link_lookup": lookup,
+        "updated_at": now,
+    }
+    if merged_links.get("spotify"):
+        update_fields["spotify_release_url"] = merged_links["spotify"]
+    if merged_links.get("apple_music"):
+        update_fields["apple_music_release_url"] = merged_links["apple_music"]
+    await db.releases.update_one({"id": release["id"]}, {"$set": update_fields})
+    return {
+        "status": lookup["status"],
+        "platform_links": merged_links,
+        "lookup": lookup,
+    }
 
 
 def normalize_marketing_settings(settings: Optional[dict]) -> dict:
@@ -2224,7 +2608,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Tiers and Compensation",
-                "body": "Artist ($0): 90% royalties. Partner (Apply): 95% royalties. Artist+ ($5): 90% royalties + light convenience tools. Growth ($7): more analytics and release control. Label ($10): 100% royalties + custom branding. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+                "body": "Artist ($0/year): 90% royalties with limited Spotify, Apple Music, and YouTube distribution. Musician ($10.99/year), Musician Pro ($25.99/year), Label ($30.99/year), API Portal ($30.99/month), and Enterprise ($100/month) receive 100% royalties, with each paid plan subject to its roster, branding, and portal limits. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
             },
             {
                 "title": "Warranties and Indemnification",
@@ -3060,6 +3444,10 @@ def build_release_audio_url(release_id: Optional[str]) -> Optional[str]:
 
 def build_track_audio_url(release_id: Optional[str], track_number: Optional[int]) -> Optional[str]:
     return f"/api/releases/{release_id}/tracks/{track_number}/audio" if release_id and track_number else None
+
+
+def build_track_atmos_url(release_id: Optional[str], track_number: Optional[int]) -> Optional[str]:
+    return f"/api/releases/{release_id}/tracks/{track_number}/atmos" if release_id and track_number else None
 
 
 def build_release_video_url(release_id: Optional[str]) -> Optional[str]:
@@ -4555,6 +4943,15 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "audio_path": None,
             "audio_url": None,
             "audio_uploaded": False,
+            "dolby_atmos_enabled": bool(track.get("dolby_atmos_enabled") or track.get("atmos_enabled")),
+            "atmos_secondary_isrc": sanitize_export_code((track.get("atmos_secondary_isrc") or "").strip()) or None,
+            "atmos_source_certified": bool(track.get("atmos_source_certified")),
+            "atmos_sync_confirmed": bool(track.get("atmos_sync_confirmed")),
+            "atmos_audio_path": None,
+            "atmos_audio_url": None,
+            "atmos_audio_uploaded": False,
+            "atmos_qc_status": None,
+            "atmos_qc_details": None,
             "isrc": sanitize_export_code((track.get("isrc") or "").strip()) or None,
             "credits": normalize_credit_entries(track.get("credits") or []),
             "songwriter_names": [name.strip() for name in (track.get("songwriter_names") or []) if str(name).strip()],
@@ -4580,6 +4977,15 @@ def normalize_release_tracks(release_data: "ReleaseCreate", *, genre: str, langu
             "audio_path": None,
             "audio_url": None,
             "audio_uploaded": False,
+            "dolby_atmos_enabled": False,
+            "atmos_secondary_isrc": None,
+            "atmos_source_certified": False,
+            "atmos_sync_confirmed": False,
+            "atmos_audio_path": None,
+            "atmos_audio_url": None,
+            "atmos_audio_uploaded": False,
+            "atmos_qc_status": None,
+            "atmos_qc_details": None,
             "isrc": sanitize_export_code((release_data.isrc or "").strip()) or None,
             "credits": normalize_credit_entries(release_data.credits or []),
             "songwriter_names": [name.strip() for name in (release_data.songwriter_names or []) if str(name).strip()],
@@ -4699,6 +5105,14 @@ def preserve_existing_track_audio_metadata(
         "audio_original_filename",
         "audio_size_bytes",
         "audio_uploaded_at",
+        "atmos_audio_path",
+        "atmos_audio_url",
+        "atmos_audio_uploaded",
+        "atmos_original_filename",
+        "atmos_size_bytes",
+        "atmos_uploaded_at",
+        "atmos_qc_status",
+        "atmos_qc_details",
     )
 
     merged_tracks = []
@@ -6100,7 +6514,7 @@ def resolve_affiliate_image_url(image_url: Optional[str]) -> Optional[str]:
 
 def normalize_affiliate_plan(value: Optional[str]) -> str:
     normalized = (value or "artist").strip().lower()
-    if normalized not in {"artist", "partner", "manager", "label", "enterprise"}:
+    if normalized not in {"artist", "musician", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"}:
         return "artist"
     return normalized
 
@@ -6384,36 +6798,64 @@ def get_affiliate_plan_recommendation(plan: Optional[str]) -> dict:
             "label": "Artist",
             "price": "$0",
             "best_for": "Independent creators starting out",
-            "summary": "Free starter access with distribution, basic royalty tracking, and release tools.",
-            "highlights": ["Unlimited releases", "450+ platform delivery", "90% royalties"],
+            "summary": "Free starter access for one artist with limited Spotify, Apple Music, and YouTube delivery.",
+            "highlights": ["1 artist", "Limited delivery", "90% royalties"],
         },
-        "partner": {
-            "label": "Partner",
-            "price": "$0",
-            "best_for": "Established artists who want priority handling",
-            "summary": "Best when the listener base is already moving and release speed matters.",
-            "highlights": ["95% royalties", "Priority store handling", "Priority support"],
+        "musician": {
+            "label": "Musician",
+            "price": "$10.99/year",
+            "best_for": "Solo artists who want every store",
+            "summary": "Best when one artist needs all-store distribution and 100% royalties.",
+            "highlights": ["1 artist", "All stores", "100% royalties"],
         },
-        "manager": {
-            "label": "Artist+",
-            "price": "$5/year",
-            "best_for": "Artists who want a few extra conveniences",
-            "summary": "A light annual upgrade for saved defaults, reusable templates, and quick workflow wins.",
-            "highlights": ["Saved upload defaults", "Reusable templates", "Basic priority support"],
+        "musician_pro": {
+            "label": "Musician Pro",
+            "price": "$25.99/year",
+            "best_for": "Creators managing a small roster",
+            "summary": "Best when five artist profiles and custom label identity matter.",
+            "highlights": ["5 artists", "Custom label name", "100% royalties"],
         },
         "label": {
             "label": "Label",
-            "price": "$10/year",
+            "price": "$30.99/year",
             "best_for": "Labels and brand-led teams",
-            "summary": "Best value for teams that want branding, splits, and label control.",
-            "highlights": ["100% royalties", "Custom branding", "Split tools"],
+            "summary": "Best value for unlimited roster artists, branding, splits, and label control.",
+            "highlights": ["Unlimited artists", "Custom branding", "Split tools"],
+        },
+        "api_portal": {
+            "label": "API Portal",
+            "price": "$30.99/month",
+            "best_for": "API-driven release workflows",
+            "summary": "Best for technical catalog operators that need direct API keys and ingestion rails.",
+            "highlights": ["5 artists", "API keys", "Ingestion rails"],
         },
         "enterprise": {
             "label": "Enterprise",
-            "price": "Custom",
+            "price": "$100/month",
             "best_for": "Agencies and bigger operations",
-            "summary": "Tailored setup for larger catalogs, support needs, and custom workflows.",
-            "highlights": ["Custom onboarding", "Dedicated support", "Tailored workflow"],
+            "summary": "Private setup for larger catalogs, white-label needs, and dedicated queues.",
+            "highlights": ["White-label matrix", "Private portal", "Dedicated queue"],
+        },
+        "partner": {
+            "label": "Partner",
+            "price": "Legacy",
+            "best_for": "Grandfathered partner accounts",
+            "summary": "Legacy plan retained for existing accounts.",
+            "highlights": ["Legacy access", "Grandfathered terms", "Internal support"],
+        },
+        "manager": {
+            "label": "Artist+",
+            "price": "Legacy",
+            "best_for": "Grandfathered Artist+ accounts",
+            "summary": "Legacy plan retained for existing accounts.",
+            "highlights": ["Legacy access", "Grandfathered terms", "Internal support"],
+        },
+        "growth": {
+            "label": "Growth",
+            "price": "Legacy",
+            "best_for": "Grandfathered Growth accounts",
+            "summary": "Legacy plan retained for existing accounts.",
+            "highlights": ["Legacy access", "Grandfathered terms", "Internal support"],
         },
     }
     return recommendations.get(normalized, recommendations["artist"])
@@ -8722,6 +9164,98 @@ async def run_ffprobe_json(audio_path: str) -> dict:
         return {"passed": True, "payload": json.loads(result["stdout"] or "{}")}
     except json.JSONDecodeError:
         return {"passed": False, "reason": "ffprobe returned invalid JSON.", "raw_error": result["stdout"]}
+
+
+def inspect_wav_chunk_ids(audio_path: str, *, max_bytes: int = 16 * 1024 * 1024) -> set[str]:
+    chunk_ids = set()
+    try:
+        with open(audio_path, "rb") as handle:
+            data = handle.read(max_bytes)
+    except OSError:
+        return chunk_ids
+    for match in re.finditer(rb"[A-Za-z0-9_ -]{4}", data):
+        try:
+            chunk_ids.add(match.group(0).decode("ascii", errors="ignore").strip())
+        except Exception:
+            continue
+    return {chunk_id for chunk_id in chunk_ids if chunk_id}
+
+
+async def run_dolby_atmos_preflight_check(atmos_path: str, stereo_path: Optional[str] = None) -> dict:
+    findings = []
+    warnings = []
+    details = {
+        "checker": "dolby_atmos_preflight",
+        "expected_format": "ADM BWF WAV, 24-bit LPCM, 48 kHz, synced to the stereo master",
+    }
+
+    path = Path(atmos_path)
+    if not path.exists() or not path.is_file():
+        return {"passed": False, "reason": "Atmos file was not found.", "findings": ["Atmos file was not found."], **details}
+    if path.suffix.lower() != ".wav":
+        findings.append("Atmos audio must be an ADM BWF .wav file.")
+
+    probe_result = await run_ffprobe_json(atmos_path)
+    if not probe_result.get("passed"):
+        findings.append(probe_result.get("reason") or "Atmos audio could not be inspected.")
+        return {"passed": False, "reason": findings[0], "findings": findings, "warnings": warnings, **details}
+
+    payload = probe_result.get("payload") or {}
+    streams = payload.get("streams") or []
+    audio_stream = next((stream for stream in streams if stream.get("codec_type") == "audio"), streams[0] if streams else {})
+    sample_rate = int(float(audio_stream.get("sample_rate") or 0) or 0)
+    codec_name = (audio_stream.get("codec_name") or "").lower()
+    bits_per_sample = int(audio_stream.get("bits_per_sample") or audio_stream.get("bits_per_raw_sample") or 0)
+    channels = int(audio_stream.get("channels") or 0)
+    duration = float((audio_stream.get("duration") or (payload.get("format") or {}).get("duration") or 0) or 0)
+    details.update({
+        "sample_rate": sample_rate,
+        "codec_name": codec_name,
+        "bits_per_sample": bits_per_sample,
+        "channels": channels,
+        "duration_seconds": duration,
+    })
+
+    if sample_rate != 48000:
+        findings.append("Atmos audio should be 48 kHz for delivery.")
+    if bits_per_sample and bits_per_sample != 24:
+        findings.append("Atmos audio should be 24-bit LPCM.")
+    elif not bits_per_sample:
+        warnings.append("Bit depth could not be confirmed automatically.")
+    if codec_name and "pcm" not in codec_name:
+        findings.append("Atmos audio should use LPCM audio.")
+    if channels and channels < 3:
+        findings.append("Atmos audio should not be a stereo-only WAV.")
+
+    chunk_ids = inspect_wav_chunk_ids(atmos_path)
+    details["wav_chunks_detected"] = sorted(chunk_ids.intersection({"RIFF", "WAVE", "fmt", "data", "bext", "chna", "axml"}))
+    if "RIFF" not in chunk_ids or "WAVE" not in chunk_ids:
+        findings.append("Atmos audio must be a valid WAV/BWF container.")
+    if not ({"axml", "chna"} & chunk_ids):
+        findings.append("ADM metadata chunks were not detected; upload an ADM BWF export from Dolby Atmos Renderer or a compatible DAW.")
+
+    if stereo_path:
+        stereo_probe = await run_ffprobe_json(stereo_path)
+        if stereo_probe.get("passed"):
+            stereo_payload = stereo_probe.get("payload") or {}
+            stereo_streams = stereo_payload.get("streams") or []
+            stereo_stream = next((stream for stream in stereo_streams if stream.get("codec_type") == "audio"), stereo_streams[0] if stereo_streams else {})
+            stereo_duration = float((stereo_stream.get("duration") or (stereo_payload.get("format") or {}).get("duration") or 0) or 0)
+            details["stereo_duration_seconds"] = stereo_duration
+            if stereo_duration and duration and abs(stereo_duration - duration) > 0.05:
+                findings.append("Atmos audio duration must match the stereo master within 50 ms.")
+        else:
+            warnings.append("Stereo master duration could not be inspected for sync.")
+    else:
+        findings.append("A stereo master must be uploaded before Atmos QC can pass.")
+
+    return {
+        "passed": len(findings) == 0,
+        "reason": findings[0] if findings else None,
+        "findings": findings,
+        "warnings": warnings,
+        **details,
+    }
 
 
 def parse_decibel_value(stderr: str, label: str) -> Optional[float]:
@@ -13098,18 +13632,22 @@ INTERNAL_ROLES = [
 ]
 EXTERNAL_ROLES = ["label_owner", "label_manager", "artist", "viewer"]
 ALL_ROLES = INTERNAL_ROLES + EXTERNAL_ROLES
-TEAM_ENABLED_PLANS = {"label", "manager", "enterprise"}
-BRANDING_ENABLED_PLANS = {"label", "partner", "enterprise"}
-SELF_SERVE_PAID_PLANS = {"label", "manager", "growth", "enterprise"}
+TEAM_ENABLED_PLANS = {"musician_pro", "label", "api_portal", "enterprise", "manager"}
+BRANDING_ENABLED_PLANS = {"musician_pro", "label", "api_portal", "enterprise"}
+SELF_SERVE_PAID_PLANS = PUBLIC_SELF_SERVE_PAID_PLANS | LEGACY_PAID_PLANS | {"enterprise"}
 TRIAL_OFFER_DAYS = 7
 TRIAL_REMINDER_DAYS = 2
 TRIAL_REMINDER_SCAN_INTERVAL_SECONDS = max(3600, int(os.environ.get("TRIAL_REMINDER_SCAN_INTERVAL_SECONDS", "21600") or 21600))
 PAID_SUBSCRIPTION_DAYS = 365
 PAID_PLAN_UPGRADE_ORDER = {
-    "manager": 0,
-    "growth": 1,
-    "label": 2,
-    "enterprise": 3,
+    "artist": 0,
+    "musician": 1,
+    "musician_pro": 2,
+    "label": 3,
+    "api_portal": 4,
+    "enterprise": 5,
+    "manager": 1,
+    "growth": 2,
 }
 BOARD_ACCESS_MIN_LEVEL = 8
 DEPT_HEAD_MIN_LEVEL = 7
@@ -15099,6 +15637,10 @@ def get_paid_plan_upgrade_rank(plan: Optional[str]) -> int:
     return PAID_PLAN_UPGRADE_ORDER.get(normalized, -1)
 
 
+def is_public_self_serve_paid_plan(plan: Optional[str]) -> bool:
+    return (plan or "").strip().lower() in PUBLIC_SELF_SERVE_PAID_PLANS
+
+
 def extract_stripe_object_id(value) -> Optional[str]:
     if isinstance(value, str):
         return value.strip() or None
@@ -15774,8 +16316,8 @@ async def send_trial_reminder_email_for_user(user: dict, *, days_left: int, forc
 
 async def grant_trial_offer_for_user(user: dict, admin: dict, *, plan: str, days: int = TRIAL_OFFER_DAYS) -> dict:
     normalized_plan = (plan or "").strip().lower()
-    if normalized_plan not in SELF_SERVE_PAID_PLANS:
-        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Artist+, Growth, or Label plans")
+    if normalized_plan not in PUBLIC_SELF_SERVE_PAID_PLANS:
+        raise HTTPException(status_code=400, detail="Trial offers can only be granted for Musician, Musician Pro, Label, or API Portal plans")
 
     current_subscription = await get_active_paid_subscription(user)
     if current_subscription:
@@ -15915,7 +16457,7 @@ def has_branding_access(user: dict) -> bool:
         return False
     if plan in SELF_SERVE_PAID_PLANS:
         return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == plan)
-    return True
+    return plan_has_custom_branding(plan)
 
 
 ADMIN_PANEL_ROLE_ACCESS = {
@@ -17765,32 +18307,14 @@ async def send_youtube_resolution_email_to_label(case_doc: dict) -> None:
 
 def get_plan_compliance_rules(plan: Optional[str]) -> dict:
     normalized = (plan or "artist").strip().lower()
-    if normalized == "partner":
-        return {
-            "royalty_split": 95,
-            "priority_upload_queue": True,
-            "multi_artist_profiles": False,
-            "custom_pline_cline": False,
-        }
-    if normalized == "manager":
-        return {
-            "royalty_split": 90,
-            "priority_upload_queue": False,
-            "multi_artist_profiles": True,
-            "custom_pline_cline": False,
-        }
-    if normalized == "label":
-        return {
-            "royalty_split": 100,
-            "priority_upload_queue": False,
-            "multi_artist_profiles": True,
-            "custom_pline_cline": True,
-        }
+    catalog = get_plan_catalog_entry(normalized)
     return {
-        "royalty_split": 90,
-        "priority_upload_queue": False,
-        "multi_artist_profiles": False,
-        "custom_pline_cline": False,
+        "royalty_split": catalog.get("royalty_split", 90),
+        "priority_upload_queue": normalized in {"partner", "api_portal", "enterprise"},
+        "multi_artist_profiles": get_plan_artist_limit(normalized) != 1,
+        "custom_pline_cline": plan_has_custom_branding(normalized),
+        "artist_limit": get_plan_artist_limit(normalized),
+        "distribution_target": catalog.get("distribution_target", "all_stores"),
     }
 
 
@@ -18092,6 +18616,10 @@ class SpotifyPreSaveStartCreate(BaseModel):
     email: EmailStr
 
 
+class SmartLinkRefreshRequest(BaseModel):
+    source_url: Optional[str] = Field(default=None, max_length=1000)
+
+
 class FixerRequestCreate(BaseModel):
     release_id: str
     platform: str
@@ -18269,6 +18797,9 @@ def serialize_release(release: dict) -> dict:
             "isrc": sanitize_display_code(track.get("isrc")),
             "audio_url": build_track_audio_url(serialized.get("id"), track.get("track_number") or index + 1)
             if track.get("audio_path")
+            else None,
+            "atmos_audio_url": build_track_atmos_url(serialized.get("id"), track.get("track_number") or index + 1)
+            if track.get("atmos_audio_path")
             else None,
         }
         for index, track in enumerate(serialized.get("tracks") or [])
@@ -21138,6 +21669,8 @@ async def create_checkout(request: Request):
     promo_code_input = (body.get("promo_code") or "").strip()
     application_id = (body.get("application_id") or "").strip()
     
+    if plan not in PUBLIC_SELF_SERVE_PAID_PLANS and plan != "enterprise":
+        raise HTTPException(status_code=400, detail="This plan is no longer available for new checkout")
     plan_config = get_paid_plan_config(plan)
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe not configured")
@@ -22281,52 +22814,26 @@ async def get_billing_summary(request: Request):
         else subscription_status
         if subscription_status in issue_states
         else "selected"
-        if selected_plan in {"manager", "growth", "label"} and not billing_user.get("has_paid_subscription")
+        if selected_plan in PUBLIC_SELF_SERVE_PAID_PLANS and not billing_user.get("has_paid_subscription")
         else "free"
     )
     account_plan = active_paid_plan or "artist"
     recommended_upgrades = []
-    if account_plan not in {"manager", "growth", "label"}:
-        recommended_upgrades.extend([
-            {
-                "plan": "manager",
-                "label": "Artist+",
-                "price": "$5/year",
-                "description": "Light convenience tools, saved defaults, and reusable templates.",
-            },
-            {
-                "plan": "growth",
-                "label": "Growth",
-                "price": "$7/year",
-                "description": "More analytics, daily stats, and stronger release control.",
-            },
-            {
-                "plan": "label",
-                "label": "Label",
-                "price": "$10/year",
-                "description": "100% royalties, custom branding, team management, and split tools.",
-            },
-        ])
-    elif account_plan == "manager":
-        recommended_upgrades.append({
-            "plan": "growth",
-            "label": "Growth",
-            "price": "$7/year",
-            "description": "More analytics, daily stats, and stronger release control.",
-        })
-        recommended_upgrades.append({
-            "plan": "label",
-            "label": "Label",
-            "price": "$10/year",
-            "description": "Unlock custom branding, withdrawals, and stronger label controls.",
-        })
-    elif account_plan == "growth":
-        recommended_upgrades.append({
-            "plan": "label",
-            "label": "Label",
-            "price": "$10/year",
-            "description": "Unlock custom branding, withdrawals, and stronger label controls.",
-        })
+    current_rank = get_paid_plan_upgrade_rank(account_plan)
+    for plan_key in ("musician", "musician_pro", "label", "api_portal"):
+        if get_paid_plan_upgrade_rank(plan_key) > current_rank:
+            catalog = PLAN_CATALOG[plan_key]
+            recommended_upgrades.append({
+                "plan": plan_key,
+                "label": catalog["display_name"],
+                "price": catalog["price"],
+                "description": {
+                    "musician": "All-store delivery with 100% royalties for one artist.",
+                    "musician_pro": "Five roster artists, custom label name, and all-store delivery.",
+                    "label": "Unlimited roster artists, custom label identity, and all-store delivery.",
+                    "api_portal": "Direct API keys and ingestion rails for technical teams.",
+                }[plan_key],
+            })
 
     paid_transactions = [item for item in transactions if item.get("payment_status") == "paid"]
     latest_paid_transaction = next(
@@ -22650,7 +23157,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
 
     target_plan = (payload.plan or "").strip().lower()
-    if target_plan not in SELF_SERVE_PAID_PLANS:
+    if target_plan not in PUBLIC_SELF_SERVE_PAID_PLANS:
         raise HTTPException(status_code=400, detail="Unsupported subscription plan")
 
     billing_user, _billing_owner_id = await get_billing_target_user(user)
@@ -23006,11 +23513,14 @@ async def stripe_webhook(request: Request):
 @api_router.post("/onboarding/plan")
 async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
-    # Artist and Label can be selected during onboarding. Other plans flow through pricing.
-    if plan_data.plan not in ["artist", "label"]:
-        raise HTTPException(status_code=400, detail="Invalid onboarding plan. Use the pricing page for Partner, Artist+, Growth, Label, or Enterprise.")
-    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": plan_data.plan}})
-    return {"message": "Plan selected", "plan": plan_data.plan}
+    normalized_plan = (plan_data.plan or "").strip().lower()
+    if normalized_plan != "artist":
+        if normalized_plan not in PUBLIC_SELF_SERVE_PAID_PLANS and normalized_plan != "enterprise":
+            raise HTTPException(status_code=400, detail="Invalid onboarding plan. Use the pricing page for paid plans.")
+        if not (user.get("has_paid_subscription") and user.get("active_paid_plan") == normalized_plan):
+            raise HTTPException(status_code=400, detail="Please complete checkout before selecting this paid plan.")
+    await db.users.update_one({"_id": ObjectId(user["_id"])}, {"$set": {"plan": normalized_plan}})
+    return {"message": "Plan selected", "plan": normalized_plan}
 
 @api_router.post("/onboarding/profile")
 async def set_profile(profile_data: OnboardingProfile, request: Request):
@@ -23043,7 +23553,7 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
     update_data = {key: value for key, value in update_data.items() if value}
     can_manage_label_branding = has_branding_access(user)
     restricted_label_change_requested = False
-    restricted_label_change_detail = "Only partner, label, and enterprise users can set a custom label name"
+    restricted_label_change_detail = "Only Musician Pro, Label, API Portal, and Enterprise users can set a custom label name"
 
     if "label_name" in update_data and not can_manage_label_branding:
         normalized_requested_label = update_data["label_name"].strip()
@@ -23738,6 +24248,8 @@ async def create_release_for_user(
         "video_distribution_amount_total": None,
         "video_distribution_currency": None,
         "video_distribution_price_id": None,
+        "distribution_target": plan_rules.get("distribution_target") or "all_stores",
+        "limited_distribution_stores": LIMITED_DISTRIBUTION_STORES if plan_rules.get("distribution_target") == "limited" else [],
         "admin_priority": get_release_queue_priority_for_user(user),
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
@@ -24088,6 +24600,36 @@ async def get_release_campaign_kit(release_id: str, request: Request):
     return build_release_campaign_kit(serialize_release(release))
 
 
+@api_router.post("/releases/{release_id}/smart-links/refresh")
+async def refresh_release_smart_links(release_id: str, payload: SmartLinkRefreshRequest, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot refresh smart links")
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    source_url = (payload.source_url or "").strip() or None
+    if source_url and not (is_supported_external_url(source_url) or source_url.startswith(("spotify:", "music:"))):
+        raise HTTPException(status_code=400, detail="Source URL must be a Spotify, Apple Music, YouTube, or other DSP URL")
+
+    try:
+        result = await refresh_release_smart_links_from_odesli(release, source_url=source_url)
+    except requests.HTTPError as exc:
+        logger.warning("Odesli smart link refresh failed for %s: %s", release_id, exc)
+        raise HTTPException(status_code=502, detail="Smart-link lookup provider returned an error")
+    except requests.RequestException as exc:
+        logger.warning("Odesli smart link refresh unavailable for %s: %s", release_id, exc)
+        raise HTTPException(status_code=503, detail="Smart-link lookup provider is unavailable")
+
+    updated = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    return {
+        **result,
+        "release": serialize_release(updated or release),
+    }
+
+
 @api_router.post("/releases/{release_id}/comments")
 async def create_release_comment(release_id: str, payload: ReleaseCommentCreate, request: Request):
     user = await get_current_user(request)
@@ -24329,7 +24871,7 @@ async def get_public_release_link(release_ref: str):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if release.get("status") not in {"approved", "distributed", "takedown_requested"}:
+    if release.get("status") not in {"approved", "pending_distribution", "distributed", "takedown_requested"}:
         raise HTTPException(status_code=404, detail="Release not available")
     return serialize_public_release(release)
 
@@ -24341,6 +24883,44 @@ async def get_public_pre_save_release(release_ref: str):
         raise HTTPException(status_code=404, detail="Release not found")
 
     return serialize_public_release(release)
+
+
+@api_router.get("/public/releases/{release_ref}/platform/{platform}")
+async def redirect_public_release_platform(release_ref: str, platform: str, request: Request):
+    release = await get_release_by_ref(release_ref)
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if release.get("status") not in {"distributed", "takedown_requested"}:
+        raise HTTPException(status_code=404, detail="Release not available")
+    if not is_release_live_by_date(release.get("release_date")):
+        raise HTTPException(status_code=404, detail="Release not available")
+
+    platform_key = normalize_platform_key(platform)
+    destination_url = build_platform_links(release).get(platform_key)
+    if not destination_url:
+        raise HTTPException(status_code=404, detail="Platform link not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        await db.smart_link_clicks.insert_one({
+            "id": str(uuid.uuid4()),
+            "release_id": release.get("id"),
+            "release_ref": release_ref,
+            "platform": platform_key,
+            "destination_url": destination_url,
+            "referrer": request.headers.get("referer"),
+            "user_agent": request.headers.get("user-agent"),
+            "forwarded_for": request.headers.get("x-forwarded-for"),
+            "created_at": now,
+        })
+    except Exception as exc:
+        logger.warning("Failed to log smart-link click for %s/%s: %s", release_ref, platform_key, exc)
+
+    return Response(status_code=302, headers={
+        "Location": destination_url,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+    })
 
 
 @api_router.get("/public/releases/{release_id}/stream")
@@ -25005,7 +25585,7 @@ async def subscribe_to_public_artist_profile(artist_ref: str, payload: ArtistPro
 async def get_enterprise_artists(request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
     artists = await db.artist_profiles.find(
         get_artist_profile_scope_query(user),
@@ -25120,13 +25700,17 @@ async def get_enterprise_catalog(request: Request):
 async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
     name = artist_data.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Artist name is required")
 
     key = normalize_artist_library_key(name)
+    existing = await db.artist_profiles.find_one({"$and": [{"key": key}, get_artist_profile_scope_query(user)]})
+    if existing:
+        raise HTTPException(status_code=400, detail="An artist profile with this name already exists")
+    await enforce_artist_roster_limit(user, additional_count=1)
     public_slug = await ensure_unique_artist_slug(build_artist_profile_slug(name, key))
 
     now = datetime.now(timezone.utc).isoformat()
@@ -25170,7 +25754,7 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
 async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpdate, request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
     existing = await db.artist_profiles.find_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]})
     if not existing:
@@ -25230,7 +25814,7 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
 async def import_enterprise_artists(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
     filename = (file.filename or "").lower()
     if not filename.endswith(".csv"):
@@ -25280,6 +25864,7 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
             await db.artist_profiles.update_one({"id": existing["id"]}, {"$set": doc})
             updated += 1
         else:
+            await enforce_artist_roster_limit(user, additional_count=1)
             doc.update({
                 "id": str(uuid.uuid4()),
                 "owner_user_id": get_artist_profile_owner_id(user),
@@ -25302,7 +25887,7 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
 async def delete_enterprise_artist(artist_id: str, request: Request):
     user = await get_current_user(request)
     if not has_artist_roster_access(user):
-        raise HTTPException(status_code=403, detail="Artist roster is only available on Artist+, Label, and Enterprise plans")
+        raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
     result = await db.artist_profiles.delete_one({"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]})
     if result.deleted_count == 0:
@@ -25608,6 +26193,24 @@ async def submit_release(release_id: str, request: Request, background_tasks: Ba
             raise HTTPException(status_code=400, detail="Artwork must be uploaded before submission")
         if tracks and any(not track.get("audio_path") for track in tracks):
             raise HTTPException(status_code=400, detail="Every track must have an uploaded audio file before submission")
+        for index, track in enumerate(tracks):
+            if not isinstance(track, dict) or not track.get("dolby_atmos_enabled"):
+                continue
+            track_label = f"Track {index + 1}"
+            stereo_isrc = sanitize_export_code(track.get("isrc") or "")
+            atmos_isrc = sanitize_export_code(track.get("atmos_secondary_isrc") or "")
+            if not atmos_isrc:
+                raise HTTPException(status_code=400, detail=f"{track_label} needs a secondary ISRC for Dolby Atmos")
+            if stereo_isrc and atmos_isrc == stereo_isrc:
+                raise HTTPException(status_code=400, detail=f"{track_label} Dolby Atmos secondary ISRC must be different from the stereo ISRC")
+            if not track.get("atmos_source_certified"):
+                raise HTTPException(status_code=400, detail=f"{track_label} needs Dolby Atmos source certification")
+            if not track.get("atmos_sync_confirmed"):
+                raise HTTPException(status_code=400, detail=f"{track_label} needs Dolby Atmos sync confirmation")
+            if not track.get("atmos_audio_path"):
+                raise HTTPException(status_code=400, detail=f"{track_label} needs an uploaded Dolby Atmos ADM BWF file")
+            if (track.get("atmos_qc_status") or "").strip().lower() != "passed":
+                raise HTTPException(status_code=400, detail=f"{track_label} Dolby Atmos QC must pass before submission")
     
     now = datetime.now(timezone.utc).isoformat()
     next_status = "owner_review" if release.get("owner_approval_required") else "pending"
@@ -26174,6 +26777,123 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
     except Exception as exc:
         logger.exception("Track upload failed for release %s track %s", release_id, track_number)
         raise HTTPException(status_code=500, detail=f"Track upload failed: {exc}")
+
+
+@api_router.get("/releases/{release_id}/tracks/{track_number}/atmos")
+async def download_track_atmos_audio(release_id: str, track_number: int, request: Request):
+    user = await get_current_user(request)
+    release = await db.releases.find_one({"id": release_id})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied")
+    tracks = release.get("tracks") or []
+    if not isinstance(tracks, list) or track_number < 1 or track_number > len(tracks):
+        raise HTTPException(status_code=404, detail="Track not found")
+    track = tracks[track_number - 1] if isinstance(tracks[track_number - 1], dict) else {}
+    stored_path = resolve_track_atmos_path(release_id, track)
+    path = Path(stored_path) if stored_path else None
+    if not path or not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Track Atmos file not found")
+    return FileResponse(
+        path,
+        media_type=media_type_for_upload_path(path),
+        filename=track.get("atmos_original_filename") or path.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@api_router.post("/releases/{release_id}/tracks/{track_number}/atmos")
+async def upload_track_atmos_audio(release_id: str, track_number: int, request: Request, file: UploadFile = File(...)):
+    try:
+        user = await get_current_user(request)
+        require_non_viewer(user, "Viewer accounts cannot upload Dolby Atmos audio")
+        release = await db.releases.find_one({"id": release_id})
+        if not release:
+            raise HTTPException(status_code=404, detail="Release not found")
+        if not can_access_release(user, release):
+            raise HTTPException(status_code=403, detail="Access denied")
+        tracks = release.get("tracks") or []
+        if not isinstance(tracks, list):
+            raise HTTPException(status_code=400, detail="Release track list is invalid")
+        if track_number < 1 or track_number > len(tracks):
+            raise HTTPException(status_code=404, detail="Track not found")
+        track_entry = tracks[track_number - 1]
+        if not isinstance(track_entry, dict):
+            raise HTTPException(status_code=400, detail=f"Track {track_number} is invalid")
+        if not track_entry.get("dolby_atmos_enabled"):
+            raise HTTPException(status_code=400, detail="Enable Dolby Atmos for this track before uploading an Atmos file")
+        secondary_isrc = sanitize_export_code(track_entry.get("atmos_secondary_isrc") or "")
+        stereo_isrc = sanitize_export_code(track_entry.get("isrc") or "")
+        if not secondary_isrc:
+            raise HTTPException(status_code=400, detail="A secondary ISRC is required for Dolby Atmos")
+        if stereo_isrc and secondary_isrc == stereo_isrc:
+            raise HTTPException(status_code=400, detail="The Dolby Atmos secondary ISRC must be different from the stereo ISRC")
+        if not track_entry.get("atmos_source_certified") or not track_entry.get("atmos_sync_confirmed"):
+            raise HTTPException(status_code=400, detail="Confirm the Atmos source and sync requirements before uploading")
+
+        extension = validate_upload_file(
+            file,
+            allowed_extensions={"wav"},
+            max_bytes=2 * 1024 * 1024 * 1024,
+            label="Dolby Atmos file",
+        )
+
+        path = get_track_atmos_file_path(release_id, track_number, extension)
+        temp_path = path.with_name(f"{path.name}.part")
+        try:
+            bytes_written = await stream_upload_file_to_path(
+                file,
+                temp_path,
+                max_bytes=2 * 1024 * 1024 * 1024,
+                chunk_size=UPLOAD_STREAM_CHUNK_SIZE_BYTES,
+                size_error_detail="Dolby Atmos file exceeds the 2GB upload limit",
+                extension=extension,
+                label="Dolby Atmos file",
+            )
+            os.replace(temp_path, path)
+        except Exception:
+            remove_file_if_exists(temp_path)
+            raise
+        for candidate in get_track_atmos_file_candidates(release_id, track_number):
+            if candidate != path:
+                remove_file_if_exists(candidate)
+
+        stored_path = str(path)
+        stereo_path = resolve_track_audio_path(release_id, track_entry)
+        qc_result = await run_dolby_atmos_preflight_check(stored_path, stereo_path)
+        uploaded_at = datetime.now(timezone.utc).isoformat()
+        track_entry["atmos_audio_path"] = stored_path
+        track_entry["atmos_audio_url"] = build_track_atmos_url(release_id, track_number)
+        track_entry["atmos_audio_uploaded"] = True
+        track_entry["atmos_original_filename"] = file.filename
+        track_entry["atmos_size_bytes"] = bytes_written
+        track_entry["atmos_uploaded_at"] = uploaded_at
+        track_entry["atmos_qc_status"] = "passed" if qc_result.get("passed") else "failed"
+        track_entry["atmos_qc_details"] = qc_result
+
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "tracks": tracks,
+                "updated_at": uploaded_at,
+            }}
+        )
+        if release.get("edit_baseline_snapshot"):
+            await sync_release_edit_change_summary(release_id)
+
+        return {
+            "message": "Dolby Atmos file uploaded and checked",
+            "path": stored_path,
+            "url": build_track_atmos_url(release_id, track_number),
+            "qc_status": track_entry["atmos_qc_status"],
+            "qc_details": qc_result,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Atmos upload failed for release %s track %s", release_id, track_number)
+        raise HTTPException(status_code=500, detail=f"Dolby Atmos upload failed: {exc}")
 
 
 @api_router.post("/mobile/releases/{release_id}/tracks/{track_number}/audio")
@@ -35507,7 +36227,7 @@ async def update_user(user_id: str, request: Request):
         raise HTTPException(status_code=404, detail="User not found")
     require_safe_admin_user_update(admin, target, user_id, body)
     
-    allowed_plans = ["artist", "partner", "manager", "growth", "label", "enterprise"]
+    allowed_plans = ["artist", "musician", "musician_pro", "label", "api_portal", "enterprise", "partner", "manager", "growth"]
     allowed_roles = [
         "label_owner", "label_manager", "artist", "viewer",
         "owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "cfo", "cro", "cco",
@@ -40474,7 +41194,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and delivery windows. Partner plan: faster queue priority for approved releases. Artist+, Growth, Label, and Enterprise plans: priority operations support with the fastest internal turnaround. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, Musician Pro, Label, API Portal, and Enterprise plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",

@@ -18,7 +18,7 @@ const agreementSections = [
   },
   {
     title: '3. TIERS AND COMPENSATION',
-    body: 'a. Plans:\n- Artist ($0): 90% royalties.\n- Partner (Apply): 95% royalties.\n- Artist+ ($5): 90% royalties + light convenience tools.\n- Growth ($7): more analytics and release control.\n- Label ($10): 100% royalties + custom branding.\n\nb. Payment Terms: We pay 100% of what we receive from stores, minus your plan\'s respective split and third-party processing fees.\n\nc. Tax Compliance: No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified. Royalties will be held in escrow until compliance is met.',
+    body: 'a. Plans:\n- Artist ($0/year): 90% royalties, 1 artist, The Record Base label line, limited Spotify/Apple Music/YouTube delivery.\n- Musician ($10.99/year): 100% royalties, 1 artist, The Record Base label line, all-store delivery.\n- Musician Pro ($25.99/year): 100% royalties, 5 artists, custom label name, all-store delivery.\n- Label ($30.99/year): 100% royalties, unlimited artists, custom label name, all-store delivery.\n- API Portal ($30.99/month): 100% royalties, 5 artists, 1 primary label node, API keys and ingestion rails.\n- Enterprise ($100/month): 100% royalties, unlimited artists, full white-label matrix, private portal, and dedicated queue.\n\nb. Payment Terms: We pay 100% of what we receive from stores, minus your plan\'s respective split and third-party processing fees.\n\nc. Tax Compliance: No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified. Royalties will be held in escrow until compliance is met.',
   },
   {
     title: '4. WARRANTIES AND INDEMNIFICATION (THE “SHIELD”)',

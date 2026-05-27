@@ -101,6 +101,9 @@ export default function SmartLinkPage() {
   };
 
   const marketing = release?.marketing_settings || {};
+  const platformLinks = release?.platform_links || {};
+  const platformRedirects = release?.platform_redirects || {};
+  const getPlatformHref = (platform, fallbackUrl) => platformRedirects[platform] || fallbackUrl;
   const accentColor = marketing.accent_color || '#0070f3';
   const themeKey = marketing.theme_key || 'midnight';
   const backgroundClass = themeKey === 'sunset'
@@ -155,12 +158,12 @@ export default function SmartLinkPage() {
               </a>
             )}
             {release.spotify_release_url && (
-              <a href={release.spotify_release_url} target="_blank" rel="noreferrer">
+              <a href={getPlatformHref('spotify', release.spotify_release_url)} target="_blank" rel="noreferrer">
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Spotify</Button>
               </a>
             )}
             {release.apple_music_release_url && (
-              <a href={release.apple_music_release_url} target="_blank" rel="noreferrer">
+              <a href={getPlatformHref('apple_music', release.apple_music_release_url)} target="_blank" rel="noreferrer">
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Apple Music</Button>
               </a>
             )}
@@ -183,14 +186,14 @@ export default function SmartLinkPage() {
             </p>
           )}
 
-          {Object.entries(release.platform_links || {}).length > 0 && (
+          {Object.entries(platformLinks).length > 0 && (
             <div className="mt-8 text-left">
               <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3 text-center">More Platforms</p>
               <div className="grid sm:grid-cols-2 gap-3">
-                {Object.entries(release.platform_links || {}).map(([platform, url]) => (
+                {Object.entries(platformLinks).map(([platform, url]) => (
                   <a
                     key={platform}
-                    href={url}
+                    href={getPlatformHref(platform, url)}
                     target="_blank"
                     rel="noreferrer"
                     className="rounded-xl border border-white/10 bg-surface-elevated px-4 py-3 text-sm text-gray-200 hover:border-[#0070f3]/40 hover:text-white flex items-center justify-between"
