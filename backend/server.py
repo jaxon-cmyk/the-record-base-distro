@@ -37,6 +37,7 @@ import hmac
 import shutil
 import traceback
 import tempfile
+import time
 import requests
 import resend
 import stripe
@@ -1232,6 +1233,24 @@ def has_enterprise_portal_access(user: dict) -> bool:
     ):
         return True
     return bool(user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"))
+
+
+def has_api_portal_access(user: dict) -> bool:
+    if user.get("role") in INTERNAL_ROLES:
+        return True
+    if user_has_explicit_enterprise_access(user):
+        return True
+    plan = get_user_plan(user)
+    if plan != "api_portal":
+        return False
+    if plan in SELF_SERVE_PAID_PLANS:
+        return bool(user.get("has_paid_subscription") and user.get("active_paid_plan") == "api_portal")
+    return True
+
+
+def require_api_portal_access(user: dict) -> None:
+    if not has_api_portal_access(user):
+        raise HTTPException(status_code=403, detail="API Portal access is required")
 
 
 def user_has_explicit_enterprise_access(user: Optional[dict]) -> bool:
@@ -20682,6 +20701,7 @@ async def resolve_developer_api_user(api_key: dict) -> dict:
     user["compliance_status"] = get_compliance_status(user)
     user["agreement_version_accepted"] = get_agreement_version_accepted(user)
     user.update(get_user_power_context(user))
+    require_api_portal_access(user)
     user["developer_api_context"] = True
     if user.get("role") in INTERNAL_ROLES:
         user["developer_api_original_role"] = user.get("role")
@@ -20708,6 +20728,46 @@ def serialize_developer_api_key(api_key: dict) -> dict:
     serialized.pop("_id", None)
     serialized.pop("key_hash", None)
     return serialized
+
+
+def serialize_developer_api_usage_event(event: dict) -> dict:
+    serialized = dict(event or {})
+    serialized.pop("_id", None)
+    return serialized
+
+
+async def record_developer_api_usage_event(
+    *,
+    request: Request,
+    status_code: int,
+    latency_ms: int,
+    error: Optional[str] = None,
+) -> None:
+    api_key = getattr(request.state, "developer_api_key", None)
+    if not api_key:
+        return
+    path = request.url.path
+    if path.startswith("/api"):
+        path = path[4:] or "/"
+    status = int(status_code or 0)
+    event = {
+        "id": str(uuid.uuid4()),
+        "api_key_id": api_key.get("id"),
+        "key_prefix": api_key.get("prefix"),
+        "user_id": str(api_key.get("user_id") or ""),
+        "contact_email": (api_key.get("contact_email") or "").strip().lower() or None,
+        "method": request.method.upper(),
+        "path": path,
+        "status_code": status,
+        "success": 200 <= status < 400,
+        "error": str(error or "")[:240] or None,
+        "latency_ms": max(0, int(latency_ms or 0)),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        await db.developer_api_usage_events.insert_one(event)
+    except Exception:
+        logger.exception("Failed to record developer API usage event")
 
 
 class CareerListingCreate(BaseModel):
@@ -21041,6 +21101,33 @@ async def maintenance_mode_middleware(request: Request, call_next):
             },
         )
     return await call_next(request)
+
+
+@app.middleware("http")
+async def developer_api_usage_middleware(request: Request, call_next):
+    if not request.url.path.startswith("/api/v1/"):
+        return await call_next(request)
+
+    started_at = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        latency_ms = int((time.perf_counter() - started_at) * 1000)
+        await record_developer_api_usage_event(
+            request=request,
+            status_code=500,
+            latency_ms=latency_ms,
+            error=exc.__class__.__name__,
+        )
+        raise
+
+    latency_ms = int((time.perf_counter() - started_at) * 1000)
+    await record_developer_api_usage_event(
+        request=request,
+        status_code=response.status_code,
+        latency_ms=latency_ms,
+    )
+    return response
 
 # Auth routes
 @api_router.post("/auth/register")
@@ -23710,6 +23797,23 @@ async def get_my_developer_account(request: Request):
     user = await get_current_user(request)
     user_id = str(user.get("_id") or "")
     user_email = (user.get("email") or "").strip().lower()
+    can_access_portal = has_api_portal_access(user)
+    if not can_access_portal:
+        return {
+            "account": {
+                "user_id": user_id,
+                "email": user_email,
+                "name": user.get("name") or user.get("artist_name") or user_email,
+            },
+            "applications": [],
+            "api_keys": [],
+            "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
+            "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
+            "can_create_api_keys": False,
+            "api_portal_access": False,
+            "upgrade_required": True,
+            "upgrade_message": "API Portal access is required to create and manage developer API keys.",
+        }
     ownership_query = {
         "$or": [
             {"user_id": user_id},
@@ -23728,12 +23832,16 @@ async def get_my_developer_account(request: Request):
         "api_keys": [serialize_developer_api_key(key) for key in keys],
         "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
         "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
+        "can_create_api_keys": True,
+        "api_portal_access": True,
+        "upgrade_required": False,
     }
 
 
 @api_router.post("/developer/keys")
 async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: Request):
     user = await get_current_user(request)
+    require_api_portal_access(user)
     user_id = str(user.get("_id") or "")
     user_email = (user.get("email") or "").strip().lower()
     if not user_id or not user_email:
@@ -23807,6 +23915,88 @@ async def revoke_my_developer_api_key(key_id: str, payload: DeveloperApiKeyRevok
     )
     updated = await db.developer_api_keys.find_one({"id": key_id}, {"_id": 0, "key_hash": 0})
     return {"message": "Developer API key deleted", "api_key": serialize_developer_api_key(updated)}
+
+
+@api_router.get("/api-portal/summary")
+async def get_api_portal_summary(request: Request):
+    user = await get_current_user(request)
+    require_api_portal_access(user)
+
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    ownership_query = {
+        "$or": [
+            {"user_id": user_id},
+            {"contact_email": user_email},
+        ]
+    }
+
+    keys = await db.developer_api_keys.find(ownership_query, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(100)
+    key_ids = [key.get("id") for key in keys if key.get("id")]
+    usage_query = {"api_key_id": {"$in": key_ids}} if key_ids else ownership_query
+    total_requests = await db.developer_api_usage_events.count_documents(usage_query)
+    error_requests = await db.developer_api_usage_events.count_documents({**usage_query, "success": False})
+    recent_usage_events = await db.developer_api_usage_events.find(
+        usage_query,
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(50)
+
+    releases = await db.releases.find(
+        add_release_catalog_visibility_filter(get_release_scope_query(user)),
+        {"_id": 0},
+    ).sort("updated_at", -1).to_list(500)
+    serialized_releases = [serialize_release(release) for release in releases]
+
+    status_counts = {}
+    distributed_releases = 0
+    pending_releases = 0
+    action_needed_releases = 0
+    track_count = 0
+    for release in serialized_releases:
+        status = (release.get("status") or "unknown").strip().lower()
+        status_counts[status] = status_counts.get(status, 0) + 1
+        track_count += len(release.get("tracks") or [])
+        if status in {"distributed", "pending_distribution"} or release.get("is_exported"):
+            distributed_releases += 1
+        if status in {"draft", "owner_review", "pending", "processing", "pending_distribution"}:
+            pending_releases += 1
+        if status in {"draft", "owner_review", "rejected", "store_rejected"}:
+            action_needed_releases += 1
+
+    active_keys = [key for key in keys if (key.get("status") or "active").strip().lower() == "active"]
+    return {
+        "account": {
+            "user_id": user_id,
+            "email": user_email,
+            "name": user.get("name") or user.get("artist_name") or user_email,
+            "plan": get_user_plan(user) or "artist",
+        },
+        "access": {
+            "api_portal": True,
+            "can_create_api_keys": True,
+        },
+        "api_keys": [serialize_developer_api_key(key) for key in keys],
+        "allowed_scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
+        "default_scopes": list(DEVELOPER_API_DEFAULT_SCOPES),
+        "usage_summary": {
+            "total_requests": total_requests,
+            "error_requests": error_requests,
+            "success_requests": max(0, total_requests - error_requests),
+            "error_rate": round((error_requests / total_requests) if total_requests else 0, 4),
+            "active_keys": len(active_keys),
+            "total_keys": len(keys),
+        },
+        "recent_usage_events": [serialize_developer_api_usage_event(event) for event in recent_usage_events],
+        "release_summary": {
+            "total_releases": len(serialized_releases),
+            "distributed_releases": distributed_releases,
+            "pending_releases": pending_releases,
+            "action_needed_releases": action_needed_releases,
+            "track_count": track_count,
+            "status_counts": status_counts,
+        },
+        "releases": serialized_releases,
+    }
 
 
 # Careers
@@ -41269,6 +41459,9 @@ async def startup():
     await db.password_resets.create_index("token_hash")
     await db.releases.create_index("user_id")
     await db.releases.create_index("status")
+    await db.developer_api_usage_events.create_index("api_key_id")
+    await db.developer_api_usage_events.create_index("user_id")
+    await db.developer_api_usage_events.create_index("created_at")
     await db.artist_awards.create_index([("award_key", 1), ("user_id", 1), ("release_id", 1)])
     await db.artist_awards.create_index([("award_key", 1), ("user_id", 1)])
     await db.help_articles.create_index("slug", unique=True)

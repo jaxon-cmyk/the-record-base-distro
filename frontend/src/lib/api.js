@@ -167,6 +167,12 @@ export const developerAPI = {
   revokeKey: (keyId, data = {}) => api.post(`/developer/keys/${keyId}/revoke`, data),
 };
 
+export const apiPortalAPI = {
+  getSummary: () => api.get('/api-portal/summary'),
+  createKey: (data) => api.post('/developer/keys', data),
+  revokeKey: (keyId, data = {}) => api.post(`/developer/keys/${keyId}/revoke`, data),
+};
+
 export const planInquiryAPI = {
   create: (data) => api.post('/plans/inquiries', data),
   getAll: () => api.get('/plans/inquiries'),

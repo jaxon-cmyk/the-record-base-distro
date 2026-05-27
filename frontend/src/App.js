@@ -67,6 +67,7 @@ import OnboardingEnterprise from "./pages/onboarding/Enterprise";
 
 // Portal Pages
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+const ApiPortal = lazy(() => import("./pages/ApiPortal"));
 const Upload = lazy(() => import("./pages/Upload"));
 const Music = lazy(() => import("./pages/Music"));
 import VevoDashboard from "./pages/Videos";
@@ -493,6 +494,11 @@ function App() {
           <Route path="/dashboard" element={
             <ProtectedRoute>
               <Dashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/api-portal" element={
+            <ProtectedRoute>
+              <ApiPortal />
             </ProtectedRoute>
           } />
           <Route path="/upload" element={

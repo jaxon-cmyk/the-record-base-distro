@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Code2, Copy, KeyRound, LockKeyhole, RefreshCw, Server, ShieldCheck } from 'lucide-react';
 import { PublicPageShell } from '../components/PublicPageShell';
 import { Button } from '../components/ui/button';
@@ -8,6 +8,7 @@ import { developerAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
+import { hasApiPortalAccess } from '../lib/entitlements';
 
 const scopeOptions = [
   ['account:read', 'Account profile'],
@@ -328,8 +329,38 @@ export default function Developer() {
     ]),
   });
 
+  if (user && user !== false && hasApiPortalAccess(user)) {
+    return <Navigate to="/api-portal" replace />;
+  }
+
   if (user && user !== false) {
-    return <DeveloperPortal user={user} />;
+    return (
+      <PublicPageShell
+        eyebrow="Developer program"
+        title={<>API Portal access unlocks self-serve API keys.</>}
+        description="Upgrade to API Portal or Enterprise to generate scoped keys, review API activity, and monitor your ingested catalog from the API Portal dashboard."
+        primaryCta={{ to: '/pricing', label: 'View Pricing' }}
+        secondaryCta={{ to: '/api-docs', label: 'View API Docs' }}
+        navLinks={[
+          { to: '/api-docs', label: 'API Docs' },
+          { to: '/pricing', label: 'Pricing' },
+          { to: '/dashboard', label: 'Dashboard' },
+        ]}
+        heroAside={<DeveloperPreview />}
+      >
+        <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="rounded-3xl border border-white/10 bg-surface p-6">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-500/15">
+              <KeyRound className="h-6 w-6 text-cyan-200" />
+            </div>
+            <h2 className="mt-6 font-unbounded text-2xl text-white">Your current plan does not include API Portal keys.</h2>
+            <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400">
+              The API docs stay public, but key generation and usage monitoring are gated to API Portal and Enterprise accounts.
+            </p>
+          </div>
+        </section>
+      </PublicPageShell>
+    );
   }
 
   return (

@@ -103,6 +103,15 @@ export function hasEnterprisePortalAccess(user) {
   return explicitEnterprise || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
 }
 
+export function hasApiPortalAccess(user) {
+  if (INTERNAL_ROLES.has(user?.role)) return true;
+  const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
+    .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
+  if (explicitEnterprise || user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
+  const plan = getEffectivePlan(user);
+  return Boolean(plan === 'api_portal' && user?.has_paid_subscription && user?.active_paid_plan === 'api_portal');
+}
+
 export function hasFreeArtistWebsiteAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
   if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
