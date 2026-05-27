@@ -12,6 +12,7 @@ import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { CalendarIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import { paymentsAPI } from '../lib/api';
+import { PUBLIC_PAID_PLANS } from '../lib/entitlements';
 
 export default function Signup() {
   const location = useLocation();
@@ -21,7 +22,7 @@ export default function Signup() {
   const initialPlan = location.state?.plan || '';
   const redirectFrom = location.state?.from;
   const redirectPath = redirectFrom?.pathname;
-  const paidPlans = new Set(['label', 'manager', 'growth']);
+  const paidPlans = new Set(PUBLIC_PAID_PLANS);
   
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -101,7 +102,7 @@ export default function Signup() {
         dob,
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
-        agreement_version: 'master_agreement_v4',
+        agreement_version: 'master_agreement_v5',
       });
       let nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       if (inviteId) {

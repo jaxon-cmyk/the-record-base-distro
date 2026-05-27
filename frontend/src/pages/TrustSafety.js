@@ -29,5 +29,5 @@ const defaultPage = {
 };
 
 export default function TrustSafety() {
-  return <LegalPage slug="trust" defaultPage={defaultPage} metaTitle="Trust & Safety | The Record Base" icon={ShieldCheck} />;
+  return <LegalPage slug="trust" defaultPage={defaultPage} metaTitle="Trust & Safety | The Record Base" icon={ShieldCheck} forceStatic />;
 }

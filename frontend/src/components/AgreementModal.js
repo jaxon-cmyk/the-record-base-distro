@@ -3,9 +3,18 @@ import { Shield, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { userAPI } from '../lib/api';
 import { Button } from './ui/button';
+import { PLAN_CATALOG } from '../lib/entitlements';
 
-const CURRENT_AGREEMENT_VERSION = 4;
-const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 4.0 - Effective May 20, 2026';
+const CURRENT_AGREEMENT_VERSION = 5;
+const CURRENT_AGREEMENT_LAST_UPDATED = 'Version 5.0 - Effective May 27, 2026';
+const planSummary = [
+  `- ${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube delivery.`,
+  `- ${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
+  `- ${PLAN_CATALOG.musician_pro.label} (${PLAN_CATALOG.musician_pro.price}): 100% royalties, 5 artists, custom label name, all-store delivery.`,
+  `- ${PLAN_CATALOG.label.label} (${PLAN_CATALOG.label.price}): 100% royalties, unlimited artists, custom label name, all-store delivery.`,
+  `- ${PLAN_CATALOG.api_portal.label} (${PLAN_CATALOG.api_portal.price}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.`,
+  `- ${PLAN_CATALOG.enterprise.label} (${PLAN_CATALOG.enterprise.price}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.`,
+].join('\n');
 
 const agreementSections = [
   {
@@ -18,7 +27,7 @@ const agreementSections = [
   },
   {
     title: '3. TIERS AND COMPENSATION',
-    body: 'a. Plans:\n- Artist ($0/year): 90% royalties, 1 artist, The Record Base label line, limited Spotify/Apple Music/YouTube delivery.\n- Musician ($10.99/year): 100% royalties, 1 artist, The Record Base label line, all-store delivery.\n- Musician Pro ($25.99/year): 100% royalties, 5 artists, custom label name, all-store delivery.\n- Label ($30.99/year): 100% royalties, unlimited artists, custom label name, all-store delivery.\n- API Portal ($30.99/month): 100% royalties, 5 artists, 1 primary label node, API keys and ingestion rails.\n- Enterprise ($100/month): 100% royalties, unlimited artists, full white-label matrix, private portal, and dedicated queue.\n\nb. Payment Terms: We pay 100% of what we receive from stores, minus your plan\'s respective split and third-party processing fees.\n\nc. Tax Compliance: No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified. Royalties will be held in escrow until compliance is met.',
+    body: `a. Plans:\n${planSummary}\n\nb. Payment Terms: Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from amounts actually received and cleared from stores, minus third-party processing fees and any deductions required by law, payment processors, DSPs, or rights holders.\n\nc. Subscriptions: Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. Enterprise requires approval before checkout. Grandfathered Partner, Artist+, and Growth plans are legacy access types and are not available for new public checkout unless separately approved in writing.\n\nd. Tax Compliance: No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified. Royalties will be held in escrow until compliance is met.`,
   },
   {
     title: '4. WARRANTIES AND INDEMNIFICATION (THE “SHIELD”)',

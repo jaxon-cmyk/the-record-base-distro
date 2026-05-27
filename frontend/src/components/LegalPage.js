@@ -18,9 +18,10 @@ export function LegalPage({
   defaultPage,
   metaTitle,
   icon: Icon,
+  forceStatic = false,
 }) {
   const [page, setPage] = useState(defaultPage);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!forceStatic);
 
   useDocumentMeta({ title: metaTitle });
 
@@ -28,6 +29,12 @@ export function LegalPage({
     let active = true;
 
     const loadPage = async () => {
+      if (forceStatic) {
+        setPage(defaultPage);
+        setLoading(false);
+        return;
+      }
+
       try {
         const { data } = await publicAPI.getLegalPage(slug);
         if (active && data) {
@@ -50,7 +57,7 @@ export function LegalPage({
     return () => {
       active = false;
     };
-  }, [slug, defaultPage]);
+  }, [slug, defaultPage, forceStatic]);
 
   const content = page || defaultPage;
   const calloutTone = calloutStyles[content.callout_tone] || calloutStyles.info;

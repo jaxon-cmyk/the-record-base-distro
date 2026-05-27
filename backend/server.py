@@ -2518,9 +2518,9 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
     }
 
 
-CURRENT_AGREEMENT_VERSION = 4
-CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v4"
-CURRENT_AGREEMENT_LAST_UPDATED = "Version 4.0 - Effective May 20, 2026"
+CURRENT_AGREEMENT_VERSION = 5
+CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v5"
+CURRENT_AGREEMENT_LAST_UPDATED = "Version 5.0 - Effective May 27, 2026"
 
 STREAMING_BOT_STRIKE_TERMS_BODY = (
     "Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, "
@@ -2538,6 +2538,25 @@ COPYRIGHT_STRIKE_TERMS_BODY = (
     "at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, "
     "we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze "
     "related royalties, or apply account restrictions under the strike policy."
+)
+
+def get_plan_terms_body() -> str:
+    return "\n".join([
+        f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube delivery.",
+        f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
+        f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
+        f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
+        f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
+        f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
+        "",
+        "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from amounts actually received and cleared from stores, minus third-party processing fees and any deductions required by law, payment processors, DSPs, or rights holders. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+    ])
+
+SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
+    "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. Enterprise requires approval before checkout. "
+    "Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. "
+    "Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. "
+    "Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing."
 )
 
 PRIVACY_COMPLIANCE_USE_BODY = (
@@ -2608,7 +2627,11 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Tiers and Compensation",
-                "body": "Artist ($0/year): 90% royalties with limited Spotify, Apple Music, and YouTube distribution. Musician ($10.99/year), Musician Pro ($25.99/year), Label ($30.99/year), API Portal ($30.99/month), and Enterprise ($100/month) receive 100% royalties, with each paid plan subject to its roster, branding, and portal limits. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+                "body": get_plan_terms_body(),
+            },
+            {
+                "title": "Subscriptions, Checkout, and Plan Changes",
+                "body": SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY,
             },
             {
                 "title": "Warranties and Indemnification",
@@ -2790,6 +2813,8 @@ def serialize_legal_page(page: Optional[dict], slug: str) -> dict:
     if slug == "terms":
         serialized["last_updated"] = CURRENT_AGREEMENT_LAST_UPDATED
         required_sections = [
+            {"title": "Tiers and Compensation", "body": get_plan_terms_body()},
+            {"title": "Subscriptions, Checkout, and Plan Changes", "body": SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY},
             {"title": "Anti-Fraud and Bot Policy", "body": STREAMING_BOT_STRIKE_TERMS_BODY},
             {"title": "Copyrighted Uploads and License Proof", "body": COPYRIGHT_STRIKE_TERMS_BODY},
         ]

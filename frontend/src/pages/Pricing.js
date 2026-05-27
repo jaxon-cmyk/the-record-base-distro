@@ -18,20 +18,18 @@ import { PublicSiteNav } from '../components/PublicSiteNav';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { publicTestimonials, trustStats } from '../lib/publicProof';
+import { PLAN_CATALOG, formatPlanName } from '../lib/entitlements';
 
 const planComparisonOrder = ['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
 
-const planDisplayNames = {
-  musician: 'Musician',
-  musician_pro: 'Musician Pro',
-  api_portal: 'API Portal',
-  manager: 'Artist+',
-  growth: 'Growth',
-};
-
-function formatPlanName(planId) {
-  return planDisplayNames[planId] || planId.charAt(0).toUpperCase() + planId.slice(1);
+function getPlanPriceParts(planId) {
+  const price = PLAN_CATALOG[planId]?.price || '$0/year';
+  const [amount, period] = price.split('/');
+  return {
+    price: amount,
+    period: period ? `/${period}` : '',
+  };
 }
 
 const audienceGuides = [
@@ -174,9 +172,8 @@ const planPerks = {
 const pricingShowcasePlans = [
   {
     id: 'artist',
-    name: 'Artist',
-    price: '$0',
-    period: '/year',
+    name: PLAN_CATALOG.artist.label,
+    ...getPlanPriceParts('artist'),
     badge: 'Starter',
     badgeTone: 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10',
     surface: 'bg-surface-elevated',
@@ -191,9 +188,8 @@ const pricingShowcasePlans = [
   },
   {
     id: 'musician',
-    name: 'Musician',
-    price: '$10.99',
-    period: '/year',
+    name: PLAN_CATALOG.musician.label,
+    ...getPlanPriceParts('musician'),
     badge: 'All Stores',
     badgeTone: 'border-sky-500/30 text-sky-200 bg-sky-500/10',
     surface: 'bg-surface-elevated',
@@ -208,9 +204,8 @@ const pricingShowcasePlans = [
   },
   {
     id: 'musician_pro',
-    name: 'Musician Pro',
-    price: '$25.99',
-    period: '/year',
+    name: PLAN_CATALOG.musician_pro.label,
+    ...getPlanPriceParts('musician_pro'),
     badge: 'Creator',
     badgeTone: 'border-violet-500/30 text-violet-200 bg-violet-500/10',
     surface: 'bg-[#0f1522]',
@@ -225,9 +220,8 @@ const pricingShowcasePlans = [
   },
   {
     id: 'label',
-    name: 'Label',
-    price: '$30.99',
-    period: '/year',
+    name: PLAN_CATALOG.label.label,
+    ...getPlanPriceParts('label'),
     badge: 'Best Value',
     badgeTone: 'border-[#0070f3]/30 text-[#9fc8ff] bg-[#0070f3]/10',
     surface: 'bg-[#0f1726]',
@@ -242,9 +236,8 @@ const pricingShowcasePlans = [
   },
   {
     id: 'api_portal',
-    name: 'API Portal',
-    price: '$30.99',
-    period: '/month',
+    name: PLAN_CATALOG.api_portal.label,
+    ...getPlanPriceParts('api_portal'),
     badge: 'API',
     badgeTone: 'border-cyan-500/30 text-cyan-200 bg-cyan-500/10',
     surface: 'bg-surface-elevated',
@@ -259,9 +252,8 @@ const pricingShowcasePlans = [
   },
   {
     id: 'enterprise',
-    name: 'Enterprise',
-    price: '$100',
-    period: '/month',
+    name: PLAN_CATALOG.enterprise.label,
+    ...getPlanPriceParts('enterprise'),
     badge: 'White-Label',
     badgeTone: 'border-amber-500/30 text-amber-200 bg-amber-500/10',
     surface: 'bg-surface-elevated',
@@ -802,7 +794,7 @@ export default function Pricing() {
       </section>
 
       <section className="pb-16">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-[100rem] px-4 sm:px-6 lg:px-8">
           <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-surface shadow-[0_20px_70px_rgba(0,0,0,0.35)]">
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(0,112,243,0.18),transparent_34%),radial-gradient(circle_at_top_right,rgba(102,168,255,0.08),transparent_28%)]" />
             <div className="relative px-5 py-8 sm:px-8 sm:py-10 text-center">
@@ -815,7 +807,7 @@ export default function Pricing() {
               </p>
             </div>
 
-            <div className="grid gap-4 px-4 pb-4 sm:px-6 lg:grid-cols-6 lg:gap-0 lg:px-0">
+            <div className="grid gap-4 px-4 pb-4 sm:px-6 xl:grid-cols-3 2xl:grid-cols-6 2xl:gap-0 2xl:px-0">
                 {pricingShowcasePlans.map((plan, index) => (
                   <motion.div
                     key={plan.id}
@@ -827,8 +819,8 @@ export default function Pricing() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, delay: index * 0.08 }}
                     className={`relative rounded-2xl border border-white/10 p-5 sm:p-6 ${plan.surface} ${
-                      plan.id === 'label' ? 'lg:scale-[1.03] lg:z-10 lg:shadow-[0_18px_50px_rgba(0,0,0,0.28)]' : ''
-                    } ${index !== pricingShowcasePlans.length - 1 ? 'lg:border-r-0' : ''}`}
+                      plan.id === 'label' ? '2xl:scale-[1.03] 2xl:z-10 2xl:shadow-[0_18px_50px_rgba(0,0,0,0.28)]' : ''
+                    } ${index !== pricingShowcasePlans.length - 1 ? '2xl:border-r-0' : ''}`}
                   >
                     <div className="flex items-center justify-center">
                       <span className={`inline-flex rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] ${plan.badgeTone}`}>
@@ -841,9 +833,9 @@ export default function Pricing() {
                         {suiteLayerMeta[plan.layer].label}
                       </p>
                       <p className="mt-4 text-sm text-gray-400">Starting at</p>
-                      <div className="mt-1 flex items-baseline justify-center gap-1">
-                        <span className="font-unbounded text-4xl font-black text-white">{plan.price}</span>
-                        <span className="text-sm text-gray-400">{plan.period}</span>
+                      <div className="mt-1 flex min-w-0 flex-wrap items-baseline justify-center gap-x-1 gap-y-0.5">
+                        <span className="min-w-0 font-unbounded text-[clamp(2.15rem,3vw,2.75rem)] font-black leading-none text-white">{plan.price}</span>
+                        <span className="shrink-0 text-sm text-gray-400">{plan.period}</span>
                       </div>
                       <p className="mt-2 text-sm text-gray-400">{plan.description}</p>
                     </div>

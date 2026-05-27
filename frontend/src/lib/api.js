@@ -3,7 +3,7 @@ import { getBackendBaseUrl } from './backendUrl';
 
 const backendBaseUrl = getBackendBaseUrl();
 const API_URL = `${backendBaseUrl}/api`;
-const CURRENT_AGREEMENT_VERSION = 4;
+const CURRENT_AGREEMENT_VERSION = 5;
 
 const api = axios.create({
   baseURL: API_URL,

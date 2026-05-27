@@ -39,5 +39,5 @@ const defaultPage = {
 };
 
 export default function PrivacyPolicy() {
-  return <LegalPage slug="privacy" defaultPage={defaultPage} metaTitle="Privacy Policy | The Record Base" icon={ShieldCheck} />;
+  return <LegalPage slug="privacy" defaultPage={defaultPage} metaTitle="Privacy Policy | The Record Base" icon={ShieldCheck} forceStatic />;
 }

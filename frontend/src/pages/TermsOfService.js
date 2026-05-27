@@ -1,15 +1,24 @@
 import { FileText } from 'lucide-react';
 import { LegalPage } from '../components/LegalPage';
+import { PLAN_CATALOG } from '../lib/entitlements';
 
 const streamingBotStrikeTermsBody = 'Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, or any other attempt to inflate activity are prohibited. The Record Base may investigate suspicious activity and log policy strikes in the Risk Queue. Strike 1 is a warning with no takedown fee. Strike 2 may result in a 3-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. Strike 3 and later strikes may result in a 7-day account ban; if paid streaming bot activity is confirmed, a $100 takedown fee may also be charged. We may freeze royalties, hold payouts, request evidence, remove affected releases, or take additional action if required by a DSP, payment provider, rights holder, or law.';
 const copyrightedUploadTermsBody = 'Uploading copyrighted songs, recordings, beats, samples, vocals, stems, melodies, loops, artwork, or other materials that you do not own or have not properly licensed is prohibited, even if automated scanning does not detect the issue at upload. If we later determine that copyrighted material was uploaded without the required rights or license proof, we may log a policy strike, request documentation, leave the release in manual review, reject it, remove it, freeze related royalties, or apply account restrictions under the strike policy.';
+const planTermsBody = [
+  `${PLAN_CATALOG.artist.label} (${PLAN_CATALOG.artist.price}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube delivery.`,
+  `${PLAN_CATALOG.musician.label} (${PLAN_CATALOG.musician.price}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.`,
+  `${PLAN_CATALOG.musician_pro.label} (${PLAN_CATALOG.musician_pro.price}): 100% royalties, 5 artists, custom label name, all-store delivery.`,
+  `${PLAN_CATALOG.label.label} (${PLAN_CATALOG.label.price}): 100% royalties, unlimited artists, custom label name, all-store delivery.`,
+  `${PLAN_CATALOG.api_portal.label} (${PLAN_CATALOG.api_portal.price}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.`,
+  `${PLAN_CATALOG.enterprise.label} (${PLAN_CATALOG.enterprise.price}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.`,
+].join('\n');
 
 const defaultPage = {
   slug: 'terms',
   eyebrow: 'Master Agreement',
   title: 'Master Digital Distribution and Terms of Service Agreement',
   subtitle: null,
-  last_updated: 'Version 4.0 - Effective May 20, 2026',
+  last_updated: 'Version 5.0 - Effective May 27, 2026',
   intro: 'JW Systems LLC ("The Record Base") is the distributor and service provider for this platform.',
   badge_text: null,
   callout_title: 'Important Notice',
@@ -26,7 +35,11 @@ const defaultPage = {
     },
     {
       title: 'Tiers and Compensation',
-      body: 'Artist ($0/year): 90% royalties, 1 artist, The Record Base label line, limited Spotify/Apple Music/YouTube delivery. Musician ($10.99/year): 100% royalties, 1 artist, The Record Base label line, all-store delivery. Musician Pro ($25.99/year): 100% royalties, 5 artists, custom label name, all-store delivery. Label ($30.99/year): 100% royalties, unlimited artists, custom label name, all-store delivery. API Portal ($30.99/month): 100% royalties, 5 artists, 1 primary label node, API keys and ingestion rails. Enterprise ($100/month): 100% royalties, unlimited artists, full white-label matrix, private portal, and dedicated queue. We pay 100% of what we receive from stores, minus your plan split and third-party processing fees. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.',
+      body: `${planTermsBody}\n\nPlan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from amounts actually received and cleared from stores, minus third-party processing fees and any deductions required by law, payment processors, DSPs, or rights holders. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.`,
+    },
+    {
+      title: 'Subscriptions, Checkout, and Plan Changes',
+      body: 'Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. Enterprise requires approval before checkout. Paid subscriptions renew on the billing interval shown for the active plan unless canceled or changed according to the billing tools available in your account. Downgrades may require support assistance when a lower plan would conflict with roster size, branding, API access, or Enterprise portal features. Grandfathered plans such as Partner, Artist+, or Growth are legacy access types and are not available for new public checkout unless we separately approve them in writing.',
     },
     {
       title: 'Warranties and Indemnification',
@@ -64,5 +77,5 @@ const defaultPage = {
 };
 
 export default function TermsOfService() {
-  return <LegalPage slug="terms" defaultPage={defaultPage} metaTitle="Master Agreement | The Record Base" icon={FileText} />;
+  return <LegalPage slug="terms" defaultPage={defaultPage} metaTitle="Master Agreement | The Record Base" icon={FileText} forceStatic />;
 }

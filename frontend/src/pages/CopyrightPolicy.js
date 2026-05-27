@@ -33,5 +33,5 @@ const defaultPage = {
 };
 
 export default function CopyrightPolicy() {
-  return <LegalPage slug="copyright" defaultPage={defaultPage} metaTitle="Copyright Policy | The Record Base" icon={Scale} />;
+  return <LegalPage slug="copyright" defaultPage={defaultPage} metaTitle="Copyright Policy | The Record Base" icon={Scale} forceStatic />;
 }

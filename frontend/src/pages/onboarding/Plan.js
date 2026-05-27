@@ -5,22 +5,23 @@ import { Music, Mic2, Users, Building2, ArrowRight, Check, KeyRound } from 'luci
 import { motion } from 'framer-motion';
 import { onboardingAPI } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { PLAN_CATALOG, PUBLIC_PAID_PLANS } from '../../lib/entitlements';
 
 const plans = [
   {
     id: 'artist',
-    name: 'Artist',
+    name: PLAN_CATALOG.artist.label,
     icon: Mic2,
-    price: '$0/year',
+    price: PLAN_CATALOG.artist.price,
     description: 'Free launch path for one artist',
     features: ['1 artist', 'Spotify, Apple Music, and YouTube only', '90% royalties', 'Forced TRB label'],
     ctaLabel: 'Select Artist',
   },
   {
     id: 'musician',
-    name: 'Musician',
+    name: PLAN_CATALOG.musician.label,
     icon: Mic2,
-    price: '$10.99/year',
+    price: PLAN_CATALOG.musician.price,
     description: 'One artist with all-store distribution',
     features: ['1 artist', 'All stores', '100% royalties', 'Forced TRB label'],
     disabledMessage: 'Complete checkout from the Pricing page',
@@ -29,9 +30,9 @@ const plans = [
   },
   {
     id: 'musician_pro',
-    name: 'Musician Pro',
+    name: PLAN_CATALOG.musician_pro.label,
     icon: Users,
-    price: '$25.99/year',
+    price: PLAN_CATALOG.musician_pro.price,
     description: 'Small roster with custom label identity',
     features: ['5 artists', 'All stores', '100% royalties', 'Custom label name'],
     disabledMessage: 'Complete checkout from the Pricing page',
@@ -40,9 +41,9 @@ const plans = [
   },
   {
     id: 'label',
-    name: 'Label',
+    name: PLAN_CATALOG.label.label,
     icon: Building2,
-    price: '$30.99/year',
+    price: PLAN_CATALOG.label.price,
     description: 'Run an unlimited label roster',
     features: ['Unlimited artists', 'All stores', '100% royalties', 'Custom branding'],
     disabledMessage: 'Complete checkout from the Pricing page',
@@ -51,9 +52,9 @@ const plans = [
   },
   {
     id: 'api_portal',
-    name: 'API Portal',
+    name: PLAN_CATALOG.api_portal.label,
     icon: KeyRound,
-    price: '$30.99/month',
+    price: PLAN_CATALOG.api_portal.price,
     description: 'Technical release workflows with API access',
     features: ['5 artists', '1 primary label node', 'Direct API keys', 'Ingestion rails'],
     disabledMessage: 'Complete checkout from the Pricing page',
@@ -62,9 +63,9 @@ const plans = [
   },
   {
     id: 'enterprise',
-    name: 'Enterprise',
+    name: PLAN_CATALOG.enterprise.label,
     icon: Building2,
-    price: '$100/month',
+    price: PLAN_CATALOG.enterprise.price,
     description: 'White-label service for agencies and labels at scale',
     features: ['Unlimited artists', 'White-label matrix', 'Private portal', 'Dedicated queue'],
     disabledMessage: 'Start the enterprise application to continue',
@@ -82,7 +83,7 @@ export default function OnboardingPlan() {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
   const hasPaidAccess = (planId) => user?.has_paid_subscription && user?.active_paid_plan === planId;
-  const paidPlans = ['musician', 'musician_pro', 'label', 'api_portal', 'enterprise'];
+  const paidPlans = [...PUBLIC_PAID_PLANS, 'enterprise'];
 
   const handleContinue = async () => {
     if (!selectedPlan) {

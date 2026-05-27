@@ -33,5 +33,5 @@ const defaultPage = {
 };
 
 export default function DMCA() {
-  return <LegalPage slug="dmca" defaultPage={defaultPage} metaTitle="DMCA Policy | The Record Base" icon={FileWarning} />;
+  return <LegalPage slug="dmca" defaultPage={defaultPage} metaTitle="DMCA Policy | The Record Base" icon={FileWarning} forceStatic />;
 }
