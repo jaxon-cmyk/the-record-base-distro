@@ -112,7 +112,9 @@ export default function Signup() {
       } else if (redirectPath) {
         nextPath = `${redirectPath}${redirectFrom?.search || ''}`;
       } else if (paidPlans.has(initialPlan)) {
-        nextPath = `/pricing${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
+        const paidPlanParams = new URLSearchParams({ checkout_plan: initialPlan });
+        if (referralSlug) paidPlanParams.set('ref', referralSlug);
+        nextPath = `/pricing?${paidPlanParams.toString()}`;
       } else {
         nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       }

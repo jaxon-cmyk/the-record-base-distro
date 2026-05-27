@@ -48,7 +48,9 @@ def test_new_plan_price_ids_and_legacy_configs_are_available():
     assert server.get_paid_plan_config("musician")["price_id"] == "price_1TbpB1FsKFZProJ1Allixg6F"
     assert server.get_paid_plan_config("musician_pro")["price_id"] == "price_1TbpBhFsKFZProJ1e5vM9yik"
     assert server.get_paid_plan_config("label")["price_id"] == "price_1TbpCvFsKFZProJ187vquy9F"
+    assert server.get_paid_plan_config("label")["amount_cents"] == 3099
     assert server.get_paid_plan_config("api_portal")["price_id"] == "price_1TbpDQFsKFZProJ1dXnYX74K"
+    assert server.get_paid_plan_config("api_portal")["amount_cents"] == 3099
     assert server.get_paid_plan_config("enterprise")["price_id"]
     assert server.get_paid_plan_config("manager")["legacy"] is True
     assert server.get_paid_plan_config("growth")["legacy"] is True
@@ -162,9 +164,12 @@ def test_api_portal_checkout_uses_new_price_and_legacy_checkout_is_hidden(monkey
 
     assert result["session_id"] == "cs_test"
     assert captured["mode"] == "subscription"
-    assert captured["line_items"][0]["price"] == "price_1TbpDQFsKFZProJ1dXnYX74K"
+    assert captured["line_items"][0]["price_data"]["unit_amount"] == 3099
+    assert captured["line_items"][0]["price_data"]["recurring"]["interval"] == "month"
+    assert captured["line_items"][0]["price_data"]["product_data"]["name"] == "API Portal Plan"
     assert transactions.inserted[0]["plan"] == "api_portal"
     assert transactions.inserted[0]["price_id"] == "price_1TbpDQFsKFZProJ1dXnYX74K"
+    assert transactions.inserted[0]["checkout_amount_cents"] == 3099
 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(server.create_checkout(FakeCheckoutRequest({

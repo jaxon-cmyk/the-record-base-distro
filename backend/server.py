@@ -128,6 +128,7 @@ PLAN_CATALOG = {
     "musician": {
         "display_name": "Musician",
         "price": "$10.99/year",
+        "amount_cents": 1099,
         "interval": "year",
         "price_id": os.environ.get("STRIPE_MUSICIAN_PRICE_ID") or "price_1TbpB1FsKFZProJ1Allixg6F",
         "artist_limit": 1,
@@ -139,6 +140,7 @@ PLAN_CATALOG = {
     "musician_pro": {
         "display_name": "Musician Pro",
         "price": "$25.99/year",
+        "amount_cents": 2599,
         "interval": "year",
         "price_id": os.environ.get("STRIPE_MUSICIAN_PRO_PRICE_ID") or "price_1TbpBhFsKFZProJ1e5vM9yik",
         "artist_limit": 5,
@@ -150,6 +152,7 @@ PLAN_CATALOG = {
     "label": {
         "display_name": "Label",
         "price": "$30.99/year",
+        "amount_cents": 3099,
         "interval": "year",
         "price_id": os.environ.get("STRIPE_LABEL_YEARLY_PRICE_ID") or os.environ.get("STRIPE_LABEL_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_LABEL") or "price_1TbpCvFsKFZProJ187vquy9F",
         "artist_limit": None,
@@ -161,6 +164,7 @@ PLAN_CATALOG = {
     "api_portal": {
         "display_name": "API Portal",
         "price": "$30.99/month",
+        "amount_cents": 3099,
         "interval": "month",
         "price_id": os.environ.get("STRIPE_API_PORTAL_PRICE_ID") or "price_1TbpDQFsKFZProJ1dXnYX74K",
         "artist_limit": 5,
@@ -173,6 +177,7 @@ PLAN_CATALOG = {
     "enterprise": {
         "display_name": "Enterprise",
         "price": "$100/month",
+        "amount_cents": 10000,
         "interval": "month",
         "price_id": os.environ.get("STRIPE_ENTERPRISE_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_ENTERPRISE") or "price_1TQXxUFsKFZProJ19ncBN39y",
         "product_id": os.environ.get("STRIPE_ENTERPRISE_PRODUCT_ID") or os.environ.get("STRIPE_PRODUCT_ID_ENTERPRISE") or "prod_UPMgIqI148EDIm",
@@ -334,6 +339,31 @@ def build_one_time_checkout_line_item(config: dict) -> dict:
         },
         "quantity": 1,
     }
+
+
+def build_plan_subscription_checkout_line_item(config: dict) -> dict:
+    amount_cents = config.get("amount_cents")
+    interval = (config.get("interval") or "").strip().lower()
+    if amount_cents and interval in {"month", "year"}:
+        return {
+            "price_data": {
+                "currency": "usd",
+                "unit_amount": int(amount_cents),
+                "product_data": {
+                    "name": f"{config.get('display_name') or 'Paid'} Plan",
+                },
+                "recurring": {
+                    "interval": interval,
+                },
+            },
+            "quantity": 1,
+        }
+    if config.get("price_id"):
+        return {
+            "price": config["price_id"],
+            "quantity": 1,
+        }
+    raise HTTPException(status_code=500, detail="Stripe checkout price is not configured for this plan")
 
 
 def build_stripe_metadata(data: dict) -> dict:
@@ -21803,7 +21833,9 @@ async def create_checkout(request: Request):
         "user_id": str(user["_id"]),
         "user_email": user["email"],
         "plan": plan,
-        "price_id": plan_config["price_id"],
+        "price_id": plan_config.get("price_id") or "",
+        "checkout_amount_cents": plan_config.get("amount_cents") or "",
+        "checkout_interval": plan_config.get("interval") or "",
     }
     if enterprise_application:
         metadata["enterprise_application_id"] = enterprise_application.get("id")
@@ -21863,12 +21895,7 @@ async def create_checkout(request: Request):
     elif referral_page and referral_page.get("stripe_promotion_code_id"):
         discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
 
-    line_items = [
-        {
-            "price": plan_config["price_id"],
-            "quantity": 1,
-        }
-    ]
+    line_items = [build_plan_subscription_checkout_line_item(plan_config)]
     if plan == "enterprise" and enterprise_application:
         enterprise_extra_seats = max(int(metadata.get("enterprise_extra_seats") or 0), 0)
         if enterprise_extra_seats > 0:
@@ -21928,7 +21955,9 @@ async def create_checkout(request: Request):
         "currency": "usd",
         "plan": plan,
         "purpose": "plan_subscription",
-        "price_id": plan_config["price_id"],
+        "price_id": plan_config.get("price_id"),
+        "checkout_amount_cents": plan_config.get("amount_cents"),
+        "checkout_interval": plan_config.get("interval"),
         "payment_status": "pending",
         "referral_slug": referral_page.get("slug") if referral_page else None,
         "affiliate_page_id": referral_page.get("id") if referral_page else None,

@@ -18,7 +18,7 @@ import { PublicSiteNav } from '../components/PublicSiteNav';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { publicTestimonials, trustStats } from '../lib/publicProof';
-import { PLAN_CATALOG, formatPlanName } from '../lib/entitlements';
+import { PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlements';
 
 const planComparisonOrder = ['artist', 'musician', 'musician_pro', 'label', 'api_portal', 'enterprise'];
 const suiteLayerOrder = ['launch', 'operations', 'team'];
@@ -446,7 +446,9 @@ export default function Pricing() {
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [form, setForm] = useState(initialInquiryState);
   const planRefs = useRef({});
+  const autoCheckoutStartedRef = useRef(false);
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
+  const requestedCheckoutPlan = (searchParams.get('checkout_plan') || '').trim().toLowerCase();
   const referralQuery = referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : '';
 
   const inquiryMeta = useMemo(() => activeInquiry ? inquiryContent[activeInquiry] : null, [activeInquiry]);
@@ -524,7 +526,7 @@ export default function Pricing() {
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const handleCTA = async (action) => {
+  const handleCTA = useCallback(async (action) => {
     switch (action) {
       case 'signup':
         navigate(`/signup${referralQuery}`, { state: { plan: 'artist' } });
@@ -575,7 +577,16 @@ export default function Pricing() {
       default:
         navigate('/signup');
     }
-  };
+  }, [navigate, promoCodeInput, referralQuery, referralSlug, user]);
+
+  useEffect(() => {
+    if (autoCheckoutStartedRef.current || !requestedCheckoutPlan) return;
+    if (!PUBLIC_PAID_PLANS.includes(requestedCheckoutPlan)) return;
+    if (!user) return;
+
+    autoCheckoutStartedRef.current = true;
+    handleCTA(getPlanCtaAction(requestedCheckoutPlan));
+  }, [handleCTA, requestedCheckoutPlan, user]);
 
   const handleLogout = async () => {
     await logout();
