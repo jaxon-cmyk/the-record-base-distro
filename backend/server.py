@@ -2483,6 +2483,32 @@ def serialize_announcement_banner(banner: Optional[dict]) -> dict:
     return serialized
 
 
+def get_default_site_update_notice() -> dict:
+    return {
+        "enabled": False,
+        "id": "",
+        "message": "The website has been updated.",
+        "button_label": "Reload",
+        "created_at": None,
+        "updated_at": None,
+        "updated_by": None,
+    }
+
+
+def serialize_site_update_notice(notice: Optional[dict]) -> dict:
+    base = get_default_site_update_notice()
+    if not notice:
+        return base
+    serialized = {**base, **notice}
+    if "_id" in serialized:
+        serialized["_id"] = str(serialized["_id"])
+    serialized["enabled"] = bool(serialized.get("enabled"))
+    serialized["id"] = str(serialized.get("id") or "")
+    serialized["message"] = (serialized.get("message") or base["message"]).strip() or base["message"]
+    serialized["button_label"] = (serialized.get("button_label") or base["button_label"]).strip() or base["button_label"]
+    return serialized
+
+
 def build_public_status_components(*, maintenance_mode: bool, help_articles_count: int) -> list[dict]:
     if maintenance_mode:
         base_status = "degraded"
@@ -20177,6 +20203,12 @@ class AnnouncementBannerUpdate(BaseModel):
     dismissible: Optional[bool] = None
 
 
+class SiteUpdateNoticeUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    message: Optional[str] = None
+    button_label: Optional[str] = None
+
+
 class LegalSectionUpdate(BaseModel):
     title: str
     body: str
@@ -30632,6 +30664,56 @@ async def admin_update_site_announcement(payload: AnnouncementBannerUpdate, requ
     banner_doc.update(update_dict)
     await db.site_settings.insert_one(banner_doc)
     return serialize_announcement_banner(banner_doc)
+
+
+@api_router.get("/admin/site-update-notice")
+async def admin_get_site_update_notice(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "news")
+    notice = await db.site_settings.find_one({"key": "site_update_notice"}, {"_id": 0})
+    return serialize_site_update_notice(notice)
+
+
+@api_router.patch("/admin/site-update-notice")
+async def admin_update_site_update_notice(payload: SiteUpdateNoticeUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "news")
+
+    existing = await db.site_settings.find_one({"key": "site_update_notice"}, {"_id": 0})
+    now = datetime.now(timezone.utc).isoformat()
+    update_dict = {key: value for key, value in payload.model_dump().items() if value is not None}
+
+    if "message" in update_dict:
+        update_dict["message"] = update_dict["message"].strip() or "The website has been updated."
+    if "button_label" in update_dict:
+        update_dict["button_label"] = update_dict["button_label"].strip() or "Reload"
+    if "enabled" in update_dict:
+        update_dict["enabled"] = bool(update_dict["enabled"])
+        if update_dict["enabled"]:
+            update_dict["id"] = f"update-{int(datetime.now(timezone.utc).timestamp())}-{uuid.uuid4().hex[:8]}"
+
+    if existing:
+        update_dict["updated_at"] = now
+        update_dict["updated_by"] = user.get("email")
+        await db.site_settings.update_one({"key": "site_update_notice"}, {"$set": update_dict})
+        notice = await db.site_settings.find_one({"key": "site_update_notice"}, {"_id": 0})
+        return serialize_site_update_notice(notice)
+
+    notice_doc = {
+        "key": "site_update_notice",
+        "enabled": False,
+        "id": "",
+        "message": "The website has been updated.",
+        "button_label": "Reload",
+        "created_at": now,
+        "updated_at": now,
+        "updated_by": user.get("email"),
+    }
+    notice_doc.update(update_dict)
+    if notice_doc.get("enabled") and not notice_doc.get("id"):
+        notice_doc["id"] = f"update-{int(datetime.now(timezone.utc).timestamp())}-{uuid.uuid4().hex[:8]}"
+    await db.site_settings.insert_one(notice_doc)
+    return serialize_site_update_notice(notice_doc)
 
 
 @api_router.get("/public/legal-pages/{slug}")
@@ -41322,6 +41404,7 @@ async def root():
 async def get_public_site_status():
     help_articles_count = 0
     announcement = serialize_announcement_banner(None)
+    site_update_notice = serialize_site_update_notice(None)
     status_warnings: List[str] = []
     support_metadata_unavailable = False
 
@@ -41339,6 +41422,14 @@ async def get_public_site_status():
     except Exception:
         status_warnings.append("Live announcement data could not be refreshed and may be temporarily stale.")
         logger.exception("Failed to load public site status announcement banner")
+
+    try:
+        site_update_notice = serialize_site_update_notice(
+            await db.site_settings.find_one({"key": "site_update_notice"}, {"_id": 0})
+        )
+    except Exception:
+        status_warnings.append("Live site update notice data could not be refreshed and may be temporarily stale.")
+        logger.exception("Failed to load public site update notice")
 
     overview = build_public_status_overview(
         maintenance_mode=MAINTENANCE_MODE,
@@ -41368,6 +41459,7 @@ async def get_public_site_status():
         "version": APP_VERSION,
         "help_articles_count": help_articles_count,
         "announcement": announcement,
+        "site_update_notice": site_update_notice,
         "overview": overview,
         "stale": bool(status_warnings),
     }

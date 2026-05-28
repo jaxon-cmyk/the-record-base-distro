@@ -822,6 +822,8 @@ export const adminAPI = {
   },
   getSiteAnnouncement: () => api.get('/admin/site-announcement'),
   updateSiteAnnouncement: (data) => api.patch('/admin/site-announcement', data),
+  getSiteUpdateNotice: () => api.get('/admin/site-update-notice'),
+  updateSiteUpdateNotice: (data) => api.patch('/admin/site-update-notice', data),
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
   banUser: (id, data) => api.post(`/admin/users/${id}/ban`, data),
   unbanUser: (id) => api.post(`/admin/users/${id}/unban`),

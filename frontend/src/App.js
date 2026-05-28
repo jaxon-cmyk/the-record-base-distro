@@ -124,6 +124,7 @@ import AdminMarketing from "./pages/admin/Marketing";
 import AdminMfeb from "./pages/admin/Mafa";
 const AdminAffiliates = lazy(() => import("./pages/admin/Affiliates"));
 import AdminNews from "./pages/admin/News";
+import AdminAddedUpdates from "./pages/admin/AddedUpdates";
 import AdminRoadmap from "./pages/admin/Roadmap";
 import AdminLegal from "./pages/admin/Legal";
 import AdminCompliance from "./pages/admin/Compliance";
@@ -295,29 +296,31 @@ function HostGate({ children }) {
 }
 
 const APP_VERSION_STORAGE_KEY = 'therecordbase:app-version';
+const SITE_UPDATE_SEEN_STORAGE_KEY = 'therecordbase:site-update-seen';
 
 function reloadForVersion(version) {
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set('__v', version || 'dev');
+  nextUrl.searchParams.set('__reload', String(Date.now()));
   window.location.replace(nextUrl.toString());
 }
 
-function UpdateAvailableBanner({ version, onRefresh }) {
-  if (!version) return null;
+function UpdateAvailableBanner({ update, onRefresh }) {
+  if (!update?.id) return null;
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-[100] border-t border-[#66a8ff]/25 bg-[#07080d]/95 px-4 py-3 text-white shadow-[0_-18px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl">
       <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-sm font-semibold text-white">Update available</p>
-          <p className="text-xs text-gray-400">Refresh when you are ready to load the newest version of The Record Base.</p>
+          <p className="text-sm font-semibold text-white">The website has been updated</p>
+          <p className="text-xs text-gray-400">{update.message || 'Reload to load the newest version of The Record Base.'}</p>
         </div>
         <button
           type="button"
           onClick={onRefresh}
           className="inline-flex h-10 items-center justify-center rounded-md bg-[#0070f3] px-4 text-sm font-medium text-white transition-colors hover:bg-[#328bf6]"
         >
-          Refresh
+          {update.button_label || 'Reload'}
         </button>
       </div>
     </div>
@@ -334,7 +337,7 @@ function RouteLoadingFallback() {
 
 function App() {
   const [maintenanceState, setMaintenanceState] = useState({ checked: false, enabled: false, message: '' });
-  const [availableVersion, setAvailableVersion] = useState('');
+  const [availableUpdate, setAvailableUpdate] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -347,11 +350,23 @@ function App() {
         if (version) {
           if (lastVersion && lastVersion !== version) {
             window.localStorage.setItem(APP_VERSION_STORAGE_KEY, version);
-            setAvailableVersion(version);
+            setAvailableUpdate({
+              id: `version:${version}`,
+              message: 'Reload to load the newest version of The Record Base.',
+              button_label: 'Reload',
+            });
           }
           if (!lastVersion) {
             window.localStorage.setItem(APP_VERSION_STORAGE_KEY, version);
           }
+        }
+        const siteUpdateNotice = data?.site_update_notice || null;
+        const siteUpdateId = String(siteUpdateNotice?.id || '').trim();
+        const seenSiteUpdateId = window.localStorage.getItem(SITE_UPDATE_SEEN_STORAGE_KEY) || '';
+        if (siteUpdateNotice?.enabled && siteUpdateId && seenSiteUpdateId !== siteUpdateId) {
+          setAvailableUpdate(siteUpdateNotice);
+        } else if (!siteUpdateNotice?.enabled && availableUpdate?.id && !String(availableUpdate.id).startsWith('version:')) {
+          setAvailableUpdate(null);
         }
         setMaintenanceState({
           checked: true,
@@ -376,10 +391,13 @@ function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [availableUpdate?.id]);
 
   const handleRefreshForUpdate = () => {
-    reloadForVersion(availableVersion);
+    if (availableUpdate?.id && !String(availableUpdate.id).startsWith('version:')) {
+      window.localStorage.setItem(SITE_UPDATE_SEEN_STORAGE_KEY, availableUpdate.id);
+    }
+    reloadForVersion(availableUpdate?.id || 'dev');
   };
 
   if (maintenanceState.checked && maintenanceState.enabled) {
@@ -817,6 +835,11 @@ function App() {
               <AdminNews />
             </AdminRoute>
           } />
+          <Route path="/admin/added-updates" element={
+            <AdminRoute requiredRoles={adminPanelRoles.news}>
+              <AdminAddedUpdates />
+            </AdminRoute>
+          } />
           <Route path="/admin/roadmap" element={
             <AdminRoute requiredRoles={adminPanelRoles.roadmap}>
               <AdminRoadmap />
@@ -885,7 +908,7 @@ function App() {
         </HostGate>
         <AgreementModal />
       </BrowserRouter>
-      <UpdateAvailableBanner version={availableVersion} onRefresh={handleRefreshForUpdate} />
+      <UpdateAvailableBanner update={availableUpdate} onRefresh={handleRefreshForUpdate} />
       <Toaster position="top-right" />
     </AuthProvider>
   );

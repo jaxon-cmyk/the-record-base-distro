@@ -24,6 +24,7 @@ import {
   Megaphone,
   Search,
   ShieldCheck,
+  RefreshCw,
   Users,
   Video,
 } from 'lucide-react';
@@ -75,6 +76,7 @@ const sections = [
       { label: 'Developer Keys', href: '/admin/developer', icon: KeyRound, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.developer },
       { label: 'Careers', href: '/admin/careers', icon: BookOpen, tone: 'from-fuchsia-500/20 to-pink-400/10', roles: adminPanelRoles.careers },
       { label: 'News', href: '/admin/news', icon: Megaphone, tone: 'from-orange-500/20 to-amber-400/10', roles: adminPanelRoles.news },
+      { label: 'Added Updates', href: '/admin/added-updates', icon: RefreshCw, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.news },
       { label: 'Marketing', href: '/admin/marketing', icon: Megaphone, tone: 'from-rose-500/20 to-pink-400/10', roles: adminPanelRoles.marketing },
       { label: 'Artist Awards', href: '/admin/artist-awards', icon: Award, tone: 'from-amber-500/20 to-yellow-400/10', roles: adminPanelRoles.artistAwards },
       { label: 'Award Wall', href: '/admin/award-wall', icon: Eye, tone: 'from-yellow-500/20 to-amber-400/10', roles: adminPanelRoles.artistAwards },

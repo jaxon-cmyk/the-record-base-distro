@@ -5,7 +5,7 @@ import { adminPanelRoles, getAdminLandingPath, getAdminHomeLabel } from './Prote
 import { Badge } from './ui/badge';
 import { 
   LayoutDashboard, Music, Upload, Wallet, Wrench, Users,
-  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound
+  HelpCircle, LogOut, Menu, X, ChevronDown, Shield, ShieldCheck, Lock, User2, CreditCard, Radio, Bell, CheckCheck, Mail, Newspaper, Crown, Building2, Percent, FileText, Video, Youtube, Sparkles, FileSearch, Phone, CalendarDays, UserRound, ShieldAlert, Search, AlertTriangle, Rocket, MessageSquare, Award, KeyRound, RefreshCw
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
@@ -55,6 +55,7 @@ const adminNavItems = [
   { path: '/admin/developer', label: 'Developer Keys', roles: adminPanelRoles.developer, icon: FileText, group: 'Publishing' },
   { path: '/admin/careers', label: 'Careers', roles: adminPanelRoles.careers, group: 'Publishing' },
   { path: '/admin/news', label: 'News', roles: adminPanelRoles.news, icon: Newspaper, group: 'Publishing' },
+  { path: '/admin/added-updates', label: 'Added Updates', roles: adminPanelRoles.news, icon: RefreshCw, group: 'Publishing' },
   { path: '/admin/roadmap', label: 'Roadmap', roles: adminPanelRoles.roadmap, icon: Rocket, group: 'Publishing' },
   { path: '/admin/marketing', label: 'Marketing', roles: adminPanelRoles.marketing, icon: Mail, group: 'Publishing' },
   { path: '/admin/affiliates', label: 'Affiliates', roles: adminPanelRoles.affiliates, icon: Percent, group: 'Publishing' },
