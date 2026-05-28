@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature
+  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature, Clock3, MailCheck, ShieldAlert
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -135,6 +135,21 @@ const displayValue = (value) => {
   return value || 'Not recorded';
 };
 
+const formatBanCountdown = (bannedUntil) => {
+  if (!bannedUntil) return 'Permanent';
+  const end = new Date(bannedUntil).getTime();
+  if (Number.isNaN(end)) return bannedUntil;
+  const remaining = end - Date.now();
+  if (remaining <= 0) return 'Expired';
+  const totalMinutes = Math.ceil(remaining / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+};
+
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -160,6 +175,7 @@ export default function AdminUsers() {
   const [banDuration, setBanDuration] = useState('30');
   const [banReason, setBanReason] = useState('');
   const [banSaving, setBanSaving] = useState(false);
+  const [banResult, setBanResult] = useState(null);
   const [deleteUserRecord, setDeleteUserRecord] = useState(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteSaving, setDeleteSaving] = useState(false);
@@ -248,6 +264,7 @@ export default function AdminUsers() {
     setBanUserRecord(user);
     setBanDuration(user?.banned_at ? 'permanent' : '30');
     setBanReason(user?.banned_reason || 'Copyright or policy violation');
+    setBanResult(null);
   };
 
   const openTosDialog = async (user) => {
@@ -271,14 +288,17 @@ export default function AdminUsers() {
     if (!banUserRecord) return;
     setBanSaving(true);
     try {
-      await adminAPI.banUser(banUserRecord.id, {
+      const { data } = await adminAPI.banUser(banUserRecord.id, {
         duration_days: banDuration === 'permanent' ? null : Number(banDuration),
         reason: banReason,
       });
-      setBanUserRecord(null);
+      setBanResult(data || {});
       await loadUsers();
     } catch (err) {
       console.error('Failed to ban user:', err);
+      setBanResult({
+        error: err.response?.data?.detail || 'Failed to ban user.',
+      });
     } finally {
       setBanSaving(false);
     }
@@ -510,7 +530,10 @@ export default function AdminUsers() {
                         <div>
                           <p>{u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}</p>
                           {u.banned_at && (
-                            <p className="text-red-300 mt-1">{getBanLabel(u)}</p>
+                            <>
+                              <p className="text-red-300 mt-1">{getBanLabel(u)}</p>
+                              <p className="text-red-200/70 mt-0.5">{formatBanCountdown(u.banned_until)} remaining</p>
+                            </>
                           )}
                         </div>
                       </td>
@@ -908,31 +931,58 @@ export default function AdminUsers() {
         </Dialog>
 
         <Dialog open={!!banUserRecord} onOpenChange={(open) => !open && setBanUserRecord(null)}>
-          <DialogContent className="bg-surface border-white/10 max-w-sm">
+          <DialogContent className="bg-surface border-white/10 max-w-lg">
             <DialogHeader>
               <DialogTitle className="text-white font-unbounded">Ban Account</DialogTitle>
             </DialogHeader>
             {banUserRecord && (
               <div className="space-y-5 mt-2">
-                <div className="p-3 rounded-lg bg-surface-elevated border border-white/5">
-                  <p className="text-white font-medium">{banUserRecord.name || banUserRecord.email}</p>
-                  <p className="text-gray-500 text-sm">{banUserRecord.email}</p>
+                <div className="rounded-2xl border border-red-500/20 bg-[radial-gradient(circle_at_top_left,rgba(239,68,68,0.18),transparent_38%),rgba(239,68,68,0.06)] p-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-200">
+                      <ShieldAlert className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-white font-medium">{banUserRecord.name || banUserRecord.email}</p>
+                      <p className="text-gray-400 text-sm">{banUserRecord.email}</p>
+                      <p className="mt-2 text-xs leading-5 text-red-100/80">
+                        This blocks login, account tools, and authenticated API access while active. A ban notice email is sent after the restriction is saved.
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-gray-400 text-sm block mb-1">Ban Duration</label>
-                  <Select value={banDuration} onValueChange={setBanDuration}>
-                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-surface border-white/10">
-                      <SelectItem value="7" className="text-white">7 days</SelectItem>
-                      <SelectItem value="30" className="text-white">30 days</SelectItem>
-                      <SelectItem value="90" className="text-white">90 days</SelectItem>
-                      <SelectItem value="365" className="text-white">1 year</SelectItem>
-                      <SelectItem value="permanent" className="text-white">Permanent</SelectItem>
-                    </SelectContent>
-                  </Select>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-white/10 bg-surface-elevated p-3">
+                    <div className="flex items-center gap-2 text-gray-300">
+                      <Clock3 className="h-4 w-4 text-[#66a8ff]" />
+                      <span className="text-xs uppercase tracking-[0.16em]">Duration</span>
+                    </div>
+                    <Select value={banDuration} onValueChange={setBanDuration}>
+                      <SelectTrigger className="mt-3 bg-black/25 border-white/10 text-white">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="bg-surface border-white/10">
+                        <SelectItem value="7" className="text-white">7 days</SelectItem>
+                        <SelectItem value="30" className="text-white">30 days</SelectItem>
+                        <SelectItem value="90" className="text-white">90 days</SelectItem>
+                        <SelectItem value="365" className="text-white">1 year</SelectItem>
+                        <SelectItem value="permanent" className="text-white">Permanent</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-surface-elevated p-3">
+                    <div className="flex items-center gap-2 text-gray-300">
+                      <MailCheck className="h-4 w-4 text-emerald-300" />
+                      <span className="text-xs uppercase tracking-[0.16em]">Email Notice</span>
+                    </div>
+                    <p className="mt-4 text-sm text-white">
+                      {banResult?.email_sent ? 'Sent successfully' : banResult?.error ? 'Not sent' : 'Will send on ban'}
+                    </p>
+                    {banResult?.banned_until && (
+                      <p className="mt-1 text-xs text-gray-400">Ends {new Date(banResult.banned_until).toLocaleString()}</p>
+                    )}
+                  </div>
                 </div>
 
                 <div>
@@ -944,6 +994,17 @@ export default function AdminUsers() {
                     className="bg-surface-elevated border-white/10 text-white"
                   />
                 </div>
+
+                {banResult?.error && (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-200">
+                    {banResult.error}
+                  </div>
+                )}
+                {banResult && !banResult.error && (
+                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+                    Account banned. Email notice {banResult.email_sent ? 'was sent.' : 'could not be sent; check email configuration or logs.'}
+                  </div>
+                )}
 
                 <Button
                   onClick={handleBan}

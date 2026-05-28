@@ -16,6 +16,7 @@ import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
+import AccountBanStatus from "./pages/AccountBanStatus";
 import PaymentSuccess from "./pages/PaymentSuccess";
 import InvitePage from "./pages/Invite";
 import TakedownPage from "./pages/Takedown";
@@ -144,6 +145,8 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/signup',
   '/forgot-password',
   '/reset-password',
+  '/account-ban-status',
+  '/accountbanstatus',
   '/accept-invite',
   '/dashboard',
   '/music',
@@ -423,6 +426,8 @@ function App() {
           <Route path="/signup" element={<Signup />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/account-ban-status" element={<AccountBanStatus />} />
+          <Route path="/accountbanstatus" element={<AccountBanStatus />} />
           <Route path="/payment/success" element={<PaymentSuccess />} />
           <Route path="/invite/:inviteId" element={<InvitePage />} />
           <Route path="/accept-invite" element={<InvitePage />} />

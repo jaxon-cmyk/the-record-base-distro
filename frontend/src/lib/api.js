@@ -86,6 +86,18 @@ api.interceptors.response.use(
   async (error) => {
     const originalConfig = error.config || {};
     const status = error.response?.status;
+    const detail = error.response?.data?.detail;
+
+    if (status === 403 && detail?.code === 'account_banned' && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem('account-ban-status', JSON.stringify(detail));
+      } catch {
+        // Ignore storage failures; the status page still renders a generic state.
+      }
+      if (!window.location.pathname.includes('account-ban-status') && !window.location.pathname.includes('accountbanstatus')) {
+        window.location.replace('/account-ban-status');
+      }
+    }
 
     if (error.response?.status === 503 && error.response?.data?.code === 'maintenance' && typeof window !== 'undefined') {
       const nextUrl = '/';

@@ -27,6 +27,10 @@ function formatApiErrorDetail(detail) {
   return String(detail);
 }
 
+function getApiErrorCode(detail) {
+  return detail && typeof detail === "object" && !Array.isArray(detail) ? detail.code : null;
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => readCachedUser());
   const [loading, setLoading] = useState(true);
@@ -80,10 +84,21 @@ export function AuthProvider({ children }) {
         }
       }
       if (responseStatus === 403) {
+        const detail = e.response?.data?.detail;
+        if (getApiErrorCode(detail) === 'account_banned' && typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.setItem('account-ban-status', JSON.stringify(detail));
+          } catch {
+            // Ignore storage failures.
+          }
+          if (!window.location.pathname.includes('account-ban-status') && !window.location.pathname.includes('accountbanstatus')) {
+            window.location.replace('/account-ban-status');
+          }
+        }
         localStorage.removeItem('token');
         localStorage.removeItem(USER_CACHE_KEY);
         setUser(false);
-        setError(formatApiErrorDetail(e.response?.data?.detail));
+        setError(formatApiErrorDetail(detail));
         return;
       }
 
@@ -123,9 +138,15 @@ export function AuthProvider({ children }) {
       cacheUser(data);
       return data;
     } catch (e) {
-      const msg = formatApiErrorDetail(e.response?.data?.detail);
+      const detail = e.response?.data?.detail;
+      const msg = formatApiErrorDetail(detail);
       setError(msg);
-      throw new Error(msg);
+      const error = new Error(msg);
+      if (getApiErrorCode(detail) === 'account_banned') {
+        error.code = 'account_banned';
+        error.banStatus = detail;
+      }
+      throw error;
     }
   };
 

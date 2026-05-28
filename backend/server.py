@@ -1361,20 +1361,45 @@ def has_video_distribution_access(user: dict) -> bool:
     return bool(user.get("role")) and user.get("role") != "viewer"
 
 
-def get_active_ban_message(user: dict) -> Optional[str]:
+def get_active_ban_status(user: dict) -> dict:
     banned_at = user.get("banned_at")
     banned_until = user.get("banned_until")
     if not banned_at:
-        return None
+        return {"active": False}
+    reason = user.get("banned_reason") or "Please contact support if you believe this is a mistake."
+    base = {
+        "active": True,
+        "code": "account_banned",
+        "banned_at": banned_at,
+        "banned_until": banned_until,
+        "reason": reason,
+        "permanent": not bool(banned_until),
+        "email_status": user.get("ban_email_status"),
+        "email_sent_at": user.get("ban_email_sent_at"),
+    }
     if banned_until:
         try:
             banned_until_dt = datetime.fromisoformat(banned_until)
+            if banned_until_dt.tzinfo is None:
+                banned_until_dt = banned_until_dt.replace(tzinfo=timezone.utc)
             if banned_until_dt <= datetime.now(timezone.utc):
-                return None
-            return f"Your account is banned until {banned_until_dt.strftime('%B %d, %Y at %I:%M %p UTC')}. {user.get('banned_reason') or 'Please contact support if you believe this is a mistake.'}"
+                return {"active": False}
+            seconds_remaining = max(0, int((banned_until_dt - datetime.now(timezone.utc)).total_seconds()))
+            return {
+                **base,
+                "message": f"Your account is banned until {banned_until_dt.strftime('%B %d, %Y at %I:%M %p UTC')}. {reason}",
+                "seconds_remaining": seconds_remaining,
+            }
         except Exception:
-            return user.get("banned_reason") or "Your account is currently banned."
-    return user.get("banned_reason") or "Your account is currently banned."
+            return {**base, "message": reason or "Your account is currently banned.", "seconds_remaining": None}
+    return {**base, "message": reason or "Your account is currently banned.", "seconds_remaining": None}
+
+
+def get_active_ban_message(user: dict) -> Optional[str]:
+    status = get_active_ban_status(user)
+    if not status.get("active"):
+        return None
+    return status.get("message") or status.get("reason") or "Your account is currently banned."
 
 
 def has_artist_roster_access(user: dict) -> bool:
@@ -13679,9 +13704,9 @@ async def get_current_user(request: Request) -> dict:
         user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        ban_message = get_active_ban_message(user)
-        if ban_message:
-            raise HTTPException(status_code=403, detail=ban_message)
+        ban_status = get_active_ban_status(user)
+        if ban_status.get("active"):
+            raise HTTPException(status_code=403, detail=ban_status)
         user["_id"] = str(user["_id"])
         user.pop("password_hash", None)
         subscription = await get_active_paid_subscription_best_effort(user)
@@ -21313,16 +21338,16 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         await increment_login_attempts(identifier)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    ban_message = get_active_ban_message(user)
-    if ban_message:
-        raise HTTPException(status_code=403, detail=ban_message)
-
     if user.get("is_demo_account") and not user.get("demo_account_active", True):
         raise HTTPException(status_code=403, detail="This demo account is disabled.")
     
     if not verify_password(credentials.password, user["password_hash"]):
         await increment_login_attempts(identifier)
         raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    ban_status = get_active_ban_status(user)
+    if ban_status.get("active"):
+        raise HTTPException(status_code=403, detail=ban_status)
     
     # Clear attempts on success
     await db.login_attempts.delete_one({"identifier": identifier})

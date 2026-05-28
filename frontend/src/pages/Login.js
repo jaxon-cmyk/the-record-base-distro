@@ -66,6 +66,19 @@ export default function Login() {
         navigate('/dashboard');
       }
     } catch (err) {
+      if (err.code === 'account_banned') {
+        const banStatus = {
+          ...(err.banStatus || {}),
+          email,
+        };
+        try {
+          window.sessionStorage.setItem('account-ban-status', JSON.stringify(banStatus));
+        } catch {
+          // Ignore storage failures; route state still carries the status.
+        }
+        navigate('/account-ban-status', { state: { banStatus } });
+        return;
+      }
       setError(err.message || 'Login failed');
     } finally {
       setLoading(false);
