@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import {
   Users2, Search, Loader2, Check, Shield, Crown, Mic2, Eye, 
-  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2
+  Building2, Headphones, UserCog, ChevronDown, Ban, DollarSign, Trash2, FileSignature
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -122,6 +122,19 @@ const roleIcon = (role) => {
   }
 };
 
+const formatDateTime = (value) => {
+  if (!value) return 'Not recorded';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+};
+
+const displayValue = (value) => {
+  if (value === true) return 'Yes';
+  if (value === false) return 'No';
+  return value || 'Not recorded';
+};
+
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -151,6 +164,9 @@ export default function AdminUsers() {
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteSaving, setDeleteSaving] = useState(false);
   const [cancelSaving, setCancelSaving] = useState(false);
+  const [tosUserRecord, setTosUserRecord] = useState(null);
+  const [tosSigning, setTosSigning] = useState(null);
+  const [tosLoading, setTosLoading] = useState(false);
 
   useEffect(() => {
     loadUsers();
@@ -232,6 +248,23 @@ export default function AdminUsers() {
     setBanUserRecord(user);
     setBanDuration(user?.banned_at ? 'permanent' : '30');
     setBanReason(user?.banned_reason || 'Copyright or policy violation');
+  };
+
+  const openTosDialog = async (user) => {
+    setTosUserRecord(user);
+    setTosSigning(null);
+    setTosLoading(true);
+    try {
+      const { data } = await adminAPI.getUserTosSigning(user.id);
+      setTosSigning(data);
+    } catch (err) {
+      console.error('Failed to load TOS signing:', err);
+      setTosSigning({
+        error: err.response?.data?.detail || 'Failed to load TOS signing details.',
+      });
+    } finally {
+      setTosLoading(false);
+    }
   };
 
   const handleBan = async () => {
@@ -514,6 +547,14 @@ export default function AdminUsers() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            onClick={() => openTosDialog(u)}
+                            className="text-sky-300 hover:bg-sky-500/10"
+                          >
+                            View TOS Signing
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
                             onClick={() => openDeleteDialog(u)}
                             className="text-red-400 hover:bg-red-500/10"
                             title="Delete account"
@@ -777,6 +818,90 @@ export default function AdminUsers() {
                 >
                   {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Check className="w-4 h-4 mr-2" /> Save Changes</>}
                 </Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!tosUserRecord} onOpenChange={(open) => !open && setTosUserRecord(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">View TOS Signing</DialogTitle>
+            </DialogHeader>
+            {tosUserRecord && (
+              <div className="space-y-5 mt-2">
+                <div className="p-3 rounded-lg bg-surface-elevated border border-white/5">
+                  <div className="flex items-center gap-2">
+                    <FileSignature className="w-4 h-4 text-[#66a8ff]" />
+                    <p className="text-white font-medium">{tosUserRecord.name || tosUserRecord.email}</p>
+                  </div>
+                  <p className="text-gray-500 text-sm mt-1">{tosUserRecord.email}</p>
+                </div>
+
+                {tosLoading ? (
+                  <div className="flex items-center justify-center py-10">
+                    <Loader2 className="w-6 h-6 text-[#0070f3] animate-spin" />
+                  </div>
+                ) : tosSigning?.error ? (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-200">
+                    {tosSigning.error}
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {[
+                        ['Agreement Version', tosSigning?.user?.agreement_version_accepted],
+                        ['Account Created', formatDateTime(tosSigning?.user?.created_at)],
+                        ['Date of Birth', tosSigning?.user?.dob],
+                        ['Current Age', tosSigning?.user?.age != null ? `${tosSigning.user.age}` : null],
+                        ['Age at Signing', tosSigning?.user?.age_at_signing != null ? `${tosSigning.user.age_at_signing}` : null],
+                        ['Minor at Signing', tosSigning?.user?.is_minor ? 'Yes' : 'No'],
+                        ['Guardian Agreement', displayValue(tosSigning?.user?.guardian_agreement)],
+                      ].map(([label, value]) => (
+                        <div key={label} className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+                          <p className="text-xs uppercase tracking-[0.18em] text-gray-500">{label}</p>
+                          <p className="mt-1 text-sm text-white">{displayValue(value)}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Parent / Guardian Name</p>
+                      <p className="mt-2 text-white">{displayValue(tosSigning?.user?.guardian_name)}</p>
+                    </div>
+
+                    <div className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+                      <p className="text-sm font-medium text-white">Latest Recorded Consent</p>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        {[
+                          ['Accepted Terms', tosSigning?.latest_consent?.accepted_terms],
+                          ['Accepted At', formatDateTime(tosSigning?.latest_consent?.accepted_at || tosSigning?.user?.agreement_accepted_at)],
+                          ['IP Address', tosSigning?.latest_consent?.ip_address || tosSigning?.user?.agreement_accepted_ip_address],
+                          ['User Agent', tosSigning?.latest_consent?.user_agent || tosSigning?.user?.agreement_accepted_user_agent],
+                        ].map(([label, value]) => (
+                          <div key={label}>
+                            <p className="text-xs text-gray-500">{label}</p>
+                            <p className="mt-1 break-words text-sm text-gray-200">{displayValue(value)}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {Array.isArray(tosSigning?.consents) && tosSigning.consents.length > 1 && (
+                      <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                        <p className="text-sm font-medium text-white">Consent History</p>
+                        <div className="mt-3 max-h-48 space-y-2 overflow-y-auto pr-1">
+                          {tosSigning.consents.map((consent) => (
+                            <div key={consent.id || consent.accepted_at} className="rounded border border-white/10 bg-white/[0.03] p-3 text-xs text-gray-300">
+                              <p className="text-white">{consent.accepted_terms || 'Terms accepted'}</p>
+                              <p className="mt-1">{formatDateTime(consent.accepted_at)} / {consent.ip_address || 'No IP recorded'}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </DialogContent>

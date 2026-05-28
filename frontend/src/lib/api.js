@@ -700,6 +700,7 @@ export const adminAPI = {
   deleteCareerApplication: (id) => api.delete(`/admin/careers/applications/${id}`),
   bulkDeleteCareerApplications: (ids) => api.post('/admin/careers/applications/bulk-delete', { ids }),
   getUsers: () => api.get('/admin/users'),
+  getUserTosSigning: (id) => api.get(`/admin/users/${id}/tos-signing`),
   updateEnterpriseAccessProfile: (id, data) => api.patch(`/admin/enterprise-access/${id}`, data),
   uploadEnterpriseAccessImage: (file) => {
     const formData = new FormData();

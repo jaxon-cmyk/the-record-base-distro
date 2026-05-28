@@ -34957,6 +34957,58 @@ async def get_all_users(request: Request):
     return users_list
 
 
+@api_router.get("/admin/users/{user_id}/tos-signing")
+async def get_user_tos_signing(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    target_id = str(target.get("_id"))
+    consent_records = await db.legal_consents.find(
+        {"$or": [{"user_id": target_id}, {"user_email": target.get("email")}]},
+        {"_id": 0},
+    ).sort("accepted_at", -1).to_list(20)
+    latest_consent = consent_records[0] if consent_records else None
+    dob = target.get("dob") or (latest_consent or {}).get("dob")
+    age = calculate_age(dob)
+    accepted_at = (latest_consent or {}).get("accepted_at") or target.get("agreement_accepted_at") or target.get("created_at")
+    age_at_signing = None
+    parsed_dob = parse_iso_date(dob)
+    parsed_accepted_at = parse_iso_date(accepted_at)
+    if parsed_dob and parsed_accepted_at:
+        birth_date = parsed_dob.date()
+        accepted_date = parsed_accepted_at.date()
+        age_at_signing = accepted_date.year - birth_date.year - ((accepted_date.month, accepted_date.day) < (birth_date.month, birth_date.day))
+    is_minor = age_at_signing is not None and age_at_signing < 18
+
+    return {
+        "user": {
+            "id": target_id,
+            "name": target.get("name"),
+            "email": target.get("email"),
+            "created_at": target.get("created_at"),
+            "dob": dob,
+            "age": age,
+            "age_at_signing": age_at_signing,
+            "is_minor": is_minor,
+            "guardian_name": target.get("guardian_name") or (latest_consent or {}).get("guardian_name"),
+            "guardian_agreement": bool(target.get("guardian_agreement")),
+            "agreement_version_accepted": get_agreement_version_accepted(target),
+            "agreement_accepted_at": target.get("agreement_accepted_at"),
+            "agreement_accepted_ip_address": target.get("agreement_accepted_ip_address"),
+            "agreement_accepted_user_agent": target.get("agreement_accepted_user_agent"),
+        },
+        "latest_consent": latest_consent,
+        "consents": consent_records,
+    }
+
+
 def serialize_admin_podcast_account(user: dict) -> dict:
     return {
         "id": str(user.get("_id")),
