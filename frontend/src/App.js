@@ -44,6 +44,7 @@ import Developer from "./pages/Developer";
 import Mfeb from "./pages/Mafa";
 import CMGSite from "./pages/CMGSite";
 import CMGAdmin from "./pages/CMGAdmin";
+import OurDesigns from "./pages/OurDesigns";
 const PublicDemo = lazy(() => import("./pages/PublicDemo"));
 import CaseStudies from "./pages/CaseStudies";
 import BookDemo from "./pages/BookDemo";
@@ -122,6 +123,7 @@ const AdminUsers = lazy(() => import("./pages/admin/Users"));
 import AdminLyrics from "./pages/admin/Lyrics";
 const AdminCareers = lazy(() => import("./pages/admin/Careers"));
 import AdminMarketing from "./pages/admin/Marketing";
+import AdminOurDesigns from "./pages/admin/OurDesignsAdmin";
 import AdminMfeb from "./pages/admin/Mafa";
 const AdminAffiliates = lazy(() => import("./pages/admin/Affiliates"));
 import AdminNews from "./pages/admin/News";
@@ -169,6 +171,7 @@ const NOINDEX_EXACT_PATHS = new Set([
   '/website',
   '/artist-site',
   '/cmgadmin',
+  '/ourdesignsadmin',
   '/dummy-store',
 ]);
 
@@ -272,6 +275,7 @@ function HostGate({ children }) {
       location.pathname === '/login' ||
       location.pathname === '/forgot-password' ||
       location.pathname === '/reset-password' ||
+      location.pathname === '/ourdesignsadmin' ||
       location.pathname === '/admin' ||
       location.pathname.startsWith('/admin/');
 
@@ -447,6 +451,7 @@ function App() {
           <Route path="/mfeb" element={<Mfeb />} />
           <Route path="/mafa" element={<Navigate to="/mfeb" replace />} />
           <Route path="/cmg" element={<CMGSite />} />
+          <Route path="/ourdesigns" element={<OurDesigns />} />
           <Route path="/docs" element={<Navigate to="/api-docs" replace />} />
           <Route path="/dummy-store" element={
             <AdminRoute requiredRoles={adminPanelRoles.dummyStore}>
@@ -700,6 +705,11 @@ function App() {
               <Upload cmgMode />
             </ProtectedRoute>
           } />
+          <Route path="/ourdesignsadmin" element={
+            <AdminRoute requiredRoles={adminPanelRoles.ourDesigns}>
+              <AdminOurDesigns />
+            </AdminRoute>
+          } />
 
           {/* Admin Routes */}
           <Route path="/admin" element={
@@ -812,6 +822,11 @@ function App() {
           <Route path="/admin/marketing" element={
             <AdminRoute requiredRoles={adminPanelRoles.marketing}>
               <AdminMarketing />
+            </AdminRoute>
+          } />
+          <Route path="/admin/ourdesignsadmin" element={
+            <AdminRoute requiredRoles={adminPanelRoles.ourDesigns}>
+              <AdminOurDesigns />
             </AdminRoute>
           } />
           <Route path="/admin/mfeb" element={

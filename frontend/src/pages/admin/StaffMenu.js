@@ -78,6 +78,7 @@ const sections = [
       { label: 'News', href: '/admin/news', icon: Megaphone, tone: 'from-orange-500/20 to-amber-400/10', roles: adminPanelRoles.news },
       { label: 'Added Updates', href: '/admin/added-updates', icon: RefreshCw, tone: 'from-[#0070f3]/20 to-cyan-400/10', roles: adminPanelRoles.news },
       { label: 'Marketing', href: '/admin/marketing', icon: Megaphone, tone: 'from-rose-500/20 to-pink-400/10', roles: adminPanelRoles.marketing },
+      { label: 'OurDesigns', href: '/admin/ourdesignsadmin', icon: Building2, tone: 'from-emerald-500/20 to-teal-400/10', roles: adminPanelRoles.ourDesigns },
       { label: 'Artist Awards', href: '/admin/artist-awards', icon: Award, tone: 'from-amber-500/20 to-yellow-400/10', roles: adminPanelRoles.artistAwards },
       { label: 'Award Wall', href: '/admin/award-wall', icon: Eye, tone: 'from-yellow-500/20 to-amber-400/10', roles: adminPanelRoles.artistAwards },
       { label: 'Affiliates', href: '/admin/affiliates', icon: Building2, tone: 'from-cyan-500/20 to-sky-400/10', roles: adminPanelRoles.affiliates },
