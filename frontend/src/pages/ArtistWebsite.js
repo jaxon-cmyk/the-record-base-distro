@@ -13,6 +13,8 @@ import { artistSiteAPI, paymentsAPI } from '../lib/api';
 import { buildPublicSiteUrl } from '../lib/backendUrl';
 import { getEffectivePlan, hasFreeArtistWebsiteAccess } from '../lib/entitlements';
 import { toast } from '../components/ui/sonner';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const initialForm = {
   slug: '',
@@ -45,6 +47,7 @@ export default function ArtistWebsite() {
   const [siteLocked, setSiteLocked] = useState(false);
   const plan = getEffectivePlan(user);
   const hasFreeAccess = hasFreeArtistWebsiteAccess(user);
+  const manualReviewLocked = isManualReviewActive(user);
 
   useEffect(() => {
     let active = true;
@@ -104,6 +107,10 @@ export default function ArtistWebsite() {
 
   const uploadImage = async (file, onSuccess) => {
     if (!file) return;
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Website edits are locked for now.');
+      return;
+    }
     setError('');
     setUploadingImage(true);
     try {
@@ -123,6 +130,10 @@ export default function ArtistWebsite() {
   };
 
   const saveDraft = async () => {
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Website edits are locked for now.');
+      return null;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
@@ -177,6 +188,10 @@ export default function ArtistWebsite() {
   };
 
   const unlockSite = async () => {
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Website purchases are locked for now.');
+      return;
+    }
     setPurchasing(true);
     try {
       if (hasFreeAccess) {
@@ -224,7 +239,7 @@ export default function ArtistWebsite() {
               <Button
                 type="button"
                 onClick={unlockSite}
-                disabled={purchasing || loading}
+                disabled={manualReviewLocked || purchasing || loading}
                 className="bg-emerald-500 text-white hover:bg-emerald-600"
               >
                 {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
@@ -239,7 +254,7 @@ export default function ArtistWebsite() {
                     </Button>
                   </a>
                 )}
-                <Button onClick={saveDraft} disabled={saving || loading} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                <Button onClick={saveDraft} disabled={manualReviewLocked || saving || loading} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                   {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                   Save draft
                 </Button>
@@ -247,6 +262,8 @@ export default function ArtistWebsite() {
             )}
           </div>
         </motion.div>
+
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
         {(error || success) && (
           <div className={`mb-6 rounded-xl border p-4 text-sm ${error ? 'border-red-500/40 bg-red-500/10 text-red-200' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'}`}>
@@ -266,7 +283,7 @@ export default function ArtistWebsite() {
                 <Button
                   type="button"
                   onClick={unlockSite}
-                  disabled={purchasing || loading}
+                  disabled={manualReviewLocked || purchasing || loading}
                   className="bg-emerald-500 text-white hover:bg-emerald-600"
                 >
                   {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
@@ -317,7 +334,7 @@ export default function ArtistWebsite() {
                 <Button
                   type="button"
                   onClick={unlockSite}
-                  disabled={purchasing || loading || !canPurchase || websiteIsPaid}
+                  disabled={manualReviewLocked || purchasing || loading || !canPurchase || websiteIsPaid}
                   className="bg-emerald-500 text-white hover:bg-emerald-600"
                 >
                   {purchasing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}
@@ -326,7 +343,7 @@ export default function ArtistWebsite() {
               )}
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <fieldset disabled={manualReviewLocked} className="grid gap-4 md:grid-cols-2">
               <div>
                 <Label className="text-gray-300">Artist Name</Label>
                 <Input value={form.artist_name} onChange={(e) => updateField('artist_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="Your artist name" />
@@ -389,11 +406,11 @@ export default function ArtistWebsite() {
                 <Label className="text-gray-300">CTA URL</Label>
                 <Input value={form.cta_url} onChange={(e) => updateField('cta_url', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="https://..." />
               </div>
-            </div>
+            </fieldset>
 
             <div className="mt-4">
               <Label className="text-gray-300">About</Label>
-              <Textarea value={form.about} onChange={(e) => updateField('about', e.target.value)} className="mt-1 min-h-[160px] bg-surface-elevated border-white/10 text-white" placeholder="Tell your story, sound, and what fans should expect." />
+              <Textarea disabled={manualReviewLocked} value={form.about} onChange={(e) => updateField('about', e.target.value)} className="mt-1 min-h-[160px] bg-surface-elevated border-white/10 text-white" placeholder="Tell your story, sound, and what fans should expect." />
             </div>
 
             <div className="mt-6 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/20 p-4">
@@ -401,7 +418,7 @@ export default function ArtistWebsite() {
                 <p className="text-sm font-medium text-white">Publish site</p>
                 <p className="text-sm text-gray-400">When active, this page is live at your root slug.</p>
               </div>
-              <Switch checked={form.active} onCheckedChange={(checked) => updateField('active', checked)} />
+              <Switch disabled={manualReviewLocked} checked={form.active} onCheckedChange={(checked) => updateField('active', checked)} />
             </div>
           </div>
 

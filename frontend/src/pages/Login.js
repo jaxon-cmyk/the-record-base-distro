@@ -69,14 +69,15 @@ export default function Login() {
       if (err.code === 'account_banned') {
         const banStatus = {
           ...(err.banStatus || {}),
-          email,
+          email: email.trim().toLowerCase(),
+          login_blocked_at: new Date().toISOString(),
         };
         try {
           window.sessionStorage.setItem('account-ban-status', JSON.stringify(banStatus));
         } catch {
           // Ignore storage failures; route state still carries the status.
         }
-        navigate('/account-ban-status', { state: { banStatus } });
+        navigate('/account-ban-status', { replace: true, state: { banStatus, fromLogin: true } });
         return;
       }
       setError(err.message || 'Login failed');

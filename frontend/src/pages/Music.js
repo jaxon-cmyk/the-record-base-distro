@@ -6,6 +6,8 @@ import { paymentsAPI, releasesAPI, vevoAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess, hasVideoDistributionAccess } from '../lib/entitlements';
 import { getReleaseTimelineSummary } from '../lib/releaseTimeline';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import TrackList from '../components/TrackList';
@@ -89,6 +91,7 @@ const canDeleteReleaseFromWebsite = (release) => {
 export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
+  const manualReviewLocked = isManualReviewActive(user);
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const canUseArtistRoster = hasArtistRosterAccess(user);
   const location = useLocation();
@@ -376,21 +379,30 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
-            {bulkActionVisible && (
+            {bulkActionVisible && !manualReviewLocked && (
               <Link to="/upload/bulk">
                 <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
                   Bulk Upload
                 </Button>
               </Link>
             )}
-            <Link to={primaryActionLink}>
+            {manualReviewLocked ? (
+              <Button className="cursor-not-allowed bg-white/10 text-gray-400 hover:bg-white/10" disabled data-testid="new-release-btn">
+                {isVideoCatalog ? <Video className="w-4 h-4 mr-2" /> : <Disc className="w-4 h-4 mr-2" />}
+                {primaryActionLabel}
+              </Button>
+            ) : (
+              <Link to={primaryActionLink}>
               <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="new-release-btn">
                 {isVideoCatalog ? <Video className="w-4 h-4 mr-2" /> : <Disc className="w-4 h-4 mr-2" />}
                 {primaryActionLabel}
               </Button>
-            </Link>
+              </Link>
+            )}
           </div>
         </div>
+
+        <ManualReviewNotice user={user} compact className="mb-6" />
 
         <div className="mb-6 flex flex-wrap gap-2 rounded-lg border border-white/10 bg-surface p-1 w-fit">
           <Button
@@ -838,7 +850,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </span>
                       )}
 
-                      {release.status === 'draft' && !isViewer && (
+                      {release.status === 'draft' && !isViewer && !manualReviewLocked && (
                         <Button
                           size="sm"
                           onClick={() => handleSubmit(release.id)}
@@ -857,7 +869,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Button>
                       )}
 
-                      {canOwnerApprove && (
+                      {canOwnerApprove && !manualReviewLocked && (
                         <Button
                           size="sm"
                           onClick={() => handleOwnerApprove(release.id)}
@@ -909,7 +921,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </Button>
                       </Link>
 
-                      {!['takedown_requested', 'takedown_completed'].includes(release.status) && !isViewer && !release.imported_from_catalog && (
+                      {!['takedown_requested', 'takedown_completed'].includes(release.status) && !isViewer && !manualReviewLocked && !release.imported_from_catalog && (
                         <Link to={`/upload?releaseId=${release.id}`}>
                           <Button
                             size="sm"
@@ -945,7 +957,7 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         </a>
                       )}
 
-                      {!isViewer && !release.imported_from_catalog && (
+                      {!isViewer && !manualReviewLocked && !release.imported_from_catalog && (
                         <>
                           {canDeleteReleaseFromCatalog(release) ? (
                             <Button

@@ -10,6 +10,8 @@ import { Input } from '../components/ui/input';
 import {
   UploadCloud, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle, Link2,
 } from 'lucide-react';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const csvPattern = /[",\n]/;
 const multiValueHelp = 'Use `;` inside a cell for multiple people or values. Each CSV row represents one track.';
@@ -625,6 +627,7 @@ function buildReleasePayload(item, libraryMatch, userPlan) {
 export default function BulkUpload({ enterpriseMode = false }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const manualReviewLocked = isManualReviewActive(user);
   const isEnterprisePortal = enterpriseMode || hasEnterprisePortalAccess(user);
   const Shell = isEnterprisePortal ? EnterpriseShell : Layout;
   const shellProps = isEnterprisePortal ? {
@@ -697,6 +700,7 @@ export default function BulkUpload({ enterpriseMode = false }) {
   const validRows = useMemo(() => releaseAnalysis.filter((item) => item.isValid), [releaseAnalysis]);
 
   const handleFile = async (event) => {
+    if (manualReviewLocked) return;
     const file = event.target.files?.[0];
     if (!file) return;
     const text = await file.text();
@@ -705,6 +709,7 @@ export default function BulkUpload({ enterpriseMode = false }) {
   };
 
   const runImport = async () => {
+    if (manualReviewLocked) return;
     setImporting(true);
     const failures = [];
     let created = 0;
@@ -746,6 +751,8 @@ export default function BulkUpload({ enterpriseMode = false }) {
           </Button>
         </div>
 
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
+
         <div className="grid xl:grid-cols-[0.92fr_1.08fr] gap-6">
           <section className="rounded-xl border border-white/10 bg-surface p-6">
             <div className="rounded-xl border border-dashed border-[#0070f3]/35 bg-[#0070f3]/5 p-6 text-center">
@@ -760,7 +767,7 @@ export default function BulkUpload({ enterpriseMode = false }) {
               </p>
               <p className="text-xs text-gray-500 mb-2">{multiValueHelp}</p>
               <p className="text-xs text-gray-500 mb-5">{creditHelp}</p>
-              <Input type="file" accept=".csv" onChange={handleFile} className="bg-surface-elevated border-white/10 text-white" />
+              <Input type="file" accept=".csv" onChange={handleFile} disabled={manualReviewLocked} className="bg-surface-elevated border-white/10 text-white" />
             </div>
 
             <div className="mt-6 space-y-3 text-sm text-gray-300">
@@ -796,7 +803,7 @@ export default function BulkUpload({ enterpriseMode = false }) {
                 <p className="text-sm text-gray-400">{validRows.length} valid release{validRows.length === 1 ? '' : 's'} ready to import.</p>
               </div>
               <div className="flex gap-3">
-                <Button onClick={runImport} disabled={validRows.length === 0 || importing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                <Button onClick={runImport} disabled={manualReviewLocked || validRows.length === 0 || importing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                   {importing
                     ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Importing...</>
                     : (isEnterprisePortal ? 'Create Enterprise Drafts' : 'Create Draft Releases')}

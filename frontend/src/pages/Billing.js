@@ -6,6 +6,8 @@ import { Button } from '../components/ui/button';
 import { Loader2, CreditCard, Receipt, Sparkles, ArrowRight } from 'lucide-react';
 import { toast } from '../components/ui/sonner';
 import { PLAN_CATALOG as SHARED_PLAN_CATALOG, PUBLIC_PAID_PLANS, formatPlanName } from '../lib/entitlements';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const PAID_PLAN_ORDER = ['musician', 'musician_pro', 'label', 'api_portal'];
 const PLAN_DESCRIPTIONS = {
@@ -40,6 +42,7 @@ export default function Billing() {
   const currentRank = getPlanRank(currentPaidPlan);
   const hasActivePaidSubscription = Boolean(summary?.has_paid_subscription);
   const hasBillingActionInFlight = Boolean(checkoutPlan || changingPlan || cancelingSubscription);
+  const manualReviewLocked = isManualReviewActive(user);
   const statusLabels = {
     active: 'Active',
     trialing: 'Trialing',
@@ -85,6 +88,10 @@ export default function Billing() {
   }, [refreshUser]);
 
   const startCheckout = async (plan) => {
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Billing changes are locked for now.');
+      return;
+    }
     setCheckoutPlan(plan);
     setBillingActionMessage(`Starting ${formatPlanName(plan)} checkout...`);
     setBillingActionError('');
@@ -103,6 +110,10 @@ export default function Billing() {
   };
 
   const changePlan = async (plan) => {
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Billing changes are locked for now.');
+      return;
+    }
     setChangingPlan(plan);
     setBillingActionMessage(`Updating your plan to ${formatPlanName(plan)}...`);
     setBillingActionError('');
@@ -129,6 +140,10 @@ export default function Billing() {
   };
 
   const cancelSubscription = async () => {
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Billing changes are locked for now.');
+      return;
+    }
     if (!cancelConfirmationArmed) {
       setCancelConfirmationArmed(true);
       setBillingActionError('');
@@ -193,6 +208,7 @@ export default function Billing() {
           <h1 className="font-unbounded text-2xl sm:text-3xl font-bold text-white">Billing Center</h1>
           <p className="text-gray-400 mt-1">Track your plan, payment activity, and subscription controls in one place.</p>
         </div>
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
         {loading && !summary ? (
           <div className="flex items-center justify-center py-24">
@@ -282,7 +298,7 @@ export default function Billing() {
                 <Button
                   type="button"
                   onClick={cancelSubscription}
-                  disabled={!hasActivePaidSubscription || planStatus === 'canceling' || hasBillingActionInFlight}
+                  disabled={manualReviewLocked || !hasActivePaidSubscription || planStatus === 'canceling' || hasBillingActionInFlight}
                   className={planStatus === 'canceling'
                     ? 'border border-white/10 bg-white/5 text-white'
                     : cancelConfirmationArmed
@@ -352,7 +368,7 @@ export default function Billing() {
                         </div>
                         <Button
                           onClick={() => handlePlanAction(planOption.plan)}
-                          disabled={isBusy || isCurrentPlan || hasBillingActionInFlight}
+                          disabled={manualReviewLocked || isBusy || isCurrentPlan || hasBillingActionInFlight}
                           className={isCurrentPlan ? 'border border-white/10 bg-white/5 text-white' : 'bg-[#0070f3] hover:bg-[#328bf6] text-white'}
                         >
                           {isBusy

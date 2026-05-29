@@ -35,6 +35,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const genres = [
   'Pop', 'Hip-Hop/Rap', 'R&B/Soul', 'Rock', 'Electronic', 'Dance', 'House',
@@ -533,6 +535,7 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [existingRelease, setExistingRelease] = useState(null);
   const [initializingEdit, setInitializingEdit] = useState(false);
   const isViewer = user?.role === 'viewer';
+  const manualReviewLocked = !adminEditMode && isManualReviewActive(user);
   const canAccessVideoDistribution = hasVideoDistributionAccess(user);
   const isEnterprisePortal = !cmgMode && (enterpriseMode || hasEnterprisePortalAccess(user));
   const Shell = cmgMode ? CMGUploadShell : isEnterprisePortal ? EnterpriseShell : Layout;
@@ -4279,6 +4282,19 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
     );
     return (
       <Shell {...shellProps}>{viewerContent}</Shell>
+    );
+  }
+
+  if (manualReviewLocked) {
+    return (
+      <Shell {...shellProps}>
+        <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 lg:px-8">
+          <ManualReviewNotice user={user} />
+          <div className="mt-6 rounded-xl border border-white/10 bg-surface p-6 text-sm leading-6 text-gray-300">
+            Uploads and release edits are paused while the review is active. Your existing catalog and analytics stay available in read-only mode.
+          </div>
+        </div>
+      </Shell>
     );
   }
 

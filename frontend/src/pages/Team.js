@@ -11,6 +11,8 @@ import { Badge } from '../components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Loader2, Menu, Plus, Mail, Clock3, CircleCheckBig, LockKeyhole } from 'lucide-react';
 import { hasEnterprisePortalAccess } from '../lib/entitlements';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const roleLabels = {
   label_manager: 'Admin',
@@ -71,6 +73,7 @@ export default function Team() {
   });
 
   const canAccessTeamManagement = hasEnterprisePortalAccess(user);
+  const manualReviewLocked = isManualReviewActive(user);
   const subLabelName = user?.label_name || user?.artist_name || 'Sub-Label';
   const seatCap = Number(user?.team_seat_limit || user?.seat_limit || user?.max_team_seats || defaultSeatCap);
   const usedSeats = (teamData.members || []).length;
@@ -108,6 +111,10 @@ export default function Team() {
     e.preventDefault();
     setError('');
     setSuccess('');
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
 
     if (!form.first_name.trim() || !form.last_name.trim() || !form.email.trim() || !form.role) {
       setError('All fields are required.');
@@ -140,6 +147,10 @@ export default function Team() {
   };
 
   const handleMemberRoleUpdate = async (memberId) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
     const nextRole = memberRoleDrafts[memberId];
     if (!nextRole) return;
     setUpdatingMemberId(memberId);
@@ -156,6 +167,10 @@ export default function Team() {
   };
 
   const handleInviteRoleUpdate = async (inviteId) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
     const nextRole = inviteRoleDrafts[inviteId];
     if (!nextRole) return;
     setUpdatingInviteId(inviteId);
@@ -215,14 +230,14 @@ export default function Team() {
                 <Menu className="h-4 w-4" />
                 Menu
               </button>
-              <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+              <Dialog open={inviteOpen} onOpenChange={(open) => !manualReviewLocked && setInviteOpen(open)}>
                 <DialogTrigger asChild>
-                  <Button className="bg-white text-black hover:bg-[#c0c0c0]">
+                  <Button disabled={manualReviewLocked} className="bg-white text-black hover:bg-[#c0c0c0]">
                     <Plus className="mr-2 h-4 w-4" />
                     Add Admin
                   </Button>
                 </DialogTrigger>
-                <InviteModal form={form} setForm={setForm} submitting={submitting} onSubmit={handleInvite} error={error} />
+                <InviteModal form={form} setForm={setForm} submitting={submitting} onSubmit={handleInvite} error={error} locked={manualReviewLocked} />
               </Dialog>
             </div>
 
@@ -257,18 +272,20 @@ export default function Team() {
                     <p className="text-xs uppercase tracking-[0.2em] text-[#c0c0c0]">Remaining</p>
                     <p className="mt-1 text-xl font-semibold">{remainingSeats}</p>
                   </div>
-                  <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+                  <Dialog open={inviteOpen} onOpenChange={(open) => !manualReviewLocked && setInviteOpen(open)}>
                     <DialogTrigger asChild>
-                      <Button className="hidden bg-white text-black hover:bg-[#c0c0c0] lg:inline-flex">
+                      <Button disabled={manualReviewLocked} className="hidden bg-white text-black hover:bg-[#c0c0c0] lg:inline-flex">
                         <Plus className="mr-2 h-4 w-4" />
                         Add Admin
                       </Button>
                     </DialogTrigger>
-                    <InviteModal form={form} setForm={setForm} submitting={submitting} onSubmit={handleInvite} error={error} />
+                    <InviteModal form={form} setForm={setForm} submitting={submitting} onSubmit={handleInvite} error={error} locked={manualReviewLocked} />
                   </Dialog>
                 </div>
               </div>
             </div>
+
+            {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
             {(error || success) && (
               <div className={`mb-6 rounded-2xl border px-4 py-3 text-sm ${error ? 'border-red-400/30 bg-red-400/10 text-red-200' : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'}`}>
@@ -339,6 +356,7 @@ export default function Team() {
                                   <Select
                                     value={memberRoleDrafts[member.id] || memberRole}
                                     onValueChange={(value) => setMemberRoleDrafts((current) => ({ ...current, [member.id]: value }))}
+                                    disabled={manualReviewLocked}
                                   >
                                     <SelectTrigger className="w-[170px] border-white/10 bg-black/70 text-white">
                                       <SelectValue />
@@ -353,7 +371,7 @@ export default function Team() {
                                     variant="outline"
                                     className="border-white/10 bg-white/5 text-white hover:bg-white/10"
                                     onClick={() => handleMemberRoleUpdate(member.id)}
-                                    disabled={updatingMemberId === member.id || (memberRoleDrafts[member.id] || memberRole) === memberRole}
+                                    disabled={manualReviewLocked || updatingMemberId === member.id || (memberRoleDrafts[member.id] || memberRole) === memberRole}
                                   >
                                     {updatingMemberId === member.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}
                                   </Button>
@@ -409,6 +427,7 @@ export default function Team() {
                           <Select
                             value={inviteRoleDrafts[invite.id] || inviteRole}
                             onValueChange={(value) => setInviteRoleDrafts((current) => ({ ...current, [invite.id]: value }))}
+                            disabled={manualReviewLocked}
                           >
                             <SelectTrigger className="w-[170px] border-white/10 bg-black/70 text-white">
                               <SelectValue />
@@ -423,7 +442,7 @@ export default function Team() {
                             variant="outline"
                             className="border-white/10 bg-white/5 text-white hover:bg-white/10"
                             onClick={() => handleInviteRoleUpdate(invite.id)}
-                            disabled={updatingInviteId === invite.id || (inviteRoleDrafts[invite.id] || inviteRole) === inviteRole}
+                            disabled={manualReviewLocked || updatingInviteId === invite.id || (inviteRoleDrafts[invite.id] || inviteRole) === inviteRole}
                           >
                             {updatingInviteId === invite.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}
                           </Button>
@@ -441,7 +460,7 @@ export default function Team() {
   );
 }
 
-function InviteModal({ form, setForm, submitting, onSubmit, error }) {
+function InviteModal({ form, setForm, submitting, onSubmit, error, locked = false }) {
   return (
     <DialogContent className="border-white/10 bg-[#050505] text-white shadow-[0_0_100px_rgba(255,255,255,0.08)] sm:max-w-xl">
       <DialogHeader>
@@ -461,6 +480,7 @@ function InviteModal({ form, setForm, submitting, onSubmit, error }) {
             <Input
               value={form.first_name}
               onChange={(e) => setForm((current) => ({ ...current, first_name: e.target.value }))}
+              disabled={locked}
               className="mt-1 border-white/10 bg-black/70 text-white"
               placeholder="First name"
             />
@@ -470,6 +490,7 @@ function InviteModal({ form, setForm, submitting, onSubmit, error }) {
             <Input
               value={form.last_name}
               onChange={(e) => setForm((current) => ({ ...current, last_name: e.target.value }))}
+              disabled={locked}
               className="mt-1 border-white/10 bg-black/70 text-white"
               placeholder="Last name"
             />
@@ -481,13 +502,14 @@ function InviteModal({ form, setForm, submitting, onSubmit, error }) {
             type="email"
             value={form.email}
             onChange={(e) => setForm((current) => ({ ...current, email: e.target.value }))}
+            disabled={locked}
             className="mt-1 border-white/10 bg-black/70 text-white"
             placeholder="name@company.com"
           />
         </div>
         <div>
           <Label className="text-sm text-white/70">Role</Label>
-          <Select value={form.role} onValueChange={(value) => setForm((current) => ({ ...current, role: value }))}>
+          <Select value={form.role} onValueChange={(value) => setForm((current) => ({ ...current, role: value }))} disabled={locked}>
             <SelectTrigger className="mt-1 border-white/10 bg-black/70 text-white">
               <SelectValue />
             </SelectTrigger>
@@ -498,7 +520,7 @@ function InviteModal({ form, setForm, submitting, onSubmit, error }) {
             </SelectContent>
           </Select>
         </div>
-        <Button type="submit" className="w-full bg-white text-black hover:bg-[#c0c0c0]" disabled={submitting}>
+        <Button type="submit" className="w-full bg-white text-black hover:bg-[#c0c0c0]" disabled={locked || submitting}>
           {submitting ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />

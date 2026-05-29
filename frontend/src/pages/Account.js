@@ -7,10 +7,13 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Loader2, Shield, User2, Building2, CheckCircle2, KeyRound, Sparkles, Percent } from 'lucide-react';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 export default function Account() {
   const { user, refreshUser } = useAuth();
   const canManageLabelBranding = hasBrandingAccess(user);
+  const manualReviewLocked = isManualReviewActive(user);
   const [form, setForm] = useState({
     legal_name: '',
     artist_name: '',
@@ -82,6 +85,11 @@ export default function Account() {
     setSaving(true);
     setMessage('');
     setError('');
+    if (manualReviewLocked) {
+      setSaving(false);
+      setError('Your account is under manual review. Profile details are locked until the review is cleared.');
+      return;
+    }
     try {
       const payload = {
         legal_name: form.legal_name,
@@ -115,6 +123,10 @@ export default function Account() {
 
   const handleCancelPlan = async () => {
     if (!canCancelPlan) return;
+    if (manualReviewLocked) {
+      setBillingError('Your account is under review. Billing changes are locked for now.');
+      return;
+    }
     const confirmed = window.confirm(
       `Cancel your ${activePlanLabel} plan at the end of the billing period? You will keep access until then.`
     );
@@ -171,6 +183,8 @@ export default function Account() {
           <p className="text-gray-400 mt-1">Manage your identity, brand defaults, and account security.</p>
         </div>
 
+        <ManualReviewNotice user={user} className="mb-6" />
+
         <div className="grid xl:grid-cols-[1.15fr_0.85fr] gap-6">
           <section className="rounded-xl border border-white/10 bg-surface p-6">
             <div className="flex items-center gap-3 mb-6">
@@ -198,11 +212,11 @@ export default function Account() {
               <div className="grid md:grid-cols-2 gap-4">
                 <div>
                   <Label htmlFor="legal_name" className="text-gray-300">Legal Name</Label>
-                  <Input id="legal_name" value={form.legal_name} onChange={(e) => updateField('legal_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                  <Input id="legal_name" value={form.legal_name} onChange={(e) => updateField('legal_name', e.target.value)} disabled={manualReviewLocked} className="mt-1 bg-surface-elevated border-white/10 text-white" />
                 </div>
                 <div>
                   <Label htmlFor="artist_name" className="text-gray-300">Artist Name</Label>
-                  <Input id="artist_name" value={form.artist_name} onChange={(e) => updateField('artist_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" />
+                  <Input id="artist_name" value={form.artist_name} onChange={(e) => updateField('artist_name', e.target.value)} disabled={manualReviewLocked} className="mt-1 bg-surface-elevated border-white/10 text-white" />
                 </div>
               </div>
 
@@ -213,7 +227,7 @@ export default function Account() {
                   value={form.label_name}
                   onChange={(e) => updateField('label_name', e.target.value)}
                   className="mt-1 bg-surface-elevated border-white/10 text-white"
-                  disabled={!canManageLabelBranding}
+                  disabled={!canManageLabelBranding || manualReviewLocked}
                 />
                 <p className="text-xs text-gray-500 mt-2">
                   {canManageLabelBranding
@@ -222,7 +236,7 @@ export default function Account() {
                 </p>
               </div>
 
-              <Button type="submit" disabled={saving} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+              <Button type="submit" disabled={saving || manualReviewLocked} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                 {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save Account Settings'}
               </Button>
             </form>
@@ -434,7 +448,7 @@ export default function Account() {
                 <Button
                   type="button"
                   onClick={handleCancelPlan}
-                  disabled={cancelingPlan || isCanceling}
+                  disabled={manualReviewLocked || cancelingPlan || isCanceling}
                   variant="outline"
                   className="mt-4 border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20 hover:text-white"
                 >

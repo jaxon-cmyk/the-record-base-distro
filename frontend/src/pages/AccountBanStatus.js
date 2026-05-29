@@ -44,6 +44,8 @@ export default function AccountBanStatus() {
   }, [banStatus?.banned_until]);
   const remainingMs = bannedUntilMs == null ? null : bannedUntilMs - now;
   const isPermanent = Boolean(banStatus?.permanent || !banStatus?.banned_until);
+  const hasBanDetails = Boolean(banStatus?.active || banStatus?.reason || banStatus?.message || banStatus?.banned_at);
+  const reason = banStatus.reason || banStatus.message || 'No reason was provided. Contact support if you need more information.';
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -67,12 +69,12 @@ export default function AccountBanStatus() {
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-red-400/30 bg-red-500/15">
                 <ShieldAlert className="h-7 w-7 text-red-200" />
               </div>
-              <p className="mt-6 text-xs font-semibold uppercase tracking-[0.24em] text-red-200">Account Ban Status</p>
+              <p className="mt-6 text-xs font-semibold uppercase tracking-[0.24em] text-red-200">Login Blocked</p>
               <h1 className="mt-3 font-unbounded text-3xl font-bold leading-tight text-white sm:text-4xl">
-                This account is currently restricted.
+                Your account is banned right now.
               </h1>
               <p className="mt-4 text-sm leading-7 text-white/70">
-                You cannot sign in or use account tools while this ban is active. Review the details below and contact support if you believe this was a mistake.
+                We stopped the sign-in attempt and brought you here so you can see the ban details. You will not be able to use account tools while this restriction is active.
               </p>
 
               <div className="mt-8 rounded-2xl border border-white/10 bg-black/25 p-5">
@@ -90,8 +92,13 @@ export default function AccountBanStatus() {
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
                 <div className="flex items-center gap-3">
                   <AlertTriangle className="h-5 w-5 text-red-300" />
-                  <h2 className="font-unbounded text-xl font-semibold">Ban Details</h2>
+                  <h2 className="font-unbounded text-xl font-semibold">Why You Are Banned</h2>
                 </div>
+                {!hasBanDetails && (
+                  <div className="mt-5 rounded-2xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm leading-7 text-amber-100">
+                    We do not have ban details in this browser session. Try signing in again, or contact support with the email on the account.
+                  </div>
+                )}
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
                   <Detail label="Email" value={banStatus.email} />
                   <Detail label="Banned At" value={formatDateTime(banStatus.banned_at)} />
@@ -99,8 +106,14 @@ export default function AccountBanStatus() {
                   <Detail label="Email Notice" value={banStatus.email_status || 'Queued by admin action'} />
                 </div>
                 <div className="mt-3 rounded-2xl border border-white/10 bg-black/25 p-4">
-                  <p className="text-xs uppercase tracking-[0.18em] text-white/40">Reason</p>
-                  <p className="mt-2 text-sm leading-7 text-white/80">{banStatus.reason || banStatus.message || 'No reason was provided.'}</p>
+                  <p className="text-xs uppercase tracking-[0.18em] text-white/40">Reason given</p>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-white/80">{reason}</p>
+                </div>
+                <div className="mt-3 rounded-2xl border border-white/10 bg-black/25 p-4">
+                  <p className="text-xs uppercase tracking-[0.18em] text-white/40">What this means</p>
+                  <p className="mt-2 text-sm leading-7 text-white/75">
+                    Login, dashboard access, uploads, bank tools, and authenticated API access stay blocked until the ban is removed or the timer ends.
+                  </p>
                 </div>
               </div>
 

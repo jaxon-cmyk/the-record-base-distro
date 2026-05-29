@@ -12727,6 +12727,41 @@ async def send_account_banned_email_for_user(user: dict, *, reason: str, banned_
     return await send_notification_email(recipient_email, subject, html)
 
 
+def render_manual_review_email_html(*, user: dict, reason: str) -> str:
+    recipient_name = escape((user.get("name") or user.get("artist_name") or "there").strip())
+    reason_html = escape(reason)
+    support_email = escape(os.environ.get("SUPPORT_EMAIL", "support@therecordbase.zohodesk.com").strip() or "support@therecordbase.zohodesk.com")
+
+    return f"""
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0a0a0a;padding:32px;">
+        <div style="max-width:640px;margin:0 auto;background:#111111;border:1px solid #2a2a2a;border-radius:16px;padding:32px;">
+            <p style="margin:0 0 10px 0;font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:#9fc8ff;">Account review</p>
+            <h1 style="color:#ffffff;margin:0 0 16px 0;font-size:28px;line-height:1.2;">Your The Record Base account is under manual review</h1>
+            <p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0 0 16px 0;">Hi {recipient_name},</p>
+            <p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0 0 16px 0;">
+                Our team is taking a closer look at your account. You do not need to make a new account or submit the same request again.
+            </p>
+            <div style="background:#1a1a1a;border:1px solid #333333;border-radius:12px;padding:18px;margin:20px 0;">
+                <p style="color:#9ca3af;font-size:12px;letter-spacing:.14em;text-transform:uppercase;margin:0 0 8px 0;">What we are checking</p>
+                <p style="color:#ffffff;font-size:15px;line-height:1.6;margin:0;">{reason_html}</p>
+            </div>
+            <p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0;">
+                If we need anything else, we will reach out by email. You can also contact <a href="mailto:{support_email}" style="color:#9fc8ff;text-decoration:none;">{support_email}</a>.
+            </p>
+        </div>
+    </div>
+    """
+
+
+async def send_manual_review_email_for_user(user: dict, *, reason: str) -> Optional[dict]:
+    recipient_email = (user.get("email") or "").strip().lower()
+    if not recipient_email:
+        return None
+    subject = "Your The Record Base account is under manual review"
+    html = render_manual_review_email_html(user=user, reason=reason)
+    return await send_notification_email(recipient_email, subject, html)
+
+
 async def send_invite_email(email: str, label_name: str, invite_link: str):
     subject = f"You're invited to join {label_name} on The Record Base"
     html = (
@@ -13681,6 +13716,10 @@ async def serialize_auth_user(user: dict) -> dict:
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
         "w9_verified": is_w9_verified(user),
+        "manual_review": get_manual_review_payload(user),
+        "manual_review_status": user.get("manual_review_status"),
+        "manual_review_reason": user.get("manual_review_reason"),
+        "manual_review_started_at": user.get("manual_review_started_at"),
         "bank_balance": get_user_available_funds(user),
         "is_demo_account": bool(user.get("is_demo_account")),
         "demo_account_active": user.get("demo_account_active", True),
@@ -16784,6 +16823,36 @@ def get_compliance_status(user: dict) -> str:
     return "PENDING"
 
 
+def is_manual_review_active(user: dict) -> bool:
+    return (user.get("manual_review_status") or "").strip().lower() == "active"
+
+
+def get_manual_review_payload(user: dict) -> Optional[dict]:
+    if not is_manual_review_active(user):
+        return None
+    reason = (user.get("manual_review_reason") or "").strip() or "We found metadata or security details that need a closer look."
+    return {
+        "active": True,
+        "code": "manual_review_lock",
+        "status": "active",
+        "label": "Account locked for manual review",
+        "message": "Your account is frozen while we review metadata or security mismatches.",
+        "reason": reason,
+        "started_at": user.get("manual_review_started_at"),
+        "support_path": "/support/new?category=account",
+        "support_email": os.environ.get("SUPPORT_EMAIL", "support@therecordbase.zohodesk.com").strip() or "support@therecordbase.zohodesk.com",
+    }
+
+
+def require_not_manual_review(user: dict, action: str = "make changes") -> None:
+    if user.get("_admin_editor"):
+        return
+    review = get_manual_review_payload(user)
+    if not review:
+        return
+    raise HTTPException(status_code=423, detail=f"Manual review is active. You cannot {action} until the review is cleared.")
+
+
 def is_w9_verified(user: dict) -> bool:
     return bool(user.get("w9_verified"))
 
@@ -18768,6 +18837,10 @@ class AdminReviewUpdate(BaseModel):
 
 class AdminBanUserRequest(BaseModel):
     duration_days: Optional[int] = None
+    reason: Optional[str] = None
+
+
+class AdminManualReviewRequest(BaseModel):
     reason: Optional[str] = None
 
 
@@ -21411,6 +21484,10 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
         "w9_verified": is_w9_verified(user),
+        "manual_review": get_manual_review_payload(user),
+        "manual_review_status": user.get("manual_review_status"),
+        "manual_review_reason": user.get("manual_review_reason"),
+        "manual_review_started_at": user.get("manual_review_started_at"),
         "created_at": user.get("created_at"),
         "bank_balance": get_user_available_funds(user),
         "is_demo_account": bool(user.get("is_demo_account")),
@@ -21701,6 +21778,10 @@ async def get_me(request: Request):
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
         "w9_verified": is_w9_verified(user),
+        "manual_review": get_manual_review_payload(user),
+        "manual_review_status": user.get("manual_review_status"),
+        "manual_review_reason": user.get("manual_review_reason"),
+        "manual_review_started_at": user.get("manual_review_started_at"),
         "wallet_balance": get_user_available_funds(user),
         "bank_balance": get_user_available_funds(user),
         "created_at": user.get("created_at"),
@@ -21717,6 +21798,7 @@ async def get_me(request: Request):
 async def upload_compliance_document(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot upload compliance documents")
+    require_not_manual_review(user, "upload tax or compliance documents")
 
     extension = validate_compliance_upload(file)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
@@ -21882,6 +21964,7 @@ async def reset_password(data: ResetPasswordRequest):
 @api_router.post("/payments/create-checkout")
 async def create_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     plan = body.get("plan", "label")
@@ -22063,6 +22146,7 @@ async def create_podcasting_checkout(request: Request):
 @api_router.post("/payments/create-signup-card-check-checkout")
 async def create_signup_card_check_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start card verification checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     next_path = (body.get("next_path") or "/onboarding/plan").strip() or "/onboarding/plan"
@@ -22136,6 +22220,7 @@ async def create_signup_card_check_checkout(request: Request):
 @api_router.post("/payments/create-video-checkout")
 async def create_video_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start release checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
@@ -22251,6 +22336,7 @@ async def create_video_checkout(request: Request):
 @api_router.post("/payments/create-vevo-channel-checkout")
 async def create_vevo_channel_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start channel checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
@@ -22377,6 +22463,7 @@ async def create_vevo_channel_checkout(request: Request):
 @api_router.post("/payments/create-vevo-channel-signup-checkout")
 async def create_vevo_channel_signup_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start channel checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     promo_code_input = (body.get("promo_code") or "").strip()
@@ -22484,6 +22571,7 @@ async def create_vevo_channel_signup_checkout(request: Request):
 @api_router.post("/payments/create-artist-site-checkout")
 async def create_artist_site_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start artist website checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     site_slug = (body.get("site_slug") or "").strip().lower()
@@ -22593,6 +22681,7 @@ async def create_artist_site_checkout(request: Request):
 @api_router.post("/payments/create-priority-release-checkout")
 async def create_priority_release_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start release add-on checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
@@ -22706,6 +22795,7 @@ async def create_priority_release_checkout(request: Request):
 @api_router.post("/payments/create-release-addons-checkout")
 async def create_release_addons_checkout(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "start release add-on checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
     release_id = (body.get("release_id") or "").strip()
@@ -22965,6 +23055,7 @@ async def get_vevo_artist_options(request: Request):
 @api_router.post("/vevo/channel-signups")
 async def submit_vevo_channel_signup(payload: VevoChannelSignupCreate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "submit channel requests")
     if not payload.artist_name.strip():
         raise HTTPException(status_code=400, detail="Artist name is required")
     if not payload.vevo_channel_name.strip():
@@ -23350,6 +23441,7 @@ async def create_podcast_episode(
 @api_router.post("/billing/cancel-my-subscription")
 async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "cancel subscriptions")
     if user.get("role") == "viewer":
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
 
@@ -23372,6 +23464,7 @@ async def cancel_my_subscription(payload: CancelMySubscriptionRequest, request: 
 @api_router.post("/billing/change-my-subscription")
 async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "change subscriptions")
     if user.get("role") == "viewer":
         raise HTTPException(status_code=403, detail="Viewer accounts cannot manage subscriptions")
 
@@ -23489,6 +23582,7 @@ async def change_my_subscription(payload: ChangeMySubscriptionPlanRequest, reque
 @api_router.post("/billing/trial-offer/dismiss")
 async def dismiss_trial_offer(request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "change billing preferences")
     trial_offer = get_trial_offer_state(user)
     if not trial_offer:
         raise HTTPException(status_code=400, detail="No active trial offer to dismiss")
@@ -23732,6 +23826,7 @@ async def stripe_webhook(request: Request):
 @api_router.post("/onboarding/plan")
 async def set_plan(plan_data: OnboardingPlan, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "change plan selection")
     normalized_plan = (plan_data.plan or "").strip().lower()
     if normalized_plan != "artist":
         if normalized_plan not in PUBLIC_SELF_SERVE_PAID_PLANS and normalized_plan != "enterprise":
@@ -23744,6 +23839,7 @@ async def set_plan(plan_data: OnboardingPlan, request: Request):
 @api_router.post("/onboarding/profile")
 async def set_profile(profile_data: OnboardingProfile, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "update profile details")
     label_name = profile_data.label_name or profile_data.artist_name
     if not has_branding_access(user):
         label_name = profile_data.artist_name
@@ -23760,6 +23856,7 @@ async def set_profile(profile_data: OnboardingProfile, request: Request):
 @api_router.patch("/auth/profile")
 async def update_profile(profile_data: UserProfileUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "update profile details")
 
     update_data = {}
     if profile_data.legal_name is not None:
@@ -23819,6 +23916,8 @@ async def update_profile(profile_data: UserProfileUpdate, request: Request):
 @api_router.post("/partner/apply")
 async def apply_partner(application: PartnerApplication, request: Request):
     user = await get_current_user_optional(request)
+    if user:
+        require_not_manual_review(user, "submit partner applications")
 
     await create_plan_inquiry(user, PlanInquiryCreate(
         plan_type="partner",
@@ -23836,6 +23935,8 @@ async def apply_partner(application: PartnerApplication, request: Request):
 @api_router.post("/plans/inquiries")
 async def create_plan_inquiry_endpoint(inquiry: PlanInquiryCreate, request: Request):
     user = await get_current_user_optional(request)
+    if user:
+        require_not_manual_review(user, "submit plan inquiries")
     created = await create_plan_inquiry(user, inquiry)
     if user:
         try:
@@ -23865,6 +23966,8 @@ async def get_plan_inquiry_history(request: Request):
 @api_router.post("/developer/apply")
 async def create_developer_application(application: DeveloperApplicationCreate, request: Request):
     user = await get_current_user_optional(request)
+    if user:
+        require_not_manual_review(user, "submit developer access requests")
     contact_email = str(application.contact_email).strip().lower()
     user_id = user.get("_id") if user else None
     existing_query = {"contact_email": contact_email, "status": {"$in": ["pending", "approved"]}}
@@ -23948,6 +24051,7 @@ async def get_my_developer_account(request: Request):
 @api_router.post("/developer/keys")
 async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "create developer API keys")
     require_api_portal_access(user)
     user_id = str(user.get("_id") or "")
     user_email = (user.get("email") or "").strip().lower()
@@ -23996,6 +24100,7 @@ async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: R
 @api_router.post("/developer/keys/{key_id}/revoke")
 async def revoke_my_developer_api_key(key_id: str, payload: DeveloperApiKeyRevokeRequest, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "revoke developer API keys")
     user_id = str(user.get("_id") or "")
     user_email = (user.get("email") or "").strip().lower()
     existing = await db.developer_api_keys.find_one({
@@ -24629,6 +24734,7 @@ async def create_release_for_user(
 @api_router.post("/releases")
 async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "create new releases")
     return await create_release_for_user(release_data, request, user)
 
 
@@ -24739,6 +24845,7 @@ async def get_my_collaborator_split_invites(request: Request, status: Optional[s
 @api_router.post("/releases/{release_id}/collaborator-splits/respond")
 async def respond_to_collaborator_split(release_id: str, payload: CollaboratorSplitResponseUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "respond to collaborator splits")
     email = normalize_split_email(user.get("email"))
     next_status = normalize_collaborator_split_status(payload.status)
     if next_status not in {COLLABORATOR_SPLIT_ACCEPTED, COLLABORATOR_SPLIT_REJECTED}:
@@ -24807,6 +24914,7 @@ async def respond_to_collaborator_split(release_id: str, payload: CollaboratorSp
 async def resend_collaborator_split_invite(release_id: str, split_email: str, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot manage collaborator splits")
+    require_not_manual_review(user, "manage collaborator splits")
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -24926,6 +25034,7 @@ async def get_release_campaign_kit(release_id: str, request: Request):
 async def refresh_release_smart_links(release_id: str, payload: SmartLinkRefreshRequest, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot refresh smart links")
+    require_not_manual_review(user, "refresh smart links")
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -24956,6 +25065,7 @@ async def refresh_release_smart_links(release_id: str, payload: SmartLinkRefresh
 async def create_release_comment(release_id: str, payload: ReleaseCommentCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot comment on releases")
+    require_not_manual_review(user, "comment on releases")
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -25012,6 +25122,7 @@ async def create_release_comment(release_id: str, payload: ReleaseCommentCreate,
 async def create_release_approval_request(release_id: str, payload: ReleaseApprovalRequestCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot request approvals")
+    require_not_manual_review(user, "request release approvals")
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -25070,6 +25181,7 @@ async def create_release_approval_request(release_id: str, payload: ReleaseAppro
 async def update_release_approval_request(release_id: str, approval_id: str, payload: ReleaseApprovalDecisionUpdate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot respond to approvals")
+    require_not_manual_review(user, "respond to release approvals")
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -25595,6 +25707,7 @@ async def get_pre_save_audience(request: Request, release_id: Optional[str] = No
 @api_router.patch("/audience/pre-saves/{signup_id}")
 async def update_pre_save_audience_entry(signup_id: str, payload: PreSaveAudienceUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "update fan records")
     signup = await db.pre_save_signups.find_one({"id": signup_id}, {"_id": 0})
     if not signup:
         raise HTTPException(status_code=404, detail="Fan record not found")
@@ -25658,6 +25771,7 @@ async def get_release_verification_request(release_id: str, request: Request):
 @api_router.post("/releases/{release_id}/verification-response")
 async def submit_release_verification_response(release_id: str, payload: VerificationResponseCreate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "submit release verification responses")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -26021,6 +26135,7 @@ async def get_enterprise_catalog(request: Request):
 @api_router.post("/enterprise/artists")
 async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage artist roster")
     if not has_artist_roster_access(user):
         raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
@@ -26075,6 +26190,7 @@ async def create_enterprise_artist(artist_data: ArtistProfileCreate, request: Re
 @api_router.patch("/enterprise/artists/{artist_id}")
 async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage artist roster")
     if not has_artist_roster_access(user):
         raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
@@ -26135,6 +26251,7 @@ async def update_enterprise_artist(artist_id: str, artist_data: ArtistProfileUpd
 @api_router.post("/enterprise/artists/import")
 async def import_enterprise_artists(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage artist roster")
     if not has_artist_roster_access(user):
         raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
@@ -26208,6 +26325,7 @@ async def import_enterprise_artists(request: Request, file: UploadFile = File(..
 @api_router.delete("/enterprise/artists/{artist_id}")
 async def delete_enterprise_artist(artist_id: str, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage artist roster")
     if not has_artist_roster_access(user):
         raise HTTPException(status_code=403, detail="Artist roster is not available on this plan")
 
@@ -26227,6 +26345,7 @@ async def update_release(
         background_tasks = BackgroundTasks()
     user = acting_user or await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot edit releases")
+    require_not_manual_review(user, "edit release metadata")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -26492,6 +26611,7 @@ async def mobile_update_release(
 async def submit_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot submit releases")
+    require_not_manual_review(user, "submit releases")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -26589,6 +26709,7 @@ async def mobile_submit_release(release_id: str, request: Request, background_ta
 @api_router.post("/releases/{release_id}/owner-approve")
 async def owner_approve_release(release_id: str, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
+    require_not_manual_review(user, "approve releases for review")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -26633,6 +26754,7 @@ async def owner_approve_release(release_id: str, request: Request, background_ta
 async def delete_release(release_id: str, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot delete releases")
+    require_not_manual_review(user, "delete releases")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -26677,6 +26799,7 @@ async def delete_release(release_id: str, request: Request):
 async def request_takedown(release_id: str, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot manage takedowns")
+    require_not_manual_review(user, "request takedowns")
     release = await db.releases.find_one({"id": release_id})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -26710,6 +26833,7 @@ async def upload_artwork(release_id: str, request: Request, file: UploadFile = F
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload artwork")
+        require_not_manual_review(user, "upload release artwork")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -26765,6 +26889,7 @@ async def upload_video(release_id: str, request: Request, file: UploadFile = Fil
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload video")
+        require_not_manual_review(user, "upload release videos")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -26891,6 +27016,7 @@ async def upload_release_agreement_document(release_id: str, request: Request, b
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload release documents")
+        require_not_manual_review(user, "upload release documents")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -27005,6 +27131,7 @@ async def upload_track_audio(release_id: str, track_number: int, request: Reques
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload audio")
+        require_not_manual_review(user, "upload release audio")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -27130,6 +27257,7 @@ async def upload_track_atmos_audio(release_id: str, track_number: int, request: 
     try:
         user = await get_current_user(request)
         require_non_viewer(user, "Viewer accounts cannot upload Dolby Atmos audio")
+        require_not_manual_review(user, "upload release audio")
         release = await db.releases.find_one({"id": release_id})
         if not release:
             raise HTTPException(status_code=404, detail="Release not found")
@@ -27623,6 +27751,7 @@ async def mobile_bank_payouts(request: Request):
 @api_router.post("/bank/payout-profile")
 async def save_payout_profile(payload: PayoutProfileUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "update payout details")
     if user["role"] == "viewer" or not can_manage_artist_earnings(user):
         raise HTTPException(status_code=403, detail="Access denied")
 
@@ -27726,6 +27855,7 @@ async def create_bank_adjustment(payload: BankAdjustmentRequest, request: Reques
 @api_router.post("/bank/withdraw")
 async def request_withdrawal(withdrawal: WithdrawalRequest, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "request payouts")
     if user["role"] == "viewer" or not can_manage_artist_earnings(user):
         raise HTTPException(status_code=403, detail="Access denied")
     require_verified_tax_form(user)
@@ -27822,6 +27952,7 @@ async def get_team(request: Request):
 @api_router.post("/team/invite")
 async def invite_member(invite_data: TeamMemberInvite, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage team members")
     if not has_team_access(user) and user["role"] not in ["owner", "admin"]:
         raise HTTPException(status_code=403, detail="Team access is not enabled for this account")
     if not can_manage_team_members(user):
@@ -27880,6 +28011,7 @@ async def invite_member(invite_data: TeamMemberInvite, request: Request):
 @api_router.patch("/team/members/{member_id}")
 async def update_team_member(member_id: str, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage team members")
     if not can_manage_team_members(user):
         raise HTTPException(status_code=403, detail="Only team owners, managers, or admins can edit team roles")
 
@@ -27927,6 +28059,7 @@ async def update_team_member(member_id: str, request: Request):
 @api_router.patch("/team/invites/{invite_id}")
 async def update_team_invite(invite_id: str, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "manage team invites")
     if not can_manage_team_members(user):
         raise HTTPException(status_code=403, detail="Only team owners, managers, or admins can edit invite roles")
 
@@ -28023,6 +28156,7 @@ async def get_team_invite(invite_id: str):
 @api_router.post("/team/invites/{invite_id}/accept")
 async def accept_team_invite(invite_id: str, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "accept team invites")
     invite = await db.team_invites.find_one({"id": invite_id})
     if not invite:
         raise HTTPException(status_code=404, detail="Invite not found")
@@ -29462,6 +29596,7 @@ async def get_my_label_site(request: Request):
 @api_router.put("/label-site/me")
 async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "edit label websites")
     if not (has_team_access(user) or has_enterprise_portal_access(user)):
         raise HTTPException(status_code=403, detail="Label site access is required")
 
@@ -29505,6 +29640,7 @@ async def save_my_label_site(site: LabelSiteCreate | LabelSiteUpdate, request: R
 @api_router.post("/label-site/me/upload-image")
 async def upload_label_site_image(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
+    require_not_manual_review(user, "upload label website images")
     if not (has_team_access(user) or has_enterprise_portal_access(user)):
         raise HTTPException(status_code=403, detail="Label site access is required")
     return await upload_image_file(file, upload_dir=LABEL_SITE_UPLOAD_DIR, url_prefix="/uploads/label-sites")
@@ -29532,6 +29668,7 @@ async def get_my_artist_site(request: Request):
 @api_router.put("/artist-site/me")
 async def save_my_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "edit artist websites")
     await require_artist_site_editor_access(user)
 
     owner_key = resolve_artist_site_owner(user)
@@ -29589,6 +29726,7 @@ async def save_my_artist_site(site: ArtistSiteCreate | ArtistSiteUpdate, request
 @api_router.post("/artist-site/me/upload-image")
 async def upload_artist_site_image(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
+    require_not_manual_review(user, "upload artist website images")
     await require_artist_site_editor_access(user)
     return await upload_image_file(file, upload_dir=ARTIST_SITE_UPLOAD_DIR, url_prefix="/uploads/artist-sites")
 
@@ -31153,6 +31291,7 @@ class ArtistContentIdClaimReleaseRequest(BaseModel):
 async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit tool requests")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     oac_doc = {
         "id": str(uuid.uuid4()),
@@ -31191,6 +31330,7 @@ async def youtube_oac_request(data: YoutubeOacRequest, request: Request):
 async def create_tools_content_id_dispute(data: YoutubeDisputeCreateRequest, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit Content ID disputes")
 
     normalized_video_url, error = _normalize_youtube_link(data.video_url)
     if error:
@@ -31283,6 +31423,7 @@ async def create_tools_content_id_dispute(data: YoutubeDisputeCreateRequest, req
 async def create_tools_content_id_application(data: ContentIdApplicationCreateRequest, request: Request, background_tasks: BackgroundTasks):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit Content ID applications")
 
     release_id = (data.release_id or "").strip()
     if not release_id:
@@ -31455,6 +31596,7 @@ async def create_tools_content_id_application_with_audio(
 ):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit Content ID applications")
 
     release_id = (release_id or "").strip()
     if not release_id:
@@ -31737,6 +31879,7 @@ async def mobile_content_id(request: Request):
 async def delete_my_content_id_application(application_id: str, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot manage Content ID applications")
+    require_not_manual_review(user, "manage Content ID applications")
 
     application_id = (application_id or "").strip()
     if not application_id:
@@ -31987,6 +32130,7 @@ async def enrich_sourceaudio_release_result(targets: list[dict], result: Any) ->
 async def release_my_content_id_claim(data: ArtistContentIdClaimReleaseRequest, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "release Content ID claims")
 
     case_doc = await get_accessible_content_id_application(data.application_id, user)
     release_type = (data.type or "").strip().lower()
@@ -32018,6 +32162,7 @@ async def release_my_content_id_claim(data: ArtistContentIdClaimReleaseRequest, 
 async def spotify_verification_request(data: SpotifyVerificationRequest, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit tool requests")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     spotify_doc = {
         "id": str(uuid.uuid4()),
@@ -32055,6 +32200,7 @@ async def spotify_verification_request(data: SpotifyVerificationRequest, request
 async def create_fixer_request(data: FixerRequestCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit fixer requests")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -32119,6 +32265,7 @@ async def create_fixer_request(data: FixerRequestCreate, request: Request):
 async def create_generic_special_access_request(data: GenericSpecialAccessCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit special access requests")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -32191,6 +32338,7 @@ async def get_my_lyrics_submissions(request: Request):
 async def create_lyrics_submission(data: LyricsSubmissionCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot use tools")
+    require_not_manual_review(user, "submit lyrics")
     release = await db.releases.find_one({"id": data.release_id}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
@@ -36231,6 +36379,7 @@ async def mobile_artist_awards(request: Request):
 @api_router.patch("/artist-awards/{award_id}/visibility")
 async def update_my_artist_award_visibility(award_id: str, payload: dict, request: Request):
     user = await get_current_user(request)
+    require_not_manual_review(user, "update award visibility")
     center = await build_artist_awards_center_for_user(user)
     visible_award_ids = {item.get("id") for item in center.get("items") or []}
     if award_id not in visible_award_ids:
@@ -36720,9 +36869,25 @@ async def upload_enterprise_access_image(request: Request, file: UploadFile = Fi
 @api_router.patch("/admin/users/{user_id}")
 async def update_user(user_id: str, request: Request):
     admin = await get_current_user(request)
-    require_admin_panel_access(admin, "users_admin")
     
     body = await request.json()
+    has_users_admin_access = has_admin_panel_access(admin, "users_admin")
+    has_billing_access = has_admin_panel_access(admin, "billing")
+    if not has_users_admin_access and not has_billing_access:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    billing_update_fields = {
+        "plan",
+        "grant_plan_perks",
+        "clear_paid_plan",
+        "subscription_current_period_end",
+        "team_access_enabled",
+        "team_seat_limit",
+        "seat_limit",
+        "max_team_seats",
+    }
+    if not has_users_admin_access and any(field not in billing_update_fields for field in body.keys()):
+        raise HTTPException(status_code=403, detail="Billing access can only update plan and billing fields")
+
     update_fields = {}
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
@@ -36741,8 +36906,45 @@ async def update_user(user_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Cannot change your own owner role")
     
     if "plan" in body and body["plan"] in allowed_plans:
-        update_fields["plan"] = body["plan"]
-        if body["plan"] == "partner":
+        requested_plan = body["plan"]
+        update_fields["plan"] = requested_plan
+        now = datetime.now(timezone.utc).isoformat()
+        manually_paid_plans = PUBLIC_SELF_SERVE_PAID_PLANS | {"enterprise", "manager", "growth"}
+        if body.get("grant_plan_perks") and requested_plan in manually_paid_plans:
+            update_fields.update(get_paid_subscription_activation_update(requested_plan, now, "active"))
+            update_fields["subscription_current_period_end"] = body.get("subscription_current_period_end") or (
+                datetime.now(timezone.utc) + timedelta(days=PAID_SUBSCRIPTION_DAYS)
+            ).isoformat()
+            update_fields["subscription_manual_override"] = True
+            update_fields["subscription_manual_override_at"] = now
+            update_fields["subscription_manual_override_by"] = str(admin.get("_id"))
+            update_fields["subscription_manual_override_source"] = "admin_billing"
+            if requested_plan == "enterprise":
+                update_fields.setdefault("enterprise_portal_enabled", True)
+                update_fields.setdefault("enterprise_access_enabled", True)
+                update_fields.setdefault("enterprise_partner", True)
+                update_fields.setdefault("team_access_enabled", True)
+                seat_limit = normalize_seat_limit(body.get("team_seat_limit", body.get("seat_limit", body.get("max_team_seats", target.get("team_seat_limit") or target.get("seat_limit") or target.get("max_team_seats") or 10))))
+                update_fields.setdefault("team_seat_limit", seat_limit)
+                update_fields.setdefault("seat_limit", seat_limit)
+                update_fields.setdefault("max_team_seats", seat_limit)
+        elif body.get("clear_paid_plan") or requested_plan == "artist":
+            update_fields.update({
+                "active_paid_plan": None,
+                "has_paid_subscription": False,
+                "subscription_status": "canceled",
+                "subscription_cancel_at_period_end": False,
+                "subscription_current_period_end": None,
+                "subscription_canceled_at": now,
+                "subscription_canceled_reason": "Plan reset from admin billing",
+                "subscription_canceled_by": str(admin.get("_id")),
+                "trial_offer_status": None,
+                "trial_offer_plan": None,
+                "trial_offer_expires_at": None,
+                "trial_offer_dismissed_for_date": None,
+                "trial_offer_dismissed_at": None,
+            })
+        if requested_plan == "partner":
             update_fields.setdefault("partner_review_lane_enabled", True)
             update_fields.setdefault("partner_priority_support_enabled", True)
     if "role" in body and body["role"] in allowed_roles:
@@ -36898,6 +37100,101 @@ async def ban_user(user_id: str, payload: AdminBanUserRequest, request: Request)
         }},
     )
     return {"message": "User banned", "banned_until": banned_until, "email_sent": email_sent}
+
+
+@api_router.post("/admin/users/{user_id}/manual-review")
+async def initiate_user_manual_review(user_id: str, payload: AdminManualReviewRequest, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    require_owner_for_internal_account_action(admin, target.get("role"), "place into manual review")
+
+    now = datetime.now(timezone.utc)
+    reason = (payload.reason or "").strip() or "We are checking account details and recent activity before we move forward."
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "manual_review_status": "active",
+            "manual_review_started_at": now.isoformat(),
+            "manual_review_reason": reason,
+            "manual_review_by": admin["_id"],
+            "updated_at": now.isoformat(),
+        }},
+    )
+
+    email_sent = False
+    email_error = None
+    try:
+        email_result = await send_manual_review_email_for_user(target, reason=reason)
+        email_sent = bool(email_result)
+        if not email_result:
+            email_error = "Email delivery not configured or failed"
+    except Exception as exc:
+        email_error = str(exc)
+        logger.exception("Failed to send manual review email for user %s", user_id)
+
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "manual_review_email_status": "sent" if email_sent else "failed",
+            "manual_review_email_sent_at": datetime.now(timezone.utc).isoformat() if email_sent else None,
+            "manual_review_email_error": email_error,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+    )
+
+    await log_audit_event(
+        actor_user=admin,
+        action="manual_review",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note="Placed user account into manual review",
+        department="Compliance",
+        occurred_at=now,
+    )
+
+    return {"message": "Manual review started", "email_sent": email_sent}
+
+
+@api_router.post("/admin/users/{user_id}/manual-review/clear")
+async def clear_user_manual_review(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    require_owner_for_internal_account_action(admin, target.get("role"), "clear manual review for")
+
+    now = datetime.now(timezone.utc)
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "manual_review_status": "cleared",
+            "manual_review_cleared_at": now.isoformat(),
+            "manual_review_cleared_by": admin["_id"],
+            "updated_at": now.isoformat(),
+        }},
+    )
+
+    await log_audit_event(
+        actor_user=admin,
+        action="manual_review_cleared",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note="Cleared manual review lock",
+        department="Compliance",
+        occurred_at=now,
+    )
+
+    return {"message": "Manual review cleared"}
 
 
 @api_router.delete("/admin/users/{user_id}")
@@ -39530,6 +39827,7 @@ async def _process_catalog_isrc_import(
 @api_router.post("/enterprise/catalog/import-too-lost")
 async def import_too_lost_catalog(request: Request, file: UploadFile = File(...)):
     user = await get_current_user(request)
+    require_not_manual_review(user, "import enterprise catalog files")
     if not has_enterprise_portal_access(user):
         raise HTTPException(status_code=403, detail="Enterprise portal access is required")
 

@@ -6,6 +6,8 @@ import { motion } from 'framer-motion';
 import { onboardingAPI } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { PLAN_CATALOG, PUBLIC_PAID_PLANS } from '../../lib/entitlements';
+import ManualReviewNotice from '../../components/ManualReviewNotice';
+import { isManualReviewActive } from '../../lib/manualReview';
 
 const plans = [
   {
@@ -82,12 +84,17 @@ export default function OnboardingPlan() {
   const [error, setError] = useState('');
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
+  const manualReviewLocked = isManualReviewActive(user);
   const hasPaidAccess = (planId) => user?.has_paid_subscription && user?.active_paid_plan === planId;
   const paidPlans = [...PUBLIC_PAID_PLANS, 'enterprise'];
 
   const handleContinue = async () => {
     if (!selectedPlan) {
       setError('Please select a plan');
+      return;
+    }
+    if (manualReviewLocked) {
+      setError('Your account is under review. Plan selection is locked for now.');
       return;
     }
     if (paidPlans.includes(selectedPlan) && !hasPaidAccess(selectedPlan)) {
@@ -151,13 +158,14 @@ export default function OnboardingPlan() {
               {error}
             </div>
           )}
+          {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
           <div className="grid md:grid-cols-2 xl:grid-cols-6 gap-6 mb-8">
             {plans.map((plan) => {
               const Icon = plan.icon;
               const isSelected = selectedPlan === plan.id;
               const requiresPaidAccess = paidPlans.includes(plan.id) && !hasPaidAccess(plan.id);
-              const isDisabled = requiresPaidAccess;
+              const isDisabled = manualReviewLocked || requiresPaidAccess;
               
               return (
                 <div
@@ -206,18 +214,20 @@ export default function OnboardingPlan() {
 
                   <div className="mt-5 space-y-3">
                     {isDisabled ? (
-                      <Link to={plan.ctaHref || '/pricing'} className="block">
+                      <Link to={manualReviewLocked ? '#' : (plan.ctaHref || '/pricing')} className="block">
                         <Button
                           type="button"
+                          disabled={manualReviewLocked}
                           className="w-full bg-amber-500 text-black hover:bg-amber-400 font-semibold"
                         >
-                          {plan.id === 'enterprise' ? 'Start Enterprise' : requiresPaidAccess ? 'Go to Pricing' : plan.ctaLabel}
+                          {manualReviewLocked ? 'Locked' : plan.id === 'enterprise' ? 'Start Enterprise' : requiresPaidAccess ? 'Go to Pricing' : plan.ctaLabel}
                         </Button>
                       </Link>
                     ) : (
                       <Button
                         type="button"
                         onClick={() => setSelectedPlan(plan.id)}
+                        disabled={manualReviewLocked}
                         className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                       >
                         {plan.ctaLabel || 'Select Plan'}
@@ -237,7 +247,7 @@ export default function OnboardingPlan() {
 
           <Button
             onClick={handleContinue}
-            disabled={loading || !selectedPlan}
+            disabled={manualReviewLocked || loading || !selectedPlan}
             className="w-full sm:w-auto bg-[#0070f3] hover:bg-[#328bf6] text-white px-8"
             data-testid="onboarding-plan-continue"
           >

@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Checkbox } from '../components/ui/checkbox';
 import { useAuth } from '../contexts/AuthContext';
 import { CheckCircle2, ExternalLink, Loader2, Mail, Search, ShieldCheck, Trash2, UploadCloud, Youtube } from 'lucide-react';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const activeContentIdStatuses = ['CLEARING', 'CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
 const approvedContentIdStatuses = ['CONTENT_ID_ACCEPTED', 'SOURCEAUDIO_SUBMITTED'];
@@ -250,6 +252,7 @@ function AcrCloudSummary({ item }) {
 export default function ContentIDDashboard() {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
+  const manualReviewLocked = isManualReviewActive(user);
   const [releases, setReleases] = useState([]);
   const [applications, setApplications] = useState([]);
   const [libraryIsrcs, setLibraryIsrcs] = useState([]);
@@ -424,7 +427,8 @@ export default function ContentIDDashboard() {
       && form.ai_paid_plan_active_at_creation
       && form.ai_rights_attestation
     );
-  const canSubmitApplication = Boolean(!submitting
+  const canSubmitApplication = Boolean(!manualReviewLocked
+    && !submitting
     && form.artist_key
     && form.release_id
     && filteredSongOptions.length > 0
@@ -442,6 +446,10 @@ export default function ContentIDDashboard() {
   }, [approvedApplications, selectedApplicationId]);
 
   const submitApplication = async () => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Content ID changes are locked for now.');
+      return;
+    }
     if (!form.release_id || !form.rights_owner_name.trim() || !form.rights_attestation || !form.content_id_terms_accepted) return;
     if (form.audio_source === 'upload' && !form.file) return;
     if (form.ai_usage !== 'none') {
@@ -568,6 +576,10 @@ export default function ContentIDDashboard() {
   };
 
   const releaseClaim = async () => {
+    if (manualReviewLocked) {
+      setReleaseResult([{ success: 0, error: { error: 'Your account is under review. Claim releases are locked for now.' } }]);
+      return;
+    }
     if (!selectedApplication || !releaseId.trim()) return;
     setDashboardWorking(true);
     setReleaseResult(null);
@@ -592,6 +604,10 @@ export default function ContentIDDashboard() {
   };
 
   const deleteApplication = async (item) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Content ID changes are locked for now.');
+      return;
+    }
     const title = item.content_id_track_title || item.release_title || item.release?.title || 'this Content ID song';
     if (!window.confirm(`Delete "${title}" from your Content ID dashboard? This removes the local Content ID record, but it does not remove anything already processed inside SourceAudio.`)) return;
     setDeletingId(item.id);
@@ -643,6 +659,8 @@ export default function ContentIDDashboard() {
             {approvedApplications.length} approved · {pendingApplications.length} pending
           </div>
         </div>
+
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
         {loading ? (
           <div className="flex items-center justify-center py-24">
@@ -723,7 +741,7 @@ export default function ContentIDDashboard() {
                           size="sm"
                           variant="outline"
                           onClick={() => deleteApplication(item)}
-                          disabled={deletingId === item.id}
+                          disabled={manualReviewLocked || deletingId === item.id}
                           className="border-red-500/30 text-red-300 hover:bg-red-500/10"
                         >
                           {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
@@ -756,7 +774,7 @@ export default function ContentIDDashboard() {
 	                        size="sm"
 	                        variant="outline"
 	                        onClick={() => deleteApplication(item)}
-	                        disabled={deletingId === item.id}
+	                        disabled={manualReviewLocked || deletingId === item.id}
 	                        className="w-fit border-red-500/30 text-red-300 hover:bg-red-500/10"
 	                      >
 	                        {deletingId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
@@ -887,7 +905,7 @@ export default function ContentIDDashboard() {
                         className="mt-1 bg-surface-elevated border-white/10 text-white"
                       />
                     </div>
-                    <Button onClick={releaseClaim} disabled={dashboardWorking || !selectedApplication || !releaseId.trim()} className="bg-emerald-600 text-white hover:bg-emerald-500">
+                    <Button onClick={releaseClaim} disabled={manualReviewLocked || dashboardWorking || !selectedApplication || !releaseId.trim()} className="bg-emerald-600 text-white hover:bg-emerald-500">
                       {dashboardWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
                       Release Claim
                     </Button>

@@ -19,6 +19,8 @@ import {
 } from 'recharts';
 import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription } from '../lib/entitlements';
 import { SUPPORT_CENTER_URL } from '../lib/support';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 function AccountPriorityBadge({ level }) {
   const normalized = (level || 'default').toLowerCase();
@@ -41,6 +43,7 @@ function AccountPriorityBadge({ level }) {
 
 export default function Dashboard() {
   const { user, refreshUser } = useAuth();
+  const manualReviewLocked = isManualReviewActive(user);
   const [stats, setStats] = useState(null);
   const [releases, setReleases] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -143,6 +146,11 @@ export default function Dashboard() {
 
     setLabelSaving(true);
     setLabelFeedback('');
+    if (manualReviewLocked) {
+      setLabelSaving(false);
+      setLabelFeedback('Label and profile details are locked while manual review is active.');
+      return;
+    }
     try {
       await authAPI.updateProfile({ label_name: labelName.trim() });
       await refreshUser();
@@ -157,6 +165,10 @@ export default function Dashboard() {
   const handleComplianceUpload = async (e) => {
     e.preventDefault();
     if (!complianceFile) return;
+    if (manualReviewLocked) {
+      setComplianceFeedback('Tax and identity documents are locked while manual review is active. Contact support with anything the review team requested.');
+      return;
+    }
     setComplianceSaving(true);
     setComplianceFeedback('');
     try {
@@ -297,24 +309,45 @@ export default function Dashboard() {
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
-            <Link to="/upload?mode=music">
-              <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white w-full sm:w-auto" data-testid="dashboard-upload-music-btn">
+            {manualReviewLocked ? (
+              <Button className="w-full cursor-not-allowed bg-white/10 text-gray-400 sm:w-auto hover:bg-white/10" disabled data-testid="dashboard-upload-music-btn">
                 <Music className="w-4 h-4 mr-2" />
                 Upload Music
               </Button>
-            </Link>
-            <Link to="/upload?mode=video">
+            ) : (
+              <Link to="/upload?mode=music">
+                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white w-full sm:w-auto" data-testid="dashboard-upload-music-btn">
+                  <Music className="w-4 h-4 mr-2" />
+                  Upload Music
+                </Button>
+              </Link>
+            )}
+            {manualReviewLocked ? (
               <Button
                 variant="outline"
-                className="w-full sm:w-auto border-white/10 text-white hover:bg-white/5"
+                className="w-full cursor-not-allowed border-white/10 text-gray-500 sm:w-auto hover:bg-transparent"
+                disabled
                 data-testid="dashboard-upload-video-btn"
               >
                 <Video className="w-4 h-4 mr-2" />
                 Open TRB Video Dashboard
               </Button>
-            </Link>
+            ) : (
+              <Link to="/upload?mode=video">
+                <Button
+                  variant="outline"
+                  className="w-full sm:w-auto border-white/10 text-white hover:bg-white/5"
+                  data-testid="dashboard-upload-video-btn"
+                >
+                  <Video className="w-4 h-4 mr-2" />
+                  Open TRB Video Dashboard
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
+
+        <ManualReviewNotice user={user} className="mb-8" />
 
         {loading && !stats && releases.length === 0 ? (
           <div className="flex items-center justify-center py-20">
@@ -393,11 +426,12 @@ export default function Dashboard() {
                         placeholder="Enter your label name"
                         className="mt-1 bg-surface-elevated border-white/10 text-white"
                         data-testid="dashboard-label-name"
+                        disabled={manualReviewLocked}
                       />
                     </div>
                     <Button
                       type="submit"
-                      disabled={labelSaving || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
+                      disabled={labelSaving || manualReviewLocked || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
                       className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
                       data-testid="dashboard-save-label-name"
                     >
@@ -456,11 +490,12 @@ export default function Dashboard() {
                         type="file"
                         accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                         onChange={(event) => setComplianceFile(event.target.files?.[0] || null)}
+                        disabled={manualReviewLocked}
                         className="bg-surface-elevated border-white/10 text-white"
                       />
                       <Button
                         type="submit"
-                        disabled={!complianceFile || complianceSaving}
+                        disabled={!complianceFile || complianceSaving || manualReviewLocked}
                         className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
                       >
                         {complianceSaving ? 'Uploading...' : 'Upload W-9'}
@@ -581,12 +616,19 @@ export default function Dashboard() {
                 <div className="rounded-lg border border-dashed border-white/10 bg-surface-elevated p-6 text-center">
                   <p className="text-white font-medium mb-2">No releases in motion yet</p>
                   <p className="text-sm text-gray-400 mb-4">Your next upload will start filling in the command center automatically.</p>
-                  <Link to="/upload">
-                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                  {manualReviewLocked ? (
+                    <Button className="cursor-not-allowed bg-white/10 text-gray-400 hover:bg-white/10" disabled>
                       <Music className="w-4 h-4 mr-2" />
                       Start a release
                     </Button>
-                  </Link>
+                  ) : (
+                    <Link to="/upload">
+                      <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                        <Music className="w-4 h-4 mr-2" />
+                        Start a release
+                      </Button>
+                    </Link>
+                  )}
                 </div>
               ) : (
                 <div className="grid lg:grid-cols-2 gap-4">
@@ -881,12 +923,19 @@ export default function Dashboard() {
             >
               <h2 className="font-unbounded font-semibold text-white mb-4">Quick actions</h2>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-                <Link to="/upload">
-                  <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
+                {manualReviewLocked ? (
+                  <Button variant="outline" className="w-full cursor-not-allowed justify-start border-white/10 text-gray-500 hover:bg-transparent" disabled>
                     <Music className="w-4 h-4 mr-2 text-[#0070f3]" />
                     New Release
                   </Button>
-                </Link>
+                ) : (
+                  <Link to="/upload">
+                    <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
+                      <Music className="w-4 h-4 mr-2 text-[#0070f3]" />
+                      New Release
+                    </Button>
+                  </Link>
+                )}
             <Link to="/music">
               <Button variant="outline" className="w-full border-white/10 text-white hover:bg-white/5 justify-start">
                 <Disc className="w-4 h-4 mr-2 text-[#0070f3]" />

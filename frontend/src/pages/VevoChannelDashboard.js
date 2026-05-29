@@ -6,6 +6,9 @@ import { Input } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { paymentsAPI, vevoAPI } from '../lib/api';
 import { CheckCircle2, CreditCard, Loader2, Music4, ShieldCheck, Sparkles } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const statusStyles = {
   draft: 'bg-slate-500/10 text-slate-200 border border-slate-500/30',
@@ -15,6 +18,7 @@ const statusStyles = {
 };
 
 export default function VevoChannelDashboard() {
+  const { user } = useAuth();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
@@ -38,6 +42,7 @@ export default function VevoChannelDashboard() {
   });
 
   const sessionId = searchParams.get('session_id');
+  const manualReviewLocked = isManualReviewActive(user);
 
   const loadCurrentSignup = useCallback(async () => {
     setLoading(true);
@@ -112,6 +117,10 @@ export default function VevoChannelDashboard() {
   const canSubmitSignup = paymentStatus === 'paid' && artistOptions.some((artist) => artist.name === selectedArtistName);
 
   const handleCheckout = async () => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Channel purchases are locked for now.');
+      return;
+    }
     setCheckoutLoading(true);
     setError('');
     try {
@@ -136,6 +145,10 @@ export default function VevoChannelDashboard() {
     event.preventDefault();
     setError('');
     setMessage('');
+    if (manualReviewLocked) {
+      setError('Your account is under review. Channel requests are locked for now.');
+      return;
+    }
     if ((paymentStatus || '').toLowerCase() !== 'paid') {
       setError('Please complete the $30 payment before submitting the channel request.');
       return;
@@ -176,6 +189,7 @@ export default function VevoChannelDashboard() {
   return (
     <Layout>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
         {message && (
           <div className="mb-6 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
             {message}
@@ -252,7 +266,7 @@ export default function VevoChannelDashboard() {
                 <Button
                   type="button"
                   onClick={handleCheckout}
-                  disabled={checkoutLoading}
+                  disabled={manualReviewLocked || checkoutLoading}
                   className="mt-5 bg-amber-500 hover:bg-amber-400 text-black"
                 >
                   {checkoutLoading ? 'Starting...' : 'Pay $30 to Continue'}
@@ -287,7 +301,7 @@ export default function VevoChannelDashboard() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Artist name</label>
-                    <Select value={form.artist_name} onValueChange={(value) => setForm((current) => ({ ...current, artist_name: value }))} disabled={!artistOptions.length}>
+                    <Select value={form.artist_name} onValueChange={(value) => setForm((current) => ({ ...current, artist_name: value }))} disabled={manualReviewLocked || !artistOptions.length}>
                       <SelectTrigger className="bg-surface border-white/10 text-white">
                         <SelectValue placeholder={artistOptions.length ? 'Choose a TRB Channel-eligible artist' : 'No TRB Channel-eligible artists available'} />
                       </SelectTrigger>
@@ -307,36 +321,36 @@ export default function VevoChannelDashboard() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">TRB channel name</label>
-                    <Input value={form.vevo_channel_name} onChange={handleChange('vevo_channel_name')} placeholder="ArtistNameTRB" className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.vevo_channel_name} onChange={handleChange('vevo_channel_name')} placeholder="ArtistNameTRB" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">PR photo URL</label>
-                    <Input value={form.pr_photo_url} onChange={handleChange('pr_photo_url')} placeholder="https://..." className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.pr_photo_url} onChange={handleChange('pr_photo_url')} placeholder="https://..." className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">YouTube/OAC link</label>
-                    <Input value={form.youtube_oac_link} onChange={handleChange('youtube_oac_link')} placeholder="Existing YouTube or OAC link, if any" className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.youtube_oac_link} onChange={handleChange('youtube_oac_link')} placeholder="Existing YouTube or OAC link, if any" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Label name</label>
-                    <Input value={form.label_name} onChange={handleChange('label_name')} placeholder="The Record Base" className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.label_name} onChange={handleChange('label_name')} placeholder="The Record Base" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Contact name</label>
-                    <Input value={form.contact_name} onChange={handleChange('contact_name')} placeholder="Primary contact" className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.contact_name} onChange={handleChange('contact_name')} placeholder="Primary contact" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Contact email</label>
-                    <Input value={form.contact_email} onChange={handleChange('contact_email')} placeholder="name@example.com" className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.contact_email} onChange={handleChange('contact_email')} placeholder="name@example.com" className="bg-surface border-white/10 text-white" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-200 mb-1">Notes</label>
-                    <Input value={form.notes} onChange={handleChange('notes')} placeholder="Anything we should know?" className="bg-surface border-white/10 text-white" />
+                    <Input disabled={manualReviewLocked} value={form.notes} onChange={handleChange('notes')} placeholder="Anything we should know?" className="bg-surface border-white/10 text-white" />
                   </div>
                 </div>
                 <Button
                   type="submit"
-                  disabled={submitLoading}
+                  disabled={manualReviewLocked || submitLoading}
                   className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 >
                   {submitLoading ? 'Submitting...' : 'Submit TRB Channel Request'}

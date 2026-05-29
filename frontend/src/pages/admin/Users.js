@@ -176,6 +176,10 @@ export default function AdminUsers() {
   const [banReason, setBanReason] = useState('');
   const [banSaving, setBanSaving] = useState(false);
   const [banResult, setBanResult] = useState(null);
+  const [manualReviewUserRecord, setManualReviewUserRecord] = useState(null);
+  const [manualReviewReason, setManualReviewReason] = useState('');
+  const [manualReviewSaving, setManualReviewSaving] = useState(false);
+  const [manualReviewResult, setManualReviewResult] = useState(null);
   const [deleteUserRecord, setDeleteUserRecord] = useState(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteSaving, setDeleteSaving] = useState(false);
@@ -267,6 +271,12 @@ export default function AdminUsers() {
     setBanResult(null);
   };
 
+  const openManualReviewDialog = (user) => {
+    setManualReviewUserRecord(user);
+    setManualReviewReason(user?.manual_review_reason || 'We are checking account details and recent activity before we move forward.');
+    setManualReviewResult(null);
+  };
+
   const openTosDialog = async (user) => {
     setTosUserRecord(user);
     setTosSigning(null);
@@ -313,6 +323,42 @@ export default function AdminUsers() {
       console.error('Failed to unban user:', err);
     } finally {
       setBanSaving(false);
+    }
+  };
+
+  const handleManualReview = async () => {
+    if (!manualReviewUserRecord) return;
+    setManualReviewSaving(true);
+    try {
+      const { data } = await adminAPI.initiateManualReview(manualReviewUserRecord.id, {
+        reason: manualReviewReason,
+      });
+      setManualReviewResult(data || {});
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to start manual review:', err);
+      setManualReviewResult({
+        error: err.response?.data?.detail || 'Failed to start manual review.',
+      });
+    } finally {
+      setManualReviewSaving(false);
+    }
+  };
+
+  const handleClearManualReview = async () => {
+    if (!manualReviewUserRecord) return;
+    setManualReviewSaving(true);
+    try {
+      await adminAPI.clearManualReview(manualReviewUserRecord.id);
+      setManualReviewResult({ cleared: true });
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to clear manual review:', err);
+      setManualReviewResult({
+        error: err.response?.data?.detail || 'Failed to clear manual review.',
+      });
+    } finally {
+      setManualReviewSaving(false);
     }
   };
 
@@ -399,6 +445,11 @@ export default function AdminUsers() {
       return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#0070f3]/15 text-[#8fc2ff] border border-[#0070f3]/20">Priority Account</span>;
     }
     return null;
+  };
+
+  const manualReviewBadge = (user) => {
+    if (user?.manual_review_status !== 'active') return null;
+    return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-400/20">Manual Review</span>;
   };
 
   const roleBadge = (role) => {
@@ -523,6 +574,7 @@ export default function AdminUsers() {
                           {planBadge(u.plan)}
                           {partnerBadge(u)}
                           {accountPriorityBadge(u.account_priority_level)}
+                          {manualReviewBadge(u)}
                         </div>
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
@@ -538,7 +590,7 @@ export default function AdminUsers() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           <Button
                             size="sm"
                             variant="ghost"
@@ -567,6 +619,14 @@ export default function AdminUsers() {
                               Ban
                             </Button>
                           )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openManualReviewDialog(u)}
+                            className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
+                          >
+                            Initiate Manual Review
+                          </Button>
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1013,6 +1073,81 @@ export default function AdminUsers() {
                 >
                   {banSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><Ban className="w-4 h-4 mr-2" /> Ban Account</>}
                 </Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!manualReviewUserRecord} onOpenChange={(open) => !open && setManualReviewUserRecord(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">Manual Review</DialogTitle>
+            </DialogHeader>
+            {manualReviewUserRecord && (
+              <div className="space-y-5 mt-2">
+                <div className="rounded-2xl border border-amber-400/20 bg-amber-500/10 p-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-100">
+                      <ShieldAlert className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-white font-medium">{manualReviewUserRecord.name || manualReviewUserRecord.email}</p>
+                      <p className="text-gray-400 text-sm">{manualReviewUserRecord.email}</p>
+                      <p className="mt-2 text-xs leading-5 text-amber-50/80">
+                        This marks the account for manual review and sends them an email.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-surface-elevated p-3">
+                  <div className="flex items-center gap-2 text-gray-300">
+                    <MailCheck className="h-4 w-4 text-emerald-300" />
+                    <span className="text-xs uppercase tracking-[0.16em]">Email</span>
+                  </div>
+                  <p className="mt-3 text-sm text-white">
+                    {manualReviewResult?.email_sent ? 'Sent' : manualReviewResult?.error ? 'Not sent' : 'Ready to send'}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Reason</label>
+                  <Input
+                    value={manualReviewReason}
+                    onChange={(e) => setManualReviewReason(e.target.value)}
+                    placeholder="What should the user know?"
+                    className="bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+
+                {manualReviewResult?.error && (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-200">
+                    {manualReviewResult.error}
+                  </div>
+                )}
+                {manualReviewResult && !manualReviewResult.error && (
+                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+                    {manualReviewResult.cleared ? 'Manual review cleared.' : <>Manual review started. Email {manualReviewResult.email_sent ? 'was sent.' : 'could not be sent; check email settings.'}</>}
+                  </div>
+                )}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Button
+                    onClick={handleManualReview}
+                    disabled={manualReviewSaving}
+                    className="w-full bg-amber-500 hover:bg-amber-600 text-black"
+                  >
+                    {manualReviewSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : <><ShieldAlert className="w-4 h-4 mr-2" /> Initiate Manual Review</>}
+                  </Button>
+                  <Button
+                    onClick={handleClearManualReview}
+                    disabled={manualReviewSaving || manualReviewUserRecord.manual_review_status !== 'active'}
+                    variant="outline"
+                    className="w-full border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/10"
+                  >
+                    Clear Review
+                  </Button>
+                </div>
               </div>
             )}
           </DialogContent>

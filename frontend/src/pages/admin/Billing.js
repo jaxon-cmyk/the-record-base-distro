@@ -199,6 +199,8 @@ export default function AdminBilling() {
       const nextTeamAccess = options.teamAccessEnabled ?? (nextPlan === 'enterprise' ? true : Boolean(user.team_access_enabled));
       await adminAPI.updateUser(user.id, {
         plan: nextPlan,
+        grant_plan_perks: nextPlan !== 'artist',
+        clear_paid_plan: nextPlan === 'artist',
         team_access_enabled: nextTeamAccess,
       });
       setMessage(`${user.name || user.email} updated to ${nextPlan}.`);

@@ -13,6 +13,8 @@ import { buildPublicSiteUrl } from '../lib/backendUrl';
 import { getEffectivePlan, hasTeamAccess } from '../lib/entitlements';
 import { labelSiteAPI } from '../lib/api';
 import { toast } from '../components/ui/sonner';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const emptyStaff = () => ({ name: '', title: '', image_url: '', description: '' });
 const emptyArtist = () => ({ name: '', headline: '', image_url: '', public_slug: '' });
@@ -49,6 +51,7 @@ export default function LabelWebsite() {
   const canAccess = hasTeamAccess(user);
   const isEnterprisePortal = getEffectivePlan(user) === 'enterprise' || Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
   const Shell = isEnterprisePortal ? EnterpriseShell : Layout;
+  const manualReviewLocked = isManualReviewActive(user);
 
   useEffect(() => {
     const load = async () => {
@@ -102,6 +105,10 @@ export default function LabelWebsite() {
 
   const uploadImage = async (file, key, onSuccess) => {
     if (!file) return;
+    if (manualReviewLocked) {
+      toast.error('Your account is under review. Website edits are locked for now.');
+      return;
+    }
     setError('');
     setUploadingImageKey(key);
     try {
@@ -121,10 +128,12 @@ export default function LabelWebsite() {
   };
 
   const addListItem = (field, factory) => {
+    if (manualReviewLocked) return;
     setForm((current) => ({ ...current, [field]: [...current[field], factory()] }));
   };
 
   const removeListItem = (field, index) => {
+    if (manualReviewLocked) return;
     setForm((current) => {
       const next = current[field].filter((_, itemIndex) => itemIndex !== index);
       return { ...current, [field]: next.length ? next : [field === 'staff' ? emptyStaff() : emptyArtist()] };
@@ -133,6 +142,10 @@ export default function LabelWebsite() {
 
   const handleSave = async (event) => {
     event.preventDefault();
+    if (manualReviewLocked) {
+      setError('Your account is under review. Website edits are locked for now.');
+      return;
+    }
     if (!form.label_name.trim() || !form.headline.trim() || !form.about.trim()) {
       setError('Label name, headline, and about copy are required.');
       return;
@@ -218,7 +231,7 @@ export default function LabelWebsite() {
               <p className="text-xs uppercase tracking-[0.25em] text-[#66a8ff]">Public website</p>
               <h2 className="mt-2 font-unbounded text-2xl text-white">Label home page builder</h2>
             </div>
-            <Button type="submit" disabled={saving || loading} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+            <Button type="submit" disabled={manualReviewLocked || saving || loading} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
               Save
             </Button>
@@ -226,8 +239,9 @@ export default function LabelWebsite() {
 
           {error && <div className="mb-5 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">{error}</div>}
           {success && <div className="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-200">{success}</div>}
+          {manualReviewLocked && <ManualReviewNotice user={user} className="mb-5" />}
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <fieldset disabled={manualReviewLocked} className="grid gap-4 md:grid-cols-2">
             <div>
               <Label className="text-gray-300">Label Name</Label>
               <Input value={form.label_name} onChange={(e) => updateField('label_name', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="Holy House Records" />
@@ -274,13 +288,14 @@ export default function LabelWebsite() {
               <Label className="text-gray-300">YouTube URL</Label>
               <Input value={form.youtube_url} onChange={(e) => updateField('youtube_url', e.target.value)} className="mt-1 bg-surface-elevated border-white/10 text-white" placeholder="https://youtube.com/..." />
             </div>
-          </div>
+          </fieldset>
 
           <div className="mt-4">
             <Label className="text-gray-300">About Us</Label>
-            <Textarea value={form.about} onChange={(e) => updateField('about', e.target.value)} className="mt-1 min-h-[140px] bg-surface-elevated border-white/10 text-white" placeholder="Tell the story of the label, who you work with, and what makes the roster special." />
+            <Textarea disabled={manualReviewLocked} value={form.about} onChange={(e) => updateField('about', e.target.value)} className="mt-1 min-h-[140px] bg-surface-elevated border-white/10 text-white" placeholder="Tell the story of the label, who you work with, and what makes the roster special." />
           </div>
 
+          <fieldset disabled={manualReviewLocked}>
           <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
@@ -368,8 +383,9 @@ export default function LabelWebsite() {
               <p className="text-sm font-medium text-white">Publish website</p>
               <p className="text-sm text-gray-400">When enabled, the public page is live at your label slug.</p>
             </div>
-            <Switch checked={form.active} onCheckedChange={(checked) => updateField('active', checked)} />
+            <Switch disabled={manualReviewLocked} checked={form.active} onCheckedChange={(checked) => updateField('active', checked)} />
           </div>
+          </fieldset>
         </motion.form>
 
         <motion.aside

@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { getEffectivePlan } from '../lib/entitlements';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const payoutMethods = [
   { value: 'bank_transfer', label: 'Bank Transfer', hint: 'Use for direct deposit or ACH details.' },
@@ -146,10 +148,11 @@ export default function Bank() {
   const [complianceFeedback, setComplianceFeedback] = useState('');
 
   const canAccessBank = user?.role !== 'viewer';
+  const manualReviewLocked = isManualReviewActive(user);
   const canSeePayoutAction = ['manager', 'label', 'enterprise'].includes(getEffectivePlan(user))
     || ['label_owner', 'label_manager'].includes(user?.role);
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
-  const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction;
+  const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction && !manualReviewLocked;
   const canManageArtistEarnings = Boolean(summary?.can_manage_artist_earnings);
   const isLabelTeamScope = summary?.scope_type === 'label_team';
   const savedPayoutProfile = summary?.payout_profile || null;
@@ -318,6 +321,10 @@ export default function Bank() {
   const handleSavePayoutProfile = async () => {
     setError('');
     setPayoutProfileFeedback('');
+    if (manualReviewLocked) {
+      setError('Your account is under manual review. Payout details are locked until the review is cleared.');
+      return;
+    }
 
     const validationError = validatePaymentDetails();
     if (validationError) {
@@ -346,6 +353,10 @@ export default function Bank() {
 
   const handleWithdraw = async () => {
     setError('');
+    if (manualReviewLocked) {
+      setError('Your account is under manual review. Payout requests are frozen until the review is cleared.');
+      return;
+    }
 
     const amount = parseFloat(withdrawAmount);
     if (isNaN(amount) || amount <= 0) {
@@ -382,6 +393,10 @@ export default function Bank() {
   const handleComplianceUpload = async (e) => {
     e.preventDefault();
     if (!complianceFile) return;
+    if (manualReviewLocked) {
+      setComplianceFeedback('Tax and identity documents are locked while manual review is active. Contact support with anything the review team requested.');
+      return;
+    }
     setComplianceSubmitting(true);
     setComplianceFeedback('');
     try {
@@ -459,7 +474,7 @@ export default function Bank() {
                 <DialogTrigger asChild>
                   <Button
                     className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
-                    disabled={complianceStatus !== 'VERIFIED' || (summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
+                    disabled={manualReviewLocked || complianceStatus !== 'VERIFIED' || (summary?.bank_balance || summary?.wallet_balance || 0) <= 0}
                     data-testid="withdraw-btn"
                   >
                     <ArrowDownToLine className="w-4 h-4 mr-2" />
@@ -663,6 +678,7 @@ export default function Bank() {
                 type="file"
                 accept=".pdf,.jpg,.jpeg,.png"
                 onChange={(e) => setComplianceFile(e.target.files?.[0] || null)}
+                disabled={manualReviewLocked}
                 className="mt-1 bg-surface-elevated border-white/10 text-white file:mr-4 file:rounded-md file:border-0 file:bg-[#0070f3] file:px-4 file:py-2 file:text-white"
               />
               <p className="mt-2 text-xs text-gray-500">Accepted formats: PDF, JPG, PNG.</p>
@@ -673,7 +689,7 @@ export default function Bank() {
               )}
               <Button
                 type="submit"
-                disabled={!complianceFile || complianceSubmitting}
+                disabled={!complianceFile || complianceSubmitting || manualReviewLocked}
                 className="mt-3 w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
               >
                 {complianceSubmitting ? (
@@ -864,7 +880,7 @@ export default function Bank() {
               <Button
                 type="button"
                 onClick={handleSavePayoutProfile}
-                disabled={savingPayoutProfile}
+                disabled={savingPayoutProfile || manualReviewLocked}
                 className="mt-4 w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                 data-testid="save-payout-profile"
               >
@@ -887,6 +903,8 @@ export default function Bank() {
           </div>
         ) : (
           <>
+            <ManualReviewNotice user={user} className="mb-6" />
+
             {summary?.is_read_only && !canManageArtistEarnings && (
               <div className="mb-6 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4 text-sm text-blue-100">
                 This is your read-only earnings view. It shows the royalties credited to your account so you can verify your split history at any time.

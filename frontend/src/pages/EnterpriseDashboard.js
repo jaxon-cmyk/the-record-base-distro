@@ -61,10 +61,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { StableResponsiveContainer } from '../components/StableResponsiveContainer';
 import ReleaseTimelineTracker from '../components/ReleaseTimelineTracker';
 import TaxComplianceModule from '../components/TaxComplianceModule';
+import ManualReviewNotice from '../components/ManualReviewNotice';
 import { authAPI, bankAPI, complianceAPI, dashboardAPI, enterpriseAPI, releasesAPI, teamAPI, toolsAPI } from '../lib/api';
 import { getEffectivePlan, hasBrandingAccess } from '../lib/entitlements';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import { SUPPORT_CENTER_URL } from '../lib/support';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const sectionMeta = {
   overview: {
@@ -586,6 +588,7 @@ function VevoSubmissionModal({
 export default function EnterpriseDashboard({ section = 'overview' }) {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const manualReviewLocked = isManualReviewActive(user);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState(null);
   const [bankSummary, setBankSummary] = useState(null);
@@ -978,6 +981,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   };
 
   const handleOacSubmit = async () => {
+    if (manualReviewLocked) {
+      toast.error('Your account is under manual review. Tool requests are paused until the review is cleared.');
+      return;
+    }
     if (!oacForm.releaseId) {
       toast.error('Choose a release first.');
       return;
@@ -1008,6 +1015,11 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
 
     setLabelSaving(true);
     setLabelFeedback('');
+    if (manualReviewLocked) {
+      setLabelSaving(false);
+      setLabelFeedback('Label and profile details are locked while manual review is active.');
+      return;
+    }
     try {
       await authAPI.updateProfile({ label_name: labelName.trim() });
       await refreshUser();
@@ -1022,6 +1034,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
   const handleComplianceUpload = async (event) => {
     event.preventDefault();
     if (!complianceFile) return;
+    if (manualReviewLocked) {
+      setComplianceFeedback('Tax and identity documents are locked while manual review is active. Contact support with anything the review team requested.');
+      return;
+    }
 
     setComplianceSaving(true);
     setComplianceFeedback('');
@@ -1056,17 +1072,31 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:min-w-[420px]">
-            <Button asChild className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-              <Link to="/enterprise/upload?mode=music">
+            <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} className={manualReviewLocked ? 'cursor-not-allowed bg-white/10 text-gray-400 hover:bg-white/10' : 'bg-[#0070f3] text-white hover:bg-[#328bf6]'}>
+              {manualReviewLocked ? (
+                <span>
+                  <Music className="mr-2 h-4 w-4" />
+                  Upload Music
+                </span>
+              ) : (
+                <Link to="/enterprise/upload?mode=music">
                 <Music className="mr-2 h-4 w-4" />
                 Upload Music
-              </Link>
+                </Link>
+              )}
             </Button>
-            <Button asChild variant="outline" className="border-white/10 text-white hover:bg-white/5">
-              <Link to="/enterprise/upload?mode=video">
+            <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} variant="outline" className={manualReviewLocked ? 'cursor-not-allowed border-white/10 text-gray-500 hover:bg-transparent' : 'border-white/10 text-white hover:bg-white/5'}>
+              {manualReviewLocked ? (
+                <span>
+                  <Video className="mr-2 h-4 w-4" />
+                  Open TRB Video
+                </span>
+              ) : (
+                <Link to="/enterprise/upload?mode=video">
                 <Video className="mr-2 h-4 w-4" />
                 Open TRB Video
-              </Link>
+                </Link>
+              )}
             </Button>
           </div>
         </div>
@@ -1286,9 +1316,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                   type="file"
                   accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                   onChange={(event) => setComplianceFile(event.target.files?.[0] || null)}
+                  disabled={manualReviewLocked}
                   className="border-white/10 bg-surface-elevated text-white"
                 />
-                <Button type="submit" disabled={!complianceFile || complianceSaving} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                <Button type="submit" disabled={!complianceFile || complianceSaving || manualReviewLocked} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
                   {complianceSaving ? 'Uploading...' : 'Upload W-9'}
                 </Button>
               </form>
@@ -1407,11 +1438,18 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               <p className="text-[11px] uppercase tracking-[0.32em] text-[#66a8ff]">Quick Links</p>
             </div>
             <div className="grid gap-3 px-5 py-4">
-              <Button asChild className="justify-start border border-[#0070f3]/40 bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                <Link to="/enterprise/upload">
+              <Button asChild={!manualReviewLocked} disabled={manualReviewLocked} className={manualReviewLocked ? 'justify-start border border-white/10 bg-white/10 text-gray-400 hover:bg-white/10' : 'justify-start border border-[#0070f3]/40 bg-[#0070f3] text-white hover:bg-[#328bf6]'}>
+                {manualReviewLocked ? (
+                  <span>
+                    <UploadCloud className="mr-2 h-4 w-4" />
+                    Open Enterprise Upload
+                  </span>
+                ) : (
+                  <Link to="/enterprise/upload">
                   <UploadCloud className="mr-2 h-4 w-4" />
                   Open Enterprise Upload
-                </Link>
+                  </Link>
+                )}
               </Button>
               <Button asChild variant="outline" className="justify-start border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.08]">
                 <Link to="/enterprise/dashboard/team">
@@ -1447,12 +1485,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
                     value={labelName}
                     onChange={(e) => setLabelName(e.target.value)}
                     placeholder="Enter your label name"
+                    disabled={manualReviewLocked}
                     className="mt-1 border-white/10 bg-surface-elevated text-white placeholder:text-white/30"
                   />
                 </div>
                 <Button
                   type="submit"
-                  disabled={labelSaving || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
+                  disabled={labelSaving || manualReviewLocked || !labelName.trim() || labelName.trim() === (user?.label_name || '').trim()}
                   className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
                 >
                   {labelSaving ? (
@@ -2332,7 +2371,7 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
         title="Tools"
         body="Route YouTube official artist channel support and related requests straight into the review queue."
         action={(
-          <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+          <Button onClick={handleOacSubmit} disabled={oacSubmitting || manualReviewLocked} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
             {oacSubmitting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -2603,13 +2642,13 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
               Refresh
             </Button>
             {currentSection === 'vevo' ? (
-              <Button onClick={() => setVevoModalOpen(true)} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              <Button onClick={() => setVevoModalOpen(true)} disabled={manualReviewLocked} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 <Plus className="mr-2 h-4 w-4" />
                 New Submission
               </Button>
             ) : null}
             {currentSection === 'oac-request' ? (
-              <Button onClick={handleOacSubmit} disabled={oacSubmitting} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              <Button onClick={handleOacSubmit} disabled={oacSubmitting || manualReviewLocked} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 {oacSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
                 Send Request
               </Button>
@@ -2626,7 +2665,10 @@ export default function EnterpriseDashboard({ section = 'overview' }) {
             {error}
           </div>
         ) : (
-          contentBySection[currentSection]
+          <>
+            <ManualReviewNotice user={user} className="mb-6" />
+            {contentBySection[currentSection]}
+          </>
         )}
       </EnterpriseShell>
 

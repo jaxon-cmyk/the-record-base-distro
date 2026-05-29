@@ -16,6 +16,8 @@ import {
   Archive, Captions, CheckCircle2, Copy, Download, ExternalLink, FileSearch, Globe, Loader2,
   Music, Sparkles, Wrench
 } from 'lucide-react';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const specialAccessOptions = [
   { value: 'youtube_oac', label: 'YouTube OAC' },
@@ -59,6 +61,7 @@ const buildCampaignKit = (release) => {
 export default function Tools() {
   const { user } = useAuth();
   const isViewer = user?.role === 'viewer';
+  const manualReviewLocked = isManualReviewActive(user);
   const [activeTab, setActiveTab] = useState('special-access');
   const [releases, setReleases] = useState([]);
   const [billingSummary, setBillingSummary] = useState(null);
@@ -167,16 +170,16 @@ export default function Tools() {
       label: 'Website',
       description: 'Open the label website builder and manage your public website.',
       icon: Globe,
-      locked: !canAccessLabelWebsite,
-      lockLabel: 'Label access required',
+      locked: manualReviewLocked || !canAccessLabelWebsite,
+      lockLabel: manualReviewLocked ? 'Account under review' : 'Label access required',
     },
     {
       path: '/artist-site',
       label: 'Artist Website',
       description: 'Open the artist website builder and finish your public artist page.',
       icon: Music,
-      locked: false,
-      lockLabel: '',
+      locked: manualReviewLocked,
+      lockLabel: manualReviewLocked ? 'Account under review' : '',
     },
   ];
 
@@ -208,6 +211,7 @@ export default function Tools() {
   };
 
   const handleSpecialAccessSubmit = async () => {
+    if (manualReviewLocked) return;
     if (!specialRelease) return;
     setSpecialSubmitting(true);
     setSpecialSuccess('');
@@ -233,6 +237,7 @@ export default function Tools() {
   };
 
   const handleFixerSubmit = async () => {
+    if (manualReviewLocked) return;
     if (!fixerRelease || !fixerPlatform || !fixerType || !fixerDetails.trim()) return;
     setFixerSubmitting(true);
     setFixerSuccess('');
@@ -256,6 +261,7 @@ export default function Tools() {
   };
 
   const handleLyricsSubmit = async () => {
+    if (manualReviewLocked) return;
     if (!lyricsRelease || !lyricsText.trim()) return;
     setLyricsSubmitting(true);
     setLyricsSuccess('');
@@ -278,6 +284,7 @@ export default function Tools() {
   };
 
   const handleSaveMarketingSettings = async () => {
+    if (manualReviewLocked) return;
     if (!selectedPromoRelease || !canManageReleaseBranding) return;
     setSavingMarketing(true);
     try {
@@ -323,6 +330,8 @@ export default function Tools() {
             </p>
           </div>
         </div>
+
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
       </Layout>
     );
   }
@@ -496,6 +505,7 @@ export default function Tools() {
                     onClick={handleSpecialAccessSubmit}
                     disabled={
                       specialSubmitting ||
+                      manualReviewLocked ||
                       !specialRelease ||
                       (requestType === 'youtube_oac' && !ytChannelId.trim()) ||
                       (requestType === 'spotify_verification' && !spotifyUri.trim()) ||
@@ -674,7 +684,7 @@ export default function Tools() {
                         <button
                           key={theme.key}
                           type="button"
-                          disabled={!canManageReleaseBranding}
+                          disabled={manualReviewLocked || !canManageReleaseBranding}
                           onClick={() => setPromoThemeKey(theme.key)}
                           className={`rounded-lg border p-3 text-left ${promoThemeKey === theme.key ? 'border-[#0070f3] bg-[#0070f3]/10' : 'border-white/10 bg-surface'} ${!canManageReleaseBranding ? 'opacity-50 cursor-not-allowed' : ''}`}
                         >
@@ -685,13 +695,13 @@ export default function Tools() {
                     </div>
                     <div>
                       <Label className="text-gray-300">Headline Override</Label>
-                      <Input value={promoHeadline} onChange={(event) => setPromoHeadline(event.target.value)} disabled={!canManageReleaseBranding} className="mt-1 bg-surface border-white/10 text-white" />
+                      <Input value={promoHeadline} onChange={(event) => setPromoHeadline(event.target.value)} disabled={manualReviewLocked || !canManageReleaseBranding} className="mt-1 bg-surface border-white/10 text-white" />
                     </div>
                     <div>
                       <Label className="text-gray-300">Fan Message</Label>
-                      <Textarea value={promoFanMessage} onChange={(event) => setPromoFanMessage(event.target.value)} disabled={!canManageReleaseBranding} className="mt-1 bg-surface border-white/10 text-white min-h-28" />
+                      <Textarea value={promoFanMessage} onChange={(event) => setPromoFanMessage(event.target.value)} disabled={manualReviewLocked || !canManageReleaseBranding} className="mt-1 bg-surface border-white/10 text-white min-h-28" />
                     </div>
-                    <Button onClick={handleSaveMarketingSettings} disabled={!canManageReleaseBranding || savingMarketing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                    <Button onClick={handleSaveMarketingSettings} disabled={manualReviewLocked || !canManageReleaseBranding || savingMarketing} className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
                       {savingMarketing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
                       Save Smart Link Styling
                     </Button>
@@ -764,7 +774,7 @@ export default function Tools() {
                     <Label className="text-gray-300">Details</Label>
                     <Textarea value={fixerDetails} onChange={(event) => setFixerDetails(event.target.value)} placeholder="Tell us exactly what should change on that specific platform." className="mt-1 min-h-32 bg-surface-elevated border-white/10 text-white" />
                   </div>
-                  <Button onClick={handleFixerSubmit} disabled={fixerSubmitting || !fixerRelease || !fixerPlatform || !fixerType || !fixerDetails.trim()} className="bg-amber-500 hover:bg-amber-600 text-white">
+                  <Button onClick={handleFixerSubmit} disabled={manualReviewLocked || fixerSubmitting || !fixerRelease || !fixerPlatform || !fixerType || !fixerDetails.trim()} className="bg-amber-500 hover:bg-amber-600 text-white">
                     {fixerSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Wrench className="w-4 h-4 mr-2" />}
                     Submit Fix Request
                   </Button>
@@ -836,7 +846,7 @@ export default function Tools() {
                     <Label className="text-gray-300">Lyrics</Label>
                     <Textarea value={lyricsText} onChange={(event) => setLyricsText(event.target.value)} placeholder="Paste the final lyrics here." className="mt-1 min-h-48 bg-surface-elevated border-white/10 text-white" />
                   </div>
-                  <Button onClick={handleLyricsSubmit} disabled={lyricsSubmitting || !lyricsRelease || !lyricsText.trim()} className="bg-purple-500 hover:bg-purple-600 text-white">
+                  <Button onClick={handleLyricsSubmit} disabled={manualReviewLocked || lyricsSubmitting || !lyricsRelease || !lyricsText.trim()} className="bg-purple-500 hover:bg-purple-600 text-white">
                     {lyricsSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Captions className="w-4 h-4 mr-2" />}
                     Submit Lyrics
                   </Button>

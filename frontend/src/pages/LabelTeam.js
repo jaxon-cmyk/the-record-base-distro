@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { hasTeamAccess } from '../lib/entitlements';
+import ManualReviewNotice from '../components/ManualReviewNotice';
+import { isManualReviewActive } from '../lib/manualReview';
 
 const roleConfig = {
   label_owner: { label: 'Owner', icon: Crown, color: 'text-amber-400' },
@@ -46,6 +48,7 @@ export default function LabelTeam() {
   const isLabelPlan = hasTeamAccess(user) || isAdmin;
   const canAccessTeamManagement = isLabelPlan;
   const canEditRoles = isLabelPlan;
+  const manualReviewLocked = isManualReviewActive(user);
 
   useEffect(() => {
     if (canAccessTeamManagement) {
@@ -72,6 +75,10 @@ export default function LabelTeam() {
 
   const handleInvite = async () => {
     setError('');
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
     if (!inviteEmail.trim() || !inviteName.trim() || !inviteRole) {
       setError('All fields are required');
       return;
@@ -96,6 +103,10 @@ export default function LabelTeam() {
   };
 
   const handleMemberRoleUpdate = async (memberId) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
     const nextRole = memberRoleDrafts[memberId];
     if (!nextRole) return;
     setError('');
@@ -111,6 +122,10 @@ export default function LabelTeam() {
   };
 
   const handleInviteRoleUpdate = async (inviteId) => {
+    if (manualReviewLocked) {
+      setError('Your account is under review. Team changes are locked for now.');
+      return;
+    }
     const nextRole = inviteRoleDrafts[inviteId];
     if (!nextRole) return;
     setError('');
@@ -204,9 +219,9 @@ export default function LabelTeam() {
           </div>
           
           {canEditRoles && (
-            <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
+            <Dialog open={inviteOpen} onOpenChange={(open) => !manualReviewLocked && setInviteOpen(open)}>
               <DialogTrigger asChild>
-                <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="invite-btn">
+                <Button disabled={manualReviewLocked} className="bg-[#0070f3] hover:bg-[#328bf6] text-white" data-testid="invite-btn">
                   <UserPlus className="w-4 h-4 mr-2" />
                   Invite Member
                 </Button>
@@ -227,6 +242,7 @@ export default function LabelTeam() {
                     <Input
                       value={inviteName}
                       onChange={(e) => setInviteName(e.target.value)}
+                      disabled={manualReviewLocked}
                       placeholder="Full name"
                       className="mt-1 bg-surface-elevated border-white/10 text-white"
                       data-testid="invite-name"
@@ -239,6 +255,7 @@ export default function LabelTeam() {
                       type="email"
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
+                      disabled={manualReviewLocked}
                       placeholder="email@example.com"
                       className="mt-1 bg-surface-elevated border-white/10 text-white"
                       data-testid="invite-email"
@@ -247,7 +264,7 @@ export default function LabelTeam() {
 
                   <div>
                     <Label className="text-gray-300">Role</Label>
-                    <Select value={inviteRole} onValueChange={setInviteRole}>
+                    <Select value={inviteRole} onValueChange={setInviteRole} disabled={manualReviewLocked}>
                       <SelectTrigger className="mt-1 bg-surface-elevated border-white/10 text-white" data-testid="invite-role">
                         <SelectValue placeholder="Select role" />
                       </SelectTrigger>
@@ -279,7 +296,7 @@ export default function LabelTeam() {
 
                   <Button
                     onClick={handleInvite}
-                    disabled={submitting}
+                    disabled={manualReviewLocked || submitting}
                     className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
                     data-testid="send-invite"
                   >
@@ -297,6 +314,8 @@ export default function LabelTeam() {
             </Dialog>
           )}
         </div>
+
+        {manualReviewLocked && <ManualReviewNotice user={user} className="mb-6" />}
 
         {loading && teamData.members.length === 0 && teamData.invites.length === 0 ? (
           <div className="flex items-center justify-center py-20">
@@ -350,6 +369,7 @@ export default function LabelTeam() {
                               <Select
                                 value={memberRoleDrafts[member.id] || member.role}
                                 onValueChange={(value) => setMemberRoleDrafts((current) => ({ ...current, [member.id]: value }))}
+                                disabled={manualReviewLocked}
                               >
                                 <SelectTrigger className="w-40 bg-surface border-white/10 text-white">
                                   <SelectValue />
@@ -365,7 +385,7 @@ export default function LabelTeam() {
                                 variant="outline"
                                 className="border-white/10 text-white hover:bg-white/5"
                                 onClick={() => handleMemberRoleUpdate(member.id)}
-                                disabled={updatingMemberId === member.id || (memberRoleDrafts[member.id] || member.role) === member.role}
+                                disabled={manualReviewLocked || updatingMemberId === member.id || (memberRoleDrafts[member.id] || member.role) === member.role}
                               >
                                 {updatingMemberId === member.id ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
                               </Button>
@@ -413,6 +433,7 @@ export default function LabelTeam() {
                             <Select
                               value={inviteRoleDrafts[invite.id] || invite.role}
                               onValueChange={(value) => setInviteRoleDrafts((current) => ({ ...current, [invite.id]: value }))}
+                              disabled={manualReviewLocked}
                             >
                               <SelectTrigger className="w-40 bg-surface border-white/10 text-white">
                                 <SelectValue />
@@ -428,7 +449,7 @@ export default function LabelTeam() {
                               variant="outline"
                               className="border-white/10 text-white hover:bg-white/5"
                               onClick={() => handleInviteRoleUpdate(invite.id)}
-                              disabled={updatingInviteId === invite.id || (inviteRoleDrafts[invite.id] || invite.role) === invite.role}
+                              disabled={manualReviewLocked || updatingInviteId === invite.id || (inviteRoleDrafts[invite.id] || invite.role) === invite.role}
                             >
                               {updatingInviteId === invite.id ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save'}
                             </Button>
