@@ -40,6 +40,7 @@ const AGREEMENT_ALLOWLIST = [
   '/help/articles',
   '/public/site-status',
   '/public/cmg',
+  '/public/ourdesigns',
   '/public/legal-pages',
   '/public/artist-awards',
 ];
@@ -203,6 +204,8 @@ export const publicAPI = {
   getSiteStaff: () => api.get('/public/site-staff'),
   getLabelSite: (slug) => api.get(`/public/label-sites/${slug}`),
   getCMGSite: () => api.get('/public/cmg'),
+  getOurDesignsSite: () => api.get('/public/ourdesigns'),
+  submitOurDesignsInquiry: (data) => api.post('/public/ourdesigns/inquiries', data),
   getArtistSite: (slug) => api.get(`/public/artist-sites/${slug}`),
   getAffiliatePage: (slug) => api.get(`/public/affiliates/${slug}`),
   trackAffiliateClick: (slug) => api.post(`/public/affiliates/${slug}/click`),
@@ -265,6 +268,19 @@ export const cmgAPI = {
   getTeam: () => api.get('/cmg/admin/team'),
   inviteTeamMember: (data) => api.post('/cmg/admin/team/invite', data),
   updateTeamMember: (id, data) => api.patch(`/cmg/admin/team/members/${id}`, data),
+};
+
+export const ourDesignsAPI = {
+  getPublic: () => api.get('/public/ourdesigns'),
+  getSite: () => api.get('/ourdesigns/admin/site'),
+  saveSite: (data) => api.put('/ourdesigns/admin/site', data),
+  uploadImage: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/ourdesigns/admin/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };
 
 export const artistSiteAPI = {

@@ -412,6 +412,7 @@ RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
 ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
 CMG_UPLOAD_DIR = UPLOADS_ROOT / "cmg"
+OUR_DESIGNS_UPLOAD_DIR = UPLOADS_ROOT / "ourdesigns"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
 AFFILIATE_UPLOAD_DIR = UPLOADS_ROOT / "affiliates"
 ACCOUNT_MANAGER_UPLOAD_DIR = UPLOADS_ROOT / "account-managers"
@@ -512,6 +513,7 @@ PUBLIC_UPLOAD_DIRECTORIES = {
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
     "cmg": CMG_UPLOAD_DIR,
+    "ourdesigns": OUR_DESIGNS_UPLOAD_DIR,
     "site-staff": SITE_STAFF_UPLOAD_DIR,
     "affiliates": AFFILIATE_UPLOAD_DIR,
     "account-managers": ACCOUNT_MANAGER_UPLOAD_DIR,
@@ -16604,6 +16606,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "site_staff": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
     "account_managers": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo", "support_agent"},
     "marketing": {"owner", "coo", "cmo", "aceo", "acoo", "admin"},
+    "our_designs": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "mfeb": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "mafa": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cto", "admin"},
     "compliance": {"owner", "coo", "cao", "aceo", "acoo", "admin", "cfo"},
@@ -19972,6 +19975,24 @@ class CMGSiteSettingsUpdate(BaseModel):
     about_body: Optional[str] = None
     contact_email: Optional[EmailStr] = None
     submit_copy: Optional[str] = None
+
+
+class OurDesignsSiteUpdate(BaseModel):
+    content: Optional[dict[str, Any]] = None
+    heroImage: Optional[str] = None
+    gallery: Optional[List[dict[str, Any]]] = None
+    teamPhotos: Optional[dict[str, str]] = None
+    inquiries: Optional[List[dict[str, Any]]] = None
+
+
+class OurDesignsInquiryCreate(BaseModel):
+    name: str
+    email: EmailStr
+    company: Optional[str] = None
+    projectType: Optional[str] = None
+    budget: Optional[str] = None
+    timeline: Optional[str] = None
+    message: str
 
 
 class CMGLabelCreate(BaseModel):
@@ -28471,6 +28492,84 @@ async def update_cmg_admin_site(payload: CMGSiteSettingsUpdate, request: Request
 async def upload_cmg_image(request: Request, file: UploadFile = File(...)):
     await require_cmg_access(request, CMG_EDIT_ROLES)
     return await upload_image_file(file, upload_dir=CMG_UPLOAD_DIR, url_prefix="/uploads/cmg", label="CMG image")
+
+
+def get_default_ourdesigns_site_settings() -> dict:
+    return {
+        "content": {},
+        "heroImage": "",
+        "gallery": [],
+        "teamPhotos": {},
+        "inquiries": [],
+        "updated_at": None,
+    }
+
+
+async def load_ourdesigns_site_settings(include_inquiries: bool = False) -> dict:
+    settings = await db.site_settings.find_one({"key": "ourdesigns_site"}, {"_id": 0})
+    merged = {**get_default_ourdesigns_site_settings(), **(settings or {})}
+    if not include_inquiries:
+        merged.pop("inquiries", None)
+    return merged
+
+
+@api_router.get("/public/ourdesigns")
+async def get_public_ourdesigns_site():
+    return await load_ourdesigns_site_settings(include_inquiries=False)
+
+
+@api_router.post("/public/ourdesigns/inquiries")
+async def create_public_ourdesigns_inquiry(payload: OurDesignsInquiryCreate):
+    now = datetime.now(timezone.utc).isoformat()
+    inquiry = {
+        "id": f"inquiry-{uuid.uuid4().hex}",
+        "name": payload.name.strip(),
+        "email": str(payload.email).strip().lower(),
+        "company": (payload.company or "").strip(),
+        "projectType": (payload.projectType or "Website").strip(),
+        "budget": (payload.budget or "").strip(),
+        "timeline": (payload.timeline or "").strip(),
+        "message": payload.message.strip(),
+        "status": "New",
+        "createdAt": now,
+    }
+    if not inquiry["name"] or not inquiry["message"]:
+        raise HTTPException(status_code=400, detail="Name and project details are required")
+
+    existing = await load_ourdesigns_site_settings(include_inquiries=True)
+    inquiries = [inquiry, *existing.get("inquiries", [])][:100]
+    await db.site_settings.update_one(
+        {"key": "ourdesigns_site"},
+        {"$set": {"key": "ourdesigns_site", "inquiries": inquiries, "updated_at": now}, "$setOnInsert": {"created_at": now}},
+        upsert=True,
+    )
+    return {"message": "Project inquiry sent", "inquiry": inquiry}
+
+
+@api_router.get("/ourdesigns/admin/site")
+async def get_ourdesigns_admin_site(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "our_designs")
+    return await load_ourdesigns_site_settings(include_inquiries=True)
+
+
+@api_router.put("/ourdesigns/admin/site")
+async def update_ourdesigns_admin_site(payload: OurDesignsSiteUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "our_designs")
+    now = datetime.now(timezone.utc).isoformat()
+    update = {key: value for key, value in payload.model_dump().items() if value is not None}
+    update["updated_at"] = now
+    update["key"] = "ourdesigns_site"
+    await db.site_settings.update_one({"key": "ourdesigns_site"}, {"$set": update, "$setOnInsert": {"created_at": now}}, upsert=True)
+    return await load_ourdesigns_site_settings(include_inquiries=True)
+
+
+@api_router.post("/ourdesigns/admin/upload-image")
+async def upload_ourdesigns_image(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "our_designs")
+    return await upload_image_file(file, upload_dir=OUR_DESIGNS_UPLOAD_DIR, url_prefix="/uploads/ourdesigns", label="OurDesigns image")
 
 
 @api_router.get("/cmg/admin/labels")

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, BadgeCheck, Briefcase, CheckCircle2, Code2, Layers3, Palette, Send, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import { useDocumentMeta } from '../components/useDocumentMeta';
+import { publicAPI } from '../lib/api';
 
 export const OUR_DESIGNS_STORAGE_KEY = 'therecordbase:ourdesigns-site';
 
@@ -16,49 +17,49 @@ export const OUR_DESIGNS_DEFAULT_CONTENT = {
     { label: 'Process', href: '#process' },
   ],
   startButtonLabel: 'Start Project',
-  heroBadge: 'Website design company powered by The Record Base energy',
-  heroHeadline: 'Websites with the polish of a real company.',
-  heroDescription: 'OurDesigns builds cinematic websites, launch pages, and web systems for brands that need sharp design, clean messaging, and a serious online presence.',
-  heroPrimaryCta: 'Start A Project',
+  heroBadge: 'Small studio. Serious websites.',
+  heroHeadline: 'Websites that make your brand feel real.',
+  heroDescription: 'We build clean, sharp sites for artists, creators, and small businesses that need to look official without making the process complicated.',
+  heroPrimaryCta: 'Start a project',
   heroSecondaryCta: 'Meet Leadership',
-  proofPoints: ['Custom sites', 'Photo-ready', 'Admin tools', 'Launch support'],
+  proofPoints: ['Custom sites', 'Clean mobile layouts', 'Simple project flow', 'Launch help'],
   heroSteps: ['Discovery', 'Design', 'Launch'],
   servicesEyebrow: 'Services',
-  servicesHeadline: 'Design, build, and launch support.',
+  servicesHeadline: 'What we can build.',
   services: [
   {
     title: 'Brand Websites',
-    description: 'Premium public sites for artists, labels, founders, creators, and local brands that need to look official from day one.',
+    description: 'A sharp homepage, service pages, contact flow, and the pieces your brand needs to feel put together.',
   },
   {
     title: 'Web Apps',
-    description: 'Dashboards, client portals, booking flows, internal tools, and admin surfaces built for repeat workflows.',
+    description: 'Simple portals, dashboards, booking flows, and tools for teams that need more than a normal website.',
   },
   {
     title: 'Launch Systems',
-    description: 'Landing pages, conversion paths, SEO basics, analytics setup, and launch polish for campaigns that move fast.',
+    description: 'Pages for releases, offers, waitlists, signups, and anything that needs to go live fast.',
   },
   ],
   workEyebrow: 'Photos & Work',
-  workHeadline: 'A visual studio wall you can update.',
+  workHeadline: 'A place to show what we are working on.',
   emptyWorkTitle: 'Featured Project',
   emptyWorkDescription: 'Add photos from OurDesigns Admin to replace these studio placeholders.',
   teamEyebrow: 'Leadership',
-  teamHeadline: 'Built by Jaxon, Roenix, and Jace.',
+  teamHeadline: 'The people behind OurDesigns.',
   leaders: [
-    { key: 'jaxon', name: 'Jaxon West', role: 'Co CEO', focus: 'Product vision, client strategy, and creative direction' },
-    { key: 'roenix', name: 'Roenix Anderson', role: 'Co CEO', focus: 'Operations, brand systems, and growth planning' },
-    { key: 'jace', name: 'Jace West', role: 'COO', focus: 'Delivery, team coordination, and project quality' },
+    { key: 'jaxon', name: 'Jaxon West', role: 'Co CEO', focus: 'Works on the vision, the client plan, and how each site should feel.' },
+    { key: 'roenix', name: 'Roenix Anderson', role: 'Co CEO', focus: 'Keeps the studio organized and helps shape the brand side of each project.' },
+    { key: 'jace', name: 'Jace West', role: 'COO', focus: 'Helps keep projects moving, clean, and ready to launch.' },
   ],
   processEyebrow: 'Process',
-  processDescription: 'Clear steps, clean handoff, and room to make the design feel like the brand.',
-  processSteps: ['Plan the offer', 'Shape the design', 'Build the site', 'Launch and refine'],
+  processDescription: 'We keep it simple, agree on the direction, build it, then clean it up before launch.',
+  processSteps: ['Talk it through', 'Pick the direction', 'Build the site', 'Launch it'],
   formEyebrow: 'Start Project',
-  formHeadline: 'Tell us what you want built.',
-  formDescription: 'Send the basics here and it will land directly in the OurDesigns admin panel for the team to review.',
+  formHeadline: 'Tell us what you need.',
+  formDescription: 'Send the basics and we will look it over from the admin panel.',
   formCardTitle: 'Reviewed by our leader',
-  formCardDescription: 'Jaxon, Roenix, and Jace can see new project inquiries in the admin command panel.',
-  formSubmitLabel: 'Send To Admin',
+  formCardDescription: 'New project requests go straight to the OurDesigns team.',
+  formSubmitLabel: 'Send project',
   formLabels: {
     name: 'Name',
     email: 'Email',
@@ -75,7 +76,7 @@ export const OUR_DESIGNS_DEFAULT_CONTENT = {
 
 export function mergeOurDesignsContent(content = {}) {
   content = content || {};
-  return {
+  const merged = {
     ...OUR_DESIGNS_DEFAULT_CONTENT,
     ...content,
     navItems: Array.isArray(content.navItems) ? content.navItems : OUR_DESIGNS_DEFAULT_CONTENT.navItems,
@@ -87,6 +88,26 @@ export function mergeOurDesignsContent(content = {}) {
     formLabels: content.formLabels && typeof content.formLabels === 'object' ? { ...OUR_DESIGNS_DEFAULT_CONTENT.formLabels, ...content.formLabels } : OUR_DESIGNS_DEFAULT_CONTENT.formLabels,
     projectTypeOptions: Array.isArray(content.projectTypeOptions) ? content.projectTypeOptions : OUR_DESIGNS_DEFAULT_CONTENT.projectTypeOptions,
   };
+
+  const oldCopy = {
+    heroBadge: 'Website design company powered by The Record Base energy',
+    heroHeadline: 'Websites with the polish of a real company.',
+    heroDescription: 'OurDesigns builds cinematic websites, launch pages, and web systems for brands that need sharp design, clean messaging, and a serious online presence.',
+    servicesHeadline: 'Design, build, and launch support.',
+    workHeadline: 'A visual studio wall you can update.',
+    teamHeadline: 'Built by Jaxon, Roenix, and Jace.',
+    processDescription: 'Clear steps, clean handoff, and room to make the design feel like the brand.',
+    formHeadline: 'Tell us what you want built.',
+    formDescription: 'Send the basics here and it will land directly in the OurDesigns admin panel for the team to review.',
+    formCardDescription: 'Jaxon, Roenix, and Jace can see new project inquiries in the admin command panel.',
+    formSubmitLabel: 'Send To Admin',
+  };
+
+  Object.entries(oldCopy).forEach(([key, value]) => {
+    if (merged[key] === value) merged[key] = OUR_DESIGNS_DEFAULT_CONTENT[key];
+  });
+
+  return merged;
 }
 
 const defaultSite = {
@@ -147,6 +168,24 @@ export default function OurDesigns() {
   });
 
   useEffect(() => {
+    let active = true;
+    publicAPI.getOurDesignsSite()
+      .then(({ data }) => {
+        if (!active) return;
+        const next = {
+          ...readSiteSettings(),
+          ...data,
+          content: mergeOurDesignsContent(data?.content),
+          gallery: Array.isArray(data?.gallery) ? data.gallery : [],
+          teamPhotos: data?.teamPhotos && typeof data.teamPhotos === 'object' ? data.teamPhotos : {},
+        };
+        setSite(next);
+        window.localStorage.setItem(OUR_DESIGNS_STORAGE_KEY, JSON.stringify(next));
+      })
+      .catch(() => {
+        if (active) setSite(readSiteSettings());
+      });
+
     const handleStorage = (event) => {
       if (!event.key || event.key === OUR_DESIGNS_STORAGE_KEY) {
         setSite(readSiteSettings());
@@ -155,6 +194,7 @@ export default function OurDesigns() {
     window.addEventListener('storage', handleStorage);
     window.addEventListener('ourdesigns:update', handleStorage);
     return () => {
+      active = false;
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('ourdesigns:update', handleStorage);
     };
@@ -194,11 +234,11 @@ export default function OurDesigns() {
       status: 'New',
       createdAt: new Date().toISOString(),
     };
-    const nextSite = {
+    publicAPI.submitOurDesignsInquiry(nextInquiry).catch(() => null);
+    saveSiteSettings({
       ...site,
       inquiries: [nextInquiry, ...(site.inquiries || [])].slice(0, 100),
-    };
-    saveSiteSettings(nextSite);
+    });
     setInquiry({
       name: '',
       email: '',
