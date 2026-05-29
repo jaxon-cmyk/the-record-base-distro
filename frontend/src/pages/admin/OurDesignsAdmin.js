@@ -353,13 +353,25 @@ export default function OurDesignsAdmin() {
               </div>
 
               <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
-                <TextField label="Team headline" value={content.teamHeadline} onChange={(value) => updateContentField('teamHeadline', value)} />
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <TextField label="Team headline" value={content.teamHeadline} onChange={(value) => updateContentField('teamHeadline', value)} />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => addArrayValue('leaders', { key: `leader-${Date.now()}`, name: 'New Leader', role: 'Role', focus: 'Short bio or focus area' })}
+                    className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-md bg-white px-4 text-sm font-black text-black hover:bg-white/90"
+                  >
+                    Add Leader
+                  </button>
+                </div>
                 <div className="mt-4 grid gap-3">
                   {content.leaders.map((leader, index) => (
-                    <div key={`${leader.key}-${index}`} className="grid gap-3 rounded-md bg-black/25 p-3 lg:grid-cols-[0.6fr_0.45fr_1.25fr]">
+                    <div key={`${leader.key}-${index}`} className="grid gap-3 rounded-md bg-black/25 p-3 lg:grid-cols-[0.6fr_0.45fr_1.25fr_auto]">
                       <input value={leader.name || ''} onChange={(event) => updateArrayItem('leaders', index, 'name', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
                       <input value={leader.role || ''} onChange={(event) => updateArrayItem('leaders', index, 'role', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
                       <input value={leader.focus || ''} onChange={(event) => updateArrayItem('leaders', index, 'focus', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                      <button type="button" onClick={() => removeArrayIndex('leaders', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55 hover:bg-white/[0.06]">Remove</button>
                     </div>
                   ))}
                 </div>
@@ -500,6 +512,9 @@ export default function OurDesignsAdmin() {
           </AdminCard>
 
           <AdminCard title="Leadership Photos" icon={Users}>
+            <p className="mb-4 text-sm leading-relaxed text-white/50">
+              Add or rename leaders in Site Copy, then upload each person here. Click Save Photos when you are done.
+            </p>
             <div className="grid gap-4">
               {content.leaders.map((person) => (
                 <div key={person.key} className="grid gap-4 rounded-lg border border-white/10 bg-white/[0.04] p-4 sm:grid-cols-[96px_1fr]">
