@@ -5,31 +5,92 @@ import { useDocumentMeta } from '../components/useDocumentMeta';
 
 export const OUR_DESIGNS_STORAGE_KEY = 'therecordbase:ourdesigns-site';
 
-const services = [
+const serviceIcons = [Palette, Code2, Layers3];
+
+export const OUR_DESIGNS_DEFAULT_CONTENT = {
+  brandName: 'OurDesigns',
+  navItems: [
+    { label: 'Services', href: '#services' },
+    { label: 'Work', href: '#work' },
+    { label: 'Team', href: '#team' },
+    { label: 'Process', href: '#process' },
+  ],
+  startButtonLabel: 'Start Project',
+  heroBadge: 'Website design company powered by The Record Base energy',
+  heroHeadline: 'Websites with the polish of a real company.',
+  heroDescription: 'OurDesigns builds cinematic websites, launch pages, and web systems for brands that need sharp design, clean messaging, and a serious online presence.',
+  heroPrimaryCta: 'Start A Project',
+  heroSecondaryCta: 'Meet Leadership',
+  proofPoints: ['Custom sites', 'Photo-ready', 'Admin tools', 'Launch support'],
+  heroSteps: ['Discovery', 'Design', 'Launch'],
+  servicesEyebrow: 'Services',
+  servicesHeadline: 'Design, build, and launch support.',
+  services: [
   {
     title: 'Brand Websites',
     description: 'Premium public sites for artists, labels, founders, creators, and local brands that need to look official from day one.',
-    icon: Palette,
   },
   {
     title: 'Web Apps',
     description: 'Dashboards, client portals, booking flows, internal tools, and admin surfaces built for repeat workflows.',
-    icon: Code2,
   },
   {
     title: 'Launch Systems',
     description: 'Landing pages, conversion paths, SEO basics, analytics setup, and launch polish for campaigns that move fast.',
-    icon: Layers3,
   },
-];
+  ],
+  workEyebrow: 'Photos & Work',
+  workHeadline: 'A visual studio wall you can update.',
+  emptyWorkTitle: 'Featured Project',
+  emptyWorkDescription: 'Add photos from OurDesigns Admin to replace these studio placeholders.',
+  teamEyebrow: 'Leadership',
+  teamHeadline: 'Built by Jaxon, Roenix, and Jace.',
+  leaders: [
+    { key: 'jaxon', name: 'Jaxon West', role: 'Co CEO', focus: 'Product vision, client strategy, and creative direction' },
+    { key: 'roenix', name: 'Roenix Anderson', role: 'Co CEO', focus: 'Operations, brand systems, and growth planning' },
+    { key: 'jace', name: 'Jace West', role: 'COO', focus: 'Delivery, team coordination, and project quality' },
+  ],
+  processEyebrow: 'Process',
+  processDescription: 'Clear steps, clean handoff, and room to make the design feel like the brand.',
+  processSteps: ['Plan the offer', 'Shape the design', 'Build the site', 'Launch and refine'],
+  formEyebrow: 'Start Project',
+  formHeadline: 'Tell us what you want built.',
+  formDescription: 'Send the basics here and it will land directly in the OurDesigns admin panel for the team to review.',
+  formCardTitle: 'Reviewed by our leader',
+  formCardDescription: 'Jaxon, Roenix, and Jace can see new project inquiries in the admin command panel.',
+  formSubmitLabel: 'Send To Admin',
+  formLabels: {
+    name: 'Name',
+    email: 'Email',
+    company: 'Brand or company',
+    projectType: 'Project type',
+    budget: 'Budget',
+    timeline: 'Timeline',
+    message: 'Project details',
+  },
+  projectTypeOptions: ['Website', 'Landing page', 'Web app', 'Redesign', 'Other'],
+  budgetPlaceholder: '$500, $1K, etc.',
+  timelinePlaceholder: 'ASAP, 2 weeks, this month...',
+};
 
-const leaders = [
-  { key: 'jaxon', name: 'Jaxon West', role: 'Co CEO', focus: 'Product vision, client strategy, and creative direction' },
-  { key: 'roenix', name: 'Roenix Anderson', role: 'Co CEO', focus: 'Operations, brand systems, and growth planning' },
-  { key: 'jace', name: 'Jace West', role: 'COO', focus: 'Delivery, team coordination, and project quality' },
-];
+export function mergeOurDesignsContent(content = {}) {
+  content = content || {};
+  return {
+    ...OUR_DESIGNS_DEFAULT_CONTENT,
+    ...content,
+    navItems: Array.isArray(content.navItems) ? content.navItems : OUR_DESIGNS_DEFAULT_CONTENT.navItems,
+    proofPoints: Array.isArray(content.proofPoints) ? content.proofPoints : OUR_DESIGNS_DEFAULT_CONTENT.proofPoints,
+    heroSteps: Array.isArray(content.heroSteps) ? content.heroSteps : OUR_DESIGNS_DEFAULT_CONTENT.heroSteps,
+    services: Array.isArray(content.services) ? content.services : OUR_DESIGNS_DEFAULT_CONTENT.services,
+    leaders: Array.isArray(content.leaders) ? content.leaders : OUR_DESIGNS_DEFAULT_CONTENT.leaders,
+    processSteps: Array.isArray(content.processSteps) ? content.processSteps : OUR_DESIGNS_DEFAULT_CONTENT.processSteps,
+    formLabels: content.formLabels && typeof content.formLabels === 'object' ? { ...OUR_DESIGNS_DEFAULT_CONTENT.formLabels, ...content.formLabels } : OUR_DESIGNS_DEFAULT_CONTENT.formLabels,
+    projectTypeOptions: Array.isArray(content.projectTypeOptions) ? content.projectTypeOptions : OUR_DESIGNS_DEFAULT_CONTENT.projectTypeOptions,
+  };
+}
 
 const defaultSite = {
+  content: OUR_DESIGNS_DEFAULT_CONTENT,
   heroImage: '',
   gallery: [],
   teamPhotos: {},
@@ -43,6 +104,7 @@ function readSiteSettings() {
     return {
       ...defaultSite,
       ...parsed,
+      content: mergeOurDesignsContent(parsed.content),
       gallery: Array.isArray(parsed.gallery) ? parsed.gallery : [],
       teamPhotos: parsed.teamPhotos && typeof parsed.teamPhotos === 'object' ? parsed.teamPhotos : {},
       inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
@@ -98,6 +160,7 @@ export default function OurDesigns() {
     };
   }, []);
 
+  const content = mergeOurDesignsContent(site.content);
   const featuredGallery = useMemo(() => site.gallery.slice(0, 6), [site.gallery]);
 
   const updateInquiry = (field, value) => {
@@ -156,19 +219,20 @@ export default function OurDesigns() {
             <span className="flex h-9 w-9 items-center justify-center rounded-md bg-[linear-gradient(135deg,#0070f3,#66a8ff)] shadow-lg shadow-[#0070f3]/25">
               <Sparkles className="h-4 w-4" />
             </span>
-            OurDesigns
+            {content.brandName}
           </Link>
           <nav className="hidden items-center gap-7 text-sm font-bold uppercase tracking-[0.16em] text-white/55 md:flex">
-            <a className="transition hover:text-white" href="#services">Services</a>
-            <a className="transition hover:text-white" href="#work">Work</a>
-            <a className="transition hover:text-white" href="#team">Team</a>
-            <a className="transition hover:text-white" href="#process">Process</a>
+            {content.navItems.map((item) => (
+              <a key={`${item.label}-${item.href}`} className="transition hover:text-white" href={item.href || '#'}>
+                {item.label}
+              </a>
+            ))}
           </nav>
           <a
             href="#start-project"
             className="inline-flex h-10 items-center justify-center rounded-md bg-[#0070f3] px-4 text-sm font-bold text-white shadow-lg shadow-[#0070f3]/25 transition hover:bg-[#328bf6]"
           >
-            Start Project
+            {content.startButtonLabel}
           </a>
         </div>
       </header>
@@ -179,31 +243,31 @@ export default function OurDesigns() {
           <div>
             <div className="inline-flex max-w-full items-center gap-3 rounded-md border border-[#66a8ff]/25 bg-[#0070f3]/10 px-4 py-3 text-sm font-bold text-[#a8d0ff]">
               <Briefcase className="h-4 w-4 text-[#66a8ff]" />
-              Website design company powered by The Record Base energy
+              {content.heroBadge}
             </div>
             <h1 className="mt-8 max-w-5xl font-unbounded text-5xl font-black leading-none text-white sm:text-6xl lg:text-7xl">
-              Websites with the polish of a real company.
+              {content.heroHeadline}
             </h1>
             <p className="mt-7 max-w-3xl text-xl font-medium leading-relaxed text-[#b8c2d6]">
-              OurDesigns builds cinematic websites, launch pages, and web systems for brands that need sharp design, clean messaging, and a serious online presence.
+              {content.heroDescription}
             </p>
             <div className="mt-9 flex flex-col gap-3 sm:flex-row">
               <a
                 href="#start-project"
                 className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md bg-[#0070f3] px-6 text-base font-bold text-white transition hover:bg-[#328bf6]"
               >
-                Start A Project
+                {content.heroPrimaryCta}
                 <ArrowRight className="h-4 w-4" />
               </a>
               <a
                 href="#team"
                 className="inline-flex min-h-12 items-center justify-center rounded-md border border-white/12 bg-white/[0.04] px-6 text-base font-bold text-white transition hover:bg-white/[0.08]"
               >
-                Meet Leadership
+                {content.heroSecondaryCta}
               </a>
             </div>
             <div className="mt-10 grid max-w-3xl gap-3 sm:grid-cols-4">
-              {['Custom sites', 'Photo-ready', 'Admin tools', 'Launch support'].map((point) => (
+              {content.proofPoints.map((point) => (
                 <div key={point} className="flex items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-3 py-3 text-sm font-bold text-white/75">
                   <CheckCircle2 className="h-4 w-4 text-[#66a8ff]" />
                   {point}
@@ -221,7 +285,7 @@ export default function OurDesigns() {
               )}
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              {['Discovery', 'Design', 'Launch'].map((item, index) => (
+              {content.heroSteps.map((item, index) => (
                 <div key={item} className="rounded-md border border-white/10 bg-black/35 p-4">
                   <p className="text-xs font-black uppercase tracking-[0.18em] text-[#66a8ff]">0{index + 1}</p>
                   <p className="mt-2 font-black text-white">{item}</p>
@@ -234,11 +298,11 @@ export default function OurDesigns() {
 
       <section id="services" className="border-b border-white/10 bg-[#07080d] px-5 py-16 sm:px-8 lg:px-12">
         <div className="mx-auto max-w-7xl">
-          <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">Services</p>
-          <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">Design, build, and launch support.</h2>
+          <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">{content.servicesEyebrow}</p>
+          <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">{content.servicesHeadline}</h2>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
-            {services.map((service) => {
-              const Icon = service.icon;
+            {content.services.map((service, index) => {
+              const Icon = serviceIcons[index % serviceIcons.length];
               return (
                 <article key={service.title} className="rounded-lg border border-white/10 bg-white/[0.04] p-6 transition hover:border-[#66a8ff]/40 hover:bg-white/[0.06]">
                   <Icon className="h-7 w-7 text-[#66a8ff]" />
@@ -255,8 +319,8 @@ export default function OurDesigns() {
         <div className="mx-auto max-w-7xl">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">Photos & Work</p>
-              <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">A visual studio wall you can update.</h2>
+              <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">{content.workEyebrow}</p>
+              <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">{content.workHeadline}</h2>
             </div>
             <BadgeCheck className="hidden h-10 w-10 text-[#66a8ff] sm:block" />
           </div>
@@ -273,8 +337,8 @@ export default function OurDesigns() {
               <article key={item} className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]">
                 <VisualPlaceholder label="Project Photo" className="aspect-[4/3]" />
                 <div className="p-5">
-                  <p className="text-xl font-black text-white">Featured Project</p>
-                  <p className="mt-2 text-sm leading-relaxed text-white/55">Add photos from OurDesigns Admin to replace these studio placeholders.</p>
+                  <p className="text-xl font-black text-white">{content.emptyWorkTitle}</p>
+                  <p className="mt-2 text-sm leading-relaxed text-white/55">{content.emptyWorkDescription}</p>
                 </div>
               </article>
             ))}
@@ -286,13 +350,13 @@ export default function OurDesigns() {
         <div className="mx-auto max-w-7xl">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">Leadership</p>
-              <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">Built by Jaxon, Roenix, and Jace.</h2>
+              <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">{content.teamEyebrow}</p>
+              <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">{content.teamHeadline}</h2>
             </div>
             <Users className="hidden h-10 w-10 text-[#66a8ff] sm:block" />
           </div>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
-            {leaders.map((person) => (
+            {content.leaders.map((person) => (
               <article key={person.name} className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]">
                 <div className="aspect-[4/3] overflow-hidden bg-[#0d1118]">
                   {site.teamPhotos[person.key] ? (
@@ -314,13 +378,13 @@ export default function OurDesigns() {
 
       <section id="process" className="bg-[#050609] px-5 py-16 text-white sm:px-8 lg:px-12">
         <div className="mx-auto max-w-7xl">
-          <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">Process</p>
+          <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">{content.processEyebrow}</p>
           <div className="mt-6 grid gap-5 md:grid-cols-4">
-            {['Plan the offer', 'Shape the design', 'Build the site', 'Launch and refine'].map((step, index) => (
+            {content.processSteps.map((step, index) => (
               <div key={step} className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
                 <p className="text-sm font-black text-[#66a8ff]">0{index + 1}</p>
                 <h3 className="mt-3 text-2xl font-black">{step}</h3>
-                <p className="mt-3 text-sm leading-relaxed text-white/50">Clear steps, clean handoff, and room to make the design feel like the brand.</p>
+                <p className="mt-3 text-sm leading-relaxed text-white/50">{content.processDescription}</p>
               </div>
             ))}
           </div>
@@ -330,15 +394,15 @@ export default function OurDesigns() {
       <section id="start-project" className="border-t border-white/10 bg-[#07080d] px-5 py-16 text-white sm:px-8 lg:px-12">
         <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
           <div>
-            <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">Start Project</p>
-            <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">Tell us what you want built.</h2>
+            <p className="text-sm font-black uppercase tracking-[0.24em] text-[#66a8ff]">{content.formEyebrow}</p>
+            <h2 className="mt-3 text-3xl font-black text-white sm:text-4xl">{content.formHeadline}</h2>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-white/55">
-              Send the basics here and it will land directly in the OurDesigns admin panel for the team to review.
+              {content.formDescription}
             </p>
             <div className="mt-6 rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 p-5">
-              <p className="font-black text-white">Reviewed by leadership</p>
+              <p className="font-black text-white">{content.formCardTitle}</p>
               <p className="mt-2 text-sm leading-relaxed text-white/55">
-                Jaxon, Roenix, and Jace can see new project inquiries in the admin command panel.
+                {content.formCardDescription}
               </p>
             </div>
           </div>
@@ -346,44 +410,40 @@ export default function OurDesigns() {
           <form onSubmit={submitInquiry} className="rounded-lg border border-white/10 bg-white/[0.04] p-5 shadow-[0_24px_90px_rgba(0,0,0,0.35)]">
             <div className="grid gap-4 md:grid-cols-2">
               <label className="block">
-                <span className="text-sm font-bold text-white/65">Name</span>
+                <span className="text-sm font-bold text-white/65">{content.formLabels.name}</span>
                 <input value={inquiry.name} onChange={(event) => updateInquiry('name', event.target.value)} className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none focus:border-[#66a8ff]" />
               </label>
               <label className="block">
-                <span className="text-sm font-bold text-white/65">Email</span>
+                <span className="text-sm font-bold text-white/65">{content.formLabels.email}</span>
                 <input type="email" value={inquiry.email} onChange={(event) => updateInquiry('email', event.target.value)} className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none focus:border-[#66a8ff]" />
               </label>
               <label className="block">
-                <span className="text-sm font-bold text-white/65">Brand or company</span>
+                <span className="text-sm font-bold text-white/65">{content.formLabels.company}</span>
                 <input value={inquiry.company} onChange={(event) => updateInquiry('company', event.target.value)} className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none focus:border-[#66a8ff]" />
               </label>
               <label className="block">
-                <span className="text-sm font-bold text-white/65">Project type</span>
+                <span className="text-sm font-bold text-white/65">{content.formLabels.projectType}</span>
                 <select value={inquiry.projectType} onChange={(event) => updateInquiry('projectType', event.target.value)} className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none focus:border-[#66a8ff]">
-                  <option>Website</option>
-                  <option>Landing page</option>
-                  <option>Web app</option>
-                  <option>Redesign</option>
-                  <option>Other</option>
+                  {content.projectTypeOptions.map((option) => <option key={option}>{option}</option>)}
                 </select>
               </label>
               <label className="block">
-                <span className="text-sm font-bold text-white/65">Budget</span>
-                <input value={inquiry.budget} onChange={(event) => updateInquiry('budget', event.target.value)} placeholder="$500, $1K, etc." className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none placeholder:text-white/25 focus:border-[#66a8ff]" />
+                <span className="text-sm font-bold text-white/65">{content.formLabels.budget}</span>
+                <input value={inquiry.budget} onChange={(event) => updateInquiry('budget', event.target.value)} placeholder={content.budgetPlaceholder} className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none placeholder:text-white/25 focus:border-[#66a8ff]" />
               </label>
               <label className="block">
-                <span className="text-sm font-bold text-white/65">Timeline</span>
-                <input value={inquiry.timeline} onChange={(event) => updateInquiry('timeline', event.target.value)} placeholder="ASAP, 2 weeks, this month..." className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none placeholder:text-white/25 focus:border-[#66a8ff]" />
+                <span className="text-sm font-bold text-white/65">{content.formLabels.timeline}</span>
+                <input value={inquiry.timeline} onChange={(event) => updateInquiry('timeline', event.target.value)} placeholder={content.timelinePlaceholder} className="mt-2 h-11 w-full rounded-md border border-white/10 bg-black/30 px-3 text-white outline-none placeholder:text-white/25 focus:border-[#66a8ff]" />
               </label>
             </div>
             <label className="mt-4 block">
-              <span className="text-sm font-bold text-white/65">Project details</span>
+              <span className="text-sm font-bold text-white/65">{content.formLabels.message}</span>
               <textarea value={inquiry.message} onChange={(event) => updateInquiry('message', event.target.value)} className="mt-2 min-h-32 w-full rounded-md border border-white/10 bg-black/30 px-3 py-3 text-white outline-none focus:border-[#66a8ff]" />
             </label>
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button type="submit" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md bg-[#0070f3] px-6 text-base font-black text-white transition hover:bg-[#328bf6]">
                 <Send className="h-4 w-4" />
-                Send To Admin
+                {content.formSubmitLabel}
               </button>
               {formStatus ? <p className="text-sm font-bold text-[#a8d0ff]">{formStatus}</p> : null}
             </div>

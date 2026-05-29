@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, Briefcase, CheckCircle2, Clock3, DollarSign, Globe2, ImagePlus, LayoutDashboard, Mail, ShieldCheck, Trash2, Upload, Users } from 'lucide-react';
 import { Layout } from '../../components/Layout';
-import { OUR_DESIGNS_STORAGE_KEY } from '../OurDesigns';
+import { OUR_DESIGNS_DEFAULT_CONTENT, OUR_DESIGNS_STORAGE_KEY, mergeOurDesignsContent } from '../OurDesigns';
 
 const leads = [
   { name: 'Artist portfolio rebuild', client: 'Music creator', budget: '$750', stage: 'Discovery', owner: 'Jaxon West' },
@@ -16,13 +16,8 @@ const pipeline = [
   { label: 'Monthly Target', value: '$5K', icon: DollarSign },
 ];
 
-const leadership = [
-  { key: 'jaxon', name: 'Jaxon West', title: 'Co CEO', access: 'Strategy and creative direction' },
-  { key: 'roenix', name: 'Roenix Anderson', title: 'Co CEO', access: 'Operations and growth systems' },
-  { key: 'jace', name: 'Jace West', title: 'COO', access: 'Delivery and project coordination' },
-];
-
 const defaultSite = {
+  content: OUR_DESIGNS_DEFAULT_CONTENT,
   heroImage: '',
   gallery: [],
   teamPhotos: {},
@@ -35,6 +30,7 @@ function readSiteSettings() {
     return {
       ...defaultSite,
       ...parsed,
+      content: mergeOurDesignsContent(parsed.content),
       gallery: Array.isArray(parsed.gallery) ? parsed.gallery : [],
       teamPhotos: parsed.teamPhotos && typeof parsed.teamPhotos === 'object' ? parsed.teamPhotos : {},
       inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
@@ -59,10 +55,39 @@ function AdminCard({ title, icon: Icon, children, action }) {
   );
 }
 
-function fileToDataUrl(file) {
+function TextField({ label, value, onChange, textarea = false }) {
+  const Component = textarea ? 'textarea' : 'input';
+  return (
+    <label className="block">
+      <span className="text-sm font-bold text-white/60">{label}</span>
+      <Component
+        value={value || ''}
+        onChange={(event) => onChange(event.target.value)}
+        className={`mt-2 w-full rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff] ${textarea ? 'min-h-24 py-3' : 'h-11'}`}
+      />
+    </label>
+  );
+}
+
+function fileToCompressedDataUrl(file, maxSize = 1600, quality = 0.82) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      image.onerror = () => resolve(reader.result);
+      image.src = reader.result;
+    };
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
@@ -71,66 +96,147 @@ function fileToDataUrl(file) {
 export default function OurDesignsAdmin() {
   const [filter, setFilter] = useState('all');
   const [site, setSite] = useState(() => readSiteSettings());
+  const [photoDraft, setPhotoDraft] = useState(() => ({
+    heroImage: site.heroImage || '',
+    gallery: site.gallery || [],
+    teamPhotos: site.teamPhotos || {},
+  }));
   const [galleryDraft, setGalleryDraft] = useState({ title: '', caption: '' });
   const [message, setMessage] = useState('');
+  const [photoMessage, setPhotoMessage] = useState('');
+  const content = mergeOurDesignsContent(site.content);
   const inquiries = site.inquiries || [];
   const visibleLeads = useMemo(() => (
     filter === 'all' ? leads : leads.filter((lead) => lead.stage.toLowerCase() === filter)
   ), [filter]);
 
   const saveSite = (next) => {
-    setSite(next);
-    window.localStorage.setItem(OUR_DESIGNS_STORAGE_KEY, JSON.stringify(next));
-    window.dispatchEvent(new Event('ourdesigns:update'));
-    setMessage('OurDesigns site updated.');
-    window.setTimeout(() => setMessage(''), 2500);
+    try {
+      window.localStorage.setItem(OUR_DESIGNS_STORAGE_KEY, JSON.stringify(next));
+      setSite(next);
+      window.dispatchEvent(new Event('ourdesigns:update'));
+      setMessage('OurDesigns site updated.');
+      window.setTimeout(() => setMessage(''), 2500);
+      return true;
+    } catch (error) {
+      setMessage('Could not save. Try using smaller photos or removing a few gallery images.');
+      window.setTimeout(() => setMessage(''), 5000);
+      return false;
+    }
+  };
+
+  const saveContent = (nextContent) => {
+    saveSite({ ...site, content: mergeOurDesignsContent(nextContent) });
+  };
+
+  const updateContentField = (field, value) => {
+    saveContent({ ...content, [field]: value });
+  };
+
+  const updateFormLabel = (field, value) => {
+    saveContent({ ...content, formLabels: { ...content.formLabels, [field]: value } });
+  };
+
+  const updateArrayValue = (field, index, value) => {
+    const next = [...(content[field] || [])];
+    next[index] = value;
+    saveContent({ ...content, [field]: next });
+  };
+
+  const updateArrayItem = (field, index, itemField, value) => {
+    const next = [...(content[field] || [])];
+    next[index] = { ...next[index], [itemField]: value };
+    saveContent({ ...content, [field]: next });
+  };
+
+  const addArrayValue = (field, value) => {
+    saveContent({ ...content, [field]: [...(content[field] || []), value] });
+  };
+
+  const removeArrayIndex = (field, index) => {
+    saveContent({ ...content, [field]: (content[field] || []).filter((_, itemIndex) => itemIndex !== index) });
+  };
+
+  const resetContent = () => {
+    saveContent(OUR_DESIGNS_DEFAULT_CONTENT);
   };
 
   const handleHeroUpload = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const heroImage = await fileToDataUrl(file);
-    saveSite({ ...site, heroImage });
+    setPhotoMessage('Preparing hero photo...');
+    const heroImage = await fileToCompressedDataUrl(file);
+    setPhotoDraft((current) => ({ ...current, heroImage }));
+    setPhotoMessage('Hero photo staged. Click Save Photos to publish it.');
   };
 
   const handleTeamUpload = async (personKey, event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const image = await fileToDataUrl(file);
-    saveSite({
-      ...site,
+    setPhotoMessage('Preparing team photo...');
+    const image = await fileToCompressedDataUrl(file, 1200, 0.82);
+    setPhotoDraft((current) => ({
+      ...current,
       teamPhotos: {
-        ...site.teamPhotos,
+        ...current.teamPhotos,
         [personKey]: image,
       },
-    });
+    }));
+    setPhotoMessage('Team photo staged. Click Save Photos to publish it.');
   };
 
   const handleGalleryUpload = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const image = await fileToDataUrl(file);
+    setPhotoMessage('Preparing gallery photo...');
+    const image = await fileToCompressedDataUrl(file);
     const nextItem = {
       image,
       title: galleryDraft.title.trim() || 'Featured Project',
       caption: galleryDraft.caption.trim() || 'A new OurDesigns project image.',
     };
-    saveSite({ ...site, gallery: [nextItem, ...site.gallery].slice(0, 12) });
+    setPhotoDraft((current) => ({ ...current, gallery: [nextItem, ...current.gallery].slice(0, 12) }));
     setGalleryDraft({ title: '', caption: '' });
+    setPhotoMessage('Gallery photo staged. Click Save Photos to publish it.');
   };
 
   const removeGalleryItem = (index) => {
-    saveSite({ ...site, gallery: site.gallery.filter((_, itemIndex) => itemIndex !== index) });
+    setPhotoDraft((current) => ({
+      ...current,
+      gallery: current.gallery.filter((_, itemIndex) => itemIndex !== index),
+    }));
+    setPhotoMessage('Gallery change staged. Click Save Photos to publish it.');
   };
 
-  const clearHero = () => saveSite({ ...site, heroImage: '' });
+  const clearHero = () => {
+    setPhotoDraft((current) => ({ ...current, heroImage: '' }));
+    setPhotoMessage('Hero photo removal staged. Click Save Photos to publish it.');
+  };
+
   const clearTeamPhoto = (personKey) => {
-    const nextPhotos = { ...site.teamPhotos };
+    const nextPhotos = { ...photoDraft.teamPhotos };
     delete nextPhotos[personKey];
-    saveSite({ ...site, teamPhotos: nextPhotos });
+    setPhotoDraft((current) => ({ ...current, teamPhotos: nextPhotos }));
+    setPhotoMessage('Team photo removal staged. Click Save Photos to publish it.');
+  };
+
+  const savePhotos = () => {
+    const saved = saveSite({
+      ...site,
+      heroImage: photoDraft.heroImage,
+      gallery: photoDraft.gallery,
+      teamPhotos: photoDraft.teamPhotos,
+    });
+    if (saved) {
+      setPhotoMessage('Photos saved and published.');
+      window.setTimeout(() => setPhotoMessage(''), 3000);
+    } else {
+      setPhotoMessage('Photos did not save. Try smaller images or remove a few gallery photos.');
+      window.setTimeout(() => setPhotoMessage(''), 5000);
+    }
   };
 
   const updateInquiryStatus = (inquiryId, status) => {
@@ -194,6 +300,168 @@ export default function OurDesignsAdmin() {
         </div>
 
         <div className="mt-6">
+          <AdminCard
+            title="Site Copy & Structure"
+            icon={LayoutDashboard}
+            action={(
+              <button type="button" onClick={resetContent} className="inline-flex min-h-10 items-center rounded-md border border-white/10 px-4 text-sm font-bold text-white/65 hover:bg-white/[0.06]">
+                Reset Copy
+              </button>
+            )}
+          >
+            <div className="grid gap-6">
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                <TextField label="Brand name" value={content.brandName} onChange={(value) => updateContentField('brandName', value)} />
+                <TextField label="Header button" value={content.startButtonLabel} onChange={(value) => updateContentField('startButtonLabel', value)} />
+                <TextField label="Hero badge" value={content.heroBadge} onChange={(value) => updateContentField('heroBadge', value)} />
+                <TextField label="Hero headline" value={content.heroHeadline} onChange={(value) => updateContentField('heroHeadline', value)} textarea />
+                <TextField label="Hero description" value={content.heroDescription} onChange={(value) => updateContentField('heroDescription', value)} textarea />
+                <div className="grid gap-4">
+                  <TextField label="Primary CTA" value={content.heroPrimaryCta} onChange={(value) => updateContentField('heroPrimaryCta', value)} />
+                  <TextField label="Secondary CTA" value={content.heroSecondaryCta} onChange={(value) => updateContentField('heroSecondaryCta', value)} />
+                </div>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-black text-white">Navigation</p>
+                    <button type="button" onClick={() => addArrayValue('navItems', { label: 'New Link', href: '#' })} className="rounded-md bg-white px-3 py-2 text-xs font-black text-black">Add</button>
+                  </div>
+                  <div className="mt-4 grid gap-3">
+                    {content.navItems.map((item, index) => (
+                      <div key={`${item.label}-${index}`} className="grid gap-2 rounded-md bg-black/25 p-3 sm:grid-cols-[1fr_1fr_auto]">
+                        <input value={item.label || ''} onChange={(event) => updateArrayItem('navItems', index, 'label', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                        <input value={item.href || ''} onChange={(event) => updateArrayItem('navItems', index, 'href', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                        <button type="button" onClick={() => removeArrayIndex('navItems', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55 hover:bg-white/[0.06]">Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <p className="font-black text-white">Hero chips and steps</p>
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <p className="text-xs font-black uppercase tracking-[0.14em] text-white/35">Proof chips</p>
+                      {content.proofPoints.map((item, index) => (
+                        <div key={`${item}-${index}`} className="flex gap-2">
+                          <input value={item} onChange={(event) => updateArrayValue('proofPoints', index, event.target.value)} className="h-10 min-w-0 flex-1 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                          <button type="button" onClick={() => removeArrayIndex('proofPoints', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55">Remove</button>
+                        </div>
+                      ))}
+                      <button type="button" onClick={() => addArrayValue('proofPoints', 'New chip')} className="min-h-9 rounded-md bg-white text-xs font-black text-black">Add Chip</button>
+                    </div>
+                    <div className="grid gap-2">
+                      <p className="text-xs font-black uppercase tracking-[0.14em] text-white/35">Hero steps</p>
+                      {content.heroSteps.map((item, index) => (
+                        <div key={`${item}-${index}`} className="flex gap-2">
+                          <input value={item} onChange={(event) => updateArrayValue('heroSteps', index, event.target.value)} className="h-10 min-w-0 flex-1 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                          <button type="button" onClick={() => removeArrayIndex('heroSteps', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55">Remove</button>
+                        </div>
+                      ))}
+                      <button type="button" onClick={() => addArrayValue('heroSteps', 'New step')} className="min-h-9 rounded-md bg-white text-xs font-black text-black">Add Step</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <TextField label="Services eyebrow" value={content.servicesEyebrow} onChange={(value) => updateContentField('servicesEyebrow', value)} />
+                  <TextField label="Services headline" value={content.servicesHeadline} onChange={(value) => updateContentField('servicesHeadline', value)} />
+                </div>
+                <div className="mt-4 grid gap-3">
+                  {content.services.map((service, index) => (
+                    <div key={`${service.title}-${index}`} className="grid gap-3 rounded-md bg-black/25 p-3 md:grid-cols-[0.8fr_1.2fr_auto]">
+                      <input value={service.title || ''} onChange={(event) => updateArrayItem('services', index, 'title', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                      <input value={service.description || ''} onChange={(event) => updateArrayItem('services', index, 'description', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                      <button type="button" onClick={() => removeArrayIndex('services', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55 hover:bg-white/[0.06]">Remove</button>
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => addArrayValue('services', { title: 'New Service', description: 'Describe this offer.' })} className="min-h-10 rounded-md bg-white text-sm font-black text-black">Add Service</button>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <TextField label="Work eyebrow" value={content.workEyebrow} onChange={(value) => updateContentField('workEyebrow', value)} />
+                  <TextField label="Work headline" value={content.workHeadline} onChange={(value) => updateContentField('workHeadline', value)} />
+                  <TextField label="Empty work title" value={content.emptyWorkTitle} onChange={(value) => updateContentField('emptyWorkTitle', value)} />
+                  <TextField label="Empty work description" value={content.emptyWorkDescription} onChange={(value) => updateContentField('emptyWorkDescription', value)} />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <TextField label="Team eyebrow" value={content.teamEyebrow} onChange={(value) => updateContentField('teamEyebrow', value)} />
+                  <TextField label="Team headline" value={content.teamHeadline} onChange={(value) => updateContentField('teamHeadline', value)} />
+                </div>
+                <div className="mt-4 grid gap-3">
+                  {content.leaders.map((leader, index) => (
+                    <div key={`${leader.key}-${index}`} className="grid gap-3 rounded-md bg-black/25 p-3 lg:grid-cols-[0.6fr_0.5fr_1.2fr_auto]">
+                      <input value={leader.name || ''} onChange={(event) => updateArrayItem('leaders', index, 'name', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                      <input value={leader.role || ''} onChange={(event) => updateArrayItem('leaders', index, 'role', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                      <input value={leader.focus || ''} onChange={(event) => updateArrayItem('leaders', index, 'focus', event.target.value)} className="h-10 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                      <button type="button" onClick={() => removeArrayIndex('leaders', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55 hover:bg-white/[0.06]">Remove</button>
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => addArrayValue('leaders', { key: `leader-${Date.now()}`, name: 'New Leader', role: 'Role', focus: 'Focus area' })} className="min-h-10 rounded-md bg-white text-sm font-black text-black">Add Leader</button>
+                </div>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <TextField label="Process eyebrow" value={content.processEyebrow} onChange={(value) => updateContentField('processEyebrow', value)} />
+                  <div className="mt-4 grid gap-2">
+                    {content.processSteps.map((item, index) => (
+                      <div key={`${item}-${index}`} className="flex gap-2">
+                        <input value={item} onChange={(event) => updateArrayValue('processSteps', index, event.target.value)} className="h-10 min-w-0 flex-1 rounded-md border border-white/10 bg-black/30 px-3 text-sm text-white outline-none focus:border-[#66a8ff]" />
+                        <button type="button" onClick={() => removeArrayIndex('processSteps', index)} className="rounded-md border border-white/10 px-3 text-xs font-bold text-white/55">Remove</button>
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => addArrayValue('processSteps', 'New process step')} className="min-h-9 rounded-md bg-white text-xs font-black text-black">Add Process Step</button>
+                  </div>
+                  <div className="mt-4">
+                    <TextField label="Process card description" value={content.processDescription} onChange={(value) => updateContentField('processDescription', value)} textarea />
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                  <div className="grid gap-4">
+                    <TextField label="Form eyebrow" value={content.formEyebrow} onChange={(value) => updateContentField('formEyebrow', value)} />
+                    <TextField label="Form headline" value={content.formHeadline} onChange={(value) => updateContentField('formHeadline', value)} />
+                    <TextField label="Form description" value={content.formDescription} onChange={(value) => updateContentField('formDescription', value)} textarea />
+                    <TextField label="Form card title" value={content.formCardTitle} onChange={(value) => updateContentField('formCardTitle', value)} />
+                    <TextField label="Form card description" value={content.formCardDescription} onChange={(value) => updateContentField('formCardDescription', value)} textarea />
+                    <TextField label="Submit button" value={content.formSubmitLabel} onChange={(value) => updateContentField('formSubmitLabel', value)} />
+                    <div className="grid gap-3 rounded-md border border-white/10 bg-black/20 p-3">
+                      <p className="text-xs font-black uppercase tracking-[0.14em] text-white/35">Form labels</p>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <TextField label="Name label" value={content.formLabels.name} onChange={(value) => updateFormLabel('name', value)} />
+                        <TextField label="Email label" value={content.formLabels.email} onChange={(value) => updateFormLabel('email', value)} />
+                        <TextField label="Company label" value={content.formLabels.company} onChange={(value) => updateFormLabel('company', value)} />
+                        <TextField label="Project type label" value={content.formLabels.projectType} onChange={(value) => updateFormLabel('projectType', value)} />
+                        <TextField label="Budget label" value={content.formLabels.budget} onChange={(value) => updateFormLabel('budget', value)} />
+                        <TextField label="Timeline label" value={content.formLabels.timeline} onChange={(value) => updateFormLabel('timeline', value)} />
+                      </div>
+                      <TextField label="Message label" value={content.formLabels.message} onChange={(value) => updateFormLabel('message', value)} />
+                      <TextField label="Budget placeholder" value={content.budgetPlaceholder} onChange={(value) => updateContentField('budgetPlaceholder', value)} />
+                      <TextField label="Timeline placeholder" value={content.timelinePlaceholder} onChange={(value) => updateContentField('timelinePlaceholder', value)} />
+                      <TextField
+                        label="Project type options (comma separated)"
+                        value={content.projectTypeOptions.join(', ')}
+                        onChange={(value) => updateContentField('projectTypeOptions', value.split(',').map((item) => item.trim()).filter(Boolean))}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </AdminCard>
+        </div>
+
+        <div className="mt-6">
           <AdminCard title="Project Inquiries" icon={Mail}>
             {inquiries.length ? (
               <div className="grid gap-4">
@@ -242,12 +510,22 @@ export default function OurDesignsAdmin() {
         </div>
 
         <div className="mt-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-          <AdminCard title="Site Photos" icon={ImagePlus}>
+          <AdminCard
+            title="Site Photos"
+            icon={ImagePlus}
+            action={(
+              <button type="button" onClick={savePhotos} className="inline-flex min-h-10 items-center gap-2 rounded-md bg-[#0070f3] px-4 text-sm font-black text-white hover:bg-[#328bf6]">
+                <CheckCircle2 className="h-4 w-4" />
+                Save Photos
+              </button>
+            )}
+          >
+            {photoMessage ? <p className="mb-4 text-sm font-bold text-[#a8d0ff]">{photoMessage}</p> : null}
             <div className="grid gap-5 lg:grid-cols-2">
               <div className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
                 <div className="aspect-[4/3] overflow-hidden rounded-md bg-black/30">
-                  {site.heroImage ? (
-                    <img src={site.heroImage} alt="" className="h-full w-full object-cover" />
+                  {photoDraft.heroImage ? (
+                    <img src={photoDraft.heroImage} alt="" className="h-full w-full object-cover" />
                   ) : (
                     <div className="flex h-full items-center justify-center text-sm font-bold text-white/35">No hero photo yet</div>
                   )}
@@ -258,7 +536,7 @@ export default function OurDesignsAdmin() {
                     Upload Hero
                     <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleHeroUpload} />
                   </label>
-                  {site.heroImage ? (
+                  {photoDraft.heroImage ? (
                     <button type="button" onClick={clearHero} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-white/10 px-4 text-sm font-bold text-white/70 hover:bg-white/[0.06]">
                       <Trash2 className="h-4 w-4" />
                       Remove
@@ -291,7 +569,7 @@ export default function OurDesignsAdmin() {
             </div>
 
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {site.gallery.map((item, index) => (
+              {photoDraft.gallery.map((item, index) => (
                 <div key={`${item.title}-${index}`} className="overflow-hidden rounded-md border border-white/10 bg-black/25">
                   <img src={item.image} alt="" className="aspect-[4/3] w-full object-cover" />
                   <div className="p-3">
@@ -309,26 +587,26 @@ export default function OurDesignsAdmin() {
 
           <AdminCard title="Leadership Photos" icon={Users}>
             <div className="grid gap-4">
-              {leadership.map((person) => (
+              {content.leaders.map((person) => (
                 <div key={person.key} className="grid gap-4 rounded-lg border border-white/10 bg-white/[0.04] p-4 sm:grid-cols-[96px_1fr]">
                   <div className="h-24 w-24 overflow-hidden rounded-md bg-black/35">
-                    {site.teamPhotos[person.key] ? (
-                      <img src={site.teamPhotos[person.key]} alt="" className="h-full w-full object-cover" />
+                    {photoDraft.teamPhotos[person.key] ? (
+                      <img src={photoDraft.teamPhotos[person.key]} alt="" className="h-full w-full object-cover" />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs font-bold text-white/30">Photo</div>
                     )}
                   </div>
                   <div>
                     <p className="font-black text-white">{person.name}</p>
-                    <p className="mt-1 text-sm font-bold text-[#66a8ff]">{person.title}</p>
-                    <p className="mt-2 text-sm leading-relaxed text-white/45">{person.access}</p>
+                    <p className="mt-1 text-sm font-bold text-[#66a8ff]">{person.role}</p>
+                    <p className="mt-2 text-sm leading-relaxed text-white/45">{person.focus}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border border-white/10 px-3 text-xs font-bold text-white/75 hover:bg-white/[0.06]">
                         <Upload className="h-3.5 w-3.5" />
                         Upload
                         <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(event) => handleTeamUpload(person.key, event)} />
                       </label>
-                      {site.teamPhotos[person.key] ? (
+                      {photoDraft.teamPhotos[person.key] ? (
                         <button type="button" onClick={() => clearTeamPhoto(person.key)} className="inline-flex min-h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-xs font-bold text-white/55 hover:bg-white/[0.06]">
                           <Trash2 className="h-3.5 w-3.5" />
                           Remove
