@@ -28991,16 +28991,25 @@ def summarize_cmg_track_assets(release: dict) -> list[dict]:
 
     summarized = []
     for index, track in enumerate(tracks):
+        if not isinstance(track, dict):
+            track = {
+                "track_number": index + 1,
+                "title": str(track or "").strip() or f"Track {index + 1}",
+            }
         chromaprint = track.get("chromaprint") if isinstance(track.get("chromaprint"), dict) else {}
+        try:
+            track_number = int(track.get("track_number") or index + 1)
+        except (TypeError, ValueError):
+            track_number = index + 1
         summarized.append({
-            "track_number": int(track.get("track_number") or index + 1),
+            "track_number": track_number,
             "title": track.get("title") or release.get("title") or f"Track {index + 1}",
             "isrc": sanitize_display_code(track.get("isrc") or release.get("isrc")),
             "audio_uploaded": bool(track.get("audio_path") or track.get("audio_uploaded")),
             "audio_uploaded_at": track.get("audio_uploaded_at") or release.get("audio_uploaded_at"),
             "audio_original_filename": track.get("audio_original_filename") or release.get("audio_original_filename"),
             "audio_size_bytes": track.get("audio_size_bytes") or release.get("audio_size_bytes"),
-            "audio_url": build_track_audio_url(release.get("id"), track.get("track_number") or index + 1) if track.get("audio_path") else None,
+            "audio_url": build_track_audio_url(release.get("id"), track_number) if track.get("audio_path") else None,
             "chromaprint_status": (
                 "failed" if chromaprint.get("passed") is False
                 else "passed" if chromaprint.get("passed") is True

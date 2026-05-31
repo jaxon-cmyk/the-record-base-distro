@@ -17,8 +17,8 @@ import { StableResponsiveContainer } from '../components/StableResponsiveContain
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ChartTooltip
 } from 'recharts';
-import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription } from '../lib/entitlements';
-import { SUPPORT_CENTER_URL } from '../lib/support';
+import { getEffectivePlan, hasArtistRosterAccess as canViewRoster, hasBrandingAccess, hasPaidSubscription, hasPrioritySupportAccess } from '../lib/entitlements';
+import { PRIORITY_SUPPORT_SLACK_URL, SUPPORT_CENTER_URL } from '../lib/support';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -55,6 +55,7 @@ export default function Dashboard() {
   const [complianceFeedback, setComplianceFeedback] = useState('');
   const canManageLabelBranding = hasBrandingAccess(user);
   const hasArtistRosterAccess = canViewRoster(user);
+  const hasPrioritySupport = hasPrioritySupportAccess(user);
   const hasW9 = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING')).toUpperCase() === 'VERIFIED';
   const effectivePlan = getEffectivePlan(user);
   const streamActivityData = Array.isArray(stats?.stream_activity_data) ? stats.stream_activity_data : [];
@@ -961,6 +962,20 @@ export default function Dashboard() {
                   </Button>
                 </a>
               </div>
+              {hasPrioritySupport && (
+                <a
+                  href={PRIORITY_SUPPORT_SLACK_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-4 block rounded-lg border border-amber-400/25 bg-amber-500/10 p-4 transition-colors hover:border-amber-300/45"
+                >
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-200">Priority support</p>
+                  <p className="mt-1 text-sm text-gray-200">
+                    Your API+ account includes priority support in The Record Base Slack.
+                  </p>
+                  <p className="mt-2 text-sm font-semibold text-amber-100">therecordbase.slack.com</p>
+                </a>
+              )}
             </motion.div>
           </>
         )}

@@ -10,6 +10,8 @@ import { useDocumentMeta } from '../components/useDocumentMeta';
 import { useAuth } from '../contexts/AuthContext';
 import { createBreadcrumbSchema } from '../lib/seo';
 import { getDeskStatus, getSupportCategory, supportCategories } from '../lib/supportDesk';
+import { hasPrioritySupportAccess } from '../lib/entitlements';
+import { PRIORITY_SUPPORT_SLACK_URL } from '../lib/support';
 
 const SUPPORT_DESK_ROLES = new Set(['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'support_agent']);
 
@@ -22,6 +24,7 @@ export default function Support() {
   const [loading, setLoading] = useState(true);
   const hasTicketAccess = Boolean(user && user !== false && user.role !== 'viewer');
   const hasDeskManagementAccess = SUPPORT_DESK_ROLES.has(user?.role);
+  const hasPrioritySupport = hasPrioritySupportAccess(user);
 
   useDocumentMeta({
     title: 'TRB Desk | The Record Base Support',
@@ -171,6 +174,20 @@ export default function Support() {
               <div className="mt-5 rounded-2xl border border-white/10 bg-[#0070f3]/10 p-4 text-sm leading-6 text-gray-300">
                 {overview.summary || 'Public status and help center data are checked regularly.'}
               </div>
+              {hasPrioritySupport && (
+                <a
+                  href={PRIORITY_SUPPORT_SLACK_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-4 block rounded-2xl border border-amber-400/25 bg-amber-500/10 p-4 transition-colors hover:border-amber-300/45"
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200">Priority support</p>
+                  <p className="mt-2 text-sm leading-6 text-gray-200">
+                    Your API+ account includes priority support in The Record Base Slack.
+                  </p>
+                  <p className="mt-2 text-sm font-semibold text-amber-100">therecordbase.slack.com</p>
+                </a>
+              )}
             </div>
           </section>
 
