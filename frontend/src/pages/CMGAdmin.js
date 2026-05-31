@@ -151,7 +151,7 @@ function AssetPill({ ok, label, detail }) {
 
 export default function CMGAdmin() {
   const location = useLocation();
-  const { loading: authLoading, login } = useAuth();
+  const { user, loading: authLoading, login } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -193,35 +193,48 @@ export default function CMGAdmin() {
   const loadAll = async () => {
     setError('');
     setLoading(true);
-    try {
-      const [summaryRes, siteRes, labelsRes, artistsRes, releasesRes, contentIdRes, teamRes] = await Promise.all([
-        cmgAPI.getSummary(),
-        cmgAPI.getSite(),
-        cmgAPI.getLabels(),
-        cmgAPI.getArtists(),
-        cmgAPI.getReleases(),
-        cmgAPI.getContentIdSummary(),
-        cmgAPI.getTeam(),
-      ]);
-      setSummary(summaryRes.data);
-      setSite(siteRes.data);
-      setLabels(labelsRes.data || []);
-      setArtists(artistsRes.data || []);
-      setReleaseData(releasesRes.data || { releases: [], candidates: [], labels: [], artists: [] });
-      setContentIdData(contentIdRes.data || { items: [], releases: [], count: 0 });
-      setTeam(teamRes.data || { members: [], invites: [] });
-    } catch (err) {
-      const status = err.response?.status;
-      setError(status === 401 ? 'Please log in to open CMG admin.' : (err.response?.data?.detail || 'Unable to load CMG admin.'));
-    } finally {
-      setLoading(false);
+    const requests = await Promise.allSettled([
+      cmgAPI.getSummary(),
+      cmgAPI.getSite(),
+      cmgAPI.getLabels(),
+      cmgAPI.getArtists(),
+      cmgAPI.getReleases(),
+      cmgAPI.getContentIdSummary(),
+      cmgAPI.getTeam(),
+    ]);
+
+    const [summaryRes, siteRes, labelsRes, artistsRes, releasesRes, contentIdRes, teamRes] = requests;
+    const firstRejected = requests.find((result) => result.status === 'rejected');
+
+    if (summaryRes.status === 'fulfilled') {
+      setSummary(summaryRes.value.data);
     }
+    if (siteRes.status === 'fulfilled') setSite(siteRes.value.data);
+    if (labelsRes.status === 'fulfilled') setLabels(labelsRes.value.data || []);
+    if (artistsRes.status === 'fulfilled') setArtists(artistsRes.value.data || []);
+    if (releasesRes.status === 'fulfilled') setReleaseData(releasesRes.value.data || { releases: [], candidates: [], labels: [], artists: [] });
+    if (contentIdRes.status === 'fulfilled') setContentIdData(contentIdRes.value.data || { items: [], releases: [], count: 0 });
+    if (teamRes.status === 'fulfilled') setTeam(teamRes.value.data || { members: [], invites: [] });
+
+    if (summaryRes.status === 'rejected') {
+      const status = summaryRes.reason?.response?.status;
+      setError(status === 401 ? 'Please log in to open CMG admin.' : (summaryRes.reason?.response?.data?.detail || 'Unable to load CMG admin.'));
+    } else if (firstRejected) {
+      setError(firstRejected.reason?.response?.data?.detail || 'Some CMG admin sections could not be loaded.');
+    }
+    setLoading(false);
   };
 
   useEffect(() => {
     if (authLoading) return;
+    if (!user || user === false) {
+      setLoading(false);
+      setSummary(null);
+      setError('Please log in to open CMG admin.');
+      return;
+    }
     loadAll();
-  }, [authLoading]);
+  }, [authLoading, user]);
 
   const handleCMGLogin = async (event) => {
     event.preventDefault();

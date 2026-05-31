@@ -29331,16 +29331,18 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
         ).sort("created_at", -1).to_list(1000)
         for case_doc in content_cases:
             content_cases_by_release_id.setdefault(case_doc.get("release_id"), []).append(case_doc)
-    rows = [
-        serialize_cmg_release_row(
-            assoc,
-            release_map.get(assoc.get("release_id")),
-            labels_by_id,
-            artists_by_id,
-            content_cases_by_release_id,
-        )
-        for assoc in associations
-    ]
+    rows = []
+    for assoc in associations:
+        try:
+            rows.append(serialize_cmg_release_row(
+                assoc,
+                release_map.get(assoc.get("release_id")),
+                labels_by_id,
+                artists_by_id,
+                content_cases_by_release_id,
+            ))
+        except Exception as exc:
+            logger.exception("Failed to serialize CMG release row %s: %s", assoc.get("release_id"), exc)
     search_text = (q or "").strip()
     if len(search_text) >= 2:
         search_regex = {"$regex": re.escape(search_text), "$options": "i"}
@@ -29367,31 +29369,35 @@ async def get_cmg_releases(request: Request, q: Optional[str] = Query(None)):
         ]
         if user.get("email", "").strip().lower() == CMG_OWNER_EMAIL:
             candidate_or.extend(build_release_user_id_clauses(user))
-    candidates = await db.releases.find(
-        add_release_catalog_visibility_filter({"$or": candidate_or}),
-        {
-            "_id": 0,
-            "id": 1,
-            "user_id": 1,
-            "team_id": 1,
-            "user_email": 1,
-            "owner_email": 1,
-            "title": 1,
-            "primary_artists": 1,
-            "primary_artists_full": 1,
-            "featured_artists_full": 1,
-            "artist": 1,
-            "artist_name": 1,
-            "assigned_artist_name": 1,
-            "label_name": 1,
-            "sublabel_name": 1,
-            "brand_name": 1,
-            "upc": 1,
-            "upc_code": 1,
-            "status": 1,
-            "release_date": 1,
-        },
-    ).sort("created_at", -1).to_list(100)
+    try:
+        candidates = await db.releases.find(
+            add_release_catalog_visibility_filter({"$or": candidate_or}),
+            {
+                "_id": 0,
+                "id": 1,
+                "user_id": 1,
+                "team_id": 1,
+                "user_email": 1,
+                "owner_email": 1,
+                "title": 1,
+                "primary_artists": 1,
+                "primary_artists_full": 1,
+                "featured_artists_full": 1,
+                "artist": 1,
+                "artist_name": 1,
+                "assigned_artist_name": 1,
+                "label_name": 1,
+                "sublabel_name": 1,
+                "brand_name": 1,
+                "upc": 1,
+                "upc_code": 1,
+                "status": 1,
+                "release_date": 1,
+            },
+        ).sort("created_at", -1).to_list(100)
+    except Exception as exc:
+        logger.exception("Failed to load CMG release candidates: %s", exc)
+        candidates = []
     return {
         "releases": rows,
         "candidates": candidates,
