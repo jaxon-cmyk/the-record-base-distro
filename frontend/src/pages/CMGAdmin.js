@@ -25,7 +25,6 @@ const roleLabels = {
 const blankLabel = { name: '', description: '', city: '', image_url: '', active: true, featured: false };
 const blankArtist = { name: '', label_id: '', bio: '', genre: '', city: '', image_url: '', active: true, featured: false };
 const blankInvite = { name: '', email: '', role: 'cmg_viewer' };
-const CMG_LOGIN_EMAIL = 'jaxon@jaxonwestmusic.com';
 
 function Field({ label, value, onChange, textarea = false, disabled = false, type = 'text' }) {
   const Component = textarea ? 'textarea' : 'input';
@@ -181,6 +180,7 @@ export default function CMGAdmin() {
   const [contentIdSearch, setContentIdSearch] = useState('');
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [dragState, setDragState] = useState(null);
+  const [cmgEmail, setCmgEmail] = useState('');
   const [cmgPassword, setCmgPassword] = useState('');
   const [showCmgPassword, setShowCmgPassword] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
@@ -229,7 +229,8 @@ export default function CMGAdmin() {
     setError('');
     setLoginLoading(true);
     try {
-      await login(CMG_LOGIN_EMAIL, cmgPassword);
+      await login(cmgEmail, cmgPassword);
+      setCmgEmail('');
       setCmgPassword('');
       await loadAll();
     } catch (err) {
@@ -567,9 +568,12 @@ export default function CMGAdmin() {
               <span className="text-sm font-semibold text-white/70">Email</span>
               <input
                 type="email"
-                value={CMG_LOGIN_EMAIL}
-                readOnly
-                className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white outline-none opacity-80"
+                value={cmgEmail}
+                onChange={(event) => setCmgEmail(event.target.value)}
+                placeholder="you@example.com"
+                required
+                autoComplete="email"
+                className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white outline-none transition focus:border-[#f4a100]"
               />
             </label>
             <label className="block">
@@ -580,7 +584,7 @@ export default function CMGAdmin() {
                   value={cmgPassword}
                   onChange={(event) => setCmgPassword(event.target.value)}
                   required
-                  autoFocus
+                  autoComplete="current-password"
                   className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 pr-11 text-white outline-none transition focus:border-[#f4a100]"
                 />
                 <button
