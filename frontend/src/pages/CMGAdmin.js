@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { AlertTriangle, ArrowUpRight, BadgeCheck, CheckCircle2, Copyright, Disc3, Edit3, Eye, FileAudio, GripVertical, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, BadgeCheck, CheckCircle2, Copyright, Disc3, Edit3, Eye, EyeOff, FileAudio, GripVertical, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -25,6 +25,7 @@ const roleLabels = {
 const blankLabel = { name: '', description: '', city: '', image_url: '', active: true, featured: false };
 const blankArtist = { name: '', label_id: '', bio: '', genre: '', city: '', image_url: '', active: true, featured: false };
 const blankInvite = { name: '', email: '', role: 'cmg_viewer' };
+const CMG_LOGIN_EMAIL = 'jaxon@jaxonwestmusic.com';
 
 function Field({ label, value, onChange, textarea = false, disabled = false, type = 'text' }) {
   const Component = textarea ? 'textarea' : 'input';
@@ -151,7 +152,7 @@ function AssetPill({ ok, label, detail }) {
 
 export default function CMGAdmin() {
   const location = useLocation();
-  const { loading: authLoading } = useAuth();
+  const { loading: authLoading, login } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -180,6 +181,10 @@ export default function CMGAdmin() {
   const [contentIdSearch, setContentIdSearch] = useState('');
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [dragState, setDragState] = useState(null);
+  const [cmgPassword, setCmgPassword] = useState('');
+  const [showCmgPassword, setShowCmgPassword] = useState(false);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState('');
 
   const viewerRole = summary?.viewer?.role;
   const siteEditable = canEditSite(viewerRole);
@@ -217,6 +222,22 @@ export default function CMGAdmin() {
     if (authLoading) return;
     loadAll();
   }, [authLoading]);
+
+  const handleCMGLogin = async (event) => {
+    event.preventDefault();
+    setLoginError('');
+    setError('');
+    setLoginLoading(true);
+    try {
+      await login(CMG_LOGIN_EMAIL, cmgPassword);
+      setCmgPassword('');
+      await loadAll();
+    } catch (err) {
+      setLoginError(err.message || 'Unable to sign in to CMG admin.');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
 
   const counts = summary?.counts || {};
   const recentActivity = summary?.recent_activity || [];
@@ -535,13 +556,52 @@ export default function CMGAdmin() {
   if (error && !summary) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#050914] px-5 text-white">
-        <div className="max-w-lg rounded-lg border border-white/10 bg-[#07111f] p-8 text-center">
+        <div className="w-full max-w-lg rounded-lg border border-white/10 bg-[#07111f] p-8">
           <Lock className="mx-auto h-10 w-10 text-[#f4a100]" />
-          <h1 className="mt-5 text-3xl font-black">CMG Admin</h1>
-          <p className="mt-3 text-white/70">{error}</p>
-          <Link to="/login" state={{ from: location }} className="mt-6 inline-flex min-h-12 items-center rounded-lg bg-[#348cff] px-5 font-bold text-white">
-            Log in
-          </Link>
+          <div className="text-center">
+            <h1 className="mt-5 text-3xl font-black">CMG Admin</h1>
+            <p className="mt-3 text-white/70">{loginError || error}</p>
+          </div>
+          <form onSubmit={handleCMGLogin} className="mt-7 space-y-4">
+            <label className="block">
+              <span className="text-sm font-semibold text-white/70">Email</span>
+              <input
+                type="email"
+                value={CMG_LOGIN_EMAIL}
+                readOnly
+                className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-white outline-none opacity-80"
+              />
+            </label>
+            <label className="block">
+              <span className="text-sm font-semibold text-white/70">Password</span>
+              <div className="relative mt-2">
+                <input
+                  type={showCmgPassword ? 'text' : 'password'}
+                  value={cmgPassword}
+                  onChange={(event) => setCmgPassword(event.target.value)}
+                  required
+                  autoFocus
+                  className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 pr-11 text-white outline-none transition focus:border-[#f4a100]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCmgPassword((current) => !current)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white"
+                  aria-label={showCmgPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showCmgPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </label>
+            <button
+              type="submit"
+              disabled={loginLoading}
+              className="inline-flex min-h-12 w-full items-center justify-center rounded-lg bg-[#348cff] px-5 font-bold text-white hover:bg-[#5da2ff] disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {loginLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Sign in to CMG Admin
+            </button>
+          </form>
         </div>
       </main>
     );

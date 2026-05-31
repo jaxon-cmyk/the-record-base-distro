@@ -696,9 +696,7 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/cmgadmin" element={
-            <ProtectedRoute>
-              <CMGAdmin />
-            </ProtectedRoute>
+            <CMGAdmin />
           } />
           <Route path="/cmgadmin/upload" element={
             <ProtectedRoute>
