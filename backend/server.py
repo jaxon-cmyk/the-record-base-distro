@@ -29430,16 +29430,18 @@ async def get_cmg_content_id_summary(request: Request):
     for case_doc in cases:
         cases_by_release_id.setdefault(case_doc.get("release_id"), []).append(case_doc)
 
-    release_rows = [
-        serialize_cmg_release_row(
-            assoc,
-            release_map.get(assoc.get("release_id")),
-            labels_by_id,
-            artists_by_id,
-            cases_by_release_id,
-        )
-        for assoc in associations
-    ]
+    release_rows = []
+    for assoc in associations:
+        try:
+            release_rows.append(serialize_cmg_release_row(
+                assoc,
+                release_map.get(assoc.get("release_id")),
+                labels_by_id,
+                artists_by_id,
+                cases_by_release_id,
+            ))
+        except Exception as exc:
+            logger.exception("Failed to serialize CMG content ID release row %s: %s", assoc.get("release_id"), exc)
     serialized_cases = [serialize_youtube_resolution_case(case_doc) for case_doc in cases]
     return {
         "items": serialized_cases,
