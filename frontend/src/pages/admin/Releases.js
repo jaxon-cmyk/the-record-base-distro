@@ -34,16 +34,35 @@ const statusLabels = {
   draft: 'Draft',
   owner_review: 'Owner Review',
   pending: 'Pending',
+  processing: 'Processing',
   approved: 'Approved',
   dummy_store_accepted: 'Dummy Store Accepted',
   pending_distribution: 'Pending Distribution',
   distributed: 'Distributed',
+  live: 'Live',
   store_rejected: 'Rejected by Stores',
   rejected: 'Rejected',
   takedown_requested: 'Takedown Pending',
   takedown_completed: 'Taken Down',
   deleted: 'Deleted',
 };
+
+const releaseStatusOptions = [
+  'draft',
+  'owner_review',
+  'pending',
+  'processing',
+  'approved',
+  'dummy_store_accepted',
+  'pending_distribution',
+  'distributed',
+  'live',
+  'store_rejected',
+  'rejected',
+  'takedown_requested',
+  'takedown_completed',
+  'deleted',
+];
 
 const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
 const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
@@ -260,6 +279,27 @@ export default function AdminReleases() {
     } catch (err) {
       console.error('Failed to mark release as taken down:', err);
       setError(err.response?.data?.detail || 'Failed to mark the release as taken down.');
+    } finally {
+      setActionLoadingId('');
+    }
+  };
+
+  const handleReleaseStatusChange = async (release, nextStatus) => {
+    if (!nextStatus || nextStatus === release.status) return;
+
+    const nextLabel = statusLabels[nextStatus] || nextStatus;
+    if (!window.confirm(`Change "${release.title}" status to ${nextLabel}?`)) {
+      return;
+    }
+
+    setActionLoadingId(`${release.id}:status`);
+    setError('');
+    try {
+      await adminAPI.updateReleaseStatus(release.id, { status: nextStatus });
+      await loadLibrary();
+    } catch (err) {
+      console.error('Failed to update release status:', err);
+      setError(err.response?.data?.detail || 'Failed to update the release status.');
     } finally {
       setActionLoadingId('');
     }
@@ -908,6 +948,19 @@ export default function AdminReleases() {
                               </div>
 
                               <div className="flex flex-wrap gap-2">
+                                <select
+                                  value={release.status || ''}
+                                  onChange={(event) => handleReleaseStatusChange(release, event.target.value)}
+                                  disabled={actionLoadingId === `${release.id}:status`}
+                                  className="min-h-10 rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
+                                  aria-label={`Change status for ${release.title}`}
+                                >
+                                  {releaseStatusOptions.map((status) => (
+                                    <option key={status} value={status}>
+                                      {statusLabels[status] || status}
+                                    </option>
+                                  ))}
+                                </select>
                                 {!release.imported_from_catalog && (
                                   <Link to={`/upload?releaseId=${release.id}&adminEdit=1&returnTo=/admin/releases`}>
                                     <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">

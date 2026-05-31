@@ -608,6 +608,7 @@ export const adminAPI = {
   getReleaseLibrary: () => api.get('/admin/releases/library'),
   getReleaseForEdit: (id) => api.get(`/admin/releases/${id}`),
   updateReleaseForEdit: (id, data) => api.patch(`/admin/releases/${id}`, data),
+  updateReleaseStatus: (id, data) => api.patch(`/admin/releases/${id}/status`, data),
   updateReleaseCodes: (id, data) => api.patch(`/admin/releases/${id}/codes`, data),
   getQueue: (distributionMode) => api.get('/admin/queue', { params: distributionMode ? { distribution_mode: distributionMode } : undefined }),
   getNeedsAttention: () => api.get('/admin/needs-attention'),

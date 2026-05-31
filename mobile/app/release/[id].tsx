@@ -15,6 +15,7 @@ export default function ReleaseDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [release, setRelease] = useState<Release | null>(null);
   const [loading, setLoading] = useState(false);
+  const preSaveCount = release?.pre_save_count ?? release?.pre_save_signup_count ?? 0;
 
   async function load() {
     if (!id) return;
@@ -61,6 +62,7 @@ export default function ReleaseDetailScreen() {
         <AppText muted>UPC: {release.upc || 'Not assigned'}</AppText>
         <AppText muted>ISRC: {release.isrc || 'See tracks'}</AppText>
         <AppText muted>Release date: {release.release_date || 'Not set'}</AppText>
+        <AppText muted>Pre-saves: {preSaveCount.toLocaleString()}</AppText>
       </Card>
       <Card style={{ gap: 10 }}>
         <AppText weight="800">Tracks</AppText>

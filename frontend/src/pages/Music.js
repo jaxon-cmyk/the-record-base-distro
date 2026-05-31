@@ -835,6 +835,10 @@ export default function MusicCatalog({ defaultCatalogType = 'music' } = {}) {
                         {release.upc && !String(release.upc).startsWith('TRB') && (
                           <span className="font-mono">UPC: {release.upc}</span>
                         )}
+                        <span className="flex items-center gap-1 text-[#66a8ff]">
+                          <Users className="w-3 h-3" />
+                          {Number(release.pre_save_count || release.pre_save_signup_count || 0).toLocaleString()} pre-save{Number(release.pre_save_count || release.pre_save_signup_count || 0) === 1 ? '' : 's'}
+                        </span>
                       </div>
                     </div>
 

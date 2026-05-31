@@ -11,6 +11,7 @@ function artistText(release: Release) {
 
 export function ReleaseCard({ release, onPress }: { release: Release; onPress?: () => void }) {
   const artwork = release.artwork_url;
+  const preSaveCount = release.pre_save_count ?? release.pre_save_signup_count ?? 0;
   return (
     <Pressable onPress={onPress}>
       <Card style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
@@ -22,7 +23,12 @@ export function ReleaseCard({ release, onPress }: { release: Release; onPress?: 
         <View style={{ flex: 1, gap: 4 }}>
           <AppText weight="700" numberOfLines={1}>{release.title}</AppText>
           <AppText muted numberOfLines={1}>{artistText(release)}</AppText>
-          <StatusPill status={release.status || release.moderation_status} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <StatusPill status={release.status || release.moderation_status} />
+            <AppText size={12} style={{ color: colors.blue }}>
+              {preSaveCount.toLocaleString()} pre-save{preSaveCount === 1 ? '' : 's'}
+            </AppText>
+          </View>
         </View>
       </Card>
     </Pressable>

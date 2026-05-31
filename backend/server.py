@@ -18738,6 +18738,10 @@ class AdminReleaseCodesUpdateRequest(BaseModel):
     tracks: List[AdminReleaseCodesTrackUpdate] = []
 
 
+class AdminReleaseStatusUpdateRequest(BaseModel):
+    status: str
+
+
 class CollaboratorSplitResponseUpdate(BaseModel):
     status: str
 
@@ -19020,7 +19024,28 @@ def serialize_release(release: dict) -> dict:
     serialized["release_format"] = infer_release_format(serialized)
     serialized["moderation_insight"] = build_release_moderation_insight(serialized)
     serialized["workflow_status"] = normalize_release_workflow_status(serialized)
+    serialized["pre_save_count"] = int(serialized.get("pre_save_count") or serialized.get("pre_save_signup_count") or 0)
+    serialized["pre_save_signup_count"] = serialized["pre_save_count"]
     return serialized
+
+
+async def attach_pre_save_counts(releases: List[dict]) -> List[dict]:
+    release_ids = [release.get("id") for release in releases if release.get("id")]
+    if not release_ids or getattr(db, "pre_save_signups", None) is None:
+        return releases
+
+    counts = {}
+    rows = await db.pre_save_signups.aggregate([
+        {"$match": {"release_id": {"$in": release_ids}}},
+        {"$group": {"_id": "$release_id", "count": {"$sum": 1}}},
+    ]).to_list(len(release_ids))
+    for row in rows:
+        counts[str(row.get("_id"))] = int(row.get("count") or 0)
+
+    for release in releases:
+        release["pre_save_count"] = counts.get(str(release.get("id")), 0)
+        release["pre_save_signup_count"] = release["pre_save_count"]
+    return releases
 
 
 def add_release_catalog_visibility_filter(query: dict) -> dict:
@@ -24764,6 +24789,7 @@ async def get_releases(
             query["status"] = status
     
     releases = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
+    releases = await attach_pre_save_counts(releases)
     return [serialize_release(release) for release in releases]
 
 @api_router.get("/releases/{release_id}")
@@ -24776,6 +24802,7 @@ async def get_release(release_id: str, request: Request):
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied")
 
+    release = (await attach_pre_save_counts([release]))[0]
     return serialize_release(release)
 
 
@@ -24790,6 +24817,7 @@ async def mobile_get_releases(
     if status:
         query = {"$and": [query, {"status": status}]} if any(key in query for key in ("$or", "$and")) else {**query, "status": status}
     releases = await db.releases.find(add_release_catalog_visibility_filter(query), {"_id": 0}).sort("created_at", -1).to_list(limit)
+    releases = await attach_pre_save_counts(releases)
     releases = [serialize_release(release) for release in releases]
     return {"releases": releases, "items": releases, "count": len(releases)}
 
@@ -24802,6 +24830,7 @@ async def mobile_get_release(release_id: str, request: Request):
     release_doc = await db.releases.find_one(add_release_catalog_visibility_filter(query), {"_id": 0})
     if not release_doc:
         raise HTTPException(status_code=404, detail="Release not found")
+    release_doc = (await attach_pre_save_counts([release_doc]))[0]
     release = serialize_release(release_doc)
     return {"release": release}
 
@@ -41592,6 +41621,118 @@ async def link_live_catalog_release_to_existing(payload: AdminLiveCatalogLinkReq
         "release": summarize_catalog_release_match(updated_release),
         "updated_fields": sorted(update_fields.keys()),
     }
+
+
+ADMIN_RELEASE_STATUS_OPTIONS = {
+    "draft",
+    "owner_review",
+    "pending",
+    "processing",
+    "approved",
+    "dummy_store_accepted",
+    "pending_distribution",
+    "distributed",
+    "live",
+    "store_rejected",
+    "rejected",
+    "takedown_requested",
+    "takedown_completed",
+    "deleted",
+}
+
+
+@api_router.patch("/admin/releases/{release_id}/status")
+async def update_admin_release_status(release_id: str, payload: AdminReleaseStatusUpdateRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    status = (payload.status or "").strip().lower()
+    if status not in ADMIN_RELEASE_STATUS_OPTIONS:
+        raise HTTPException(status_code=400, detail="Invalid release status")
+    if status == release.get("status"):
+        return {"message": "Release status is already current", "release": serialize_release(release)}
+
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "status": status,
+        "updated_at": now,
+    }
+
+    if status in {"draft", "owner_review", "pending", "processing"}:
+        update_fields.update({
+            "edit_pending_review": status != "draft",
+            "is_exported": False,
+            "exported_at": None,
+        })
+    if status in {"owner_review", "pending", "processing", "approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
+        update_fields.update({
+            "rejection_reason": None,
+            "rejected_at": None,
+            "rejected_by": None,
+            "store_rejection_reason": None,
+            "store_rejected_at": None,
+            "store_rejected_by": None,
+        })
+    if status in {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
+        update_fields["edit_pending_review"] = False
+    if status in {"pending_distribution", "distributed", "live"}:
+        update_fields.update({
+            "is_exported": True,
+            "exported_at": release.get("exported_at") or now,
+        })
+    if status == "distributed":
+        update_fields["distributed_at"] = release.get("distributed_at") or now
+    if status == "live":
+        update_fields["live_at"] = release.get("live_at") or now
+    if status == "store_rejected":
+        update_fields.update({
+            "store_rejection_reason": release.get("store_rejection_reason") or "Rejected by stores.",
+            "store_rejected_at": release.get("store_rejected_at") or now,
+            "store_rejected_by": user.get("_id"),
+        })
+    if status == "rejected":
+        update_fields.update({
+            "edit_pending_review": False,
+            "rejection_reason": release.get("rejection_reason") or "Rejected by the admin team.",
+            "rejected_at": release.get("rejected_at") or now,
+            "rejected_by": user.get("_id"),
+        })
+    if status == "takedown_requested":
+        update_fields.update({
+            "takedown_request_date": release.get("takedown_request_date") or now,
+            "takedown_completed_at": None,
+            "takedown_completed_by": None,
+        })
+    if status == "takedown_completed":
+        update_fields.update({
+            "takedown_completed_at": release.get("takedown_completed_at") or now,
+            "takedown_completed_by": user.get("_id"),
+        })
+    if status == "deleted":
+        update_fields.update({
+            "catalog_hidden": True,
+            "hidden_from_catalog": True,
+            "deleted_at": release.get("deleted_at") or now,
+            "deleted_by": user.get("_id"),
+        })
+
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if status not in {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
+        await _delete_internal_approved_catalog_entries(release_id)
+        await _delete_chromaprint_catalog_entries(release_id)
+    await log_activity_event(
+        action="admin_release_status_updated",
+        message=f'Changed "{updated_release.get("title", "Untitled Release")}" status to {status.replace("_", " ")}.',
+        actor=user,
+        release=updated_release,
+        metadata={"previous_status": release.get("status"), "status": status},
+    )
+    return {"message": "Release status updated", "release": serialize_release(updated_release)}
 
 
 @api_router.patch("/admin/releases/{release_id}/codes")

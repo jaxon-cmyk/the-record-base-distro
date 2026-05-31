@@ -31,6 +31,8 @@ export type Release = {
   upc?: string;
   isrc?: string;
   tracks?: Track[];
+  pre_save_count?: number;
+  pre_save_signup_count?: number;
   streams?: number;
   revenue?: number;
 };

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AlertTriangle, ArrowUpRight, BadgeCheck, CheckCircle2, Copyright, Disc3, Edit3, Eye, FileAudio, GripVertical, Loader2, Lock, Plus, RefreshCw, Save, Search, Shield, Trash2, Upload, Users } from 'lucide-react';
 import { cmgAPI } from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 
 const tabs = [
   { key: 'overview', label: 'Overview' },
@@ -150,6 +151,7 @@ function AssetPill({ ok, label, detail }) {
 
 export default function CMGAdmin() {
   const location = useLocation();
+  const { loading: authLoading } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -204,15 +206,17 @@ export default function CMGAdmin() {
       setContentIdData(contentIdRes.data || { items: [], releases: [], count: 0 });
       setTeam(teamRes.data || { members: [], invites: [] });
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to load CMG admin.');
+      const status = err.response?.status;
+      setError(status === 401 ? 'Please log in to open CMG admin.' : (err.response?.data?.detail || 'Unable to load CMG admin.'));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (authLoading) return;
     loadAll();
-  }, []);
+  }, [authLoading]);
 
   const counts = summary?.counts || {};
   const recentActivity = summary?.recent_activity || [];
@@ -520,7 +524,7 @@ export default function CMGAdmin() {
     }
   };
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#050914] text-white">
         <Loader2 className="h-8 w-8 animate-spin text-[#f4a100]" />
@@ -535,7 +539,7 @@ export default function CMGAdmin() {
           <Lock className="mx-auto h-10 w-10 text-[#f4a100]" />
           <h1 className="mt-5 text-3xl font-black">CMG Admin</h1>
           <p className="mt-3 text-white/70">{error}</p>
-          <Link to="/login" className="mt-6 inline-flex min-h-12 items-center rounded-lg bg-[#348cff] px-5 font-bold text-white">
+          <Link to="/login" state={{ from: location }} className="mt-6 inline-flex min-h-12 items-center rounded-lg bg-[#348cff] px-5 font-bold text-white">
             Log in
           </Link>
         </div>
