@@ -53,6 +53,8 @@ export default function AdminPresaves() {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState('');
   const [autoFinding, setAutoFinding] = useState(false);
+  const [autoFindingId, setAutoFindingId] = useState('');
+  const [autoFindProgress, setAutoFindProgress] = useState(null);
   const [autoFindResult, setAutoFindResult] = useState(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -120,20 +122,87 @@ export default function AdminPresaves() {
     }
   };
 
+  const applyAutoFindResult = (data) => {
+    const foundResults = (data?.results || []).filter((result) => result.status === 'found' && result.spotify_release_url);
+    if (!foundResults.length) return;
+    setItems((current) => current.map((item) => {
+      const result = foundResults.find((candidate) => candidate.release_id === item.id);
+      return result ? { ...item, spotify_release_url: result.spotify_release_url } : item;
+    }));
+    setDrafts((current) => ({
+      ...current,
+      ...Object.fromEntries(foundResults.map((result) => [result.release_id, result.spotify_release_url])),
+    }));
+    setSummary((current) => ({
+      ...current,
+      spotify_links: Number(current.spotify_links || 0) + foundResults.length,
+    }));
+  };
+
+  const autoFindOneRelease = async (release, { quiet = false } = {}) => {
+    if (!release?.id) return null;
+    setAutoFindingId(release.id);
+    try {
+      const { data } = await adminAPI.autoFindPresaveSpotifyLinks({ releaseId: release.id });
+      applyAutoFindResult(data);
+      const found = Number(data?.summary?.found || 0);
+      if (!quiet) {
+        toast.success(found ? 'Spotify link found and saved.' : 'No Spotify link found for that song.');
+      }
+      return data;
+    } catch (err) {
+      const message = err.response?.data?.detail || 'Could not auto-find that song.';
+      if (!quiet) toast.error(message);
+      return {
+        summary: { scanned: 1, found: 0, not_found: 0, no_upc: 0, errors: 1 },
+        results: [{
+          release_id: release.id,
+          title: release.title || 'Untitled Release',
+          artist_text: getArtistText(release),
+          upc: release.upc,
+          status: 'error',
+          message,
+        }],
+      };
+    } finally {
+      setAutoFindingId('');
+    }
+  };
+
   const autoFindSpotifyLinks = async () => {
+    const targets = filteredItems.filter((item) => item.pre_save_eligible && !item.spotify_release_url && !(drafts[item.id] || '').trim());
+    if (!targets.length) {
+      toast.success('No songs need Spotify links in this view.');
+      return;
+    }
+
     setAutoFinding(true);
     setAutoFindResult(null);
-    try {
-      const { data } = await adminAPI.autoFindPresaveSpotifyLinks(75);
-      setAutoFindResult(data);
-      await loadPresaves();
-      const found = Number(data?.summary?.found || 0);
-      toast.success(found ? `Found and saved ${found} Spotify link${found === 1 ? '' : 's'}.` : 'Auto-find finished. No new Spotify links found yet.');
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Could not auto-find Spotify links.');
-    } finally {
-      setAutoFinding(false);
+    setAutoFindProgress({ current: 0, total: targets.length, title: '' });
+
+    const combined = {
+      summary: { scanned: 0, found: 0, not_found: 0, no_upc: 0, errors: 0 },
+      results: [],
+    };
+
+    for (let index = 0; index < targets.length; index += 1) {
+      const release = targets[index];
+      setAutoFindProgress({ current: index + 1, total: targets.length, title: release.title || 'Untitled Release' });
+      const data = await autoFindOneRelease(release, { quiet: true });
+      if (data) {
+        combined.results.push(...(data.results || []));
+        Object.keys(combined.summary).forEach((key) => {
+          combined.summary[key] += Number(data.summary?.[key] || 0);
+        });
+        setAutoFindResult({ ...combined, results: [...combined.results] });
+      }
     }
+
+    await loadPresaves();
+    const found = Number(combined.summary.found || 0);
+    toast.success(found ? `Found and saved ${found} Spotify link${found === 1 ? '' : 's'}.` : 'Auto-find finished. No new Spotify links found yet.');
+    setAutoFinding(false);
+    setAutoFindProgress(null);
   };
 
   const copyText = async (value, label) => {
@@ -164,7 +233,7 @@ export default function AdminPresaves() {
               className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
             >
               {autoFinding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-              Auto-Find From ACRCloud
+              {autoFindProgress ? `Scanning ${autoFindProgress.current}/${autoFindProgress.total}` : 'Auto-Find One By One'}
             </Button>
             <Button
               type="button"
@@ -252,6 +321,9 @@ export default function AdminPresaves() {
                   {' '}{Number(autoFindResult.summary?.no_upc || 0).toLocaleString()} missing UPC,
                   {' '}{Number(autoFindResult.summary?.errors || 0).toLocaleString()} errors.
                 </p>
+                {autoFindProgress?.title && (
+                  <p className="mt-1 text-xs text-gray-400">Now scanning: {autoFindProgress.title}</p>
+                )}
               </div>
               <Button
                 type="button"
@@ -354,13 +426,26 @@ export default function AdminPresaves() {
                         </div>
                       </div>
 
-                      <div className="mt-5 grid gap-3 xl:grid-cols-[1fr_auto_auto]">
+                      <div className="mt-5 grid gap-3 xl:grid-cols-[1fr_auto_auto_auto]">
                         <Input
                           value={draftValue}
                           onChange={(event) => setDrafts((current) => ({ ...current, [release.id]: event.target.value }))}
                           placeholder="Paste Spotify release link"
                           className="border-white/10 bg-black/30 text-white"
                         />
+                        <Button
+                          type="button"
+                          onClick={async () => {
+                            const data = await autoFindOneRelease(release);
+                            if (data) setAutoFindResult(data);
+                          }}
+                          disabled={autoFinding || autoFindingId === release.id || Boolean(draftValue) || !release.pre_save_eligible}
+                          variant="outline"
+                          className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+                        >
+                          {autoFindingId === release.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+                          Find
+                        </Button>
                         <Button
                           type="button"
                           onClick={() => saveRelease(release)}

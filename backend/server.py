@@ -18976,7 +18976,8 @@ class AdminPreSaveLinkUpdate(BaseModel):
 
 
 class AdminPreSaveSpotifyAutoFindRequest(BaseModel):
-    limit: int = Field(default=50, ge=1, le=250)
+    limit: int = Field(default=1, ge=1, le=25)
+    release_id: Optional[str] = Field(default=None, max_length=80)
 
 
 class SmartLinkRefreshRequest(BaseModel):
@@ -33849,18 +33850,19 @@ async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAuto
     user = await get_current_user(request)
     require_admin_panel_access(user, "presaves")
 
-    releases = await db.releases.find(
-        {
-            "status": {"$nin": ["deleted", "rejected", "takedown_requested", "takedown_completed"]},
-            "distribution_mode": {"$ne": "video"},
-            "$or": [
-                {"spotify_release_url": {"$exists": False}},
-                {"spotify_release_url": None},
-                {"spotify_release_url": ""},
-            ],
-        },
-        {"_id": 0},
-    ).sort("release_date", 1).to_list(payload.limit)
+    release_query = {
+        "status": {"$nin": ["deleted", "rejected", "takedown_requested", "takedown_completed"]},
+        "distribution_mode": {"$ne": "video"},
+        "$or": [
+            {"spotify_release_url": {"$exists": False}},
+            {"spotify_release_url": None},
+            {"spotify_release_url": ""},
+        ],
+    }
+    if payload.release_id:
+        release_query["id"] = payload.release_id
+
+    releases = await db.releases.find(release_query, {"_id": 0}).sort("release_date", 1).to_list(1 if payload.release_id else payload.limit)
 
     release_ids = [release.get("id") for release in releases if release.get("id")]
     content_id_acrcloud_matches_by_release = {}
@@ -33893,11 +33895,15 @@ async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAuto
             "artist_text": ", ".join(extract_artist_names(release)),
             "upc": normalized_upc,
         }
+        release_date = release.get("release_date")
+        if release_date and is_release_live_by_date(release_date):
+            not_found_count += 1
+            results.append({**base_result, "status": "closed", "message": "Release is live; release-day email handles this scan"})
+            continue
 
-        acrcloud_match = (
-            extract_spotify_url_from_acrcloud_payload(release.get("moderation_details"))
-            or extract_spotify_url_from_acrcloud_payload(content_id_acrcloud_matches_by_release.get(release_id))
-        )
+        acrcloud_match = await find_release_spotify_link_from_acrcloud(release, scan_audio=True)
+        if not acrcloud_match:
+            acrcloud_match = extract_spotify_url_from_acrcloud_payload(content_id_acrcloud_matches_by_release.get(release_id))
         if acrcloud_match and acrcloud_match.get("url"):
             spotify_url = acrcloud_match["url"]
             await db.releases.update_one(

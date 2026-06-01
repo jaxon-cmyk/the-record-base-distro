@@ -3,7 +3,21 @@ import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
-import { CalendarClock, Loader2, Mail, Music } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Loader2, Mail, Music, Play } from 'lucide-react';
+
+function SpotifyPlayButton({ href }) {
+  if (!href) return null;
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className="block">
+      <Button type="button" className="w-full bg-[#1db954] text-black hover:bg-[#1ed760]">
+        <span className="mr-2 flex h-6 w-6 items-center justify-center rounded-full bg-black text-[#1db954]">
+          <Play className="h-3 w-3 fill-current" />
+        </span>
+        Play on Spotify
+      </Button>
+    </a>
+  );
+}
 
 export default function PreSavePage() {
   const { releaseId } = useParams();
@@ -13,6 +27,15 @@ export default function PreSavePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [joined, setJoined] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('joined') === '1') {
+      setJoined(true);
+      setSuccess('You are on the pre-save list.');
+    }
+  }, []);
 
   useEffect(() => {
     const loadRelease = async () => {
@@ -43,6 +66,10 @@ export default function PreSavePage() {
       const { data } = await publicAPI.preSave(releaseId, { email: email.trim() });
       setSuccess(data.message || 'You are on the pre-save list.');
       setEmail('');
+      setJoined(true);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', `${window.location.pathname}?joined=1`);
+      }
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to save your email.');
     } finally {
@@ -52,6 +79,7 @@ export default function PreSavePage() {
 
   const marketing = release?.marketing_settings || {};
   const preSaveUrl = release?.pre_save_url || (releaseId && typeof window !== 'undefined' ? `${window.location.origin}/pre-save/${releaseId}` : '');
+  const spotifyUrl = (release?.spotify_release_url || '').trim();
   const accentColor = marketing.accent_color || '#0070f3';
   const themeKey = marketing.theme_key || 'midnight';
   const backgroundClass = themeKey === 'sunset'
@@ -98,9 +126,50 @@ export default function PreSavePage() {
             )}
           </div>
 
-          {!release?.pre_save_eligible ? (
+          {spotifyUrl ? (
+            <div className="space-y-4 rounded-2xl border border-[#1db954]/25 bg-[#1db954]/10 p-5 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#1db954] text-black">
+                <Play className="h-5 w-5 fill-current" />
+              </div>
+              <div>
+                <h2 className="font-unbounded text-xl text-white">This release is live</h2>
+                <p className="mt-2 text-sm text-gray-300">Tap below to listen on Spotify.</p>
+              </div>
+              <SpotifyPlayButton href={spotifyUrl} />
+            </div>
+          ) : !release?.pre_save_eligible ? (
             <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5 text-center text-gray-300">
-              Pre-save is closed for this release.
+              Pre-save is closed for this release. Check back soon for the streaming link.
+            </div>
+          ) : joined ? (
+            <div className="space-y-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-5 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div>
+                <h2 className="font-unbounded text-xl text-white">You&apos;re on the list</h2>
+                <p className="mt-2 text-sm text-gray-300">
+                  We&apos;ll send you the Spotify link when the release goes live.
+                </p>
+              </div>
+              {success && (
+                <div className="rounded-lg border border-emerald-500/30 bg-black/20 px-4 py-3 text-sm text-emerald-300">
+                  {success}
+                </div>
+              )}
+              {preSaveUrl && (
+                <div className="rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-left">
+                  <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-2">Share this pre-save</p>
+                  <a
+                    href={preSaveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm text-white break-all underline decoration-white/30 underline-offset-4 hover:decoration-white"
+                  >
+                    {preSaveUrl}
+                  </a>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-4 rounded-2xl border border-white/10 bg-surface-elevated p-5">
