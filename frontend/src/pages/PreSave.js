@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -13,17 +13,6 @@ export default function PreSavePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('spotify') === 'connected') {
-      setSuccess('Spotify connected. We emailed your pre-save link and saved this campaign.');
-      window.history.replaceState({}, '', window.location.pathname);
-    } else if (params.get('spotify_error')) {
-      setError(params.get('spotify_error'));
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-  }, []);
 
   useEffect(() => {
     const loadRelease = async () => {
@@ -56,29 +45,6 @@ export default function PreSavePage() {
       setEmail('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to save your email.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSpotifyPreSave = async () => {
-    setError('');
-    setSuccess('');
-    if (!email.trim()) {
-      setError('Email is required before connecting Spotify.');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const { data } = await publicAPI.startSpotifyPreSave(releaseId, { email: email.trim() });
-      if (data?.auth_url) {
-        window.location.href = data.auth_url;
-        return;
-      }
-      setError('Spotify pre-save could not be started.');
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to start Spotify pre-save.');
     } finally {
       setSubmitting(false);
     }
@@ -134,14 +100,14 @@ export default function PreSavePage() {
 
           {!release?.pre_save_eligible ? (
             <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5 text-center text-gray-300">
-              Pre-save is only available for approved releases that have not gone live yet.
+              Pre-save is closed for this release.
             </div>
           ) : (
             <div className="space-y-4 rounded-2xl border border-white/10 bg-surface-elevated p-5">
               <div>
-                <h2 className="font-unbounded text-xl text-white mb-2">Pre-save And Follow Across Platforms</h2>
+                <h2 className="font-unbounded text-xl text-white mb-2">Join The Pre-save</h2>
                 <p className="text-sm text-gray-400">
-                  Join the pre-release list for this song. We&apos;ll email you on release day as soon as it goes live.
+                  Drop your email and we&apos;ll send the release link when it goes live.
                 </p>
               </div>
 
@@ -196,39 +162,9 @@ export default function PreSavePage() {
                     Saving your pre-save...
                   </>
                 ) : (
-                  'Join Pre-save Campaign'
+                  'Pre-save This Release'
                 )}
               </Button>
-
-              <Button
-                type="button"
-                onClick={handleSpotifyPreSave}
-                disabled={submitting}
-                variant="outline"
-                className="w-full text-white hover:bg-white/5"
-                style={{ borderColor: `${accentColor}55` }}
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Connecting Spotify...
-                  </>
-                ) : (
-                  'Connect Spotify For Pre-Save'
-                )}
-              </Button>
-
-              <div className="pt-4 border-t border-white/10">
-                <p className="text-xs uppercase tracking-[0.2em] text-gray-500 mb-3">Platform Status</p>
-                <div className="grid sm:grid-cols-2 gap-2">
-                  <div className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200">
-                    Spotify pre-save available
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-surface px-3 py-3 text-sm text-gray-200">
-                    {release?.apple_music_release_url ? 'Apple Music link available' : 'Apple Music link appears after stores publish'}
-                  </div>
-                </div>
-              </div>
             </div>
           )}
         </div>

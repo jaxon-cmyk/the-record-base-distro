@@ -41,6 +41,53 @@ class FakeCollection:
         return SimpleNamespace(inserted_id=doc.get("id"))
 
 
+class FakeRequest:
+    method = "POST"
+
+    async def json(self):
+        return {"email": "Fan@Example.com"}
+
+
+def test_public_pre_save_accepts_unapproved_tba_release(monkeypatch):
+    release = {
+        "id": "rel-1",
+        "promo_slug": "blue-room",
+        "title": "Blue Room",
+        "status": "draft",
+        "primary_artists": ["Test Artist"],
+        "release_date": None,
+    }
+    releases = FakeCollection([release])
+    signups = FakeCollection()
+
+    async def fake_log_activity_event(**_kwargs):
+        return None
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(releases=releases, pre_save_signups=signups))
+    monkeypatch.setattr(server, "log_activity_event", fake_log_activity_event)
+
+    result = asyncio.run(server.public_release_pre_save("blue-room", FakeRequest()))
+
+    assert result["message"] == "Pre-save request captured"
+    assert signups.inserted[-1]["release_id"] == "rel-1"
+    assert signups.inserted[-1]["email"] == "fan@example.com"
+
+
+def test_public_release_tba_is_pre_save_eligible():
+    release = {
+        "id": "rel-1",
+        "promo_slug": "blue-room",
+        "title": "Blue Room",
+        "status": "draft",
+        "primary_artists": ["Test Artist"],
+        "release_date": None,
+    }
+
+    serialized = server.serialize_public_release(release)
+
+    assert serialized["pre_save_eligible"] is True
+
+
 def test_extract_odesli_platform_links_normalizes_platform_names():
     payload = {
         "linksByPlatform": {

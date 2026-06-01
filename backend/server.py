@@ -2017,9 +2017,10 @@ async def ensure_default_roadmap_items():
 def serialize_public_release(release: dict) -> dict:
     release_date = release.get("release_date")
     release_day_reached = is_release_live_by_date(release_date)
+    pre_save_closed = is_release_live_by_date(release_date) if release_date else False
     is_live = release.get("status") == "distributed" and release_day_reached
     can_stream = is_live and bool(release.get("audio_path"))
-    pre_save_eligible = release.get("status") in {"approved", "pending_distribution", "distributed"} and not release_day_reached
+    pre_save_eligible = release.get("status") not in {"rejected", "takedown_requested"} and not pre_save_closed
     platform_links = build_platform_links(release)
 
     return {
@@ -25493,18 +25494,16 @@ async def public_release_pre_save(release_ref: str, request: Request):
     if request.method == "GET":
         return serialize_public_release(release)
 
-    if release.get("status") not in {"approved", "distributed"}:
-        raise HTTPException(status_code=400, detail="Pre-save is only available for upcoming releases")
-
     release_date = release.get("release_date")
-    if not release_date:
-        raise HTTPException(status_code=400, detail="Release date is required for pre-save")
+    if release.get("status") in {"rejected", "takedown_requested"}:
+        raise HTTPException(status_code=400, detail="Pre-save is closed for this release")
 
-    try:
-        if is_release_live_by_date(release_date):
-            raise HTTPException(status_code=400, detail="Pre-save is only available before release day")
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid release date")
+    if release_date:
+        try:
+            if is_release_live_by_date(release_date):
+                raise HTTPException(status_code=400, detail="Pre-save is only available before release day")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid release date")
 
     try:
         payload = PreSaveSignupCreate.model_validate(await request.json())
