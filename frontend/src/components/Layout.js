@@ -38,6 +38,7 @@ import { SUPPORT_CENTER_URL } from '../lib/support';
 
 const adminNavItems = [
   { path: '/admin/boardroom', label: 'Overview', roles: adminPanelRoles.boardroom, icon: Building2, group: 'Overview' },
+  { path: '/admin/presaves', label: 'Presaves', roles: adminPanelRoles.presaves, icon: CalendarDays, group: 'Overview' },
   { path: '/admin/needs-attention', label: 'Needs Attention', roles: adminPanelRoles.needsAttention, icon: AlertTriangle, group: 'Overview' },
   { path: '/admin/queue', label: 'Queue', roles: adminPanelRoles.queue, group: 'Operations' },
   { path: '/admin/risk-queue', label: 'Risk Queue', roles: adminPanelRoles.queue, icon: ShieldAlert, group: 'Operations' },

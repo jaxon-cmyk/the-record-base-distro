@@ -16628,6 +16628,7 @@ def has_branding_access(user: dict) -> bool:
 
 
 ADMIN_PANEL_ROLE_ACCESS = {
+    "presaves": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin"},
     "queue": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
     "release_manager": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer"},
     "dummy_store": {"owner", "coo", "cao", "aceo", "acoo", "admin"},
@@ -18816,6 +18817,10 @@ class PreSaveSignupCreate(BaseModel):
 
 class SpotifyPreSaveStartCreate(BaseModel):
     email: EmailStr
+
+
+class AdminPreSaveLinkUpdate(BaseModel):
+    spotify_release_url: Optional[str] = Field(default=None, max_length=1000)
 
 
 class SmartLinkRefreshRequest(BaseModel):
@@ -33617,6 +33622,100 @@ async def get_admin_release_for_edit(release_id: str, request: Request):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     return serialize_release(release)
+
+
+async def serialize_admin_presave_release(release: dict, owner_map: dict, counts: dict) -> dict:
+    release = await reclaim_release_audio_links(release)
+    serialized = serialize_release(release)
+    release_id = str(release.get("id") or "")
+    serialized["pre_save_count"] = int(counts.get(release_id, 0))
+    serialized["pre_save_signup_count"] = serialized["pre_save_count"]
+    serialized["owner"] = owner_map.get(str(release.get("user_id") or ""))
+    serialized["pre_save_eligible"] = serialize_public_release(release).get("pre_save_eligible", False)
+    return serialized
+
+
+@api_router.get("/admin/presaves")
+async def get_admin_presaves(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "presaves")
+
+    releases = await db.releases.find(
+        {
+            "status": {"$nin": ["deleted"]},
+            "distribution_mode": {"$ne": "video"},
+        },
+        {"_id": 0},
+    ).sort("release_date", 1).to_list(2000)
+
+    release_ids = [release.get("id") for release in releases if release.get("id")]
+    counts = {}
+    if release_ids and getattr(db, "pre_save_signups", None) is not None:
+        rows = await db.pre_save_signups.aggregate([
+            {"$match": {"release_id": {"$in": release_ids}}},
+            {"$group": {"_id": "$release_id", "count": {"$sum": 1}}},
+        ]).to_list(len(release_ids))
+        counts = {str(row.get("_id")): int(row.get("count") or 0) for row in rows}
+
+    user_ids = list({release.get("user_id") for release in releases if release.get("user_id")})
+    owners = []
+    for user_id in user_ids:
+        try:
+            owners.append(await find_admin_owner_record(user_id, {"password_hash": 0}))
+        except Exception:
+            continue
+    owner_map = {
+        str(owner["_id"]): build_admin_owner_payload(owner)
+        for owner in owners
+        if owner and owner.get("_id") is not None
+    }
+
+    items = [await serialize_admin_presave_release(release, owner_map, counts) for release in releases]
+    items.sort(key=lambda item: (
+        0 if item.get("pre_save_eligible") else 1,
+        item.get("release_date") or "9999-12-31",
+        (item.get("title") or "").lower(),
+    ))
+
+    return {
+        "items": items,
+        "summary": {
+            "total_releases": len(items),
+            "open_campaigns": sum(1 for item in items if item.get("pre_save_eligible")),
+            "total_signups": sum(int(item.get("pre_save_count") or 0) for item in items),
+            "spotify_links": sum(1 for item in items if (item.get("spotify_release_url") or "").strip()),
+        },
+    }
+
+
+@api_router.patch("/admin/presaves/{release_id}")
+async def update_admin_presave_links(release_id: str, payload: AdminPreSaveLinkUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "presaves")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+
+    spotify_url = (payload.spotify_release_url or "").strip()
+    if spotify_url and not is_supported_external_url(spotify_url):
+        raise HTTPException(status_code=422, detail="Spotify release link must be a valid URL")
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.releases.update_one(
+        {"id": release_id},
+        {"$set": {
+            "spotify_release_url": spotify_url or None,
+            "updated_at": now,
+            "presave_links_updated_at": now,
+            "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
+        }},
+    )
+    updated = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    counts = {}
+    if getattr(db, "pre_save_signups", None) is not None:
+        counts[release_id] = await db.pre_save_signups.count_documents({"release_id": release_id})
+    return await serialize_admin_presave_release(updated, {}, counts)
 
 
 @api_router.patch("/admin/releases/{release_id}")

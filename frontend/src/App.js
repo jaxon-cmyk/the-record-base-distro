@@ -132,6 +132,7 @@ import AdminRoadmap from "./pages/admin/Roadmap";
 import AdminLegal from "./pages/admin/Legal";
 import AdminCompliance from "./pages/admin/Compliance";
 const AdminBoardroom = lazy(() => import("./pages/admin/Boardroom"));
+const AdminPresaves = lazy(() => import("./pages/admin/Presaves"));
 const AdminOwnerVault = lazy(() => import("./pages/admin/OwnerVault"));
 import AdminEnterpriseAccess from "./pages/admin/EnterpriseAccess";
 import AdminStaffMenu from "./pages/admin/StaffMenu";
@@ -871,6 +872,11 @@ function App() {
           <Route path="/admin/boardroom" element={
             <AdminRoute requiredRoles={adminPanelRoles.boardroom}>
               <AdminBoardroom />
+            </AdminRoute>
+          } />
+          <Route path="/admin/presaves" element={
+            <AdminRoute requiredRoles={adminPanelRoles.presaves}>
+              <AdminPresaves />
             </AdminRoute>
           } />
           <Route path="/admin/compliance" element={

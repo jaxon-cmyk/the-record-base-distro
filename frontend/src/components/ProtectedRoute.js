@@ -93,6 +93,7 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
 export const adminPanelRoles = {
   home: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
   boardroom: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin'],
+  presaves: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin'],
   queue: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
   releaseManager: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'cco', 'admin', 'qc_officer'],
   ddex: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cro', 'admin', 'qc_officer'],

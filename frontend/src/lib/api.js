@@ -549,6 +549,8 @@ export const toolsAPI = {
 // Admin
 export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
+  getPresaves: () => api.get('/admin/presaves'),
+  updatePresaveLinks: (id, data) => api.patch(`/admin/presaves/${id}`, data),
   fetchChromaprintCatalog: () => api.post('/admin/boardroom/chromaprint/fetch'),
   getChromaprintCatalog: (limit = 50000) => api.get('/admin/boardroom/chromaprint', { params: { limit } }),
   previewChromaprintImport: (csvFile, audioArchive) => {
