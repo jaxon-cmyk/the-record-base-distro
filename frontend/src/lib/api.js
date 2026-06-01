@@ -551,6 +551,7 @@ export const adminAPI = {
   getBoardroom: () => api.get('/admin/boardroom'),
   getPresaves: () => api.get('/admin/presaves'),
   updatePresaveLinks: (id, data) => api.patch(`/admin/presaves/${id}`, data),
+  autoFindPresaveSpotifyLinks: (limit = 50) => api.post('/admin/presaves/spotify/auto-find', { limit }, { timeout: 180000 }),
   fetchChromaprintCatalog: () => api.post('/admin/boardroom/chromaprint/fetch'),
   getChromaprintCatalog: (limit = 50000) => api.get('/admin/boardroom/chromaprint', { params: { limit } }),
   previewChromaprintImport: (csvFile, audioArchive) => {

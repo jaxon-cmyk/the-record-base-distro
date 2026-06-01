@@ -3316,6 +3316,7 @@ async def spotify_find_album_by_upc(upc: Optional[str]) -> Optional[dict]:
         "url": urls.get("spotify"),
         "name": album.get("name"),
         "artist_text": ", ".join(artist_names),
+        "upc": (album.get("external_ids") or {}).get("upc"),
     }
 
 
@@ -3382,6 +3383,149 @@ async def spotify_search_track_by_title_artist(title: Optional[str], artist_text
         "album_name": (track.get("album") or {}).get("name"),
         "isrc": (track.get("external_ids") or {}).get("isrc"),
     }
+
+
+def extract_spotify_url_from_acrcloud_external_metadata(metadata: Optional[dict]) -> Optional[str]:
+    if not isinstance(metadata, dict):
+        return None
+    spotify = metadata.get("spotify")
+    if not isinstance(spotify, dict):
+        return None
+
+    album_id = (((spotify.get("album") or {}) if isinstance(spotify.get("album"), dict) else {}).get("id") or "").strip()
+    if album_id:
+        return f"https://open.spotify.com/album/{album_id}"
+
+    track_id = (((spotify.get("track") or {}) if isinstance(spotify.get("track"), dict) else {}).get("id") or "").strip()
+    if track_id:
+        return f"https://open.spotify.com/track/{track_id}"
+
+    return None
+
+
+def extract_spotify_url_from_acrcloud_payload(payload: Optional[Any]) -> Optional[dict]:
+    if isinstance(payload, list):
+        for item in payload:
+            result = extract_spotify_url_from_acrcloud_payload(item)
+            if result:
+                return result
+        return None
+
+    if not isinstance(payload, dict):
+        return None
+
+    direct_url = extract_spotify_url_from_acrcloud_external_metadata(payload.get("external_metadata"))
+    if direct_url:
+        return {
+            "url": direct_url,
+            "title": payload.get("title"),
+            "artist_text": payload.get("artist_text"),
+            "release_title": payload.get("release_title"),
+            "score": payload.get("score"),
+            "source": "acrcloud",
+        }
+
+    for key in ("match", "matches", "sources_checked", "tracks", "metadata_match", "audio_source_scan", "raw"):
+        result = extract_spotify_url_from_acrcloud_payload(payload.get(key))
+        if result:
+            return result
+
+    return None
+
+
+def get_release_acrcloud_audio_path(release: dict) -> Optional[str]:
+    audio_path = (release.get("audio_path") or "").strip()
+    if audio_path:
+        return audio_path
+    for track in release.get("tracks") or []:
+        if isinstance(track, dict) and (track.get("audio_path") or "").strip():
+            return track["audio_path"].strip()
+    return None
+
+
+async def save_release_spotify_link_from_acrcloud(
+    release: dict,
+    match: dict,
+    *,
+    source: str,
+    actor: Optional[dict] = None,
+) -> dict:
+    release_id = release.get("id")
+    spotify_url = (match or {}).get("url")
+    if not release_id or not spotify_url:
+        return release
+
+    now = datetime.now(timezone.utc).isoformat()
+    actor_value = str((actor or {}).get("_id") or (actor or {}).get("email") or "system")
+    update_doc = {
+        "spotify_release_url": spotify_url,
+        "updated_at": now,
+        "presave_links_updated_at": now,
+        "presave_links_updated_by": actor_value,
+        "presave_spotify_auto_found_at": now,
+        "presave_spotify_auto_found_by": actor_value,
+        "presave_spotify_auto_found_source": source,
+        "presave_spotify_auto_found_match": _json_safe_value(match),
+    }
+    await db.releases.update_one({"id": release_id}, {"$set": update_doc})
+    return {**release, **update_doc}
+
+
+async def find_release_spotify_link_from_acrcloud(release: dict, *, scan_audio: bool = False) -> Optional[dict]:
+    existing_match = extract_spotify_url_from_acrcloud_payload(release.get("moderation_details"))
+    if existing_match:
+        existing_match["source"] = "acrcloud_existing_moderation"
+        return existing_match
+
+    release_id = release.get("id")
+    if release_id and getattr(db, "youtube_content_id_cases", None) is not None:
+        case_doc = await db.youtube_content_id_cases.find_one(
+            {
+                "release_id": release_id,
+                "content_id_acrcloud_matches": {"$exists": True, "$ne": []},
+            },
+            {"_id": 0, "content_id_acrcloud_matches": 1},
+        )
+        content_id_match = extract_spotify_url_from_acrcloud_payload((case_doc or {}).get("content_id_acrcloud_matches"))
+        if content_id_match:
+            content_id_match["source"] = "acrcloud_existing_content_id"
+            return content_id_match
+
+    if not scan_audio:
+        return None
+    if not acrcloud_is_configured():
+        return None
+
+    audio_path = get_release_acrcloud_audio_path(release)
+    if not audio_path:
+        return None
+
+    try:
+        result = await acrcloud_identify_audio(audio_path)
+    except Exception as exc:
+        logger.warning("Release-day ACRCloud Spotify scan failed for %s: %s", release_id, exc)
+        return None
+
+    scan_match = extract_spotify_url_from_acrcloud_payload(result)
+    if scan_match:
+        scan_match["source"] = "acrcloud_release_day_scan"
+        scan_match["scan_status"] = result.get("status")
+        scan_match["confidence"] = result.get("confidence")
+        return scan_match
+    return None
+
+
+async def resolve_release_day_spotify_link(release: dict) -> dict:
+    if (release.get("spotify_release_url") or "").strip():
+        return release
+    match = await find_release_spotify_link_from_acrcloud(release, scan_audio=True)
+    if not match:
+        return release
+    return await save_release_spotify_link_from_acrcloud(
+        release,
+        match,
+        source=match.get("source") or "acrcloud_release_day_scan",
+    )
 
 
 async def apple_music_find_song_by_isrc(isrc: Optional[str]) -> Optional[dict]:
@@ -5684,6 +5828,9 @@ async def send_release_live_email(to_email: str, release: dict) -> None:
     artist_names = ", ".join(extract_artist_names(release)) or "your artist profile"
     release_urls = build_release_urls(release)
     smart_link_url = release_urls.get("smart_link_url") or f"{FRONTEND_URL}/s/{release.get('promo_slug') or release.get('id')}"
+    spotify_url = (release.get("spotify_release_url") or "").strip()
+    primary_url = spotify_url or smart_link_url
+    primary_label = "Open on Spotify" if spotify_url else "Open the release"
     subject = f"{release_title} Is Live Now"
     html = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
@@ -5697,9 +5844,9 @@ async def send_release_live_email(to_email: str, release: dict) -> None:
             <strong>{release_title}</strong> by {artist_names} is now live.
         </p>
         <div style="background: #111111; border: 1px solid #222222; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
-            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">Open the release</p>
+            <p style="color: #6b7280; font-size: 13px; margin: 0 0 8px 0;">{primary_label}</p>
             <p style="margin: 0;">
-                <a href="{smart_link_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{smart_link_url}</a>
+                <a href="{primary_url}" style="color: #60a5fa; font-size: 14px; word-break: break-all;">{primary_url}</a>
             </p>
         </div>
         <p style="color: #ffffff; text-align: center; font-size: 14px; margin: 0;">
@@ -5725,6 +5872,11 @@ async def notify_pre_save_signups_release_live(release: dict) -> int:
     ).to_list(1000)
     if not signups:
         return 0
+
+    try:
+        release = await resolve_release_day_spotify_link(release)
+    except Exception as exc:
+        logger.warning("Could not resolve release-day Spotify link for pre-save email %s: %s", release_id, exc)
 
     notified_at = datetime.now(timezone.utc).isoformat()
     sent_count = 0
@@ -18821,6 +18973,10 @@ class SpotifyPreSaveStartCreate(BaseModel):
 
 class AdminPreSaveLinkUpdate(BaseModel):
     spotify_release_url: Optional[str] = Field(default=None, max_length=1000)
+
+
+class AdminPreSaveSpotifyAutoFindRequest(BaseModel):
+    limit: int = Field(default=50, ge=1, le=250)
 
 
 class SmartLinkRefreshRequest(BaseModel):
@@ -33685,6 +33841,148 @@ async def get_admin_presaves(request: Request):
             "total_signups": sum(int(item.get("pre_save_count") or 0) for item in items),
             "spotify_links": sum(1 for item in items if (item.get("spotify_release_url") or "").strip()),
         },
+    }
+
+
+@api_router.post("/admin/presaves/spotify/auto-find")
+async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAutoFindRequest, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "presaves")
+
+    releases = await db.releases.find(
+        {
+            "status": {"$nin": ["deleted", "rejected", "takedown_requested", "takedown_completed"]},
+            "distribution_mode": {"$ne": "video"},
+            "$or": [
+                {"spotify_release_url": {"$exists": False}},
+                {"spotify_release_url": None},
+                {"spotify_release_url": ""},
+            ],
+        },
+        {"_id": 0},
+    ).sort("release_date", 1).to_list(payload.limit)
+
+    release_ids = [release.get("id") for release in releases if release.get("id")]
+    content_id_acrcloud_matches_by_release = {}
+    if release_ids and getattr(db, "youtube_content_id_cases", None) is not None:
+        content_id_cases = await db.youtube_content_id_cases.find(
+            {
+                "release_id": {"$in": release_ids},
+                "content_id_acrcloud_matches": {"$exists": True, "$ne": []},
+            },
+            {"_id": 0, "release_id": 1, "content_id_acrcloud_matches": 1},
+        ).to_list(len(release_ids))
+        for case in content_id_cases:
+            release_id = case.get("release_id")
+            if release_id and release_id not in content_id_acrcloud_matches_by_release:
+                content_id_acrcloud_matches_by_release[release_id] = case.get("content_id_acrcloud_matches") or []
+
+    now = datetime.now(timezone.utc).isoformat()
+    results = []
+    found_count = 0
+    not_found_count = 0
+    no_upc_count = 0
+    error_count = 0
+
+    for release in releases:
+        release_id = release.get("id")
+        normalized_upc = sanitize_export_code(release.get("upc"))
+        base_result = {
+            "release_id": release_id,
+            "title": release.get("title") or "Untitled Release",
+            "artist_text": ", ".join(extract_artist_names(release)),
+            "upc": normalized_upc,
+        }
+
+        acrcloud_match = (
+            extract_spotify_url_from_acrcloud_payload(release.get("moderation_details"))
+            or extract_spotify_url_from_acrcloud_payload(content_id_acrcloud_matches_by_release.get(release_id))
+        )
+        if acrcloud_match and acrcloud_match.get("url"):
+            spotify_url = acrcloud_match["url"]
+            await db.releases.update_one(
+                {"id": release_id},
+                {"$set": {
+                    "spotify_release_url": spotify_url,
+                    "updated_at": now,
+                    "presave_links_updated_at": now,
+                    "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
+                    "presave_spotify_auto_found_at": now,
+                    "presave_spotify_auto_found_by": str(user.get("_id") or user.get("email") or ""),
+                    "presave_spotify_auto_found_source": "acrcloud",
+                    "presave_spotify_auto_found_match": _json_safe_value(acrcloud_match),
+                }},
+            )
+            found_count += 1
+            results.append({
+                **base_result,
+                "status": "found",
+                "message": "ACRCloud Spotify link saved",
+                "source": "acrcloud",
+                "spotify_release_url": spotify_url,
+                "spotify_album_name": acrcloud_match.get("release_title"),
+                "spotify_artist_text": acrcloud_match.get("artist_text"),
+            })
+            continue
+
+        if not normalized_upc:
+            no_upc_count += 1
+            results.append({**base_result, "status": "no_upc", "message": "No ACRCloud Spotify link or UPC on release"})
+            continue
+
+        if not spotify_is_configured():
+            not_found_count += 1
+            results.append({**base_result, "status": "not_found", "message": "No ACRCloud Spotify link found, and Spotify UPC lookup is not configured"})
+            continue
+
+        try:
+            album = await spotify_find_album_by_upc(normalized_upc)
+        except Exception as exc:
+            error_count += 1
+            logger.error("Spotify pre-save auto-find failed for release %s: %s", release_id, exc)
+            results.append({**base_result, "status": "error", "message": str(exc)})
+            continue
+
+        spotify_url = (album or {}).get("url")
+        if not spotify_url:
+            not_found_count += 1
+            results.append({**base_result, "status": "not_found", "message": "Spotify did not return a UPC match"})
+            continue
+
+        await db.releases.update_one(
+            {"id": release_id},
+            {"$set": {
+                "spotify_release_url": spotify_url,
+                "updated_at": now,
+                "presave_links_updated_at": now,
+                "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
+                "presave_spotify_auto_found_at": now,
+                "presave_spotify_auto_found_by": str(user.get("_id") or user.get("email") or ""),
+                "presave_spotify_auto_found_source": "spotify_upc",
+                "presave_spotify_auto_found_album": _json_safe_value(album),
+            }},
+        )
+        found_count += 1
+        results.append({
+            **base_result,
+            "status": "found",
+            "message": "Spotify UPC link saved",
+            "source": "spotify_upc",
+            "spotify_release_url": spotify_url,
+            "spotify_album_id": album.get("id"),
+            "spotify_album_name": album.get("name"),
+            "spotify_artist_text": album.get("artist_text"),
+        })
+
+    return {
+        "summary": {
+            "scanned": len(releases),
+            "found": found_count,
+            "not_found": not_found_count,
+            "no_upc": no_upc_count,
+            "errors": error_count,
+        },
+        "results": results,
     }
 
 

@@ -4,7 +4,7 @@ import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { toast } from '../../components/ui/sonner';
-import { CalendarClock, CheckCircle2, Copy, ExternalLink, Loader2, Music2, RefreshCw, Save, Search, Users } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Copy, ExternalLink, Loader2, Music2, RefreshCw, Save, Search, Sparkles, Users } from 'lucide-react';
 
 const statusLabels = {
   draft: 'Draft',
@@ -52,6 +52,8 @@ export default function AdminPresaves() {
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState('');
+  const [autoFinding, setAutoFinding] = useState(false);
+  const [autoFindResult, setAutoFindResult] = useState(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('open');
@@ -118,6 +120,22 @@ export default function AdminPresaves() {
     }
   };
 
+  const autoFindSpotifyLinks = async () => {
+    setAutoFinding(true);
+    setAutoFindResult(null);
+    try {
+      const { data } = await adminAPI.autoFindPresaveSpotifyLinks(75);
+      setAutoFindResult(data);
+      await loadPresaves();
+      const found = Number(data?.summary?.found || 0);
+      toast.success(found ? `Found and saved ${found} Spotify link${found === 1 ? '' : 's'}.` : 'Auto-find finished. No new Spotify links found yet.');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Could not auto-find Spotify links.');
+    } finally {
+      setAutoFinding(false);
+    }
+  };
+
   const copyText = async (value, label) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -138,16 +156,27 @@ export default function AdminPresaves() {
               Manage every pre-save campaign and paste the Spotify release links as they become available.
             </p>
           </div>
-          <Button
-            type="button"
-            onClick={loadPresaves}
-            disabled={loading}
-            variant="outline"
-            className="border-white/10 bg-white/5 text-white hover:bg-white/10"
-          >
-            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-            Refresh
-          </Button>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button
+              type="button"
+              onClick={autoFindSpotifyLinks}
+              disabled={autoFinding || loading}
+              className="bg-[#0070f3] text-white hover:bg-[#328bf6]"
+            >
+              {autoFinding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+              Auto-Find From ACRCloud
+            </Button>
+            <Button
+              type="button"
+              onClick={loadPresaves}
+              disabled={loading || autoFinding}
+              variant="outline"
+              className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+            >
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+              Refresh
+            </Button>
+          </div>
         </div>
 
         <div className="mb-6 grid gap-4 md:grid-cols-4">
@@ -208,6 +237,55 @@ export default function AdminPresaves() {
         {error && (
           <div className="mb-6 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
             {error}
+          </div>
+        )}
+
+        {autoFindResult && (
+          <div className="mb-6 rounded-2xl border border-[#0070f3]/20 bg-[#0070f3]/10 p-5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-[#9cc7ff]">Spotify auto-find results</p>
+                <p className="mt-2 text-sm text-gray-300">
+                  Scanned {Number(autoFindResult.summary?.scanned || 0).toLocaleString()} release{Number(autoFindResult.summary?.scanned || 0) === 1 ? '' : 's'}:
+                  {' '}{Number(autoFindResult.summary?.found || 0).toLocaleString()} found,
+                  {' '}{Number(autoFindResult.summary?.not_found || 0).toLocaleString()} not found,
+                  {' '}{Number(autoFindResult.summary?.no_upc || 0).toLocaleString()} missing UPC,
+                  {' '}{Number(autoFindResult.summary?.errors || 0).toLocaleString()} errors.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setAutoFindResult(null)}
+                className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+              >
+                Dismiss
+              </Button>
+            </div>
+            {!!autoFindResult.results?.length && (
+              <div className="mt-4 max-h-72 overflow-auto rounded-xl border border-white/10 bg-black/20">
+                {autoFindResult.results.slice(0, 30).map((result) => (
+                  <div key={`${result.release_id}-${result.status}`} className="grid gap-2 border-b border-white/10 px-4 py-3 text-sm last:border-b-0 md:grid-cols-[140px_1fr]">
+                    <span className={result.status === 'found' ? 'text-emerald-300' : result.status === 'error' ? 'text-red-300' : 'text-gray-300'}>
+                      {result.status.replace('_', ' ')}
+                    </span>
+                    <span className="text-gray-300">
+                      {result.title} {result.artist_text ? `by ${result.artist_text}` : ''} {result.upc ? `• UPC ${result.upc}` : ''}
+                      {result.source ? ` • ${result.source === 'acrcloud' ? 'ACRCloud' : 'Spotify UPC'}` : ''}
+                      {result.spotify_release_url && (
+                        <>
+                          {' '}•{' '}
+                          <a href={result.spotify_release_url} target="_blank" rel="noreferrer" className="text-[#9cc7ff] underline decoration-[#9cc7ff]/30 underline-offset-4">
+                            Open Spotify
+                          </a>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
