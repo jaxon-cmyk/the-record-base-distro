@@ -130,6 +130,7 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
         "/api/social/feed": {"GET"},
         "/api/social/search": {"GET"},
         "/api/social/report-reasons": {"GET"},
+        "/api/social/me/profile": {"GET", "PATCH"},
         "/api/social/me/status": {"GET"},
         "/api/social/me/export": {"GET"},
         "/api/social/posts": {"POST"},

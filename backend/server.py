@@ -13960,6 +13960,14 @@ async def serialize_auth_user(user: dict) -> dict:
         "verification_status": user.get("verification_status") or "unverified",
         "verification_eligible_override": bool(user.get("verification_eligible_override")),
         "verified": (user.get("verification_status") or "").strip().lower() == "verified",
+        "social_display_name": user.get("social_display_name"),
+        "social_bio": user.get("social_bio"),
+        "social_profile_image_url": user.get("social_profile_image_url"),
+        "social_banner_image_url": user.get("social_banner_image_url"),
+        "social_website": user.get("social_website"),
+        "social_instagram": user.get("social_instagram"),
+        "social_tiktok": user.get("social_tiktok"),
+        "social_youtube": user.get("social_youtube"),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -19202,6 +19210,17 @@ class SocialDmcaReviewUpdate(BaseModel):
     note: Optional[str] = Field(default=None, max_length=1500)
     disable_access: bool = False
     counter_notice_summary: Optional[str] = Field(default=None, max_length=2500)
+
+
+class SocialProfileUpdate(BaseModel):
+    display_name: Optional[str] = Field(default=None, max_length=160)
+    bio: Optional[str] = Field(default=None, max_length=500)
+    profile_image_url: Optional[str] = Field(default=None, max_length=1000)
+    banner_image_url: Optional[str] = Field(default=None, max_length=1000)
+    website: Optional[str] = Field(default=None, max_length=1000)
+    instagram: Optional[str] = Field(default=None, max_length=1000)
+    tiktok: Optional[str] = Field(default=None, max_length=1000)
+    youtube: Optional[str] = Field(default=None, max_length=1000)
 
 
 class VerificationApplicationCreate(BaseModel):
@@ -26448,7 +26467,8 @@ def get_social_display_name(user: Optional[dict]) -> str:
     if not user:
         return "Unknown account"
     return (
-        user.get("artist_name")
+        user.get("social_display_name")
+        or user.get("artist_name")
         or user.get("label_name")
         or user.get("name")
         or user.get("email")
@@ -26476,7 +26496,23 @@ def serialize_social_author(user: Optional[dict], fallback: Optional[dict] = Non
         "name": get_social_display_name(user) if user else source.get("author_name") or "Unknown account",
         "verified": user_is_verified(user) or bool(source.get("author_verified")),
         "verification_status": (user.get("verification_status") if user else source.get("verification_status")) or "unverified",
+        "profile_image_url": (user.get("social_profile_image_url") if user else None) or source.get("author_profile_image_url"),
+        "banner_image_url": (user.get("social_banner_image_url") if user else None) or source.get("author_banner_image_url"),
+        "bio": (user.get("social_bio") if user else None) or source.get("author_bio"),
     }
+
+
+def serialize_social_profile(user: dict) -> dict:
+    return _json_safe_value({
+        "display_name": get_social_display_name(user),
+        "bio": user.get("social_bio") or "",
+        "profile_image_url": user.get("social_profile_image_url") or "",
+        "banner_image_url": user.get("social_banner_image_url") or "",
+        "website": user.get("social_website") or "",
+        "instagram": user.get("social_instagram") or "",
+        "tiktok": user.get("social_tiktok") or "",
+        "youtube": user.get("social_youtube") or "",
+    })
 
 
 def normalize_social_report_reason(reason: str) -> str:
@@ -26646,6 +26682,44 @@ async def get_social_report_reasons():
     }
 
 
+@api_router.get("/social/me/profile")
+async def get_my_social_profile(request: Request):
+    user = await get_current_user(request)
+    return serialize_social_profile(user)
+
+
+@api_router.patch("/social/me/profile")
+async def update_my_social_profile(payload: SocialProfileUpdate, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "update social profile")
+
+    field_map = {
+        "display_name": "social_display_name",
+        "bio": "social_bio",
+        "profile_image_url": "social_profile_image_url",
+        "banner_image_url": "social_banner_image_url",
+        "website": "social_website",
+        "instagram": "social_instagram",
+        "tiktok": "social_tiktok",
+        "youtube": "social_youtube",
+    }
+    update_data = {}
+    for payload_key, user_key in field_map.items():
+        value = getattr(payload, payload_key)
+        if value is not None:
+            update_data[user_key] = value.strip() or None
+
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No social profile fields provided")
+
+    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one({"_id": resolve_user_record_id(user["_id"])}, {"$set": update_data})
+    updated_user = await db.users.find_one({"_id": resolve_user_record_id(user["_id"])}, {"password_hash": 0})
+    if updated_user:
+        updated_user["_id"] = str(updated_user["_id"])
+    return serialize_social_profile(updated_user or {**user, **update_data})
+
+
 @api_router.get("/social/me/status")
 async def get_my_social_status(request: Request):
     user = await get_current_user(request)
@@ -26662,6 +26736,7 @@ async def get_my_social_status(request: Request):
         "posts": posts,
         "comments": comments,
         "appeals": appeals,
+        "profile": serialize_social_profile(user),
         "verification": {
             "verified": user_is_verified(user),
             "status": user.get("verification_status") or "unverified",
@@ -26714,6 +26789,9 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
         "author_name": get_social_display_name(user),
         "author_role": user.get("role"),
         "author_verified": user_is_verified(user),
+        "author_profile_image_url": user.get("social_profile_image_url"),
+        "author_banner_image_url": user.get("social_banner_image_url"),
+        "author_bio": user.get("social_bio"),
         "artist_id": artist.get("id") if artist else None,
         "artist_name": artist.get("name") if artist else (release.get("assigned_artist_name") if release else None),
         "release_id": release.get("id") if release else None,
@@ -26774,6 +26852,9 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
         "author_name": get_social_display_name(user),
         "author_role": user.get("role"),
         "author_verified": user_is_verified(user),
+        "author_profile_image_url": user.get("social_profile_image_url"),
+        "author_banner_image_url": user.get("social_banner_image_url"),
+        "author_bio": user.get("social_bio"),
         "body": payload.body.strip()[:1000],
         "review_status": "pending_review",
         "visibility": "pending",

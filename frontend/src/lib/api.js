@@ -158,6 +158,8 @@ export const socialAPI = {
   getFeed: (params = {}) => api.get('/social/feed', { params }),
   search: (params = {}) => api.get('/social/search', { params }),
   getReportReasons: () => api.get('/social/report-reasons'),
+  getMyProfile: () => api.get('/social/me/profile'),
+  updateMyProfile: (data) => api.patch('/social/me/profile', data),
   getMyStatus: () => api.get('/social/me/status'),
   exportMine: () => api.get('/social/me/export'),
   createPost: (data) => api.post('/social/posts', data),

@@ -11,9 +11,12 @@ import { Checkbox } from '../components/ui/checkbox';
 import {
   BadgeCheck,
   Bell,
+  Camera,
   Compass,
   Grid3X3,
   Home,
+  Image as ImageIcon,
+  Link as LinkIcon,
   Loader2,
   Megaphone,
   PlusSquare,
@@ -34,18 +37,55 @@ const emptyPost = {
   sponsor_name: '',
 };
 
+const emptySocialProfile = {
+  display_name: '',
+  bio: '',
+  profile_image_url: '',
+  banner_image_url: '',
+  website: '',
+  instagram: '',
+  tiktok: '',
+  youtube: '',
+};
+
 const tabs = [
   { key: 'feed', label: 'Feed', icon: Compass },
   { key: 'upload', label: 'Upload', icon: PlusSquare },
   { key: 'search', label: 'Search', icon: Search },
   { key: 'profile', label: 'Profile', icon: UserCircle },
+  { key: 'verification', label: 'Verify', icon: BadgeCheck },
 ];
+
+function formatApiDetail(detail, fallback) {
+  if (detail == null) return fallback;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => item?.msg || item?.message || '').filter(Boolean);
+    return messages.length ? messages.join(' ') : fallback;
+  }
+  if (typeof detail === 'object') return detail.msg || detail.message || fallback;
+  return String(detail);
+}
+
+function getApiErrorMessage(err, fallback) {
+  return formatApiDetail(err?.response?.data?.detail, fallback);
+}
+
+function getProfileImage(profile, user) {
+  return profile?.profile_image_url || user?.social_profile_image_url || '';
+}
+
+function getProfileDisplayName(profile, user) {
+  return profile?.display_name || user?.social_display_name || user?.name || user?.artist_name || user?.email || 'Your profile';
+}
 
 export default function SocialFeed() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('feed');
   const [posts, setPosts] = useState([]);
   const [releases, setReleases] = useState([]);
+  const [socialProfile, setSocialProfile] = useState(null);
+  const [socialProfileForm, setSocialProfileForm] = useState(emptySocialProfile);
   const [verification, setVerification] = useState(null);
   const [myStatus, setMyStatus] = useState(null);
   const [reportReasons, setReportReasons] = useState([]);
@@ -59,6 +99,7 @@ export default function SocialFeed() {
   const [loading, setLoading] = useState(true);
   const [submittingPost, setSubmittingPost] = useState(false);
   const [submittingVerification, setSubmittingVerification] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -75,10 +116,13 @@ export default function SocialFeed() {
       setReleases(Array.isArray(releaseData) ? releaseData : []);
       setVerification(verificationData);
       setMyStatus(statusData);
+      const profileData = statusData?.profile || null;
+      setSocialProfile(profileData);
+      setSocialProfileForm(profileData ? { ...emptySocialProfile, ...profileData } : emptySocialProfile);
       setReportReasons(reasonsData?.items || []);
       setError('');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not load the social feed.');
+      setError(getApiErrorMessage(err, 'Could not load the social feed.'));
     } finally {
       setLoading(false);
     }
@@ -105,8 +149,28 @@ export default function SocialFeed() {
   }, [myStatus]);
 
   const updatePost = (field, value) => setPostForm((current) => ({ ...current, [field]: value }));
+  const updateSocialProfile = (field, value) => setSocialProfileForm((current) => ({ ...current, [field]: value }));
   const updateVerification = (field, value) => setVerificationForm((current) => ({ ...current, [field]: value }));
   const openReport = (post) => setReportDraft({ post, reason: reportReasons[0]?.id || 'other', details: '' });
+
+  const saveSocialProfile = async (event) => {
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    setSavingProfile(true);
+    try {
+      const payload = Object.fromEntries(Object.entries(socialProfileForm).map(([key, value]) => [key, String(value || '').trim()]));
+      const { data } = await socialAPI.updateMyProfile(payload);
+      setSocialProfile(data);
+      setSocialProfileForm({ ...emptySocialProfile, ...data });
+      setMessage('Profile updated.');
+      await load();
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Could not update your social profile.'));
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const submitPost = async (event) => {
     event.preventDefault();
@@ -130,7 +194,7 @@ export default function SocialFeed() {
       setActiveTab('profile');
       await load();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not submit post.');
+      setError(getApiErrorMessage(err, 'Could not submit post.'));
     } finally {
       setSubmittingPost(false);
     }
@@ -150,7 +214,7 @@ export default function SocialFeed() {
       const { data } = await socialAPI.search({ q, limit: 20 });
       setSearchResults({ artists: data?.artists || [], posts: data?.posts || [] });
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not search social content.');
+      setError(getApiErrorMessage(err, 'Could not search social content.'));
     } finally {
       setSearching(false);
     }
@@ -171,7 +235,7 @@ export default function SocialFeed() {
       setMessage('Verification application submitted.');
       await load();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not submit verification application.');
+      setError(getApiErrorMessage(err, 'Could not submit verification application.'));
     } finally {
       setSubmittingVerification(false);
     }
@@ -186,7 +250,7 @@ export default function SocialFeed() {
       await socialAPI.likePost(post.id);
       setPosts((current) => current.map((item) => item.id === post.id ? { ...item, like_count: (item.like_count || 0) + 1, viewer_liked: true } : item));
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not like post.');
+      setError(getApiErrorMessage(err, 'Could not like post.'));
     }
   };
 
@@ -205,7 +269,7 @@ export default function SocialFeed() {
       setReportDraft({ post: null, reason: '', details: '' });
       setMessage('Report sent to the moderation team.');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not report post.');
+      setError(getApiErrorMessage(err, 'Could not report post.'));
     }
   };
 
@@ -219,13 +283,13 @@ export default function SocialFeed() {
       setMessage('Appeal submitted for review.');
       await load();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not submit appeal.');
+      setError(getApiErrorMessage(err, 'Could not submit appeal.'));
     }
   };
 
   return (
     <div className="min-h-screen bg-[#050505] text-white">
-      <SocialStandaloneHeader user={user} />
+      <SocialStandaloneHeader user={user} socialProfile={socialProfile} />
       <div className="min-h-[calc(100vh-72px)]">
         <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 pb-24 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:px-8 xl:grid-cols-[220px_minmax(0,1fr)_290px]">
           <SocialSidebar activeTab={activeTab} setActiveTab={setActiveTab} user={user} onRefresh={load} />
@@ -267,22 +331,33 @@ export default function SocialFeed() {
             {activeTab === 'profile' && (
               <ProfileView
                 user={user}
+                socialProfile={socialProfile}
+                socialProfileForm={socialProfileForm}
+                updateSocialProfile={updateSocialProfile}
+                savingProfile={savingProfile}
+                saveSocialProfile={saveSocialProfile}
                 myStatus={myStatus}
                 profileStats={profileStats}
-                verification={verification}
-                verificationForm={verificationForm}
-                updateVerification={updateVerification}
-                submittingVerification={submittingVerification}
-                submitVerification={submitVerification}
                 appealDraft={appealDraft}
                 setAppealDraft={setAppealDraft}
                 submitAppeal={submitAppeal}
                 onUpload={() => setActiveTab('upload')}
               />
             )}
+
+            {activeTab === 'verification' && (
+              <VerificationView
+                user={user}
+                verification={verification}
+                verificationForm={verificationForm}
+                updateVerification={updateVerification}
+                submittingVerification={submittingVerification}
+                submitVerification={submitVerification}
+              />
+            )}
           </main>
 
-          <SocialRightRail user={user} profileStats={profileStats} verification={verification} onUpload={() => setActiveTab('upload')} />
+          <SocialRightRail user={user} socialProfile={socialProfile} profileStats={profileStats} verification={verification} onUpload={() => setActiveTab('upload')} />
         </div>
 
         <SocialMobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
@@ -309,7 +384,9 @@ export default function SocialFeed() {
   );
 }
 
-function SocialStandaloneHeader({ user }) {
+function SocialStandaloneHeader({ user, socialProfile }) {
+  const profileImage = getProfileImage(socialProfile, user);
+  const displayName = getProfileDisplayName(socialProfile, user);
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#050505]/95 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
@@ -330,8 +407,12 @@ function SocialStandaloneHeader({ user }) {
             </Button>
           </Link>
           {user ? (
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
-              {(user.name || user.artist_name || user.email || 'U').slice(0, 1).toUpperCase()}
+            <div className="flex h-10 w-10 overflow-hidden rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+              {profileImage ? (
+                <img src={profileImage} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">{displayName.slice(0, 1).toUpperCase()}</div>
+              )}
             </div>
           ) : (
             <Link to="/login">
@@ -395,7 +476,9 @@ function SocialSidebar({ activeTab, setActiveTab, user, onRefresh }) {
   );
 }
 
-function SocialRightRail({ user, profileStats, verification, onUpload }) {
+function SocialRightRail({ user, socialProfile, profileStats, verification, onUpload }) {
+  const profileImage = getProfileImage(socialProfile, user);
+  const displayName = getProfileDisplayName(socialProfile, user);
   return (
     <aside className="hidden xl:block">
       <div className="sticky top-24 space-y-4">
@@ -411,12 +494,16 @@ function SocialRightRail({ user, profileStats, verification, onUpload }) {
 
         <section className="rounded-2xl border border-white/10 bg-surface p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
-              {(user?.name || user?.artist_name || user?.email || 'U').slice(0, 1).toUpperCase()}
+            <div className="flex h-12 w-12 shrink-0 overflow-hidden rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+              {profileImage ? (
+                <img src={profileImage} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">{displayName.slice(0, 1).toUpperCase()}</div>
+              )}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <p className="truncate font-semibold text-white">{user?.name || user?.artist_name || 'Your profile'}</p>
+                <p className="truncate font-semibold text-white">{displayName}</p>
                 {(verification?.verified || user?.verified) && <VerifiedBadge />}
               </div>
               <p className="truncate text-xs text-gray-500">{user?.email || 'Log in to interact'}</p>
@@ -445,7 +532,7 @@ function SocialRightRail({ user, profileStats, verification, onUpload }) {
 function SocialMobileNav({ activeTab, setActiveTab }) {
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#050505]/95 px-3 py-2 backdrop-blur lg:hidden">
-      <div className="grid grid-cols-4 gap-1">
+      <div className="grid grid-cols-5 gap-1">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -601,13 +688,13 @@ function SearchView({ searchTerm, setSearchTerm, runSearch, searching, results, 
 
 function ProfileView({
   user,
+  socialProfile,
+  socialProfileForm,
+  updateSocialProfile,
+  savingProfile,
+  saveSocialProfile,
   myStatus,
   profileStats,
-  verification,
-  verificationForm,
-  updateVerification,
-  submittingVerification,
-  submitVerification,
   appealDraft,
   setAppealDraft,
   submitAppeal,
@@ -623,36 +710,60 @@ function ProfileView({
     );
   }
 
+  const profileImage = getProfileImage(socialProfile, user);
+  const displayName = getProfileDisplayName(socialProfile, user);
+  const bannerImage = socialProfile?.banner_image_url || user?.social_banner_image_url || '';
+
   return (
     <main className="mx-auto max-w-5xl space-y-6">
-      <section className="rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#0070f3] text-2xl font-bold text-white">
-              {(user.name || user.artist_name || user.email || 'U').slice(0, 1).toUpperCase()}
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-unbounded text-2xl text-white">{user.name || user.artist_name || user.email}</h2>
-                {(verification?.verified || user.verified) && <VerifiedBadge />}
-              </div>
-              <p className="text-sm text-gray-400">{user.email}</p>
-            </div>
-          </div>
-          <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-            <PlusSquare className="mr-2 h-4 w-4" />
-            Upload
-          </Button>
+      <section className="overflow-hidden rounded-2xl border border-white/10 bg-surface">
+        <div className="relative h-44 bg-gradient-to-br from-[#111827] via-[#123b7a] to-[#0a0a0a]">
+          {bannerImage ? <img src={bannerImage} alt="" className="h-full w-full object-cover" /> : null}
+          <div className="absolute inset-0 bg-black/20" />
         </div>
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <ProfileStat label="Posts" value={profileStats.posts} />
-          <ProfileStat label="Pending" value={profileStats.pending} />
-          <ProfileStat label="Appeals" value={profileStats.appeals} />
-          <ProfileStat label="Needs review" value={profileStats.rejected} />
+        <div className="px-5 pb-5 sm:px-6 sm:pb-6">
+          <div className="-mt-12 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex items-end gap-4">
+              <div className="flex h-24 w-24 shrink-0 overflow-hidden rounded-full border-4 border-surface bg-[#0070f3] text-3xl font-bold text-white shadow-xl">
+                {profileImage ? (
+                  <img src={profileImage} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center">{displayName.slice(0, 1).toUpperCase()}</div>
+                )}
+              </div>
+              <div className="pb-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-unbounded text-2xl text-white">{displayName}</h2>
+                  {user.verified && <VerifiedBadge />}
+                </div>
+                <p className="text-sm text-gray-400">{socialProfile?.bio || user.email}</p>
+              </div>
+            </div>
+            <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              <PlusSquare className="mr-2 h-4 w-4" />
+              Upload
+            </Button>
+          </div>
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <ProfileStat label="Posts" value={profileStats.posts} />
+            <ProfileStat label="Pending" value={profileStats.pending} />
+            <ProfileStat label="Appeals" value={profileStats.appeals} />
+            <ProfileStat label="Needs review" value={profileStats.rejected} />
+          </div>
         </div>
       </section>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
+        <section className="space-y-6">
+          <ProfileEditor
+            form={socialProfileForm}
+            updateField={updateSocialProfile}
+            saving={savingProfile}
+            onSubmit={saveSocialProfile}
+          />
+          <AppealPanel myStatus={myStatus} appealDraft={appealDraft} setAppealDraft={setAppealDraft} submitAppeal={submitAppeal} />
+        </section>
+
         <section className="rounded-2xl border border-white/10 bg-surface p-5">
           <div className="mb-4 flex items-center gap-3">
             <Grid3X3 className="h-5 w-5 text-[#66a8ff]" />
@@ -671,18 +782,69 @@ function ProfileView({
             {!(myStatus?.posts || []).length && <EmptyLine text="No posts submitted yet." />}
           </div>
         </section>
-
-        <section className="space-y-6">
-          <VerificationPanel
-            verification={verification}
-            verificationForm={verificationForm}
-            updateVerification={updateVerification}
-            submittingVerification={submittingVerification}
-            submitVerification={submitVerification}
-          />
-          <AppealPanel myStatus={myStatus} appealDraft={appealDraft} setAppealDraft={setAppealDraft} submitAppeal={submitAppeal} />
-        </section>
       </div>
+    </main>
+  );
+}
+
+function ProfileEditor({ form, updateField, saving, onSubmit }) {
+  return (
+    <section className="rounded-2xl border border-white/10 bg-surface p-5">
+      <div className="mb-4 flex items-center gap-3">
+        <Camera className="h-5 w-5 text-[#66a8ff]" />
+        <h3 className="font-unbounded text-lg text-white">Edit profile</h3>
+      </div>
+      <form onSubmit={onSubmit} className="space-y-3">
+        <Input value={form.display_name} onChange={(e) => updateField('display_name', e.target.value)} placeholder="Display name" className="bg-surface-elevated border-white/10 text-white" />
+        <Textarea value={form.bio} onChange={(e) => updateField('bio', e.target.value)} placeholder="Bio" className="min-h-[90px] bg-surface-elevated border-white/10 text-white" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <IconInput icon={Camera} value={form.profile_image_url} onChange={(value) => updateField('profile_image_url', value)} placeholder="Profile picture URL" />
+          <IconInput icon={ImageIcon} value={form.banner_image_url} onChange={(value) => updateField('banner_image_url', value)} placeholder="Banner image URL" />
+        </div>
+        <IconInput icon={LinkIcon} value={form.website} onChange={(value) => updateField('website', value)} placeholder="Website" />
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Input value={form.instagram} onChange={(e) => updateField('instagram', e.target.value)} placeholder="Instagram URL" className="bg-surface-elevated border-white/10 text-white" />
+          <Input value={form.tiktok} onChange={(e) => updateField('tiktok', e.target.value)} placeholder="TikTok URL" className="bg-surface-elevated border-white/10 text-white" />
+          <Input value={form.youtube} onChange={(e) => updateField('youtube', e.target.value)} placeholder="YouTube URL" className="bg-surface-elevated border-white/10 text-white" />
+        </div>
+        <Button type="submit" disabled={saving} className="w-full bg-white text-black hover:bg-gray-200">
+          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Camera className="mr-2 h-4 w-4" />}
+          Save Profile
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+function IconInput({ icon: Icon, value, onChange, placeholder }) {
+  return (
+    <div className="relative">
+      <Icon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="bg-surface-elevated border-white/10 pl-9 text-white" />
+    </div>
+  );
+}
+
+function VerificationView({ user, verification, verificationForm, updateVerification, submittingVerification, submitVerification }) {
+  if (!user) {
+    return (
+      <CenteredPanel icon={BadgeCheck} title="Log in to request verification" body="Verification applications are reviewed from your signed-in social account.">
+        <Link to="/login">
+          <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
+        </Link>
+      </CenteredPanel>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-2xl space-y-5">
+      <VerificationPanel
+        verification={verification}
+        verificationForm={verificationForm}
+        updateVerification={updateVerification}
+        submittingVerification={submittingVerification}
+        submitVerification={submitVerification}
+      />
     </main>
   );
 }
