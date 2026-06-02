@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import {
-  BadgeCheck, CheckCircle2, EyeOff, FileText, Flag, Loader2, MessageSquare, RotateCcw, ShieldCheck, XCircle,
+  BadgeCheck, CheckCircle2, EyeOff, FileText, Flag, Loader2, MessageSquare, RotateCcw, Search, ShieldCheck, UserCheck, UserX, XCircle,
 } from 'lucide-react';
 
 const tabs = [
@@ -16,8 +16,48 @@ const tabs = [
   { key: 'reports', label: 'Reports' },
   { key: 'appeals', label: 'Appeals' },
   { key: 'dmca', label: 'DMCA / Copyright' },
+  { key: 'people', label: 'People' },
   { key: 'verification', label: 'Verification' },
   { key: 'settings', label: 'Policy Settings' },
+];
+
+const moderationStatuses = [
+  { value: 'pending_review', label: 'Pending Review' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'hidden', label: 'Hidden' },
+];
+
+const reportStatuses = [
+  { value: 'open', label: 'Open' },
+  { value: 'actioned', label: 'Actioned' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'dismissed', label: 'Dismissed' },
+];
+
+const appealStatuses = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'reviewing', label: 'Reviewing' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'closed', label: 'Closed' },
+];
+
+const dmcaStatuses = [
+  { value: 'open', label: 'Open' },
+  { value: 'disabled', label: 'Disabled' },
+  { value: 'counter_notice_received', label: 'Counter Notice' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'dismissed', label: 'Dismissed' },
+  { value: 'all', label: 'All' },
+];
+
+const verificationStatuses = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'revoked', label: 'Revoked' },
+  { value: 'all', label: 'All' },
 ];
 
 export default function AdminSocial() {
@@ -28,9 +68,19 @@ export default function AdminSocial() {
   const [appeals, setAppeals] = useState([]);
   const [dmcaNotices, setDmcaNotices] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [socialUsers, setSocialUsers] = useState([]);
   const [note, setNote] = useState('');
   const [userId, setUserId] = useState('');
   const [userReason, setUserReason] = useState('');
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const [suspendedOnly, setSuspendedOnly] = useState(false);
+  const [suspensionDays, setSuspensionDays] = useState('');
+  const [queueStatus, setQueueStatus] = useState('pending_review');
+  const [publishedStatus, setPublishedStatus] = useState('approved');
+  const [reportStatus, setReportStatus] = useState('open');
+  const [appealStatus, setAppealStatus] = useState('pending');
+  const [dmcaStatus, setDmcaStatus] = useState('open');
+  const [verificationStatus, setVerificationStatus] = useState('pending');
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState('');
   const [message, setMessage] = useState('');
@@ -39,13 +89,14 @@ export default function AdminSocial() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [queueRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes] = await Promise.all([
-        adminAPI.getSocialModerationQueue('pending_review'),
-        adminAPI.getSocialModerationQueue('approved'),
-        adminAPI.getSocialReports('open'),
-        adminAPI.getSocialAppeals('pending'),
-        adminAPI.getSocialDmcaNotices('open'),
-        adminAPI.getVerificationApplications('pending'),
+      const [queueRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes] = await Promise.all([
+        adminAPI.getSocialModerationQueue(queueStatus),
+        adminAPI.getSocialModerationQueue(publishedStatus),
+        adminAPI.getSocialReports(reportStatus),
+        adminAPI.getSocialAppeals(appealStatus),
+        adminAPI.getSocialDmcaNotices(dmcaStatus),
+        adminAPI.getVerificationApplications(verificationStatus),
+        adminAPI.getSocialUsers({ limit: 25 }),
       ]);
       setQueue(queueRes.data || { posts: [], comments: [] });
       setPublished(publishedRes.data || { posts: [], comments: [] });
@@ -53,12 +104,13 @@ export default function AdminSocial() {
       setAppeals(appealsRes.data?.items || []);
       setDmcaNotices(dmcaRes.data?.items || []);
       setApplications(applicationsRes.data?.items || []);
+      setSocialUsers(usersRes.data?.items || []);
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load social admin.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [appealStatus, dmcaStatus, publishedStatus, queueStatus, reportStatus, verificationStatus]);
 
   useEffect(() => {
     load();
@@ -87,6 +139,21 @@ export default function AdminSocial() {
   const reviewDmca = (notice, status, disableAccess = false) => runAction(`dmca-${notice.id}-${status}-${disableAccess}`, () => adminAPI.updateSocialDmcaNotice(notice.id, { status, note, disable_access: disableAccess }), `Copyright notice ${status}.`);
   const reviewApplication = (application, status) => runAction(`verification-${application.id}-${status}`, () => adminAPI.reviewVerificationApplication(application.id, { status, reason: note }), `Verification ${status}.`);
 
+  const searchPeople = async (event) => {
+    event?.preventDefault();
+    setActionId('people-search');
+    setMessage('');
+    setError('');
+    try {
+      const { data } = await adminAPI.getSocialUsers({ q: peopleSearch.trim(), suspended_only: suspendedOnly, limit: 50 });
+      setSocialUsers(data?.items || []);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not search social users.');
+    } finally {
+      setActionId('');
+    }
+  };
+
   const updateEligibility = (enabled) => runAction(
     `eligibility-${userId}-${enabled}`,
     () => adminAPI.updateVerificationEligibility(userId.trim(), { verification_eligible_override: enabled, reason: userReason }),
@@ -97,6 +164,29 @@ export default function AdminSocial() {
     () => adminAPI.updateVerificationStatus(userId.trim(), { status, reason: userReason }),
     `Verification status set to ${status}.`,
   );
+  const updatePersonEligibility = (person, enabled) => runAction(
+    `person-eligibility-${person.id}-${enabled}`,
+    () => adminAPI.updateVerificationEligibility(person.id, { verification_eligible_override: enabled, reason: userReason || note }),
+    `${person.display_name || person.email} verification eligibility ${enabled ? 'enabled' : 'disabled'}.`,
+  );
+  const updatePersonVerification = (person, status) => runAction(
+    `person-verification-${person.id}-${status}`,
+    () => adminAPI.updateVerificationStatus(person.id, { status, reason: userReason || note }),
+    `${person.display_name || person.email} verification set to ${status}.`,
+  );
+  const updatePersonRestriction = (person, action) => {
+    const duration = Number(suspensionDays);
+    const payload = {
+      action,
+      reason: userReason || note,
+      duration_days: action === 'suspend' && Number.isFinite(duration) && duration > 0 ? duration : undefined,
+    };
+    return runAction(
+      `person-restriction-${person.id}-${action}`,
+      () => adminAPI.updateSocialUserRestriction(person.id, payload),
+      action === 'suspend' ? `${person.display_name || person.email} suspended from social.` : `${person.display_name || person.email} restored to social.`,
+    );
+  };
 
   return (
     <Layout>
@@ -136,21 +226,28 @@ export default function AdminSocial() {
         ) : (
           <>
             {activeTab === 'queue' && (
-              <div className="grid gap-6 xl:grid-cols-2">
-                <QueuePosts posts={queue.posts || []} actionId={actionId} onReview={reviewPost} />
-                <QueueComments comments={queue.comments || []} actionId={actionId} onReview={reviewComment} />
-              </div>
+              <section className="space-y-4">
+                <StatusToolbar label="Moderation view" value={queueStatus} onChange={setQueueStatus} options={moderationStatuses} />
+                <div className="grid gap-6 xl:grid-cols-2">
+                  <QueuePosts posts={queue.posts || []} actionId={actionId} onReview={reviewPost} statusLabel={queueStatus} />
+                  <QueueComments comments={queue.comments || []} actionId={actionId} onReview={reviewComment} statusLabel={queueStatus} />
+                </div>
+              </section>
             )}
 
             {activeTab === 'published' && (
-              <div className="grid gap-6 xl:grid-cols-2">
-                <QueuePosts posts={published.posts || []} actionId={actionId} onReview={reviewPost} published />
-                <QueueComments comments={published.comments || []} actionId={actionId} onReview={reviewComment} published />
-              </div>
+              <section className="space-y-4">
+                <StatusToolbar label="Content status" value={publishedStatus} onChange={setPublishedStatus} options={moderationStatuses} />
+                <div className="grid gap-6 xl:grid-cols-2">
+                  <QueuePosts posts={published.posts || []} actionId={actionId} onReview={reviewPost} published={publishedStatus === 'approved'} statusLabel={publishedStatus} />
+                  <QueueComments comments={published.comments || []} actionId={actionId} onReview={reviewComment} published={publishedStatus === 'approved'} statusLabel={publishedStatus} />
+                </div>
+              </section>
             )}
 
             {activeTab === 'reports' && (
               <section className="rounded-xl border border-white/10 bg-surface p-5">
+                <StatusToolbar label="Report status" value={reportStatus} onChange={setReportStatus} options={reportStatuses} compact />
                 <SectionHeader icon={Flag} title="Open Reports" count={reports.length} />
                 <div className="space-y-3">
                   {reports.map((report) => (
@@ -172,7 +269,8 @@ export default function AdminSocial() {
 
             {activeTab === 'appeals' && (
               <section className="rounded-xl border border-white/10 bg-surface p-5">
-                <SectionHeader icon={RotateCcw} title="Pending Appeals" count={appeals.length} />
+                <StatusToolbar label="Appeal status" value={appealStatus} onChange={setAppealStatus} options={appealStatuses} compact />
+                <SectionHeader icon={RotateCcw} title="Appeals" count={appeals.length} />
                 <div className="space-y-3">
                   {appeals.map((appeal) => (
                     <div key={appeal.id} className="rounded-lg border border-white/10 bg-black/20 p-4">
@@ -194,7 +292,8 @@ export default function AdminSocial() {
 
             {activeTab === 'dmca' && (
               <section className="rounded-xl border border-white/10 bg-surface p-5">
-                <SectionHeader icon={FileText} title="Open Copyright Notices" count={dmcaNotices.length} />
+                <StatusToolbar label="Copyright status" value={dmcaStatus} onChange={setDmcaStatus} options={dmcaStatuses} compact />
+                <SectionHeader icon={FileText} title="Copyright Notices" count={dmcaNotices.length} />
                 <div className="space-y-3">
                   {dmcaNotices.map((notice) => (
                     <div key={notice.id} className="rounded-lg border border-white/10 bg-black/20 p-4">
@@ -215,10 +314,30 @@ export default function AdminSocial() {
               </section>
             )}
 
+            {activeTab === 'people' && (
+              <PeoplePanel
+                users={socialUsers}
+                search={peopleSearch}
+                setSearch={setPeopleSearch}
+                suspendedOnly={suspendedOnly}
+                setSuspendedOnly={setSuspendedOnly}
+                suspensionDays={suspensionDays}
+                setSuspensionDays={setSuspensionDays}
+                reason={userReason}
+                setReason={setUserReason}
+                actionId={actionId}
+                onSearch={searchPeople}
+                onVerify={updatePersonVerification}
+                onEligibility={updatePersonEligibility}
+                onRestriction={updatePersonRestriction}
+              />
+            )}
+
             {activeTab === 'verification' && (
               <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
                 <section className="rounded-xl border border-white/10 bg-surface p-5">
-                  <SectionHeader icon={BadgeCheck} title="Pending Blue Badge Applications" count={applications.length} />
+                  <StatusToolbar label="Application status" value={verificationStatus} onChange={setVerificationStatus} options={verificationStatuses} compact />
+                  <SectionHeader icon={BadgeCheck} title="Blue Badge Applications" count={applications.length} />
                   <div className="space-y-3">
                     {applications.map((application) => (
                       <div key={application.id} className="rounded-lg border border-white/10 bg-black/20 p-4">
@@ -273,6 +392,131 @@ export default function AdminSocial() {
         )}
       </div>
     </Layout>
+  );
+}
+
+function PeoplePanel({
+  users,
+  search,
+  setSearch,
+  suspendedOnly,
+  setSuspendedOnly,
+  suspensionDays,
+  setSuspensionDays,
+  reason,
+  setReason,
+  actionId,
+  onSearch,
+  onVerify,
+  onEligibility,
+  onRestriction,
+}) {
+  return (
+    <section className="rounded-xl border border-white/10 bg-surface p-5">
+      <SectionHeader icon={UserCheck} title="People Controls" count={users.length} />
+      <form onSubmit={onSearch} className="mb-5 grid gap-3 lg:grid-cols-[1fr_160px_190px_auto] lg:items-center">
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by email, name, artist, label, or user ID" className="bg-surface-elevated border-white/10 text-white" />
+        <Input value={suspensionDays} onChange={(e) => setSuspensionDays(e.target.value)} placeholder="Suspend days" className="bg-surface-elevated border-white/10 text-white" />
+        <label className="flex min-h-10 items-center gap-2 rounded-md border border-white/10 bg-surface-elevated px-3 text-sm text-gray-300">
+          <input type="checkbox" checked={suspendedOnly} onChange={(e) => setSuspendedOnly(e.target.checked)} className="h-4 w-4 accent-[#0070f3]" />
+          Suspended only
+        </label>
+        <Button type="submit" disabled={actionId === 'people-search'} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+          {actionId === 'people-search' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+          Search
+        </Button>
+      </form>
+      <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="People action note for verification changes, revokes, suspensions, and restores" className="mb-5 min-h-[84px] bg-surface-elevated border-white/10 text-white" />
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        {users.map((person) => {
+          const display = person.display_name || person.name || person.email || person.id;
+          const suspended = Boolean(person.social_suspension?.active);
+          const verificationStatus = person.verification_status || 'unverified';
+          return (
+            <article key={person.id} className="rounded-xl border border-white/10 bg-black/20 p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-12 w-12 shrink-0 overflow-hidden rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+                  {person.social_profile?.profile_image_url ? (
+                    <img src={person.social_profile.profile_image_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center">{display.slice(0, 1).toUpperCase()}</div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-semibold text-white">{display}</p>
+                    {person.verified && <VerifiedBadge />}
+                    <StatusChip label={verificationStatus} tone={person.verified ? 'green' : verificationStatus === 'revoked' ? 'red' : 'neutral'} />
+                    {suspended && <StatusChip label="Social suspended" tone="red" />}
+                    {person.banned_at && <StatusChip label="Account banned" tone="red" />}
+                    {person.manual_review_status === 'active' && <StatusChip label="Manual review" tone="amber" />}
+                  </div>
+                  <p className="mt-1 truncate text-sm text-gray-400">{person.email}</p>
+                  <p className="mt-1 truncate text-xs text-gray-500">ID: {person.id}</p>
+                  {person.social_profile?.bio && <p className="mt-3 line-clamp-2 text-sm text-gray-300">{person.social_profile.bio}</p>}
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                <MiniStat label="Posts" value={person.counts?.posts || 0} />
+                <MiniStat label="Comments" value={person.counts?.comments || 0} />
+                <MiniStat label="Reports" value={person.counts?.reports || 0} />
+              </div>
+
+              {suspended && (
+                <div className="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-100">
+                  <p>{person.social_suspension.reason}</p>
+                  <p className="mt-1 text-xs text-red-200/70">{person.social_suspension.suspended_until ? `Until ${new Date(person.social_suspension.suspended_until).toLocaleString()}` : 'Permanent social suspension'}</p>
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <ActionButton loading={actionId === `person-verification-${person.id}-verified`} onClick={() => onVerify(person, 'verified')} icon={BadgeCheck} label="Verify" />
+                <ActionButton loading={actionId === `person-verification-${person.id}-revoked`} onClick={() => onVerify(person, 'revoked')} icon={EyeOff} label="Revoke Badge" />
+                <ActionButton loading={actionId === `person-eligibility-${person.id}-true`} onClick={() => onEligibility(person, true)} icon={ShieldCheck} label="Allow Apply" />
+                <ActionButton loading={actionId === `person-eligibility-${person.id}-false`} onClick={() => onEligibility(person, false)} icon={XCircle} label="Block Apply" />
+                <ActionButton loading={actionId === `person-restriction-${person.id}-suspend`} onClick={() => onRestriction(person, 'suspend')} icon={UserX} label="Suspend Social" />
+                <ActionButton loading={actionId === `person-restriction-${person.id}-clear`} onClick={() => onRestriction(person, 'clear')} icon={UserCheck} label="Restore Social" />
+              </div>
+            </article>
+          );
+        })}
+        {!users.length && <EmptyLine text="No social users found." />}
+      </div>
+    </section>
+  );
+}
+
+function StatusToolbar({ label, value, onChange, options, compact = false }) {
+  return (
+    <div className={`${compact ? 'mb-4' : ''} flex flex-col gap-2 rounded-lg border border-white/10 bg-black/20 p-3 sm:flex-row sm:items-center sm:justify-between`}>
+      <p className="text-xs uppercase tracking-[0.18em] text-gray-500">{label}</p>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="min-h-10 rounded-md border border-white/10 bg-surface-elevated px-3 text-sm text-white">
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function StatusChip({ label, tone = 'neutral' }) {
+  const classes = {
+    green: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
+    red: 'border-red-400/30 bg-red-400/10 text-red-200',
+    amber: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
+    neutral: 'border-white/10 bg-white/5 text-gray-300',
+  };
+  return <span className={`rounded-full border px-2 py-1 text-[11px] font-medium capitalize ${classes[tone] || classes.neutral}`}>{String(label || '').replace(/_/g, ' ')}</span>;
+}
+
+function MiniStat({ label, value }) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-black/30 px-3 py-2">
+      <p className="font-unbounded text-lg text-white">{value}</p>
+      <p className="mt-1 text-[10px] uppercase tracking-[0.14em] text-gray-500">{label}</p>
+    </div>
   );
 }
 

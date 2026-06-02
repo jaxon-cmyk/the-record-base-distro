@@ -19223,6 +19223,12 @@ class SocialProfileUpdate(BaseModel):
     youtube: Optional[str] = Field(default=None, max_length=1000)
 
 
+class SocialUserRestrictionUpdate(BaseModel):
+    action: str = Field(max_length=40)
+    duration_days: Optional[int] = None
+    reason: Optional[str] = Field(default=None, max_length=1500)
+
+
 class VerificationApplicationCreate(BaseModel):
     display_name: Optional[str] = Field(default=None, max_length=160)
     artist_id: Optional[str] = Field(default=None, max_length=120)
@@ -26489,6 +26495,38 @@ def user_is_verified(user: Optional[dict]) -> bool:
     return bool(user and (user.get("verification_status") or "").strip().lower() == "verified")
 
 
+def get_active_social_suspension(user: Optional[dict]) -> Optional[dict]:
+    if not user or not user.get("social_suspended_at"):
+        return None
+    suspended_until = user.get("social_suspended_until")
+    if suspended_until:
+        try:
+            until_dt = datetime.fromisoformat(suspended_until)
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            if until_dt <= datetime.now(timezone.utc):
+                return None
+        except ValueError:
+            pass
+    return {
+        "active": True,
+        "suspended_at": user.get("social_suspended_at"),
+        "suspended_until": suspended_until,
+        "reason": user.get("social_suspended_reason") or "Social access is suspended for this account.",
+        "permanent": not bool(suspended_until),
+    }
+
+
+def require_social_not_suspended(user: dict, action: str = "use social features") -> None:
+    suspension = get_active_social_suspension(user)
+    if not suspension:
+        return
+    detail = suspension["reason"]
+    if suspension.get("suspended_until"):
+        detail = f"{detail} Suspension ends at {suspension['suspended_until']}."
+    raise HTTPException(status_code=423, detail=f"Social access is suspended. You cannot {action}. {detail}")
+
+
 def serialize_social_author(user: Optional[dict], fallback: Optional[dict] = None) -> dict:
     source = fallback or {}
     return {
@@ -26512,6 +26550,48 @@ def serialize_social_profile(user: dict) -> dict:
         "instagram": user.get("social_instagram") or "",
         "tiktok": user.get("social_tiktok") or "",
         "youtube": user.get("social_youtube") or "",
+    })
+
+
+async def serialize_admin_social_user(user: dict) -> dict:
+    user_id = str(user.get("_id") or user.get("id") or "")
+    post_count = await db.social_posts.count_documents({"author_user_id": user_id})
+    comment_count = await db.social_comments.count_documents({"author_user_id": user_id})
+    report_count = await db.social_reports.count_documents({"reporter_user_id": user_id})
+    latest_application = await db.verification_applications.find_one(
+        {"user_id": user_id},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    return _json_safe_value({
+        "id": user_id,
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "artist_name": user.get("artist_name"),
+        "label_name": user.get("label_name"),
+        "display_name": get_social_display_name(user),
+        "social_profile": serialize_social_profile(user),
+        "verification_status": user.get("verification_status") or "unverified",
+        "verification_eligible_override": bool(user.get("verification_eligible_override")),
+        "verified": user_is_verified(user),
+        "social_suspension": get_active_social_suspension(user),
+        "social_suspended_at": user.get("social_suspended_at"),
+        "social_suspended_until": user.get("social_suspended_until"),
+        "social_suspended_reason": user.get("social_suspended_reason"),
+        "manual_review_status": user.get("manual_review_status"),
+        "banned_at": user.get("banned_at"),
+        "banned_until": user.get("banned_until"),
+        "banned_reason": user.get("banned_reason"),
+        "social_copyright_notice_count": int(user.get("social_copyright_notice_count") or 0),
+        "social_repeat_infringer_flag": bool(user.get("social_repeat_infringer_flag")),
+        "latest_verification_application": latest_application,
+        "counts": {
+            "posts": post_count,
+            "comments": comment_count,
+            "reports": report_count,
+        },
+        "created_at": user.get("created_at"),
+        "updated_at": user.get("updated_at"),
     })
 
 
@@ -26692,6 +26772,7 @@ async def get_my_social_profile(request: Request):
 async def update_my_social_profile(payload: SocialProfileUpdate, request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "update social profile")
+    require_social_not_suspended(user, "update your social profile")
 
     field_map = {
         "display_name": "social_display_name",
@@ -26737,6 +26818,7 @@ async def get_my_social_status(request: Request):
         "comments": comments,
         "appeals": appeals,
         "profile": serialize_social_profile(user),
+        "social_suspension": get_active_social_suspension(user),
         "verification": {
             "verified": user_is_verified(user),
             "status": user.get("verification_status") or "unverified",
@@ -26767,6 +26849,7 @@ async def create_social_post(payload: SocialPostCreate, request: Request):
     user = await get_current_user(request)
     require_non_viewer(user, "Viewer accounts cannot post")
     require_not_manual_review(user, "create social posts")
+    require_social_not_suspended(user, "create social posts")
     if not social_user_age_allowed(user):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
 
@@ -26835,6 +26918,7 @@ async def get_social_post(post_id: str):
 async def create_social_comment(post_id: str, payload: SocialCommentCreate, request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "comment on social posts")
+    require_social_not_suspended(user, "comment on social posts")
     if not social_user_age_allowed(user):
         raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
     post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
@@ -26870,6 +26954,7 @@ async def create_social_comment(post_id: str, payload: SocialCommentCreate, requ
 @api_router.post("/social/posts/{post_id}/like")
 async def like_social_post(post_id: str, request: Request):
     user = await get_current_user(request)
+    require_social_not_suspended(user, "like social posts")
     post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
@@ -27027,6 +27112,7 @@ async def create_social_dmca_notice(payload: SocialDmcaNoticeCreate, request: Re
 @api_router.post("/social/artists/{artist_id}/follow")
 async def follow_social_artist(artist_id: str, request: Request):
     user = await get_current_user(request)
+    require_social_not_suspended(user, "follow artists")
     artist = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
     if not artist:
         raise HTTPException(status_code=404, detail="Artist not found")
@@ -27067,6 +27153,7 @@ async def get_my_verification_status(request: Request):
 async def apply_for_verification(payload: VerificationApplicationCreate, request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "apply for verification")
+    require_social_not_suspended(user, "apply for verification")
     if not user_has_paid_verification_eligibility(user):
         raise HTTPException(status_code=403, detail="Blue badge verification is available to paid plans unless an admin enables eligibility.")
 
@@ -27351,6 +27438,92 @@ async def update_admin_social_dmca_notice(notice_id: str, payload: SocialDmcaRev
                     )
     await log_audit_event(actor_user=admin, action=f"social_dmca_{status}", subject=notice_id, note=note)
     return {"message": "Copyright notice updated"}
+
+
+@api_router.get("/admin/social/users")
+async def get_admin_social_users(
+    request: Request,
+    q: str = Query("", max_length=160),
+    limit: int = Query(25, ge=1, le=100),
+    suspended_only: bool = Query(False),
+):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+
+    query = {}
+    term = (q or "").strip()
+    if term:
+        if ObjectId.is_valid(term):
+            query = {"_id": ObjectId(term)}
+        else:
+            regex = {"$regex": re.escape(term), "$options": "i"}
+            query = {"$or": [
+                {"email": regex},
+                {"name": regex},
+                {"artist_name": regex},
+                {"label_name": regex},
+                {"social_display_name": regex},
+            ]}
+    if suspended_only:
+        suspension_query = {"social_suspended_at": {"$exists": True, "$ne": None}}
+        query = {"$and": [query, suspension_query]} if query else suspension_query
+
+    users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(limit)
+    return {"items": [await serialize_admin_social_user(user) for user in users]}
+
+
+@api_router.patch("/admin/social/users/{user_id}/restriction")
+async def update_admin_social_user_restriction(user_id: str, payload: SocialUserRestrictionUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.get("role") == "owner":
+        raise HTTPException(status_code=400, detail="Owner accounts cannot be suspended from social")
+
+    action = (payload.action or "").strip().lower()
+    now = datetime.now(timezone.utc)
+    if action in {"suspend", "social_suspend"}:
+        reason = note_required_for_action(payload.reason, "suspend social access")
+        duration_days = payload.duration_days
+        if duration_days is not None and duration_days <= 0:
+            raise HTTPException(status_code=400, detail="Suspension duration must be greater than zero")
+        suspended_until = (now + timedelta(days=duration_days)).isoformat() if duration_days is not None else None
+        update = {
+            "social_suspended_at": now.isoformat(),
+            "social_suspended_until": suspended_until,
+            "social_suspended_reason": reason,
+            "social_suspended_by": str(admin.get("_id") or ""),
+            "updated_at": now.isoformat(),
+        }
+        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update})
+        await log_audit_event(actor_user=admin, action="social_user_suspended", subject=user_id, note=reason)
+        updated = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+        return {"message": "Social access suspended", "user": await serialize_admin_social_user(updated)}
+
+    if action in {"clear", "unsuspend", "restore"}:
+        reason = (payload.reason or "").strip() or "Social suspension cleared."
+        await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": {
+                "social_suspended_at": None,
+                "social_suspended_until": None,
+                "social_suspended_reason": None,
+                "social_suspended_by": None,
+                "social_suspension_cleared_at": now.isoformat(),
+                "social_suspension_cleared_by": str(admin.get("_id") or ""),
+                "updated_at": now.isoformat(),
+            }},
+        )
+        await log_audit_event(actor_user=admin, action="social_user_unsuspended", subject=user_id, note=reason)
+        updated = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+        return {"message": "Social access restored", "user": await serialize_admin_social_user(updated)}
+
+    raise HTTPException(status_code=400, detail="Invalid social restriction action")
 
 
 @api_router.get("/admin/verification/applications")

@@ -896,6 +896,8 @@ export const adminAPI = {
   updateSocialAppeal: (id, data) => api.patch(`/admin/social/appeals/${id}`, data),
   getSocialDmcaNotices: (status = 'open') => api.get('/admin/social/dmca-notices', { params: { status } }),
   updateSocialDmcaNotice: (id, data) => api.patch(`/admin/social/dmca-notices/${id}`, data),
+  getSocialUsers: (params = {}) => api.get('/admin/social/users', { params }),
+  updateSocialUserRestriction: (id, data) => api.patch(`/admin/social/users/${id}/restriction`, data),
   getVerificationApplications: (status = 'pending') => api.get('/admin/verification/applications', { params: { status } }),
   reviewVerificationApplication: (id, data) => api.patch(`/admin/verification/applications/${id}`, data),
   updateVerificationEligibility: (id, data) => api.patch(`/admin/users/${id}/verification-eligibility`, data),

@@ -19,6 +19,7 @@ import {
   Link as LinkIcon,
   Loader2,
   Megaphone,
+  Pencil,
   PlusSquare,
   Search,
   Send,
@@ -152,6 +153,7 @@ export default function SocialFeed() {
   const updateSocialProfile = (field, value) => setSocialProfileForm((current) => ({ ...current, [field]: value }));
   const updateVerification = (field, value) => setVerificationForm((current) => ({ ...current, [field]: value }));
   const openReport = (post) => setReportDraft({ post, reason: reportReasons[0]?.id || 'other', details: '' });
+  const socialSuspension = myStatus?.social_suspension || null;
 
   const saveSocialProfile = async (event) => {
     event.preventDefault();
@@ -301,6 +303,16 @@ export default function SocialFeed() {
               </div>
             )}
 
+            {socialSuspension?.active && (
+              <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+                <p className="font-semibold text-red-50">Social access suspended</p>
+                <p className="mt-1 text-red-100/80">
+                  {socialSuspension.reason || 'This account cannot post, comment, like, follow, or edit its social profile right now.'}
+                  {socialSuspension.suspended_until ? ` Suspension ends ${new Date(socialSuspension.suspended_until).toLocaleString()}.` : ''}
+                </p>
+              </div>
+            )}
+
             {activeTab === 'feed' && (
               <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('upload')} />
             )}
@@ -313,6 +325,7 @@ export default function SocialFeed() {
                 liveReleases={liveReleases}
                 submittingPost={submittingPost}
                 submitPost={submitPost}
+                socialSuspension={socialSuspension}
               />
             )}
 
@@ -336,6 +349,7 @@ export default function SocialFeed() {
                 updateSocialProfile={updateSocialProfile}
                 savingProfile={savingProfile}
                 saveSocialProfile={saveSocialProfile}
+                socialSuspension={socialSuspension}
                 myStatus={myStatus}
                 profileStats={profileStats}
                 appealDraft={appealDraft}
@@ -588,7 +602,7 @@ function FeedView({ loading, posts, onLike, onReport, onUpload }) {
   );
 }
 
-function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost }) {
+function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost, socialSuspension }) {
   if (!user) {
     return (
       <CenteredPanel icon={PlusSquare} title="Log in to upload" body="Artist and label accounts can submit posts for admin review.">
@@ -610,26 +624,26 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
           </div>
         </div>
         <form onSubmit={submitPost} className="space-y-3">
-          <Textarea value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder="What are you sharing?" className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
-          <select value={postForm.release_id} onChange={(e) => updatePost('release_id', e.target.value)} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
+          <Textarea disabled={socialSuspension?.active} value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder="What are you sharing?" className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
+          <select disabled={socialSuspension?.active} value={postForm.release_id} onChange={(e) => updatePost('release_id', e.target.value)} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
             <option value="">Attach a recent release</option>
             {liveReleases.map((release) => (
               <option key={release.id} value={release.id}>{release.title}</option>
             ))}
           </select>
-          <Input value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image or video URL" className="bg-surface-elevated border-white/10 text-white" />
-          <Input value={postForm.link_url} onChange={(e) => updatePost('link_url', e.target.value)} placeholder="Smart link or external URL" className="bg-surface-elevated border-white/10 text-white" />
+          <Input disabled={socialSuspension?.active} value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image or video URL" className="bg-surface-elevated border-white/10 text-white" />
+          <Input disabled={socialSuspension?.active} value={postForm.link_url} onChange={(e) => updatePost('link_url', e.target.value)} placeholder="Smart link or external URL" className="bg-surface-elevated border-white/10 text-white" />
           <label className="flex items-center gap-2 text-sm text-gray-300">
-            <Checkbox checked={postForm.is_sponsored} onCheckedChange={(checked) => updatePost('is_sponsored', Boolean(checked))} />
+            <Checkbox disabled={socialSuspension?.active} checked={postForm.is_sponsored} onCheckedChange={(checked) => updatePost('is_sponsored', Boolean(checked))} />
             Paid or sponsored post
           </label>
           <p className="text-xs leading-5 text-gray-500">
             If this post has a paid, gifted, affiliate, brand, or partner connection, mark it sponsored and disclose that connection in your post text. See the <Link to="/sponsored-content-policy" className="text-[#66a8ff] hover:text-white">Sponsored Content Policy</Link>.
           </p>
           {postForm.is_sponsored && (
-            <Input value={postForm.sponsor_name} onChange={(e) => updatePost('sponsor_name', e.target.value)} placeholder="Sponsor or brand name" className="bg-surface-elevated border-white/10 text-white" />
+            <Input disabled={socialSuspension?.active} value={postForm.sponsor_name} onChange={(e) => updatePost('sponsor_name', e.target.value)} placeholder="Sponsor or brand name" className="bg-surface-elevated border-white/10 text-white" />
           )}
-          <Button type="submit" disabled={submittingPost} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+          <Button type="submit" disabled={submittingPost || socialSuspension?.active} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
             {submittingPost ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
             Submit For Review
           </Button>
@@ -693,6 +707,7 @@ function ProfileView({
   updateSocialProfile,
   savingProfile,
   saveSocialProfile,
+  socialSuspension,
   myStatus,
   profileStats,
   appealDraft,
@@ -739,10 +754,16 @@ function ProfileView({
                 <p className="text-sm text-gray-400">{socialProfile?.bio || user.email}</p>
               </div>
             </div>
-            <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-              <PlusSquare className="mr-2 h-4 w-4" />
-              Upload
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <a href="#social-profile-editor" className="inline-flex h-10 items-center justify-center rounded-md border border-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/5">
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit Profile
+              </a>
+              <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                <PlusSquare className="mr-2 h-4 w-4" />
+                Upload
+              </Button>
+            </div>
           </div>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <ProfileStat label="Posts" value={profileStats.posts} />
@@ -753,17 +774,15 @@ function ProfileView({
         </div>
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
-        <section className="space-y-6">
-          <ProfileEditor
-            form={socialProfileForm}
-            updateField={updateSocialProfile}
-            saving={savingProfile}
-            onSubmit={saveSocialProfile}
-          />
-          <AppealPanel myStatus={myStatus} appealDraft={appealDraft} setAppealDraft={setAppealDraft} submitAppeal={submitAppeal} />
-        </section>
+      <ProfileEditor
+        form={socialProfileForm}
+        updateField={updateSocialProfile}
+        saving={savingProfile}
+        onSubmit={saveSocialProfile}
+        disabled={socialSuspension?.active}
+      />
 
+      <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
         <section className="rounded-2xl border border-white/10 bg-surface p-5">
           <div className="mb-4 flex items-center gap-3">
             <Grid3X3 className="h-5 w-5 text-[#66a8ff]" />
@@ -782,45 +801,57 @@ function ProfileView({
             {!(myStatus?.posts || []).length && <EmptyLine text="No posts submitted yet." />}
           </div>
         </section>
+
+        <AppealPanel myStatus={myStatus} appealDraft={appealDraft} setAppealDraft={setAppealDraft} submitAppeal={submitAppeal} />
       </div>
     </main>
   );
 }
 
-function ProfileEditor({ form, updateField, saving, onSubmit }) {
+function ProfileEditor({ form, updateField, saving, onSubmit, disabled = false }) {
   return (
-    <section className="rounded-2xl border border-white/10 bg-surface p-5">
-      <div className="mb-4 flex items-center gap-3">
-        <Camera className="h-5 w-5 text-[#66a8ff]" />
-        <h3 className="font-unbounded text-lg text-white">Edit profile</h3>
-      </div>
-      <form onSubmit={onSubmit} className="space-y-3">
-        <Input value={form.display_name} onChange={(e) => updateField('display_name', e.target.value)} placeholder="Display name" className="bg-surface-elevated border-white/10 text-white" />
-        <Textarea value={form.bio} onChange={(e) => updateField('bio', e.target.value)} placeholder="Bio" className="min-h-[90px] bg-surface-elevated border-white/10 text-white" />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <IconInput icon={Camera} value={form.profile_image_url} onChange={(value) => updateField('profile_image_url', value)} placeholder="Profile picture URL" />
-          <IconInput icon={ImageIcon} value={form.banner_image_url} onChange={(value) => updateField('banner_image_url', value)} placeholder="Banner image URL" />
+    <section id="social-profile-editor" className="scroll-mt-24 rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <Camera className="h-5 w-5 text-[#66a8ff]" />
+          <h3 className="font-unbounded text-lg text-white">Edit profile</h3>
         </div>
-        <IconInput icon={LinkIcon} value={form.website} onChange={(value) => updateField('website', value)} placeholder="Website" />
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Input value={form.instagram} onChange={(e) => updateField('instagram', e.target.value)} placeholder="Instagram URL" className="bg-surface-elevated border-white/10 text-white" />
-          <Input value={form.tiktok} onChange={(e) => updateField('tiktok', e.target.value)} placeholder="TikTok URL" className="bg-surface-elevated border-white/10 text-white" />
-          <Input value={form.youtube} onChange={(e) => updateField('youtube', e.target.value)} placeholder="YouTube URL" className="bg-surface-elevated border-white/10 text-white" />
-        </div>
-        <Button type="submit" disabled={saving} className="w-full bg-white text-black hover:bg-gray-200">
-          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Camera className="mr-2 h-4 w-4" />}
+        <Button type="submit" form="social-profile-form" disabled={saving || disabled} className="hidden bg-white text-black hover:bg-gray-200 sm:inline-flex">
+          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pencil className="mr-2 h-4 w-4" />}
           Save Profile
         </Button>
+      </div>
+      <form id="social-profile-form" onSubmit={onSubmit} className="grid gap-4 lg:grid-cols-[1fr_1fr]">
+        <div className="space-y-3">
+          <Input disabled={disabled} value={form.display_name} onChange={(e) => updateField('display_name', e.target.value)} placeholder="Display name" className="bg-surface-elevated border-white/10 text-white" />
+          <Textarea disabled={disabled} value={form.bio} onChange={(e) => updateField('bio', e.target.value)} placeholder="Bio" className="min-h-[132px] bg-surface-elevated border-white/10 text-white" />
+        </div>
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <IconInput disabled={disabled} icon={Camera} value={form.profile_image_url} onChange={(value) => updateField('profile_image_url', value)} placeholder="Profile picture URL" />
+            <IconInput disabled={disabled} icon={ImageIcon} value={form.banner_image_url} onChange={(value) => updateField('banner_image_url', value)} placeholder="Banner image URL" />
+          </div>
+          <IconInput disabled={disabled} icon={LinkIcon} value={form.website} onChange={(value) => updateField('website', value)} placeholder="Website" />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input disabled={disabled} value={form.instagram} onChange={(e) => updateField('instagram', e.target.value)} placeholder="Instagram URL" className="bg-surface-elevated border-white/10 text-white" />
+            <Input disabled={disabled} value={form.tiktok} onChange={(e) => updateField('tiktok', e.target.value)} placeholder="TikTok URL" className="bg-surface-elevated border-white/10 text-white" />
+            <Input disabled={disabled} value={form.youtube} onChange={(e) => updateField('youtube', e.target.value)} placeholder="YouTube URL" className="bg-surface-elevated border-white/10 text-white" />
+          </div>
+          <Button type="submit" disabled={saving || disabled} className="w-full bg-white text-black hover:bg-gray-200 sm:hidden">
+            {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pencil className="mr-2 h-4 w-4" />}
+            Save Profile
+          </Button>
+        </div>
       </form>
     </section>
   );
 }
 
-function IconInput({ icon: Icon, value, onChange, placeholder }) {
+function IconInput({ icon: Icon, value, onChange, placeholder, disabled = false }) {
   return (
     <div className="relative">
       <Icon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
-      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="bg-surface-elevated border-white/10 pl-9 text-white" />
+      <Input disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="bg-surface-elevated border-white/10 pl-9 text-white" />
     </div>
   );
 }

@@ -152,6 +152,8 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
         "/api/admin/social/appeals/{appeal_id}": {"PATCH"},
         "/api/admin/social/dmca-notices": {"GET"},
         "/api/admin/social/dmca-notices/{notice_id}": {"PATCH"},
+        "/api/admin/social/users": {"GET"},
+        "/api/admin/social/users/{user_id}/restriction": {"PATCH"},
         "/api/admin/verification/applications": {"GET"},
         "/api/admin/verification/applications/{application_id}": {"PATCH"},
         "/api/admin/users/{user_id}/verification-eligibility": {"PATCH"},
