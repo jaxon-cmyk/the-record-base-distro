@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Layout } from '../components/Layout';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { socialAPI, verificationAPI, releasesAPI } from '../lib/api';
@@ -14,6 +13,7 @@ import {
   Bell,
   Compass,
   Grid3X3,
+  Home,
   Loader2,
   Megaphone,
   PlusSquare,
@@ -224,102 +224,68 @@ export default function SocialFeed() {
   };
 
   return (
-    <Layout>
-      <div className="min-h-[calc(100vh-80px)] bg-[#050505]">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-          <header className="mb-5 flex flex-col gap-4 border-b border-white/10 pb-5 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]">
-                <Sparkles className="h-6 w-6 text-white" />
+    <div className="min-h-screen bg-[#050505] text-white">
+      <SocialStandaloneHeader user={user} />
+      <div className="min-h-[calc(100vh-72px)]">
+        <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 pb-24 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:px-8 xl:grid-cols-[220px_minmax(0,1fr)_290px]">
+          <SocialSidebar activeTab={activeTab} setActiveTab={setActiveTab} user={user} onRefresh={load} />
+
+          <main className="min-w-0">
+            {(message || error) && (
+              <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'}`}>
+                {error || message}
               </div>
-              <div>
-                <h1 className="font-unbounded text-2xl text-white">TRB Social</h1>
-                <p className="text-sm text-gray-400">Music posts, artist profiles, and release updates.</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" onClick={load} className="text-gray-300 hover:text-white">
-                <Bell className="mr-2 h-4 w-4" />
-                Refresh
-              </Button>
-              {!user && (
-                <Link to="/login">
-                  <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
-                </Link>
-              )}
-            </div>
-          </header>
+            )}
 
-          <nav className="sticky top-0 z-20 -mx-4 mb-6 border-b border-white/10 bg-[#050505]/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border sm:bg-surface/80">
-            <div className="grid grid-cols-4 gap-2">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setActiveTab(tab.key)}
-                    className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-2 text-sm font-medium transition-colors ${active ? 'bg-[#0070f3] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
+            {activeTab === 'feed' && (
+              <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('upload')} />
+            )}
 
-          {(message || error) && (
-            <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'}`}>
-              {error || message}
-            </div>
-          )}
+            {activeTab === 'upload' && (
+              <UploadView
+                user={user}
+                postForm={postForm}
+                updatePost={updatePost}
+                liveReleases={liveReleases}
+                submittingPost={submittingPost}
+                submitPost={submitPost}
+              />
+            )}
 
-          {activeTab === 'feed' && (
-            <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('upload')} />
-          )}
+            {activeTab === 'search' && (
+              <SearchView
+                searchTerm={searchTerm}
+                setSearchTerm={setSearchTerm}
+                runSearch={runSearch}
+                searching={searching}
+                results={searchResults}
+                onLike={likePost}
+                onReport={openReport}
+              />
+            )}
 
-          {activeTab === 'upload' && (
-            <UploadView
-              user={user}
-              postForm={postForm}
-              updatePost={updatePost}
-              liveReleases={liveReleases}
-              submittingPost={submittingPost}
-              submitPost={submitPost}
-            />
-          )}
+            {activeTab === 'profile' && (
+              <ProfileView
+                user={user}
+                myStatus={myStatus}
+                profileStats={profileStats}
+                verification={verification}
+                verificationForm={verificationForm}
+                updateVerification={updateVerification}
+                submittingVerification={submittingVerification}
+                submitVerification={submitVerification}
+                appealDraft={appealDraft}
+                setAppealDraft={setAppealDraft}
+                submitAppeal={submitAppeal}
+                onUpload={() => setActiveTab('upload')}
+              />
+            )}
+          </main>
 
-          {activeTab === 'search' && (
-            <SearchView
-              searchTerm={searchTerm}
-              setSearchTerm={setSearchTerm}
-              runSearch={runSearch}
-              searching={searching}
-              results={searchResults}
-              onLike={likePost}
-              onReport={openReport}
-            />
-          )}
-
-          {activeTab === 'profile' && (
-            <ProfileView
-              user={user}
-              myStatus={myStatus}
-              profileStats={profileStats}
-              verification={verification}
-              verificationForm={verificationForm}
-              updateVerification={updateVerification}
-              submittingVerification={submittingVerification}
-              submitVerification={submitVerification}
-              appealDraft={appealDraft}
-              setAppealDraft={setAppealDraft}
-              submitAppeal={submitAppeal}
-              onUpload={() => setActiveTab('upload')}
-            />
-          )}
+          <SocialRightRail user={user} profileStats={profileStats} verification={verification} onUpload={() => setActiveTab('upload')} />
         </div>
+
+        <SocialMobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
 
         {reportDraft.post && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
@@ -339,7 +305,173 @@ export default function SocialFeed() {
           </div>
         )}
       </div>
-    </Layout>
+    </div>
+  );
+}
+
+function SocialStandaloneHeader({ user }) {
+  return (
+    <header className="sticky top-0 z-30 border-b border-white/10 bg-[#050505]/95 backdrop-blur">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+        <Link to="/social" className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0070f3]">
+            <Sparkles className="h-5 w-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate font-unbounded text-lg text-white">TRB Social</p>
+            <p className="hidden text-xs text-gray-500 sm:block">The Record Base social network</p>
+          </div>
+        </Link>
+        <div className="flex items-center gap-2">
+          <Link to="/dashboard">
+            <Button type="button" variant="ghost" className="text-gray-300 hover:text-white">
+              <Home className="mr-2 h-4 w-4" />
+              <span className="hidden sm:inline">Dashboard</span>
+            </Button>
+          </Link>
+          {user ? (
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+              {(user.name || user.artist_name || user.email || 'U').slice(0, 1).toUpperCase()}
+            </div>
+          ) : (
+            <Link to="/login">
+              <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
+            </Link>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function SocialSidebar({ activeTab, setActiveTab, user, onRefresh }) {
+  return (
+    <aside className="hidden lg:block">
+      <div className="sticky top-24 space-y-5">
+        <div className="rounded-2xl border border-white/10 bg-surface p-3">
+          <nav className="space-y-1">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition-colors ${active ? 'bg-[#0070f3] text-white' : 'text-gray-300 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <Icon className="h-5 w-5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-surface p-4">
+          <p className="text-xs uppercase tracking-[0.22em] text-gray-500">Account</p>
+          {user ? (
+            <div className="mt-3 flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+                {(user.name || user.artist_name || user.email || 'U').slice(0, 1).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-white">{user.name || user.artist_name || user.email}</p>
+                <p className="truncate text-xs text-gray-500">{user.email}</p>
+              </div>
+            </div>
+          ) : (
+            <Link to="/login">
+              <Button className="mt-3 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
+            </Link>
+          )}
+          <Button type="button" variant="outline" onClick={onRefresh} className="mt-4 w-full border-white/10 text-white hover:bg-white/5">
+            <Bell className="mr-2 h-4 w-4" />
+            Refresh
+          </Button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function SocialRightRail({ user, profileStats, verification, onUpload }) {
+  return (
+    <aside className="hidden xl:block">
+      <div className="sticky top-24 space-y-4">
+        <section className="rounded-2xl border border-white/10 bg-surface p-5">
+          <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Now on TRB</p>
+          <h2 className="mt-2 font-unbounded text-lg text-white">Music-first social</h2>
+          <p className="mt-2 text-sm leading-6 text-gray-400">Share new songs, smart links, videos, and artist updates. Posts appear after moderation review.</p>
+          <Button type="button" onClick={onUpload} className="mt-4 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+            <PlusSquare className="mr-2 h-4 w-4" />
+            Upload Post
+          </Button>
+        </section>
+
+        <section className="rounded-2xl border border-white/10 bg-surface p-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+              {(user?.name || user?.artist_name || user?.email || 'U').slice(0, 1).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="truncate font-semibold text-white">{user?.name || user?.artist_name || 'Your profile'}</p>
+                {(verification?.verified || user?.verified) && <VerifiedBadge />}
+              </div>
+              <p className="truncate text-xs text-gray-500">{user?.email || 'Log in to interact'}</p>
+            </div>
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <RailStat label="Posts" value={profileStats.posts} />
+            <RailStat label="Pending" value={profileStats.pending} />
+            <RailStat label="Appeals" value={profileStats.appeals} />
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-white/10 bg-surface p-5">
+          <p className="text-xs uppercase tracking-[0.22em] text-gray-500">Community</p>
+          <div className="mt-3 space-y-3 text-sm leading-6 text-gray-400">
+            <p>No DMs in v1.</p>
+            <p>All posts and comments require admin approval.</p>
+            <Link to="/community-guidelines" className="block text-[#66a8ff] hover:text-white">Community Guidelines</Link>
+          </div>
+        </section>
+      </div>
+    </aside>
+  );
+}
+
+function SocialMobileNav({ activeTab, setActiveTab }) {
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#050505]/95 px-3 py-2 backdrop-blur lg:hidden">
+      <div className="grid grid-cols-4 gap-1">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium transition-colors ${active ? 'bg-[#0070f3] text-white' : 'text-gray-500 hover:text-white'}`}
+            >
+              <Icon className="h-5 w-5" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+}
+
+function RailStat({ label, value }) {
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/20 px-2 py-3">
+      <p className="font-unbounded text-lg text-white">{value}</p>
+      <p className="mt-1 text-[10px] uppercase tracking-[0.14em] text-gray-500">{label}</p>
+    </div>
   );
 }
 

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Layout } from '../components/Layout';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { socialAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
-import { ArrowLeft, Loader2, Send } from 'lucide-react';
+import { ArrowLeft, Home, Loader2, Send, Sparkles } from 'lucide-react';
 
 export default function SocialPost() {
   const { postId } = useParams();
@@ -90,11 +89,27 @@ export default function SocialPost() {
   };
 
   return (
-    <Layout>
+    <div className="min-h-screen bg-[#050505] text-white">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#050505]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+          <Link to="/social" className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0070f3]">
+              <Sparkles className="h-5 w-5 text-white" />
+            </div>
+            <span className="font-unbounded text-lg text-white">TRB Social</span>
+          </Link>
+          <Link to="/dashboard">
+            <Button type="button" variant="ghost" className="text-gray-300 hover:text-white">
+              <Home className="mr-2 h-4 w-4" />
+              <span className="hidden sm:inline">Dashboard</span>
+            </Button>
+          </Link>
+        </div>
+      </header>
       <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
         <Link to="/social" className="mb-6 inline-flex items-center text-sm text-[#66a8ff] hover:text-white">
           <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to feed
+          Back to Social
         </Link>
 
         {(message || error) && (
@@ -167,6 +182,6 @@ export default function SocialPost() {
           </div>
         )}
       </div>
-    </Layout>
+    </div>
   );
 }
