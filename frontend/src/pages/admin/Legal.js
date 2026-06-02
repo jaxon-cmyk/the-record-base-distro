@@ -19,6 +19,9 @@ const pageMeta = {
   terms: { label: 'Terms of Service', path: '/terms' },
   copyright: { label: 'Copyright Policy', path: '/copyright-policy' },
   dmca: { label: 'DMCA Policy', path: '/dmca' },
+  community: { label: 'Community Guidelines', path: '/community-guidelines' },
+  'verification-policy': { label: 'Verification Policy', path: '/verification-policy' },
+  'sponsored-content': { label: 'Sponsored Content Policy', path: '/sponsored-content-policy' },
   trust: { label: 'Trust & Safety', path: '/trust' },
 };
 

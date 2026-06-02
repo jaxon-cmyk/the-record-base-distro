@@ -43,6 +43,8 @@ const AGREEMENT_ALLOWLIST = [
   '/public/ourdesigns',
   '/public/legal-pages',
   '/public/artist-awards',
+  '/social/report-reasons',
+  '/social/dmca-notices',
 ];
 
 function getCachedAuthUser() {
@@ -150,6 +152,28 @@ export const userAPI = {
   acceptAgreement: () => api.post('/user/accept-agreement'),
   getAccountStanding: () => api.get('/account/standing'),
   createRightsAppeal: (data) => api.post('/account/rights-appeals', data),
+};
+
+export const socialAPI = {
+  getFeed: (params = {}) => api.get('/social/feed', { params }),
+  getReportReasons: () => api.get('/social/report-reasons'),
+  getMyStatus: () => api.get('/social/me/status'),
+  exportMine: () => api.get('/social/me/export'),
+  createPost: (data) => api.post('/social/posts', data),
+  getPost: (id) => api.get(`/social/posts/${id}`),
+  createComment: (id, data) => api.post(`/social/posts/${id}/comments`, data),
+  likePost: (id) => api.post(`/social/posts/${id}/like`),
+  unlikePost: (id) => api.delete(`/social/posts/${id}/like`),
+  reportPost: (id, data) => api.post(`/social/posts/${id}/report`, data),
+  createAppeal: (data) => api.post('/social/appeals', data),
+  createDmcaNotice: (data) => api.post('/social/dmca-notices', data),
+  followArtist: (id) => api.post(`/social/artists/${id}/follow`),
+  unfollowArtist: (id) => api.delete(`/social/artists/${id}/follow`),
+};
+
+export const verificationAPI = {
+  getMine: () => api.get('/verification/me'),
+  apply: (data) => api.post('/verification/apply', data),
 };
 
 export const complianceAPI = {
@@ -860,6 +884,19 @@ export const adminAPI = {
   updateSiteAnnouncement: (data) => api.patch('/admin/site-announcement', data),
   getSiteUpdateNotice: () => api.get('/admin/site-update-notice'),
   updateSiteUpdateNotice: (data) => api.patch('/admin/site-update-notice', data),
+  getSocialModerationQueue: (status = 'pending_review', params = {}) => api.get('/admin/social/moderation-queue', { params: { status, ...params } }),
+  reviewSocialPost: (id, data) => api.patch(`/admin/social/posts/${id}/review`, data),
+  reviewSocialComment: (id, data) => api.patch(`/admin/social/comments/${id}/review`, data),
+  getSocialReports: (status = 'open') => api.get('/admin/social/reports', { params: { status } }),
+  updateSocialReport: (id, data) => api.patch(`/admin/social/reports/${id}`, data),
+  getSocialAppeals: (status = 'pending') => api.get('/admin/social/appeals', { params: { status } }),
+  updateSocialAppeal: (id, data) => api.patch(`/admin/social/appeals/${id}`, data),
+  getSocialDmcaNotices: (status = 'open') => api.get('/admin/social/dmca-notices', { params: { status } }),
+  updateSocialDmcaNotice: (id, data) => api.patch(`/admin/social/dmca-notices/${id}`, data),
+  getVerificationApplications: (status = 'pending') => api.get('/admin/verification/applications', { params: { status } }),
+  reviewVerificationApplication: (id, data) => api.patch(`/admin/verification/applications/${id}`, data),
+  updateVerificationEligibility: (id, data) => api.patch(`/admin/users/${id}/verification-eligibility`, data),
+  updateVerificationStatus: (id, data) => api.patch(`/admin/users/${id}/verification-status`, data),
   updateUser: (id, data) => api.patch(`/admin/users/${id}`, data),
   banUser: (id, data) => api.post(`/admin/users/${id}/ban`, data),
   initiateManualReview: (id, data) => api.post(`/admin/users/${id}/manual-review`, data),

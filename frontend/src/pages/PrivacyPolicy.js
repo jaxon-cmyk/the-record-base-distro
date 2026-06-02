@@ -28,6 +28,10 @@ const defaultPage = {
       body: complianceUseBody,
     },
     {
+      title: 'Social feed and verification data',
+      body: 'If you use TRB Feed, we process posts, comments, likes, follows, reports, appeals, DMCA notices, moderation decisions, verification applications, badge status, sponsor disclosures, and related audit notes to run social features, protect users, review public content, and enforce platform policies. Public approved posts, comments, artist names, release links, and verified badge status may be visible to visitors.',
+    },
+    {
       title: 'Sharing',
       body: 'We do not sell personal information. We may share data with trusted service providers or when required to operate the platform, fulfill requests, or comply with law.',
     },

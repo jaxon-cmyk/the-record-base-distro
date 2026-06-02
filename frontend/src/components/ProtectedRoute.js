@@ -120,6 +120,7 @@ export const adminPanelRoles = {
   artistAwards: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cro', 'admin'],
   affiliates: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
   news: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
+  social: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'],
   roadmap: ['owner', 'coo', 'cmo', 'aceo', 'acoo', 'admin'],
   legal: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin'],
   demoAccounts: ['owner', 'coo', 'cao', 'aceo', 'acoo', 'admin', 'cmo'],

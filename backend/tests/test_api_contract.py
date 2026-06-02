@@ -123,6 +123,48 @@ def test_developer_v1_routes_are_exposed_in_openapi():
     assert not missing, f"Developer v1 routes missing from OpenAPI: {missing}"
 
 
+def test_social_and_verification_routes_are_exposed_in_openapi():
+    spec = server.app.openapi()
+    paths = spec.get("paths", {})
+    expected = {
+        "/api/social/feed": {"GET"},
+        "/api/social/report-reasons": {"GET"},
+        "/api/social/me/status": {"GET"},
+        "/api/social/me/export": {"GET"},
+        "/api/social/posts": {"POST"},
+        "/api/social/posts/{post_id}": {"GET"},
+        "/api/social/posts/{post_id}/comments": {"POST"},
+        "/api/social/posts/{post_id}/like": {"POST", "DELETE"},
+        "/api/social/posts/{post_id}/report": {"POST"},
+        "/api/social/appeals": {"POST"},
+        "/api/social/dmca-notices": {"POST"},
+        "/api/social/artists/{artist_id}/follow": {"POST", "DELETE"},
+        "/api/verification/me": {"GET"},
+        "/api/verification/apply": {"POST"},
+        "/api/admin/social/moderation-queue": {"GET"},
+        "/api/admin/social/posts/{post_id}/review": {"PATCH"},
+        "/api/admin/social/comments/{comment_id}/review": {"PATCH"},
+        "/api/admin/social/reports": {"GET"},
+        "/api/admin/social/reports/{report_id}": {"PATCH"},
+        "/api/admin/social/appeals": {"GET"},
+        "/api/admin/social/appeals/{appeal_id}": {"PATCH"},
+        "/api/admin/social/dmca-notices": {"GET"},
+        "/api/admin/social/dmca-notices/{notice_id}": {"PATCH"},
+        "/api/admin/verification/applications": {"GET"},
+        "/api/admin/verification/applications/{application_id}": {"PATCH"},
+        "/api/admin/users/{user_id}/verification-eligibility": {"PATCH"},
+        "/api/admin/users/{user_id}/verification-status": {"PATCH"},
+    }
+
+    missing = []
+    for path, methods in expected.items():
+      available = {method.upper() for method in paths.get(path, {}).keys()}
+      if not methods.issubset(available):
+          missing.append((path, sorted(methods - available)))
+
+    assert not missing, f"Social routes missing from OpenAPI: {missing}"
+
+
 def test_developer_api_scopes_cover_documented_v1_surface():
     expected_scopes = {
         "account:read",

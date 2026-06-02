@@ -33,8 +33,8 @@ export function AnnouncementBanner() {
       try {
         const { data } = await publicAPI.getSiteAnnouncement();
         setBanner(data);
-      } catch (err) {
-        console.error('Failed to load announcement banner:', err);
+      } catch (_err) {
+        setBanner(null);
       } finally {
         setLoading(false);
       }

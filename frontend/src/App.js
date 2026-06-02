@@ -23,6 +23,8 @@ import TakedownPage from "./pages/Takedown";
 import SmartLinkPage from "./pages/SmartLink";
 import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
+import SocialFeed from "./pages/SocialFeed";
+import SocialPost from "./pages/SocialPost";
 import AwardDisplay from "./pages/AwardDisplay";
 import AwardWall from "./pages/AwardWall";
 const Careers = lazy(() => import("./pages/Careers"));
@@ -34,6 +36,10 @@ import PrivacyPolicy from "./pages/PrivacyPolicy";
 import TermsOfService from "./pages/TermsOfService";
 import CopyrightPolicy from "./pages/CopyrightPolicy";
 import DMCA from "./pages/DMCA";
+import DmcaNotice from "./pages/DmcaNotice";
+import CommunityGuidelines from "./pages/CommunityGuidelines";
+import VerificationPolicy from "./pages/VerificationPolicy";
+import SponsoredContentPolicy from "./pages/SponsoredContentPolicy";
 import TrustSafety from "./pages/TrustSafety";
 import Maintenance from "./pages/Maintenance";
 import ProductSuite from "./pages/ProductSuite";
@@ -142,6 +148,7 @@ import AdminAcrCloudScanner from "./pages/admin/AcrCloudScanner";
 import AdminNeedsAttention from "./pages/admin/NeedsAttention";
 const AdminArtistAwards = lazy(() => import("./pages/admin/ArtistAwards"));
 import AdminAwardWall from "./pages/admin/AwardWall";
+import AdminSocial from "./pages/admin/Social";
 
 const NOINDEX_EXACT_PATHS = new Set([
   '/login',
@@ -492,10 +499,17 @@ function App() {
           <Route path="/terms-of-service" element={<TermsOfService />} />
           <Route path="/terms" element={<Navigate to="/terms-of-service" replace />} />
           <Route path="/dmca" element={<DMCA />} />
+          <Route path="/dmca-notice" element={<DmcaNotice />} />
           <Route path="/trust" element={<TrustSafety />} />
           <Route path="/copyright-policy" element={<CopyrightPolicy />} />
+          <Route path="/community-guidelines" element={<CommunityGuidelines />} />
+          <Route path="/verification-policy" element={<VerificationPolicy />} />
+          <Route path="/sponsored-content-policy" element={<SponsoredContentPolicy />} />
           <Route path="/s/:releaseId" element={<SmartLinkPage />} />
           <Route path="/pre-save/:releaseId" element={<PreSavePage />} />
+          <Route path="/social" element={<SocialFeed />} />
+          <Route path="/feed" element={<Navigate to="/social" replace />} />
+          <Route path="/social/posts/:postId" element={<SocialPost />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
           <Route path="/award/:awardId" element={<AwardDisplay />} />
           <Route path="/awards/wall" element={<AwardWall />} />
@@ -852,6 +866,11 @@ function App() {
           <Route path="/admin/news" element={
             <AdminRoute requiredRoles={adminPanelRoles.news}>
               <AdminNews />
+            </AdminRoute>
+          } />
+          <Route path="/admin/social" element={
+            <AdminRoute requiredRoles={adminPanelRoles.social}>
+              <AdminSocial />
             </AdminRoute>
           } />
           <Route path="/admin/added-updates" element={

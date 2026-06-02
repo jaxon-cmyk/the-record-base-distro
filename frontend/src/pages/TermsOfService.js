@@ -66,6 +66,18 @@ const defaultPage = {
       body: copyrightedUploadTermsBody,
     },
     {
+      title: 'TRB Feed, Comments, and Community Rules',
+      body: 'TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Public posts and comments may require moderation approval before publication. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party\'s rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.',
+    },
+    {
+      title: 'Paid or Sponsored Posts',
+      body: 'If a post includes a paid endorsement, sponsored placement, brand partnership, affiliate promotion, gifted product, or other material connection, you must mark it as sponsored and include a clear disclosure in the post. Platform labels do not replace your responsibility to make truthful and clear disclosures.',
+    },
+    {
+      title: 'Blue Badge Verification',
+      body: 'A blue badge means The Record Base has reviewed and verified the account or artist identity according to our internal process. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.',
+    },
+    {
       title: 'Term and Termination',
       body: 'This Agreement is effective until terminated by either party. You may delete your music at any time; however, metadata may remain in store caches for a period after removal. Upon termination for breach, we will notify all stores to remove your catalog immediately.',
     },

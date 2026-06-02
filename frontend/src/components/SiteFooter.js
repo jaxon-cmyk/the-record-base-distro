@@ -70,8 +70,12 @@ export function SiteFooter() {
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Legal</p>
             <div className="flex flex-col gap-2">
               <Link to="/dmca" className="text-gray-400 transition-colors hover:text-white">DMCA Policy</Link>
+              <Link to="/dmca-notice" className="text-gray-400 transition-colors hover:text-white">Copyright Notice Form</Link>
               <Link to="/terms" className="text-gray-400 transition-colors hover:text-white">Terms of Service</Link>
               <Link to="/privacy" className="text-gray-400 transition-colors hover:text-white">Privacy Policy</Link>
+              <Link to="/community-guidelines" className="text-gray-400 transition-colors hover:text-white">Community Guidelines</Link>
+              <Link to="/verification-policy" className="text-gray-400 transition-colors hover:text-white">Verification Policy</Link>
+              <Link to="/sponsored-content-policy" className="text-gray-400 transition-colors hover:text-white">Sponsored Content Policy</Link>
               <Link to="/trust" className="text-gray-400 transition-colors hover:text-white">Trust & Safety</Link>
             </div>
             <div className="pt-2 text-xs text-gray-500">

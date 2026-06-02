@@ -2669,7 +2669,7 @@ PRIVACY_COMPLIANCE_USE_BODY = (
     "and notify you when our policies or your account status changes."
 )
 
-LEGAL_PAGE_ORDER = ["privacy", "terms", "copyright", "dmca", "trust"]
+LEGAL_PAGE_ORDER = ["privacy", "terms", "copyright", "dmca", "community", "verification-policy", "sponsored-content", "trust"]
 
 LEGAL_PAGE_DEFAULTS = {
     "privacy": {
@@ -2696,6 +2696,10 @@ LEGAL_PAGE_DEFAULTS = {
             {
                 "title": "Compliance, fraud, and rights enforcement",
                 "body": PRIVACY_COMPLIANCE_USE_BODY,
+            },
+            {
+                "title": "Social feed and verification data",
+                "body": "If you use TRB Feed, we process posts, comments, likes, follows, reports, review decisions, verification applications, badge status, sponsor disclosures, and related audit notes to run the social features, protect users, review public content, and enforce platform policies. Public approved posts, comments, artist names, release links, and verified badge status may be visible to visitors.",
             },
             {
                 "title": "Sharing",
@@ -2761,6 +2765,18 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": COPYRIGHT_STRIKE_TERMS_BODY,
             },
             {
+                "title": "TRB Feed, Comments, and Community Rules",
+                "body": "TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Public posts and comments may require moderation approval before publication. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
+            },
+            {
+                "title": "Paid or Sponsored Posts",
+                "body": "If a post includes a paid endorsement, sponsored placement, brand partnership, affiliate promotion, gifted product, or other material connection, you must mark it as sponsored and include a clear disclosure in the post. Platform labels do not replace your responsibility to make truthful and clear disclosures.",
+            },
+            {
+                "title": "Blue Badge Verification",
+                "body": "A blue badge means The Record Base has reviewed and verified the account or artist identity according to our internal process. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
+            },
+            {
                 "title": "Term and Termination",
                 "body": "This Agreement is effective until terminated by either party. You may delete your music at any time; however, metadata may remain in store caches for a period after removal. Upon termination for breach, we will notify all stores to remove your catalog immediately.",
             },
@@ -2789,7 +2805,7 @@ LEGAL_PAGE_DEFAULTS = {
             },
             {
                 "title": "Review process",
-                "body": "We review takedown requests and may contact the uploader for additional information before removing or restricting content.",
+                "body": "We review takedown requests and may contact the uploader for additional information before removing or restricting content. Social posts and comments can also be reported from the feed and routed to the admin moderation queue for review.",
             },
             {
                 "title": "False claims",
@@ -2856,6 +2872,91 @@ LEGAL_PAGE_DEFAULTS = {
             {
                 "title": "Why artists trust the platform",
                 "body": "Built to keep release data visible, secure, and easy to verify.",
+            },
+        ],
+    },
+    "community": {
+        "slug": "community",
+        "key": "legal_page_community",
+        "eyebrow": "Community Guidelines",
+        "title": "TRB Feed Community Guidelines",
+        "subtitle": None,
+        "last_updated": "Last updated: June 2, 2026",
+        "intro": "These guidelines explain what is and is not allowed in TRB Feed. They are operational defaults and should be reviewed before public launch.",
+        "badge_text": None,
+        "callout_title": "13+ social access",
+        "callout_body": "TRB Feed is for users 13 and older. Teen accounts use conservative defaults, no DMs, no targeted ads, and no public birthdate, email, guardian information, or location display.",
+        "callout_tone": "info",
+        "sections": [
+            {
+                "title": "Allowed use",
+                "body": "Artists, labels, and fans may share music updates, release links, comments, follows, and likes. Public posts and comments remain pending until approved by moderation.",
+            },
+            {
+                "title": "Prohibited content",
+                "body": "Do not post harassment, hate, threats, scams, spam, impersonation, illegal content, explicit sexual content, unsafe minor-directed behavior, artificial streaming promotion, or content that infringes another party's rights.",
+            },
+            {
+                "title": "Reports and moderation",
+                "body": "Users can report copyright, impersonation, harassment, illegal content, minor safety, spam or scam, sponsored-content, and other policy concerns. We may reject, hide, disable, lock comments, restore, escalate, restrict, or close reports with an audit note.",
+            },
+            {
+                "title": "Appeals",
+                "body": "Users may appeal rejected or hidden social content, verification decisions, and account restrictions. Appeal decisions may uphold, reverse, or close the original action.",
+            },
+        ],
+    },
+    "verification-policy": {
+        "slug": "verification-policy",
+        "key": "legal_page_verification_policy",
+        "eyebrow": "Verification Policy",
+        "title": "Blue Badge Verification Policy",
+        "subtitle": None,
+        "last_updated": "Last updated: June 2, 2026",
+        "intro": "A blue badge means The Record Base reviewed an account or artist identity. It is not an endorsement, ranking, copyright guarantee, or promise of special treatment.",
+        "badge_text": None,
+        "callout_title": None,
+        "callout_body": None,
+        "callout_tone": "info",
+        "sections": [
+            {
+                "title": "Eligibility",
+                "body": "Paid-plan users may apply for blue badge verification. Free-plan users are ineligible unless an admin explicitly enables verification eligibility for that account.",
+            },
+            {
+                "title": "Review",
+                "body": "Admins may approve, reject with a reason, revoke, or re-open applications. Rejected users may reapply after the cooldown unless reapplication is disabled.",
+            },
+            {
+                "title": "Revocation",
+                "body": "Verification may be revoked for impersonation, fraud, policy abuse, copyright or risk violations, plan changes, account changes, or other trust and safety reasons.",
+            },
+        ],
+    },
+    "sponsored-content": {
+        "slug": "sponsored-content",
+        "key": "legal_page_sponsored_content",
+        "eyebrow": "Sponsored Content Policy",
+        "title": "Sponsored Content and Endorsement Policy",
+        "subtitle": None,
+        "last_updated": "Last updated: June 2, 2026",
+        "intro": "TRB Feed does not run platform ads in v1. Users and artists may post sponsored content only when it is clearly disclosed.",
+        "badge_text": None,
+        "callout_title": "Disclose material connections",
+        "callout_body": "If you were paid, sponsored, gifted, partnered, affiliated, or otherwise materially connected to a promotion, mark the post as sponsored and say so clearly in the post text.",
+        "callout_tone": "warning",
+        "sections": [
+            {
+                "title": "Required label",
+                "body": "Sponsored posts must use the Sponsored label and may include the sponsor name. The platform label does not replace the author's responsibility to make truthful, clear disclosures in the post body.",
+            },
+            {
+                "title": "Moderation",
+                "body": "Posts that appear promotional but are not marked sponsored may be rejected, hidden, or sent back for correction with a policy reason.",
+            },
+            {
+                "title": "No deceptive claims",
+                "body": "Sponsored content must be truthful, must not mislead users, and must not imply The Record Base endorsement or ranking.",
             },
         ],
     },
@@ -13856,6 +13957,9 @@ async def serialize_auth_user(user: dict) -> dict:
         "active_paid_plan": subscription.get("plan") if subscription else user.get("active_paid_plan"),
         "has_paid_subscription": bool(subscription) or bool(user.get("has_paid_subscription")),
         "subscription_expires_at": subscription.get("expires_at") if subscription else user.get("subscription_expires_at"),
+        "verification_status": user.get("verification_status") or "unverified",
+        "verification_eligible_override": bool(user.get("verification_eligible_override")),
+        "verified": (user.get("verification_status") or "").strip().lower() == "verified",
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -16814,6 +16918,7 @@ ADMIN_PANEL_ROLE_ACCESS = {
     "acrcloud": {"owner", "coo", "cao", "aceo", "acoo", "cco", "admin", "qc_officer", "support_agent"},
     "needs_attention": {"owner", "coo", "cao", "aceo", "acoo", "cro", "cco", "admin", "qc_officer", "support_agent"},
     "artist_awards": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "admin"},
+    "social": {"owner", "coo", "cao", "aceo", "acoo", "cmo", "cro", "cco", "admin", "qc_officer", "support_agent"},
 }
 
 
@@ -19032,6 +19137,94 @@ class RightsAppealCreate(BaseModel):
     release_id: Optional[str] = None
     reason: str
     evidence_summary: Optional[str] = None
+
+
+class SocialPostCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=2500)
+    post_type: str = Field(default="update", max_length=40)
+    artist_id: Optional[str] = Field(default=None, max_length=120)
+    release_id: Optional[str] = Field(default=None, max_length=120)
+    media_url: Optional[str] = Field(default=None, max_length=1000)
+    link_url: Optional[str] = Field(default=None, max_length=1000)
+    is_sponsored: bool = False
+    sponsor_name: Optional[str] = Field(default=None, max_length=160)
+
+
+class SocialCommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class SocialReportCreate(BaseModel):
+    reason: str = Field(min_length=1, max_length=80)
+    details: Optional[str] = Field(default=None, max_length=1500)
+    target_type: str = Field(default="post", max_length=20)
+    target_id: Optional[str] = Field(default=None, max_length=120)
+
+
+class SocialReviewUpdate(BaseModel):
+    status: str = Field(max_length=40)
+    note: Optional[str] = Field(default=None, max_length=1500)
+    lock_comments: Optional[bool] = None
+
+
+class SocialReportReviewUpdate(BaseModel):
+    status: str = Field(max_length=40)
+    note: Optional[str] = Field(default=None, max_length=1500)
+
+
+class SocialAppealCreate(BaseModel):
+    target_type: str = Field(max_length=40)
+    target_id: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=10, max_length=2000)
+
+
+class SocialAppealReviewUpdate(BaseModel):
+    status: str = Field(max_length=40)
+    note: Optional[str] = Field(default=None, max_length=1500)
+
+
+class SocialDmcaNoticeCreate(BaseModel):
+    claimant_name: str = Field(min_length=1, max_length=160)
+    claimant_email: EmailStr
+    rights_owner: str = Field(min_length=1, max_length=160)
+    work_description: str = Field(min_length=10, max_length=2500)
+    target_url: str = Field(min_length=1, max_length=1000)
+    target_type: str = Field(default="post", max_length=40)
+    target_id: str = Field(min_length=1, max_length=120)
+    statement_good_faith: bool
+    statement_accuracy: bool
+    signature: str = Field(min_length=1, max_length=160)
+    details: Optional[str] = Field(default=None, max_length=2500)
+
+
+class SocialDmcaReviewUpdate(BaseModel):
+    status: str = Field(max_length=40)
+    note: Optional[str] = Field(default=None, max_length=1500)
+    disable_access: bool = False
+    counter_notice_summary: Optional[str] = Field(default=None, max_length=2500)
+
+
+class VerificationApplicationCreate(BaseModel):
+    display_name: Optional[str] = Field(default=None, max_length=160)
+    artist_id: Optional[str] = Field(default=None, max_length=120)
+    evidence_url: Optional[str] = Field(default=None, max_length=1000)
+    evidence_summary: str = Field(min_length=10, max_length=2500)
+
+
+class VerificationApplicationReviewUpdate(BaseModel):
+    status: str = Field(max_length=40)
+    reason: Optional[str] = Field(default=None, max_length=1500)
+    reopen: bool = False
+
+
+class VerificationEligibilityUpdate(BaseModel):
+    verification_eligible_override: bool
+    reason: Optional[str] = Field(default=None, max_length=1500)
+
+
+class VerificationStatusUpdate(BaseModel):
+    status: str = Field(max_length=40)
+    reason: Optional[str] = Field(default=None, max_length=1500)
 
 
 class AdminRightsAppealUpdate(BaseModel):
@@ -21659,6 +21852,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "active_paid_plan": subscription.get("plan") if subscription else None,
         "has_paid_subscription": bool(subscription),
         "subscription_expires_at": subscription.get("expires_at") if subscription else None,
+        "verification_status": user.get("verification_status") or "unverified",
+        "verification_eligible_override": bool(user.get("verification_eligible_override")),
+        "verified": user_is_verified(user),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -21953,6 +22149,9 @@ async def get_me(request: Request):
         "active_paid_plan": user.get("active_paid_plan"),
         "has_paid_subscription": user.get("has_paid_subscription", False),
         "subscription_expires_at": user.get("subscription_expires_at"),
+        "verification_status": user.get("verification_status") or "unverified",
+        "verification_eligible_override": bool(user.get("verification_eligible_override")),
+        "verified": user_is_verified(user),
         "onboarding_complete": user.get("onboarding_complete", False),
         "team_id": user.get("team_id"),
         "team_access_enabled": user.get("team_access_enabled", False),
@@ -26143,10 +26342,20 @@ async def get_public_artist_profile(artist_ref: str):
 
     signup_count = await db.artist_profile_signups.count_documents({"artist_id": artist.get("id")})
     featured_release = releases[0] if releases else None
+    owner = None
+    owner_id = artist.get("owner_user_id")
+    if owner_id:
+        owner = await db.users.find_one({"_id": resolve_user_record_id(owner_id)}, {"password_hash": 0})
+    social_posts = await db.social_posts.find(
+        {"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public"},
+        {"_id": 0},
+    ).sort("approved_at", -1).to_list(20)
 
     return {
         "id": artist.get("id"),
         "name": artist.get("name"),
+        "verified": user_is_verified(owner),
+        "verification_status": (owner or {}).get("verification_status") or "unverified",
         "public_slug": artist.get("public_slug") or build_artist_profile_slug(artist.get("name"), artist.get("key")),
         "spotify_uri": artist.get("spotify_uri"),
         "apple_id": artist.get("apple_id"),
@@ -26164,6 +26373,7 @@ async def get_public_artist_profile(artist_ref: str):
         "mailing_list_intro": artist.get("mailing_list_intro"),
         "signup_count": signup_count,
         "featured_release": featured_release,
+        "social_posts": [await serialize_social_post(post) for post in social_posts],
     }
 
 
@@ -26205,6 +26415,921 @@ async def subscribe_to_public_artist_profile(artist_ref: str, payload: ArtistPro
         profile_url=f"{FRONTEND_URL}/artist/{artist.get('public_slug') or artist.get('id')}",
     )
     return {"message": "You are subscribed", "already_subscribed": bool(existing)}
+
+
+SOCIAL_REVIEW_STATUSES = {"pending_review", "approved", "rejected", "hidden"}
+SOCIAL_REPORT_STATUSES = {"open", "resolved", "actioned", "dismissed"}
+SOCIAL_REPORT_REASONS = {
+    "copyright": "Copyright / DMCA",
+    "impersonation": "Impersonation",
+    "harassment": "Harassment or threats",
+    "illegal_content": "Illegal content",
+    "minor_safety": "Minor safety",
+    "spam_scam": "Spam or scam",
+    "sponsored_content": "Sponsored-content disclosure",
+    "other": "Other policy concern",
+}
+SOCIAL_APPEAL_TARGET_TYPES = {"post", "comment", "verification", "account_restriction"}
+SOCIAL_APPEAL_STATUSES = {"pending", "reviewing", "approved", "rejected", "closed"}
+SOCIAL_DMCA_TARGET_TYPES = {"post", "comment", "artist"}
+SOCIAL_DMCA_STATUSES = {"open", "disabled", "counter_notice_received", "resolved", "dismissed"}
+SOCIAL_MODERATION_SLA_STATUSES = {"pending", "reviewing", "actioned", "appealed", "closed"}
+VERIFICATION_APPLICATION_STATUSES = {"pending", "approved", "rejected", "revoked"}
+VERIFICATION_REAPPLY_COOLDOWN_DAYS = 14
+SPONSORED_REVIEW_TERMS = {"sponsored", "paid", "ad", "advertisement", "partner", "affiliate", "gifted", "promo", "promotion"}
+
+
+def social_user_age_allowed(user: dict) -> bool:
+    age = calculate_age(user.get("dob"))
+    return age is None or age >= 13
+
+
+def get_social_display_name(user: Optional[dict]) -> str:
+    if not user:
+        return "Unknown account"
+    return (
+        user.get("artist_name")
+        or user.get("label_name")
+        or user.get("name")
+        or user.get("email")
+        or "Record Base user"
+    )
+
+
+def user_has_paid_verification_eligibility(user: dict) -> bool:
+    if user.get("verification_eligible_override"):
+        return True
+    plan = (user.get("active_paid_plan") or user.get("plan") or "").strip().lower()
+    if user.get("has_paid_subscription") and plan:
+        return plan != "artist"
+    return plan in {"musician", "musician_pro", "label", "api_portal", "enterprise", "manager", "growth", "partner"}
+
+
+def user_is_verified(user: Optional[dict]) -> bool:
+    return bool(user and (user.get("verification_status") or "").strip().lower() == "verified")
+
+
+def serialize_social_author(user: Optional[dict], fallback: Optional[dict] = None) -> dict:
+    source = fallback or {}
+    return {
+        "id": str(user.get("_id") or source.get("id") or source.get("author_user_id") or "") if user else str(source.get("id") or source.get("author_user_id") or ""),
+        "name": get_social_display_name(user) if user else source.get("author_name") or "Unknown account",
+        "verified": user_is_verified(user) or bool(source.get("author_verified")),
+        "verification_status": (user.get("verification_status") if user else source.get("verification_status")) or "unverified",
+    }
+
+
+def normalize_social_report_reason(reason: str) -> str:
+    normalized = (reason or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if normalized not in SOCIAL_REPORT_REASONS:
+        raise HTTPException(status_code=400, detail="Invalid report reason")
+    return normalized
+
+
+def note_required_for_action(note: Optional[str], action_label: str) -> str:
+    cleaned = (note or "").strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail=f"Admin note is required to {action_label}")
+    return cleaned
+
+
+def social_action_history_entry(actor: Optional[dict], action: str, note: Optional[str] = None, metadata: Optional[dict] = None) -> dict:
+    return {
+        "id": str(uuid.uuid4()),
+        "action": action,
+        "note": (note or "").strip() or None,
+        "actor_user_id": str(actor.get("_id") or "") if actor else None,
+        "actor_email": actor.get("email") if actor else None,
+        "metadata": metadata or {},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def post_needs_sponsored_review(body: str, link_url: Optional[str], is_sponsored: bool, sponsor_name: Optional[str]) -> bool:
+    if is_sponsored or sponsor_name:
+        return False
+    text = f"{body or ''} {link_url or ''}".casefold()
+    return any(term in text for term in SPONSORED_REVIEW_TERMS)
+
+
+async def load_social_author(author_user_id: Optional[str]) -> Optional[dict]:
+    if not author_user_id:
+        return None
+    if ObjectId.is_valid(str(author_user_id)):
+        user = await db.users.find_one({"_id": ObjectId(str(author_user_id))}, {"password_hash": 0})
+        if user:
+            return user
+    return await db.users.find_one({"_id": author_user_id}, {"password_hash": 0})
+
+
+async def serialize_social_post(post: dict, viewer: Optional[dict] = None, *, include_comments: bool = False) -> dict:
+    author = await load_social_author(post.get("author_user_id"))
+    artist = None
+    if post.get("artist_id"):
+        artist = await db.artist_profiles.find_one({"id": post.get("artist_id")}, {"_id": 0})
+    release = None
+    if post.get("release_id"):
+        release = await db.releases.find_one({"id": post.get("release_id")}, {"_id": 0})
+
+    post_id = post.get("id")
+    like_count = post.get("like_count")
+    if like_count is None:
+        like_count = await db.social_likes.count_documents({"post_id": post_id})
+    comment_count = post.get("comment_count")
+    if comment_count is None:
+        comment_count = await db.social_comments.count_documents({"post_id": post_id, "review_status": "approved", "visibility": "public"})
+    viewer_liked = False
+    if viewer:
+        viewer_liked = bool(await db.social_likes.find_one({"post_id": post_id, "user_id": str(viewer.get("_id") or "")}))
+
+    comments = []
+    if include_comments:
+        comment_docs = await db.social_comments.find(
+            {"post_id": post_id, "review_status": "approved", "visibility": "public"},
+            {"_id": 0},
+        ).sort("approved_at", 1).to_list(100)
+        for comment in comment_docs:
+            comment_author = await load_social_author(comment.get("author_user_id"))
+            comments.append({
+                **comment,
+                "author": serialize_social_author(comment_author, comment),
+            })
+
+    return _json_safe_value({
+        **{key: value for key, value in post.items() if key != "_id"},
+        "author": serialize_social_author(author, post),
+        "artist": serialize_artist_profile(artist) if artist else None,
+        "release": {
+            "id": release.get("id"),
+            "title": release.get("title"),
+            "primary_artists": extract_artist_names(release),
+            "artwork_url": build_public_upload_url(release.get("artwork_path")),
+            "smart_link_url": build_release_urls(release).get("smart_link_url"),
+        } if release else None,
+        "like_count": int(like_count or 0),
+        "comment_count": int(comment_count or 0),
+        "viewer_liked": viewer_liked,
+        "comments": comments,
+    })
+
+
+async def get_owned_artist_for_social(user: dict, artist_id: Optional[str]) -> Optional[dict]:
+    if not artist_id:
+        return None
+    query = {"$and": [{"id": artist_id}, get_artist_profile_scope_query(user)]}
+    artist = await db.artist_profiles.find_one(query, {"_id": 0})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist profile not found for this account")
+    return artist
+
+
+async def get_release_for_social_attachment(user: dict, release_id: Optional[str]) -> Optional[dict]:
+    if not release_id:
+        return None
+    release = await db.releases.find_one(add_release_catalog_visibility_filter({"id": release_id}), {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    if not can_access_release(user, release):
+        raise HTTPException(status_code=403, detail="Access denied to release")
+    return release
+
+
+@api_router.get("/social/feed")
+async def get_social_feed(limit: int = Query(25, ge=1, le=100), artist_id: Optional[str] = Query(None)):
+    query = {"review_status": "approved", "visibility": "public"}
+    if artist_id:
+        query["artist_id"] = artist_id
+    posts = await db.social_posts.find(query, {"_id": 0}).sort("approved_at", -1).to_list(limit)
+    return {"items": [await serialize_social_post(post) for post in posts]}
+
+
+@api_router.get("/social/report-reasons")
+async def get_social_report_reasons():
+    return {
+        "items": [{"id": key, "label": label} for key, label in SOCIAL_REPORT_REASONS.items()],
+        "dmca_reason": "copyright",
+    }
+
+
+@api_router.get("/social/me/status")
+async def get_my_social_status(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    posts = await db.social_posts.find({"author_user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    comments = await db.social_comments.find({"author_user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    appeals = await db.social_appeals.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    latest_verification = await db.verification_applications.find_one(
+        {"user_id": user_id},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    return _json_safe_value({
+        "posts": posts,
+        "comments": comments,
+        "appeals": appeals,
+        "verification": {
+            "verified": user_is_verified(user),
+            "status": user.get("verification_status") or "unverified",
+            "eligible": user_has_paid_verification_eligibility(user),
+            "latest_application": latest_verification,
+        },
+    })
+
+
+@api_router.get("/social/me/export")
+async def export_my_social_data(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    return _json_safe_value({
+        "posts": await db.social_posts.find({"author_user_id": user_id}, {"_id": 0}).to_list(1000),
+        "comments": await db.social_comments.find({"author_user_id": user_id}, {"_id": 0}).to_list(1000),
+        "likes": await db.social_likes.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        "follows": await db.social_follows.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        "reports": await db.social_reports.find({"reporter_user_id": user_id}, {"_id": 0}).to_list(1000),
+        "appeals": await db.social_appeals.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+        "dmca_notices": await db.social_dmca_notices.find({"claimant_user_id": user_id}, {"_id": 0}).to_list(1000),
+        "verification_applications": await db.verification_applications.find({"user_id": user_id}, {"_id": 0}).to_list(1000),
+    })
+
+
+@api_router.post("/social/posts")
+async def create_social_post(payload: SocialPostCreate, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot post")
+    require_not_manual_review(user, "create social posts")
+    if not social_user_age_allowed(user):
+        raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
+
+    body = payload.body.strip()
+    artist = await get_owned_artist_for_social(user, payload.artist_id)
+    release = await get_release_for_social_attachment(user, payload.release_id)
+    if not artist and release:
+        artist_name = release.get("assigned_artist_name") or (extract_artist_names(release) or [None])[0]
+        if artist_name:
+            artist = await db.artist_profiles.find_one(
+                {"$and": [{"key": normalize_artist_library_key(artist_name)}, get_artist_profile_scope_query(user)]},
+                {"_id": 0},
+            )
+
+    now = datetime.now(timezone.utc).isoformat()
+    post_doc = {
+        "id": str(uuid.uuid4()),
+        "author_user_id": str(user.get("_id") or ""),
+        "author_email": user.get("email"),
+        "author_name": get_social_display_name(user),
+        "author_role": user.get("role"),
+        "author_verified": user_is_verified(user),
+        "artist_id": artist.get("id") if artist else None,
+        "artist_name": artist.get("name") if artist else (release.get("assigned_artist_name") if release else None),
+        "release_id": release.get("id") if release else None,
+        "post_type": (payload.post_type or "update").strip().lower()[:40] or "update",
+        "body": body[:2500],
+        "media_url": (payload.media_url or "").strip() or None,
+        "link_url": (payload.link_url or "").strip() or None,
+        "is_sponsored": bool(payload.is_sponsored),
+        "sponsor_name": (payload.sponsor_name or "").strip() or None,
+        "sponsored_review_flag": post_needs_sponsored_review(body, payload.link_url, bool(payload.is_sponsored), payload.sponsor_name),
+        "review_status": "pending_review",
+        "visibility": "pending",
+        "moderation_status": "pending",
+        "like_count": 0,
+        "comment_count": 0,
+        "comments_locked": False,
+        "action_history": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.social_posts.insert_one(post_doc)
+    await log_activity_event(
+        action="social_post_submitted",
+        message=f'{get_social_display_name(user)} submitted a social post for review.',
+        actor=user,
+        release=release,
+        metadata={"post_id": post_doc["id"], "artist_id": post_doc.get("artist_id")},
+    )
+    return {"message": "Post submitted for review", "post": await serialize_social_post(post_doc, user)}
+
+
+@api_router.get("/social/posts/{post_id}")
+async def get_social_post(post_id: str):
+    post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    return await serialize_social_post(post, include_comments=True)
+
+
+@api_router.post("/social/posts/{post_id}/comments")
+async def create_social_comment(post_id: str, payload: SocialCommentCreate, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "comment on social posts")
+    if not social_user_age_allowed(user):
+        raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
+    post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    if post.get("comments_locked"):
+        raise HTTPException(status_code=403, detail="Comments are locked for this post")
+
+    now = datetime.now(timezone.utc).isoformat()
+    comment_doc = {
+        "id": str(uuid.uuid4()),
+        "post_id": post_id,
+        "author_user_id": str(user.get("_id") or ""),
+        "author_email": user.get("email"),
+        "author_name": get_social_display_name(user),
+        "author_role": user.get("role"),
+        "author_verified": user_is_verified(user),
+        "body": payload.body.strip()[:1000],
+        "review_status": "pending_review",
+        "visibility": "pending",
+        "moderation_status": "pending",
+        "action_history": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.social_comments.insert_one(comment_doc)
+    return {"message": "Comment submitted for review", "comment": _json_safe_value(comment_doc)}
+
+
+@api_router.post("/social/posts/{post_id}/like")
+async def like_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    post = await db.social_posts.find_one({"id": post_id, "review_status": "approved", "visibility": "public"}, {"_id": 0})
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.social_likes.update_one(
+        {"post_id": post_id, "user_id": str(user.get("_id") or "")},
+        {"$setOnInsert": {"id": str(uuid.uuid4()), "post_id": post_id, "user_id": str(user.get("_id") or ""), "created_at": now}},
+        upsert=True,
+    )
+    if result.upserted_id:
+        await db.social_posts.update_one({"id": post_id}, {"$inc": {"like_count": 1}})
+    return {"message": "Liked", "liked": True}
+
+
+@api_router.delete("/social/posts/{post_id}/like")
+async def unlike_social_post(post_id: str, request: Request):
+    user = await get_current_user(request)
+    result = await db.social_likes.delete_one({"post_id": post_id, "user_id": str(user.get("_id") or "")})
+    if result.deleted_count:
+        await db.social_posts.update_one({"id": post_id, "like_count": {"$gt": 0}}, {"$inc": {"like_count": -1}})
+    return {"message": "Unliked", "liked": False}
+
+
+@api_router.post("/social/posts/{post_id}/report")
+async def report_social_post(post_id: str, payload: SocialReportCreate, request: Request):
+    user = await get_current_user(request)
+    target_type = (payload.target_type or "post").strip().lower()
+    target_id = (payload.target_id or post_id).strip()
+    if target_type not in {"post", "comment"}:
+        raise HTTPException(status_code=400, detail="Invalid report target")
+    if target_type == "comment":
+        target = await db.social_comments.find_one({"id": target_id}, {"_id": 0})
+    else:
+        target = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="Report target not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    reason = normalize_social_report_reason(payload.reason)
+    report_doc = {
+        "id": str(uuid.uuid4()),
+        "post_id": post_id,
+        "target_type": target_type,
+        "target_id": target_id,
+        "reason": reason,
+        "reason_label": SOCIAL_REPORT_REASONS[reason],
+        "details": (payload.details or "").strip() or None,
+        "reporter_user_id": str(user.get("_id") or ""),
+        "reporter_email": user.get("email"),
+        "status": "open",
+        "moderation_status": "pending",
+        "action_history": [social_action_history_entry(user, "report_submitted", payload.details)],
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.social_reports.insert_one(report_doc)
+    return {"message": "Report submitted", "report": _json_safe_value(report_doc)}
+
+
+@api_router.post("/social/appeals")
+async def create_social_appeal(payload: SocialAppealCreate, request: Request):
+    user = await get_current_user(request)
+    target_type = (payload.target_type or "").strip().lower()
+    target_id = payload.target_id.strip()
+    if target_type not in SOCIAL_APPEAL_TARGET_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid appeal target")
+
+    target = None
+    if target_type == "post":
+        target = await db.social_posts.find_one({"id": target_id, "author_user_id": str(user.get("_id") or "")}, {"_id": 0})
+    elif target_type == "comment":
+        target = await db.social_comments.find_one({"id": target_id, "author_user_id": str(user.get("_id") or "")}, {"_id": 0})
+    elif target_type == "verification":
+        target = await db.verification_applications.find_one({"id": target_id, "user_id": str(user.get("_id") or "")}, {"_id": 0})
+    else:
+        target = {"id": target_id}
+    if not target:
+        raise HTTPException(status_code=404, detail="Appeal target not found")
+
+    existing = await db.social_appeals.find_one(
+        {"target_type": target_type, "target_id": target_id, "user_id": str(user.get("_id") or ""), "status": {"$in": ["pending", "reviewing"]}},
+        {"_id": 0},
+    )
+    if existing:
+        raise HTTPException(status_code=400, detail="An appeal is already open for this item")
+
+    now = datetime.now(timezone.utc).isoformat()
+    appeal_doc = {
+        "id": str(uuid.uuid4()),
+        "target_type": target_type,
+        "target_id": target_id,
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "reason": payload.reason.strip()[:2000],
+        "status": "pending",
+        "moderation_status": "appealed",
+        "action_history": [social_action_history_entry(user, "appeal_submitted", payload.reason)],
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.social_appeals.insert_one(appeal_doc)
+    collection = db.social_posts if target_type == "post" else (db.social_comments if target_type == "comment" else None)
+    if collection is not None:
+        await collection.update_one({"id": target_id}, {"$set": {"moderation_status": "appealed", "updated_at": now}})
+    return {"message": "Appeal submitted", "appeal": _json_safe_value(appeal_doc)}
+
+
+@api_router.post("/social/dmca-notices")
+async def create_social_dmca_notice(payload: SocialDmcaNoticeCreate, request: Request):
+    claimant_user = None
+    try:
+        claimant_user = await get_current_user(request)
+    except HTTPException:
+        claimant_user = None
+
+    target_type = (payload.target_type or "post").strip().lower()
+    if target_type not in SOCIAL_DMCA_TARGET_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid DMCA target")
+    if not payload.statement_good_faith or not payload.statement_accuracy:
+        raise HTTPException(status_code=400, detail="Good-faith and accuracy statements are required")
+
+    target = None
+    if target_type == "post":
+        target = await db.social_posts.find_one({"id": payload.target_id.strip()}, {"_id": 0})
+    elif target_type == "comment":
+        target = await db.social_comments.find_one({"id": payload.target_id.strip()}, {"_id": 0})
+    else:
+        target = await db.artist_profiles.find_one({"id": payload.target_id.strip()}, {"_id": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="DMCA target not found")
+
+    now = datetime.now(timezone.utc).isoformat()
+    notice_doc = {
+        "id": str(uuid.uuid4()),
+        "claimant_user_id": str(claimant_user.get("_id") or "") if claimant_user else None,
+        "claimant_name": payload.claimant_name.strip(),
+        "claimant_email": str(payload.claimant_email),
+        "rights_owner": payload.rights_owner.strip(),
+        "work_description": payload.work_description.strip()[:2500],
+        "target_url": payload.target_url.strip()[:1000],
+        "target_type": target_type,
+        "target_id": payload.target_id.strip(),
+        "details": (payload.details or "").strip() or None,
+        "signature": payload.signature.strip(),
+        "status": "open",
+        "moderation_status": "pending",
+        "action_history": [social_action_history_entry(claimant_user, "dmca_notice_submitted", payload.details)],
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.social_dmca_notices.insert_one(notice_doc)
+    return {"message": "Copyright notice submitted", "notice": _json_safe_value(notice_doc)}
+
+
+@api_router.post("/social/artists/{artist_id}/follow")
+async def follow_social_artist(artist_id: str, request: Request):
+    user = await get_current_user(request)
+    artist = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.social_follows.update_one(
+        {"artist_id": artist_id, "user_id": str(user.get("_id") or "")},
+        {"$setOnInsert": {"id": str(uuid.uuid4()), "artist_id": artist_id, "user_id": str(user.get("_id") or ""), "created_at": now}},
+        upsert=True,
+    )
+    return {"message": "Following", "following": True}
+
+
+@api_router.delete("/social/artists/{artist_id}/follow")
+async def unfollow_social_artist(artist_id: str, request: Request):
+    user = await get_current_user(request)
+    await db.social_follows.delete_one({"artist_id": artist_id, "user_id": str(user.get("_id") or "")})
+    return {"message": "Unfollowed", "following": False}
+
+
+@api_router.get("/verification/me")
+async def get_my_verification_status(request: Request):
+    user = await get_current_user(request)
+    latest = await db.verification_applications.find_one(
+        {"user_id": str(user.get("_id") or "")},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    return {
+        "verified": user_is_verified(user),
+        "verification_status": user.get("verification_status") or "unverified",
+        "eligible": user_has_paid_verification_eligibility(user),
+        "eligible_override": bool(user.get("verification_eligible_override")),
+        "latest_application": latest,
+    }
+
+
+@api_router.post("/verification/apply")
+async def apply_for_verification(payload: VerificationApplicationCreate, request: Request):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "apply for verification")
+    if not user_has_paid_verification_eligibility(user):
+        raise HTTPException(status_code=403, detail="Blue badge verification is available to paid plans unless an admin enables eligibility.")
+
+    latest = await db.verification_applications.find_one(
+        {"user_id": str(user.get("_id") or "")},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    if latest and latest.get("status") == "pending":
+        raise HTTPException(status_code=400, detail="You already have a pending verification application")
+    if latest and latest.get("status") == "rejected" and not latest.get("reapply_allowed", True):
+        raise HTTPException(status_code=403, detail="Verification reapplication is disabled for this account")
+    if latest and latest.get("status") == "rejected" and latest.get("decided_at"):
+        try:
+            decided = datetime.fromisoformat(latest["decided_at"])
+            if decided + timedelta(days=VERIFICATION_REAPPLY_COOLDOWN_DAYS) > datetime.now(timezone.utc):
+                raise HTTPException(status_code=429, detail="Please wait before reapplying for verification")
+        except ValueError:
+            pass
+
+    artist = await get_owned_artist_for_social(user, payload.artist_id) if payload.artist_id else None
+    now = datetime.now(timezone.utc).isoformat()
+    application = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "display_name": (payload.display_name or "").strip() or get_social_display_name(user),
+        "artist_id": artist.get("id") if artist else None,
+        "artist_name": artist.get("name") if artist else None,
+        "evidence_url": (payload.evidence_url or "").strip() or None,
+        "evidence_summary": payload.evidence_summary.strip()[:2500],
+        "status": "pending",
+        "reapply_allowed": True,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.verification_applications.insert_one(application)
+    return {"message": "Verification application submitted", "application": _json_safe_value(application)}
+
+
+@api_router.get("/admin/social/moderation-queue")
+async def get_admin_social_moderation_queue(
+    request: Request,
+    status: str = Query("pending_review"),
+    reason: Optional[str] = Query(None),
+    sponsored_flag: Optional[bool] = Query(None),
+):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "social")
+    normalized = (status or "pending_review").strip().lower()
+    if normalized not in SOCIAL_REVIEW_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid review status")
+    post_query = {"review_status": normalized}
+    comment_query = {"review_status": normalized}
+    if sponsored_flag is not None:
+        post_query["sponsored_review_flag"] = bool(sponsored_flag)
+    if reason:
+        normalized_reason = normalize_social_report_reason(reason)
+        reported_ids = await db.social_reports.find({"reason": normalized_reason}, {"_id": 0, "target_id": 1, "target_type": 1}).to_list(1000)
+        post_ids = [item.get("target_id") for item in reported_ids if item.get("target_type") == "post"]
+        comment_ids = [item.get("target_id") for item in reported_ids if item.get("target_type") == "comment"]
+        post_query["id"] = {"$in": post_ids}
+        comment_query["id"] = {"$in": comment_ids}
+    posts = await db.social_posts.find(post_query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    comments = await db.social_comments.find(comment_query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {
+        "posts": [await serialize_social_post(post) for post in posts],
+        "comments": [
+            {**comment, "author": serialize_social_author(await load_social_author(comment.get("author_user_id")), comment)}
+            for comment in comments
+        ],
+    }
+
+
+@api_router.patch("/admin/social/posts/{post_id}/review")
+async def review_admin_social_post(post_id: str, payload: SocialReviewUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in SOCIAL_REVIEW_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid review status")
+    post = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    now = datetime.now(timezone.utc).isoformat()
+    note = (payload.note or "").strip() or None
+    if status in {"rejected", "hidden"}:
+        note = note_required_for_action(payload.note, f"{status} this post")
+    update = {
+        "review_status": status,
+        "visibility": "public" if status == "approved" else ("hidden" if status == "hidden" else "private"),
+        "moderation_status": "actioned" if status in {"approved", "rejected", "hidden"} else "pending",
+        "reviewed_at": now,
+        "reviewed_by": str(admin.get("_id") or ""),
+        "review_note": note,
+        "updated_at": now,
+    }
+    if status == "approved":
+        update["approved_at"] = now
+    if payload.lock_comments is not None:
+        update["comments_locked"] = bool(payload.lock_comments)
+    history_entry = social_action_history_entry(admin, f"post_{status}", note, {"lock_comments": payload.lock_comments})
+    await db.social_posts.update_one({"id": post_id}, {"$set": update, "$push": {"action_history": history_entry}})
+    updated = await db.social_posts.find_one({"id": post_id}, {"_id": 0})
+    await log_audit_event(actor_user=admin, action=f"social_post_{status}", subject=post_id, note=note)
+    return {"message": f"Post {status}", "post": await serialize_social_post(updated or {**post, **update})}
+
+
+@api_router.patch("/admin/social/comments/{comment_id}/review")
+async def review_admin_social_comment(comment_id: str, payload: SocialReviewUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in SOCIAL_REVIEW_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid review status")
+    comment = await db.social_comments.find_one({"id": comment_id}, {"_id": 0})
+    if not comment:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    now = datetime.now(timezone.utc).isoformat()
+    note = (payload.note or "").strip() or None
+    if status in {"rejected", "hidden"}:
+        note = note_required_for_action(payload.note, f"{status} this comment")
+    was_approved = comment.get("review_status") == "approved"
+    will_approve = status == "approved"
+    update = {
+        "review_status": status,
+        "visibility": "public" if status == "approved" else ("hidden" if status == "hidden" else "private"),
+        "moderation_status": "actioned" if status in {"approved", "rejected", "hidden"} else "pending",
+        "reviewed_at": now,
+        "reviewed_by": str(admin.get("_id") or ""),
+        "review_note": note,
+        "updated_at": now,
+    }
+    if status == "approved":
+        update["approved_at"] = now
+    await db.social_comments.update_one(
+        {"id": comment_id},
+        {"$set": update, "$push": {"action_history": social_action_history_entry(admin, f"comment_{status}", note)}},
+    )
+    if will_approve and not was_approved:
+        await db.social_posts.update_one({"id": comment.get("post_id")}, {"$inc": {"comment_count": 1}})
+    if was_approved and not will_approve:
+        await db.social_posts.update_one({"id": comment.get("post_id"), "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
+    await log_audit_event(actor_user=admin, action=f"social_comment_{status}", subject=comment_id, note=note)
+    return {"message": f"Comment {status}"}
+
+
+@api_router.get("/admin/social/reports")
+async def get_admin_social_reports(request: Request, status: str = Query("open")):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    normalized = (status or "open").strip().lower()
+    if normalized not in SOCIAL_REPORT_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid report status")
+    reports = await db.social_reports.find({"status": normalized}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"items": reports}
+
+
+@api_router.patch("/admin/social/reports/{report_id}")
+async def update_admin_social_report(report_id: str, payload: SocialReportReviewUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in SOCIAL_REPORT_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid report status")
+    note = (payload.note or "").strip() or None
+    if status in {"resolved", "actioned", "dismissed"}:
+        note = note_required_for_action(payload.note, f"mark this report {status}")
+    now = datetime.now(timezone.utc).isoformat()
+    moderation_status = "closed" if status in {"resolved", "dismissed"} else ("actioned" if status == "actioned" else "reviewing")
+    result = await db.social_reports.update_one(
+        {"id": report_id},
+        {
+            "$set": {"status": status, "moderation_status": moderation_status, "review_note": note, "reviewed_by": str(admin.get("_id") or ""), "updated_at": now},
+            "$push": {"action_history": social_action_history_entry(admin, f"report_{status}", note)},
+        },
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Report not found")
+    await log_audit_event(actor_user=admin, action=f"social_report_{status}", subject=report_id, note=note)
+    return {"message": "Report updated"}
+
+
+@api_router.get("/admin/social/appeals")
+async def get_admin_social_appeals(request: Request, status: str = Query("pending")):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    normalized = (status or "pending").strip().lower()
+    if normalized not in SOCIAL_APPEAL_STATUSES and normalized != "all":
+        raise HTTPException(status_code=400, detail="Invalid appeal status")
+    query = {} if normalized == "all" else {"status": normalized}
+    appeals = await db.social_appeals.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"items": appeals}
+
+
+@api_router.patch("/admin/social/appeals/{appeal_id}")
+async def update_admin_social_appeal(appeal_id: str, payload: SocialAppealReviewUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in SOCIAL_APPEAL_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid appeal status")
+    note = note_required_for_action(payload.note, f"mark this appeal {status}")
+    now = datetime.now(timezone.utc).isoformat()
+    moderation_status = "closed" if status in {"approved", "rejected", "closed"} else status
+    result = await db.social_appeals.update_one(
+        {"id": appeal_id},
+        {
+            "$set": {"status": status, "moderation_status": moderation_status, "review_note": note, "reviewed_by": str(admin.get("_id") or ""), "updated_at": now},
+            "$push": {"action_history": social_action_history_entry(admin, f"appeal_{status}", note)},
+        },
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Appeal not found")
+    await log_audit_event(actor_user=admin, action=f"social_appeal_{status}", subject=appeal_id, note=note)
+    return {"message": "Appeal updated"}
+
+
+@api_router.get("/admin/social/dmca-notices")
+async def get_admin_social_dmca_notices(request: Request, status: str = Query("open")):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    normalized = (status or "open").strip().lower()
+    if normalized not in SOCIAL_DMCA_STATUSES and normalized != "all":
+        raise HTTPException(status_code=400, detail="Invalid DMCA status")
+    query = {} if normalized == "all" else {"status": normalized}
+    notices = await db.social_dmca_notices.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"items": notices}
+
+
+@api_router.patch("/admin/social/dmca-notices/{notice_id}")
+async def update_admin_social_dmca_notice(notice_id: str, payload: SocialDmcaReviewUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in SOCIAL_DMCA_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid DMCA status")
+    note = note_required_for_action(payload.note, f"mark this copyright notice {status}")
+    notice = await db.social_dmca_notices.find_one({"id": notice_id}, {"_id": 0})
+    if not notice:
+        raise HTTPException(status_code=404, detail="Copyright notice not found")
+    now = datetime.now(timezone.utc).isoformat()
+    moderation_status = "closed" if status in {"resolved", "dismissed"} else ("actioned" if status == "disabled" else "reviewing")
+    update = {
+        "status": status,
+        "moderation_status": moderation_status,
+        "review_note": note,
+        "reviewed_by": str(admin.get("_id") or ""),
+        "counter_notice_summary": (payload.counter_notice_summary or "").strip() or None,
+        "updated_at": now,
+    }
+    await db.social_dmca_notices.update_one(
+        {"id": notice_id},
+        {"$set": update, "$push": {"action_history": social_action_history_entry(admin, f"dmca_{status}", note, {"disable_access": payload.disable_access})}},
+    )
+    if payload.disable_access or status == "disabled":
+        target_collection = db.social_posts if notice.get("target_type") == "post" else (db.social_comments if notice.get("target_type") == "comment" else None)
+        if target_collection is not None:
+            target = await target_collection.find_one({"id": notice.get("target_id")}, {"_id": 0})
+            await target_collection.update_one(
+                {"id": notice.get("target_id")},
+                {"$set": {
+                    "review_status": "hidden",
+                    "visibility": "hidden",
+                    "moderation_status": "actioned",
+                    "disabled_for_copyright_review": True,
+                    "review_note": note,
+                    "updated_at": now,
+                }, "$push": {"action_history": social_action_history_entry(admin, "copyright_access_disabled", note, {"notice_id": notice_id})}},
+            )
+            author_id = (target or {}).get("author_user_id")
+            if author_id:
+                await db.users.update_one(
+                    {"_id": resolve_user_record_id(author_id)},
+                    {"$inc": {"social_copyright_notice_count": 1}, "$set": {"updated_at": now}},
+                )
+                updated_user = await db.users.find_one({"_id": resolve_user_record_id(author_id)}, {"social_copyright_notice_count": 1})
+                if int((updated_user or {}).get("social_copyright_notice_count") or 0) >= 3:
+                    await db.users.update_one(
+                        {"_id": resolve_user_record_id(author_id)},
+                        {"$set": {"social_repeat_infringer_flag": True, "manual_review": True, "manual_review_reason": "Repeat copyright notices on social content", "updated_at": now}},
+                    )
+    await log_audit_event(actor_user=admin, action=f"social_dmca_{status}", subject=notice_id, note=note)
+    return {"message": "Copyright notice updated"}
+
+
+@api_router.get("/admin/verification/applications")
+async def get_admin_verification_applications(request: Request, status: str = Query("pending")):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    normalized = (status or "pending").strip().lower()
+    query = {} if normalized == "all" else {"status": normalized}
+    applications = await db.verification_applications.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"items": applications}
+
+
+@api_router.patch("/admin/verification/applications/{application_id}")
+async def review_admin_verification_application(application_id: str, payload: VerificationApplicationReviewUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in VERIFICATION_APPLICATION_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid verification status")
+    application = await db.verification_applications.find_one({"id": application_id}, {"_id": 0})
+    if not application:
+        raise HTTPException(status_code=404, detail="Verification application not found")
+    now = datetime.now(timezone.utc).isoformat()
+    decision_reason = (payload.reason or "").strip() or None
+    if status in {"rejected", "revoked"} and not payload.reopen:
+        decision_reason = note_required_for_action(payload.reason, f"{status} verification")
+    update = {
+        "status": status,
+        "decision_reason": decision_reason,
+        "decided_at": now,
+        "decided_by": str(admin.get("_id") or ""),
+        "updated_at": now,
+    }
+    if payload.reopen:
+        update.update({"status": "pending", "decision_reason": None, "decided_at": None})
+        status = "pending"
+    await db.verification_applications.update_one({"id": application_id}, {"$set": update})
+    target_id = application.get("user_id")
+    if target_id and status in {"approved", "rejected", "revoked"}:
+        user_update = {
+            "verification_status": "verified" if status == "approved" else ("revoked" if status == "revoked" else "rejected"),
+            "verification_decided_at": now,
+            "verification_decided_by": str(admin.get("_id") or ""),
+            "verification_reason": decision_reason,
+        }
+        await db.users.update_one({"_id": resolve_user_record_id(target_id)}, {"$set": user_update})
+    await log_audit_event(actor_user=admin, action=f"verification_application_{status}", subject=application_id, note=decision_reason)
+    return {"message": f"Verification {status}"}
+
+
+@api_router.patch("/admin/users/{user_id}/verification-eligibility")
+async def update_admin_user_verification_eligibility(user_id: str, payload: VerificationEligibilityUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.users.update_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"$set": {
+            "verification_eligible_override": bool(payload.verification_eligible_override),
+            "verification_eligible_override_reason": (payload.reason or "").strip() or None,
+            "verification_eligible_override_by": str(admin.get("_id") or ""),
+            "verification_eligible_override_at": now,
+            "updated_at": now,
+        }},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": "Verification eligibility updated", "eligible_override": bool(payload.verification_eligible_override)}
+
+
+@api_router.patch("/admin/users/{user_id}/verification-status")
+async def update_admin_user_verification_status(user_id: str, payload: VerificationStatusUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    status = (payload.status or "").strip().lower()
+    if status not in {"verified", "unverified", "revoked", "rejected"}:
+        raise HTTPException(status_code=400, detail="Invalid verification status")
+    reason = (payload.reason or "").strip() or None
+    if status in {"revoked", "rejected"}:
+        reason = note_required_for_action(payload.reason, f"set verification {status}")
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.users.update_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"$set": {
+            "verification_status": status,
+            "verification_reason": reason,
+            "verification_decided_by": str(admin.get("_id") or ""),
+            "verification_decided_at": now,
+            "updated_at": now,
+        }},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="User not found")
+    await log_audit_event(actor_user=admin, action=f"verification_status_{status}", subject=user_id, note=reason)
+    return {"message": "Verification status updated", "verification_status": status}
 
 
 @api_router.get("/enterprise/artists")

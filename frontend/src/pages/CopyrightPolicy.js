@@ -19,7 +19,7 @@ const defaultPage = {
     },
     {
       title: 'Review process',
-      body: 'We review takedown requests and may contact the uploader for additional information before removing or restricting content.',
+      body: 'We review takedown requests and may contact the uploader for additional information before removing or restricting content. Social posts and comments can also be reported from the feed and routed to the admin moderation queue for review.',
     },
     {
       title: 'False claims',

@@ -5,6 +5,8 @@ import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
 import TrackList from '../components/TrackList';
+import SocialPostCard from '../components/SocialPostCard';
+import VerifiedBadge from '../components/VerifiedBadge';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import {
   ExternalLink, Globe, Loader2, Mail, MapPin, Music, Radio, Send, Sparkles,
@@ -115,7 +117,10 @@ export default function PublicArtistProfilePage() {
               <div className="grid lg:grid-cols-[1.08fr_0.92fr] gap-10 items-start">
                 <div>
                   <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Artist Profile</p>
-                  <h1 className="font-unbounded text-4xl sm:text-5xl mb-4">{artist.name}</h1>
+                  <div className="mb-4 flex flex-wrap items-center gap-3">
+                    <h1 className="font-unbounded text-4xl sm:text-5xl">{artist.name}</h1>
+                    {artist.verified && <VerifiedBadge className="mt-1" />}
+                  </div>
                   <p className="text-xl text-gray-200 max-w-2xl mb-4">
                     {artist.headline || artist.notes || 'Independent artist profile powered by The Record Base.'}
                   </p>
@@ -242,6 +247,20 @@ export default function PublicArtistProfilePage() {
                     )}
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {artist.social_posts?.length > 0 && (
+            <div>
+              <div className="flex items-center gap-3 mb-6">
+                <Radio className="w-5 h-5 text-[#66a8ff]" />
+                <h2 className="font-unbounded text-2xl">Updates</h2>
+              </div>
+              <div className="space-y-4">
+                {artist.social_posts.map((post) => (
+                  <SocialPostCard key={post.id} post={post} compact />
+                ))}
               </div>
             </div>
           )}
