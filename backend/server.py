@@ -26603,6 +26603,41 @@ async def get_social_feed(limit: int = Query(25, ge=1, le=100), artist_id: Optio
     return {"items": [await serialize_social_post(post) for post in posts]}
 
 
+@api_router.get("/social/search")
+async def search_social(q: str = Query("", min_length=0, max_length=120), limit: int = Query(20, ge=1, le=50)):
+    term = (q or "").strip()
+    if len(term) < 2:
+        return {"artists": [], "posts": []}
+
+    regex = {"$regex": re.escape(term), "$options": "i"}
+    artists = await db.artist_profiles.find(
+        {"$or": [{"name": regex}, {"headline": regex}, {"notes": regex}, {"tags": regex}]},
+        {"_id": 0},
+    ).sort("updated_at", -1).to_list(limit)
+    posts = await db.social_posts.find(
+        {"review_status": "approved", "visibility": "public", "$or": [{"body": regex}, {"artist_name": regex}, {"sponsor_name": regex}]},
+        {"_id": 0},
+    ).sort("approved_at", -1).to_list(limit)
+
+    artist_results = []
+    for artist in artists:
+        post_count = await db.social_posts.count_documents({"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public"})
+        artist_results.append({
+            "id": artist.get("id"),
+            "name": artist.get("name"),
+            "public_slug": artist.get("public_slug"),
+            "headline": artist.get("headline") or artist.get("notes"),
+            "hometown": artist.get("hometown"),
+            "verified": user_is_verified({"verification_status": artist.get("verification_status")}) or bool(artist.get("verified")),
+            "post_count": post_count,
+        })
+
+    return {
+        "artists": _json_safe_value(artist_results),
+        "posts": [await serialize_social_post(post) for post in posts],
+    }
+
+
 @api_router.get("/social/report-reasons")
 async def get_social_report_reasons():
     return {

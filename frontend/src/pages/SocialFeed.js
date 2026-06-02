@@ -10,7 +10,18 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Checkbox } from '../components/ui/checkbox';
 import {
-  BadgeCheck, Loader2, Megaphone, Send, ShieldCheck, Sparkles,
+  BadgeCheck,
+  Bell,
+  Compass,
+  Grid3X3,
+  Loader2,
+  Megaphone,
+  PlusSquare,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  UserCircle,
 } from 'lucide-react';
 
 const emptyPost = {
@@ -23,8 +34,16 @@ const emptyPost = {
   sponsor_name: '',
 };
 
+const tabs = [
+  { key: 'feed', label: 'Feed', icon: Compass },
+  { key: 'upload', label: 'Upload', icon: PlusSquare },
+  { key: 'search', label: 'Search', icon: Search },
+  { key: 'profile', label: 'Profile', icon: UserCircle },
+];
+
 export default function SocialFeed() {
   const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState('feed');
   const [posts, setPosts] = useState([]);
   const [releases, setReleases] = useState([]);
   const [verification, setVerification] = useState(null);
@@ -34,6 +53,9 @@ export default function SocialFeed() {
   const [appealDraft, setAppealDraft] = useState({ target_type: '', target_id: '', reason: '' });
   const [postForm, setPostForm] = useState(emptyPost);
   const [verificationForm, setVerificationForm] = useState({ display_name: '', evidence_url: '', evidence_summary: '' });
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searchResults, setSearchResults] = useState({ artists: [], posts: [] });
+  const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submittingPost, setSubmittingPost] = useState(false);
   const [submittingVerification, setSubmittingVerification] = useState(false);
@@ -54,8 +76,9 @@ export default function SocialFeed() {
       setVerification(verificationData);
       setMyStatus(statusData);
       setReportReasons(reasonsData?.items || []);
+      setError('');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not load the feed.');
+      setError(err.response?.data?.detail || 'Could not load the social feed.');
     } finally {
       setLoading(false);
     }
@@ -69,6 +92,17 @@ export default function SocialFeed() {
     () => releases.filter((release) => ['approved', 'distributed', 'live'].includes(String(release.status || '').toLowerCase())),
     [releases],
   );
+
+  const profileStats = useMemo(() => {
+    const ownPosts = myStatus?.posts || [];
+    const ownComments = myStatus?.comments || [];
+    return {
+      posts: ownPosts.length,
+      pending: ownPosts.filter((item) => item.review_status === 'pending_review').length + ownComments.filter((item) => item.review_status === 'pending_review').length,
+      appeals: (myStatus?.appeals || []).filter((item) => ['pending', 'reviewing'].includes(item.status)).length,
+      rejected: ownPosts.filter((item) => ['rejected', 'hidden'].includes(item.review_status)).length + ownComments.filter((item) => ['rejected', 'hidden'].includes(item.review_status)).length,
+    };
+  }, [myStatus]);
 
   const updatePost = (field, value) => setPostForm((current) => ({ ...current, [field]: value }));
   const updateVerification = (field, value) => setVerificationForm((current) => ({ ...current, [field]: value }));
@@ -93,10 +127,32 @@ export default function SocialFeed() {
       });
       setPostForm(emptyPost);
       setMessage('Post submitted to the admin moderation queue.');
+      setActiveTab('profile');
+      await load();
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not submit post.');
     } finally {
       setSubmittingPost(false);
+    }
+  };
+
+  const runSearch = async (event) => {
+    event?.preventDefault();
+    setMessage('');
+    setError('');
+    const q = searchTerm.trim();
+    if (q.length < 2) {
+      setSearchResults({ artists: [], posts: [] });
+      return;
+    }
+    setSearching(true);
+    try {
+      const { data } = await socialAPI.search({ q, limit: 20 });
+      setSearchResults({ artists: data?.artists || [], posts: data?.posts || [] });
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not search social content.');
+    } finally {
+      setSearching(false);
     }
   };
 
@@ -169,139 +225,100 @@ export default function SocialFeed() {
 
   return (
     <Layout>
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="mb-3 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">TRB Feed</p>
-            <h1 className="font-unbounded text-3xl text-white">Latest artist updates</h1>
-            <p className="mt-2 text-gray-400">Approved posts from artists and labels across The Record Base.</p>
-          </div>
-          {!user && (
-            <Link to="/login">
-              <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in to interact</Button>
-            </Link>
+      <div className="min-h-[calc(100vh-80px)] bg-[#050505]">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+          <header className="mb-5 flex flex-col gap-4 border-b border-white/10 pb-5 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0070f3]">
+                <Sparkles className="h-6 w-6 text-white" />
+              </div>
+              <div>
+                <h1 className="font-unbounded text-2xl text-white">TRB Social</h1>
+                <p className="text-sm text-gray-400">Music posts, artist profiles, and release updates.</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" onClick={load} className="text-gray-300 hover:text-white">
+                <Bell className="mr-2 h-4 w-4" />
+                Refresh
+              </Button>
+              {!user && (
+                <Link to="/login">
+                  <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
+                </Link>
+              )}
+            </div>
+          </header>
+
+          <nav className="sticky top-0 z-20 -mx-4 mb-6 border-b border-white/10 bg-[#050505]/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border sm:bg-surface/80">
+            <div className="grid grid-cols-4 gap-2">
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-2 text-sm font-medium transition-colors ${active ? 'bg-[#0070f3] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span className="hidden sm:inline">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+
+          {(message || error) && (
+            <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'}`}>
+              {error || message}
+            </div>
           )}
-        </div>
 
-        {(message || error) && (
-          <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'}`}>
-            {error || message}
-          </div>
-        )}
+          {activeTab === 'feed' && (
+            <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('upload')} />
+          )}
 
-        <div className="grid gap-6 xl:grid-cols-[0.72fr_1.28fr]">
-          <aside className="space-y-6">
-            {user && (
-              <section className="rounded-xl border border-white/10 bg-surface p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <Megaphone className="h-5 w-5 text-[#66a8ff]" />
-                  <h2 className="font-unbounded text-lg text-white">Create Post</h2>
-                </div>
-                <form onSubmit={submitPost} className="space-y-3">
-                  <Textarea value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder="Share your latest song, video, or update..." className="min-h-[140px] bg-surface-elevated border-white/10 text-white" />
-                  <select value={postForm.release_id} onChange={(e) => updatePost('release_id', e.target.value)} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
-                    <option value="">Attach a recent release</option>
-                    {liveReleases.map((release) => (
-                      <option key={release.id} value={release.id}>{release.title}</option>
-                    ))}
-                  </select>
-                  <Input value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image/video URL" className="bg-surface-elevated border-white/10 text-white" />
-                  <Input value={postForm.link_url} onChange={(e) => updatePost('link_url', e.target.value)} placeholder="Extra link URL" className="bg-surface-elevated border-white/10 text-white" />
-                  <label className="flex items-center gap-2 text-sm text-gray-300">
-                    <Checkbox checked={postForm.is_sponsored} onCheckedChange={(checked) => updatePost('is_sponsored', Boolean(checked))} />
-                    Paid or sponsored post
-                  </label>
-                  <p className="text-xs leading-5 text-gray-500">
-                    If this post has a paid, gifted, affiliate, brand, or partner connection, mark it sponsored and disclose that connection in your post text. See the <Link to="/sponsored-content-policy" className="text-[#66a8ff] hover:text-white">Sponsored Content Policy</Link>.
-                  </p>
-                  {postForm.is_sponsored && (
-                    <Input value={postForm.sponsor_name} onChange={(e) => updatePost('sponsor_name', e.target.value)} placeholder="Sponsor or brand name" className="bg-surface-elevated border-white/10 text-white" />
-                  )}
-                  <Button type="submit" disabled={submittingPost} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                    {submittingPost ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
-                    Submit For Review
-                  </Button>
-                </form>
-              </section>
-            )}
+          {activeTab === 'upload' && (
+            <UploadView
+              user={user}
+              postForm={postForm}
+              updatePost={updatePost}
+              liveReleases={liveReleases}
+              submittingPost={submittingPost}
+              submitPost={submitPost}
+            />
+          )}
 
-            {user && (
-              <section className="rounded-xl border border-white/10 bg-surface p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <ShieldCheck className="h-5 w-5 text-[#66a8ff]" />
-                  <h2 className="font-unbounded text-lg text-white">My Social Status</h2>
-                </div>
-                <div className="space-y-2 text-sm text-gray-300">
-                  <p>Pending posts: {(myStatus?.posts || []).filter((item) => item.review_status === 'pending_review').length}</p>
-                  <p>Rejected/hidden posts: {(myStatus?.posts || []).filter((item) => ['rejected', 'hidden'].includes(item.review_status)).length}</p>
-                  <p>Pending comments: {(myStatus?.comments || []).filter((item) => item.review_status === 'pending_review').length}</p>
-                  <p>Open appeals: {(myStatus?.appeals || []).filter((item) => ['pending', 'reviewing'].includes(item.status)).length}</p>
-                </div>
-                <form onSubmit={submitAppeal} className="mt-4 space-y-3">
-                  <select value={`${appealDraft.target_type}:${appealDraft.target_id}`} onChange={(e) => {
-                    const [targetType, targetId] = e.target.value.split(':');
-                    setAppealDraft((current) => ({ ...current, target_type: targetType || '', target_id: targetId || '' }));
-                  }} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
-                    <option value=":">Appeal a rejected or hidden item</option>
-                    {(myStatus?.posts || []).filter((item) => ['rejected', 'hidden'].includes(item.review_status)).map((item) => (
-                      <option key={`post-${item.id}`} value={`post:${item.id}`}>Post: {item.body?.slice(0, 48) || item.id}</option>
-                    ))}
-                    {(myStatus?.comments || []).filter((item) => ['rejected', 'hidden'].includes(item.review_status)).map((item) => (
-                      <option key={`comment-${item.id}`} value={`comment:${item.id}`}>Comment: {item.body?.slice(0, 48) || item.id}</option>
-                    ))}
-                    {myStatus?.verification?.latest_application && ['rejected', 'revoked'].includes(myStatus.verification.latest_application.status) && (
-                      <option value={`verification:${myStatus.verification.latest_application.id}`}>Verification decision</option>
-                    )}
-                  </select>
-                  <Textarea value={appealDraft.reason} onChange={(e) => setAppealDraft((current) => ({ ...current, reason: e.target.value }))} placeholder="Explain why this decision should be reviewed." className="min-h-[90px] bg-surface-elevated border-white/10 text-white" />
-                  <Button type="submit" disabled={!appealDraft.target_type || !appealDraft.reason.trim()} variant="outline" className="w-full border-white/10 text-white hover:bg-white/5">Submit Appeal</Button>
-                </form>
-              </section>
-            )}
+          {activeTab === 'search' && (
+            <SearchView
+              searchTerm={searchTerm}
+              setSearchTerm={setSearchTerm}
+              runSearch={runSearch}
+              searching={searching}
+              results={searchResults}
+              onLike={likePost}
+              onReport={openReport}
+            />
+          )}
 
-            {user && (
-              <section className="rounded-xl border border-white/10 bg-surface p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <BadgeCheck className="h-5 w-5 text-[#66a8ff]" />
-                  <h2 className="font-unbounded text-lg text-white">Blue Badge</h2>
-                  {verification?.verified && <VerifiedBadge />}
-                </div>
-                <p className="mb-4 text-sm text-gray-400">
-                  {verification?.eligible ? 'Submit evidence for admin review.' : 'Verification is available to paid plans unless an admin enables eligibility.'}
-                </p>
-                {verification?.latest_application && (
-                  <div className="mb-4 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-300">
-                    Latest application: <span className="capitalize text-white">{verification.latest_application.status}</span>
-                  </div>
-                )}
-                <form onSubmit={submitVerification} className="space-y-3">
-                  <Input disabled={!verification?.eligible} value={verificationForm.display_name} onChange={(e) => updateVerification('display_name', e.target.value)} placeholder="Display name" className="bg-surface-elevated border-white/10 text-white" />
-                  <Input disabled={!verification?.eligible} value={verificationForm.evidence_url} onChange={(e) => updateVerification('evidence_url', e.target.value)} placeholder="Official website or profile URL" className="bg-surface-elevated border-white/10 text-white" />
-                  <Textarea disabled={!verification?.eligible} value={verificationForm.evidence_summary} onChange={(e) => updateVerification('evidence_summary', e.target.value)} placeholder="Explain why this artist/account should be verified." className="min-h-[100px] bg-surface-elevated border-white/10 text-white" />
-                  <Button type="submit" disabled={!verification?.eligible || submittingVerification} className="w-full bg-white text-black hover:bg-gray-200">
-                    {submittingVerification ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
-                    Apply
-                  </Button>
-                </form>
-              </section>
-            )}
-          </aside>
-
-          <main className="space-y-4">
-            {loading ? (
-              <div className="flex items-center justify-center py-24">
-                <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
-              </div>
-            ) : posts.length ? (
-              posts.map((post) => <SocialPostCard key={post.id} post={post} onLike={likePost} onReport={openReport} />)
-            ) : (
-              <div className="rounded-xl border border-dashed border-white/10 bg-surface p-8 text-center">
-                <Sparkles className="mx-auto mb-3 h-8 w-8 text-[#66a8ff]" />
-                <p className="font-semibold text-white">No approved posts yet</p>
-                <p className="mt-2 text-sm text-gray-400">Posts will appear here after admin review.</p>
-              </div>
-            )}
-          </main>
+          {activeTab === 'profile' && (
+            <ProfileView
+              user={user}
+              myStatus={myStatus}
+              profileStats={profileStats}
+              verification={verification}
+              verificationForm={verificationForm}
+              updateVerification={updateVerification}
+              submittingVerification={submittingVerification}
+              submitVerification={submitVerification}
+              appealDraft={appealDraft}
+              setAppealDraft={setAppealDraft}
+              submitAppeal={submitAppeal}
+              onUpload={() => setActiveTab('upload')}
+            />
+          )}
         </div>
 
         {reportDraft.post && (
@@ -324,4 +341,309 @@ export default function SocialFeed() {
       </div>
     </Layout>
   );
+}
+
+function FeedView({ loading, posts, onLike, onReport, onUpload }) {
+  return (
+    <main className="mx-auto max-w-2xl space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Feed</p>
+          <h2 className="font-unbounded text-2xl text-white">Latest music posts</h2>
+        </div>
+        <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+          <PlusSquare className="mr-2 h-4 w-4" />
+          Post
+        </Button>
+      </div>
+      {loading ? (
+        <div className="flex items-center justify-center py-24">
+          <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
+        </div>
+      ) : posts.length ? (
+        posts.map((post) => <SocialPostCard key={post.id} post={post} onLike={onLike} onReport={onReport} />)
+      ) : (
+        <EmptySocialState title="No approved posts yet" body="Posts will appear here after admin review." />
+      )}
+    </main>
+  );
+}
+
+function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost }) {
+  if (!user) {
+    return (
+      <CenteredPanel icon={PlusSquare} title="Log in to upload" body="Artist and label accounts can submit posts for admin review.">
+        <Link to="/login">
+          <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
+        </Link>
+      </CenteredPanel>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-2xl">
+      <section className="rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <Megaphone className="h-5 w-5 text-[#66a8ff]" />
+          <div>
+            <h2 className="font-unbounded text-xl text-white">Upload a post</h2>
+            <p className="text-sm text-gray-400">Share a recent song, visual, smart link, or artist update.</p>
+          </div>
+        </div>
+        <form onSubmit={submitPost} className="space-y-3">
+          <Textarea value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder="What are you sharing?" className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
+          <select value={postForm.release_id} onChange={(e) => updatePost('release_id', e.target.value)} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
+            <option value="">Attach a recent release</option>
+            {liveReleases.map((release) => (
+              <option key={release.id} value={release.id}>{release.title}</option>
+            ))}
+          </select>
+          <Input value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image or video URL" className="bg-surface-elevated border-white/10 text-white" />
+          <Input value={postForm.link_url} onChange={(e) => updatePost('link_url', e.target.value)} placeholder="Smart link or external URL" className="bg-surface-elevated border-white/10 text-white" />
+          <label className="flex items-center gap-2 text-sm text-gray-300">
+            <Checkbox checked={postForm.is_sponsored} onCheckedChange={(checked) => updatePost('is_sponsored', Boolean(checked))} />
+            Paid or sponsored post
+          </label>
+          <p className="text-xs leading-5 text-gray-500">
+            If this post has a paid, gifted, affiliate, brand, or partner connection, mark it sponsored and disclose that connection in your post text. See the <Link to="/sponsored-content-policy" className="text-[#66a8ff] hover:text-white">Sponsored Content Policy</Link>.
+          </p>
+          {postForm.is_sponsored && (
+            <Input value={postForm.sponsor_name} onChange={(e) => updatePost('sponsor_name', e.target.value)} placeholder="Sponsor or brand name" className="bg-surface-elevated border-white/10 text-white" />
+          )}
+          <Button type="submit" disabled={submittingPost} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+            {submittingPost ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+            Submit For Review
+          </Button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function SearchView({ searchTerm, setSearchTerm, runSearch, searching, results, onLike, onReport }) {
+  const hasResults = results.artists.length || results.posts.length;
+  return (
+    <main className="mx-auto max-w-4xl space-y-5">
+      <form onSubmit={runSearch} className="rounded-2xl border border-white/10 bg-surface p-4">
+        <div className="flex gap-3">
+          <Input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search artists, profiles, songs, posts..." className="h-12 bg-surface-elevated border-white/10 text-white" />
+          <Button type="submit" disabled={searching} className="h-12 bg-[#0070f3] text-white hover:bg-[#328bf6]">
+            {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+          </Button>
+        </div>
+      </form>
+
+      {hasResults ? (
+        <div className="grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
+          <section className="space-y-3">
+            <h2 className="font-unbounded text-lg text-white">Profiles</h2>
+            {results.artists.map((artist) => (
+              <Link key={artist.id} to={`/artist/${artist.public_slug || artist.id}`} className="block rounded-2xl border border-white/10 bg-surface p-4 hover:border-[#66a8ff]/40">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#0070f3]/15 text-sm font-semibold text-[#66a8ff]">
+                    {(artist.name || 'A').slice(0, 1)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate font-semibold text-white">{artist.name}</p>
+                      {artist.verified && <VerifiedBadge />}
+                    </div>
+                    <p className="truncate text-sm text-gray-400">{artist.headline || artist.hometown || 'Artist profile'}</p>
+                    <p className="mt-1 text-xs text-gray-500">{artist.post_count || 0} posts</p>
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </section>
+          <section className="space-y-3">
+            <h2 className="font-unbounded text-lg text-white">Posts</h2>
+            {results.posts.map((post) => <SocialPostCard key={post.id} post={post} onLike={onLike} onReport={onReport} compact />)}
+          </section>
+        </div>
+      ) : (
+        <EmptySocialState title="Search TRB Social" body="Find approved posts, songs, artist updates, and public artist profiles." icon={Search} />
+      )}
+    </main>
+  );
+}
+
+function ProfileView({
+  user,
+  myStatus,
+  profileStats,
+  verification,
+  verificationForm,
+  updateVerification,
+  submittingVerification,
+  submitVerification,
+  appealDraft,
+  setAppealDraft,
+  submitAppeal,
+  onUpload,
+}) {
+  if (!user) {
+    return (
+      <CenteredPanel icon={UserCircle} title="Log in to view your profile" body="Your social profile shows posts, pending reviews, appeals, and blue badge status.">
+        <Link to="/login">
+          <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Log in</Button>
+        </Link>
+      </CenteredPanel>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-5xl space-y-6">
+      <section className="rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#0070f3] text-2xl font-bold text-white">
+              {(user.name || user.artist_name || user.email || 'U').slice(0, 1).toUpperCase()}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-unbounded text-2xl text-white">{user.name || user.artist_name || user.email}</h2>
+                {(verification?.verified || user.verified) && <VerifiedBadge />}
+              </div>
+              <p className="text-sm text-gray-400">{user.email}</p>
+            </div>
+          </div>
+          <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+            <PlusSquare className="mr-2 h-4 w-4" />
+            Upload
+          </Button>
+        </div>
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <ProfileStat label="Posts" value={profileStats.posts} />
+          <ProfileStat label="Pending" value={profileStats.pending} />
+          <ProfileStat label="Appeals" value={profileStats.appeals} />
+          <ProfileStat label="Needs review" value={profileStats.rejected} />
+        </div>
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
+        <section className="rounded-2xl border border-white/10 bg-surface p-5">
+          <div className="mb-4 flex items-center gap-3">
+            <Grid3X3 className="h-5 w-5 text-[#66a8ff]" />
+            <h3 className="font-unbounded text-lg text-white">Your posts</h3>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(myStatus?.posts || []).slice(0, 12).map((post) => (
+              <div key={post.id} className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <p className="line-clamp-4 min-h-20 text-sm leading-6 text-gray-200">{post.body}</p>
+                <div className="mt-3 flex items-center justify-between text-xs">
+                  <span className="capitalize text-gray-500">{(post.review_status || '').replace(/_/g, ' ')}</span>
+                  <span className="text-gray-600">{post.created_at ? new Date(post.created_at).toLocaleDateString() : ''}</span>
+                </div>
+              </div>
+            ))}
+            {!(myStatus?.posts || []).length && <EmptyLine text="No posts submitted yet." />}
+          </div>
+        </section>
+
+        <section className="space-y-6">
+          <VerificationPanel
+            verification={verification}
+            verificationForm={verificationForm}
+            updateVerification={updateVerification}
+            submittingVerification={submittingVerification}
+            submitVerification={submitVerification}
+          />
+          <AppealPanel myStatus={myStatus} appealDraft={appealDraft} setAppealDraft={setAppealDraft} submitAppeal={submitAppeal} />
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function VerificationPanel({ verification, verificationForm, updateVerification, submittingVerification, submitVerification }) {
+  return (
+    <section className="rounded-2xl border border-white/10 bg-surface p-5">
+      <div className="mb-4 flex items-center gap-3">
+        <BadgeCheck className="h-5 w-5 text-[#66a8ff]" />
+        <h3 className="font-unbounded text-lg text-white">Blue Badge</h3>
+        {verification?.verified && <VerifiedBadge />}
+      </div>
+      <p className="mb-4 text-sm text-gray-400">
+        {verification?.eligible ? 'Submit evidence for admin review.' : 'Verification is available to paid plans unless an admin enables eligibility.'}
+      </p>
+      {verification?.latest_application && (
+        <div className="mb-4 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-300">
+          Latest application: <span className="capitalize text-white">{verification.latest_application.status}</span>
+        </div>
+      )}
+      <form onSubmit={submitVerification} className="space-y-3">
+        <Input disabled={!verification?.eligible} value={verificationForm.display_name} onChange={(e) => updateVerification('display_name', e.target.value)} placeholder="Display name" className="bg-surface-elevated border-white/10 text-white" />
+        <Input disabled={!verification?.eligible} value={verificationForm.evidence_url} onChange={(e) => updateVerification('evidence_url', e.target.value)} placeholder="Official website or profile URL" className="bg-surface-elevated border-white/10 text-white" />
+        <Textarea disabled={!verification?.eligible} value={verificationForm.evidence_summary} onChange={(e) => updateVerification('evidence_summary', e.target.value)} placeholder="Explain why this artist/account should be verified." className="min-h-[100px] bg-surface-elevated border-white/10 text-white" />
+        <Button type="submit" disabled={!verification?.eligible || submittingVerification} className="w-full bg-white text-black hover:bg-gray-200">
+          {submittingVerification ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
+          Apply
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+function AppealPanel({ myStatus, appealDraft, setAppealDraft, submitAppeal }) {
+  return (
+    <section className="rounded-2xl border border-white/10 bg-surface p-5">
+      <div className="mb-4 flex items-center gap-3">
+        <ShieldCheck className="h-5 w-5 text-[#66a8ff]" />
+        <h3 className="font-unbounded text-lg text-white">Appeals</h3>
+      </div>
+      <form onSubmit={submitAppeal} className="space-y-3">
+        <select value={`${appealDraft.target_type}:${appealDraft.target_id}`} onChange={(e) => {
+          const [targetType, targetId] = e.target.value.split(':');
+          setAppealDraft((current) => ({ ...current, target_type: targetType || '', target_id: targetId || '' }));
+        }} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
+          <option value=":">Appeal a rejected or hidden item</option>
+          {(myStatus?.posts || []).filter((item) => ['rejected', 'hidden'].includes(item.review_status)).map((item) => (
+            <option key={`post-${item.id}`} value={`post:${item.id}`}>Post: {item.body?.slice(0, 48) || item.id}</option>
+          ))}
+          {(myStatus?.comments || []).filter((item) => ['rejected', 'hidden'].includes(item.review_status)).map((item) => (
+            <option key={`comment-${item.id}`} value={`comment:${item.id}`}>Comment: {item.body?.slice(0, 48) || item.id}</option>
+          ))}
+          {myStatus?.verification?.latest_application && ['rejected', 'revoked'].includes(myStatus.verification.latest_application.status) && (
+            <option value={`verification:${myStatus.verification.latest_application.id}`}>Verification decision</option>
+          )}
+        </select>
+        <Textarea value={appealDraft.reason} onChange={(e) => setAppealDraft((current) => ({ ...current, reason: e.target.value }))} placeholder="Explain why this decision should be reviewed." className="min-h-[90px] bg-surface-elevated border-white/10 text-white" />
+        <Button type="submit" disabled={!appealDraft.target_type || !appealDraft.reason.trim()} variant="outline" className="w-full border-white/10 text-white hover:bg-white/5">Submit Appeal</Button>
+      </form>
+    </section>
+  );
+}
+
+function ProfileStat({ label, value }) {
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/20 p-4 text-center">
+      <p className="font-unbounded text-2xl text-white">{value}</p>
+      <p className="mt-1 text-xs uppercase tracking-[0.16em] text-gray-500">{label}</p>
+    </div>
+  );
+}
+
+function CenteredPanel({ icon: Icon, title, body, children }) {
+  return (
+    <main className="mx-auto max-w-xl rounded-2xl border border-white/10 bg-surface p-8 text-center">
+      <Icon className="mx-auto mb-4 h-10 w-10 text-[#66a8ff]" />
+      <h2 className="font-unbounded text-2xl text-white">{title}</h2>
+      <p className="mt-2 text-sm text-gray-400">{body}</p>
+      <div className="mt-5">{children}</div>
+    </main>
+  );
+}
+
+function EmptySocialState({ title, body, icon: Icon = Sparkles }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-white/10 bg-surface p-10 text-center">
+      <Icon className="mx-auto mb-3 h-8 w-8 text-[#66a8ff]" />
+      <p className="font-semibold text-white">{title}</p>
+      <p className="mt-2 text-sm text-gray-400">{body}</p>
+    </div>
+  );
+}
+
+function EmptyLine({ text }) {
+  return <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-gray-500">{text}</div>;
 }

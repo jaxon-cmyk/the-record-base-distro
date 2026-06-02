@@ -156,6 +156,7 @@ export const userAPI = {
 
 export const socialAPI = {
   getFeed: (params = {}) => api.get('/social/feed', { params }),
+  search: (params = {}) => api.get('/social/search', { params }),
   getReportReasons: () => api.get('/social/report-reasons'),
   getMyStatus: () => api.get('/social/me/status'),
   exportMine: () => api.get('/social/me/export'),

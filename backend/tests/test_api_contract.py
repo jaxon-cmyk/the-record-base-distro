@@ -128,6 +128,7 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
     paths = spec.get("paths", {})
     expected = {
         "/api/social/feed": {"GET"},
+        "/api/social/search": {"GET"},
         "/api/social/report-reasons": {"GET"},
         "/api/social/me/status": {"GET"},
         "/api/social/me/export": {"GET"},
