@@ -12,6 +12,7 @@ import {
 
 const tabs = [
   { key: 'queue', label: 'Moderation Queue' },
+  { key: 'posts', label: 'Posts' },
   { key: 'published', label: 'Published' },
   { key: 'reports', label: 'Reports' },
   { key: 'appeals', label: 'Appeals' },
@@ -21,12 +22,15 @@ const tabs = [
   { key: 'settings', label: 'Policy Settings' },
 ];
 
-const moderationStatuses = [
+const reviewStatuses = [
+  { value: 'all', label: 'All' },
   { value: 'pending_review', label: 'Pending Review' },
   { value: 'approved', label: 'Approved' },
   { value: 'rejected', label: 'Rejected' },
   { value: 'hidden', label: 'Hidden' },
 ];
+
+const moderationStatuses = reviewStatuses.filter((status) => status.value !== 'all');
 
 const reportStatuses = [
   { value: 'open', label: 'Open' },
@@ -63,6 +67,7 @@ const verificationStatuses = [
 export default function AdminSocial() {
   const [activeTab, setActiveTab] = useState('queue');
   const [queue, setQueue] = useState({ posts: [], comments: [] });
+  const [allPosts, setAllPosts] = useState([]);
   const [published, setPublished] = useState({ posts: [], comments: [] });
   const [reports, setReports] = useState([]);
   const [appeals, setAppeals] = useState([]);
@@ -76,6 +81,8 @@ export default function AdminSocial() {
   const [suspendedOnly, setSuspendedOnly] = useState(false);
   const [suspensionDays, setSuspensionDays] = useState('');
   const [queueStatus, setQueueStatus] = useState('pending_review');
+  const [postStatus, setPostStatus] = useState('all');
+  const [postSearch, setPostSearch] = useState('');
   const [publishedStatus, setPublishedStatus] = useState('approved');
   const [reportStatus, setReportStatus] = useState('open');
   const [appealStatus, setAppealStatus] = useState('pending');
@@ -89,8 +96,9 @@ export default function AdminSocial() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [queueRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes] = await Promise.all([
+      const [queueRes, postsRes, publishedRes, reportsRes, appealsRes, dmcaRes, applicationsRes, usersRes] = await Promise.all([
         adminAPI.getSocialModerationQueue(queueStatus),
+        adminAPI.getSocialPosts({ status: postStatus, q: postSearch.trim(), limit: 200 }),
         adminAPI.getSocialModerationQueue(publishedStatus),
         adminAPI.getSocialReports(reportStatus),
         adminAPI.getSocialAppeals(appealStatus),
@@ -99,6 +107,7 @@ export default function AdminSocial() {
         adminAPI.getSocialUsers({ limit: 25 }),
       ]);
       setQueue(queueRes.data || { posts: [], comments: [] });
+      setAllPosts(postsRes.data?.items || []);
       setPublished(publishedRes.data || { posts: [], comments: [] });
       setReports(reportsRes.data?.items || []);
       setAppeals(appealsRes.data?.items || []);
@@ -110,7 +119,7 @@ export default function AdminSocial() {
     } finally {
       setLoading(false);
     }
-  }, [appealStatus, dmcaStatus, publishedStatus, queueStatus, reportStatus, verificationStatus]);
+  }, [appealStatus, dmcaStatus, postSearch, postStatus, publishedStatus, queueStatus, reportStatus, verificationStatus]);
 
   useEffect(() => {
     load();
@@ -149,6 +158,21 @@ export default function AdminSocial() {
       setSocialUsers(data?.items || []);
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not search social users.');
+    } finally {
+      setActionId('');
+    }
+  };
+
+  const searchPosts = async (event) => {
+    event?.preventDefault();
+    setActionId('posts-search');
+    setMessage('');
+    setError('');
+    try {
+      const { data } = await adminAPI.getSocialPosts({ status: postStatus, q: postSearch.trim(), limit: 200 });
+      setAllPosts(data?.items || []);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not load social posts.');
     } finally {
       setActionId('');
     }
@@ -233,6 +257,20 @@ export default function AdminSocial() {
                   <QueueComments comments={queue.comments || []} actionId={actionId} onReview={reviewComment} statusLabel={queueStatus} />
                 </div>
               </section>
+            )}
+
+            {activeTab === 'posts' && (
+              <PostsPanel
+                posts={allPosts}
+                status={postStatus}
+                setStatus={setPostStatus}
+                statusOptions={reviewStatuses}
+                search={postSearch}
+                setSearch={setPostSearch}
+                actionId={actionId}
+                onSearch={searchPosts}
+                onReview={reviewPost}
+              />
             )}
 
             {activeTab === 'published' && (
@@ -483,6 +521,62 @@ function PeoplePanel({
           );
         })}
         {!users.length && <EmptyLine text="No social users found." />}
+      </div>
+    </section>
+  );
+}
+
+function PostsPanel({ posts, status, setStatus, statusOptions, search, setSearch, actionId, onSearch, onReview }) {
+  return (
+    <section className="rounded-xl border border-white/10 bg-surface p-5">
+      <SectionHeader icon={MessageSquare} title="All Social Posts" count={posts.length} />
+      <form onSubmit={onSearch} className="mb-5 grid gap-3 lg:grid-cols-[180px_1fr_auto] lg:items-center">
+        <select value={status} onChange={(e) => setStatus(e.target.value)} className="min-h-10 rounded-md border border-white/10 bg-surface-elevated px-3 text-sm text-white">
+          {statusOptions.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search post text, author, email, artist, sponsor, or post ID" className="bg-surface-elevated border-white/10 text-white" />
+        <Button type="submit" disabled={actionId === 'posts-search'} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+          {actionId === 'posts-search' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+          Search
+        </Button>
+      </form>
+
+      <div className="space-y-4">
+        {posts.map((post) => (
+          <article key={post.id} className="rounded-xl border border-white/10 bg-black/20 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate font-semibold text-white">{post.author?.name || post.author_name || 'Unknown account'}</p>
+                  {post.author?.verified && <VerifiedBadge />}
+                  <StatusChip label={post.review_status || 'unknown'} tone={post.review_status === 'approved' ? 'green' : post.review_status === 'pending_review' ? 'amber' : post.review_status === 'hidden' ? 'red' : 'neutral'} />
+                  {post.visibility && <StatusChip label={post.visibility} tone={post.visibility === 'public' ? 'green' : post.visibility === 'hidden' ? 'red' : 'neutral'} />}
+                </div>
+                <p className="mt-1 truncate text-xs text-gray-500">Post ID: {post.id} • {post.author_email || post.author?.id || 'No author email'}</p>
+              </div>
+              <p className="text-xs text-gray-500">{post.created_at ? new Date(post.created_at).toLocaleString() : 'No date'}</p>
+            </div>
+
+            <SocialPostCard post={post} compact />
+
+            <div className="mt-3 grid gap-3 rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-gray-400 sm:grid-cols-3">
+              <p>Type: <span className="capitalize text-gray-200">{post.post_type || 'update'}</span></p>
+              <p>Artist: <span className="text-gray-200">{post.artist_name || post.artist?.name || 'None'}</span></p>
+              <p>Moderation: <span className="capitalize text-gray-200">{(post.moderation_status || 'unknown').replace(/_/g, ' ')}</span></p>
+              {post.review_note && <p className="sm:col-span-3">Review note: <span className="text-gray-200">{post.review_note}</span></p>}
+              {post.sponsored_review_flag && <p className="text-amber-200 sm:col-span-3">Sponsored disclosure review flag is active.</p>}
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {post.review_status !== 'approved' && <ActionButton loading={actionId === `post-${post.id}-approved`} onClick={() => onReview(post, 'approved')} icon={CheckCircle2} label="Approve" />}
+              {post.review_status !== 'rejected' && <ActionButton loading={actionId === `post-${post.id}-rejected`} onClick={() => onReview(post, 'rejected')} icon={XCircle} label="Reject" />}
+              {post.review_status !== 'hidden' && <ActionButton loading={actionId === `post-${post.id}-hidden`} onClick={() => onReview(post, 'hidden')} icon={EyeOff} label="Hide" />}
+            </div>
+          </article>
+        ))}
+        {!posts.length && <EmptyLine text="No posts match this view." />}
       </div>
     </section>
   );

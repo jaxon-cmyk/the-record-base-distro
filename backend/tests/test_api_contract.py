@@ -144,6 +144,7 @@ def test_social_and_verification_routes_are_exposed_in_openapi():
         "/api/verification/me": {"GET"},
         "/api/verification/apply": {"POST"},
         "/api/admin/social/moderation-queue": {"GET"},
+        "/api/admin/social/posts": {"GET"},
         "/api/admin/social/posts/{post_id}/review": {"PATCH"},
         "/api/admin/social/comments/{comment_id}/review": {"PATCH"},
         "/api/admin/social/reports": {"GET"},

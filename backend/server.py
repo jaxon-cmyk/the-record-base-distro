@@ -27228,6 +27228,41 @@ async def get_admin_social_moderation_queue(
     }
 
 
+@api_router.get("/admin/social/posts")
+async def get_admin_social_posts(
+    request: Request,
+    status: str = Query("all"),
+    q: str = Query("", max_length=160),
+    limit: int = Query(100, ge=1, le=500),
+):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "social")
+    normalized = (status or "all").strip().lower()
+    if normalized != "all" and normalized not in SOCIAL_REVIEW_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid review status")
+
+    query = {} if normalized == "all" else {"review_status": normalized}
+    term = (q or "").strip()
+    if term:
+        regex = {"$regex": re.escape(term), "$options": "i"}
+        search_query = {"$or": [
+            {"body": regex},
+            {"author_name": regex},
+            {"author_email": regex},
+            {"artist_name": regex},
+            {"sponsor_name": regex},
+            {"id": regex},
+        ]}
+        query = {"$and": [query, search_query]} if query else search_query
+
+    posts = await db.social_posts.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    return {
+        "items": [await serialize_social_post(post) for post in posts],
+        "status": normalized,
+        "count": len(posts),
+    }
+
+
 @api_router.patch("/admin/social/posts/{post_id}/review")
 async def review_admin_social_post(post_id: str, payload: SocialReviewUpdate, request: Request):
     admin = await get_current_user(request)

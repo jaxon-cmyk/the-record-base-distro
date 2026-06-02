@@ -888,6 +888,7 @@ export const adminAPI = {
   getSiteUpdateNotice: () => api.get('/admin/site-update-notice'),
   updateSiteUpdateNotice: (data) => api.patch('/admin/site-update-notice', data),
   getSocialModerationQueue: (status = 'pending_review', params = {}) => api.get('/admin/social/moderation-queue', { params: { status, ...params } }),
+  getSocialPosts: (params = {}) => api.get('/admin/social/posts', { params }),
   reviewSocialPost: (id, data) => api.patch(`/admin/social/posts/${id}/review`, data),
   reviewSocialComment: (id, data) => api.patch(`/admin/social/comments/${id}/review`, data),
   getSocialReports: (status = 'open') => api.get('/admin/social/reports', { params: { status } }),
