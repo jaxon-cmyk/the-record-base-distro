@@ -157,9 +157,26 @@ export const userAPI = {
 export const socialAPI = {
   getFeed: (params = {}) => api.get('/social/feed', { params }),
   search: (params = {}) => api.get('/social/search', { params }),
+  getSuggestions: (params = {}) => api.get('/social/suggestions', { params }),
   getReportReasons: () => api.get('/social/report-reasons'),
   getMyProfile: () => api.get('/social/me/profile'),
   updateMyProfile: (data) => api.patch('/social/me/profile', data),
+  uploadProfileImage: (file, kind = 'profile') => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/social/me/upload-image', formData, {
+      params: { kind },
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  getInstants: (params = {}) => api.get('/social/instants', { params }),
+  uploadInstantVideo: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/social/me/upload-instant-video', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getMyStatus: () => api.get('/social/me/status'),
   exportMine: () => api.get('/social/me/export'),
   createPost: (data) => api.post('/social/posts', data),

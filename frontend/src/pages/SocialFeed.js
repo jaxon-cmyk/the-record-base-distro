@@ -14,18 +14,19 @@ import {
   Camera,
   Clapperboard,
   Grid3X3,
+  Heart,
   Home,
   Image as ImageIcon,
   Link as LinkIcon,
   Loader2,
   Megaphone,
+  MessageCircle,
   Pencil,
   PlusSquare,
   Search,
   Send,
   ShieldCheck,
   Sparkles,
-  UserPlus,
   UserCircle,
 } from 'lucide-react';
 
@@ -52,28 +53,13 @@ const emptySocialProfile = {
 
 const tabs = [
   { key: 'feed', label: 'Home', icon: Home },
-  { key: 'reels', label: 'Reels', icon: Clapperboard },
+  { key: 'instants', label: 'Instants', icon: Clapperboard },
   { key: 'explore', label: 'Explore', icon: Search },
   { key: 'create', label: 'Create', icon: PlusSquare },
   { key: 'profile', label: 'Profile', icon: UserCircle },
 ];
 
 const mobileTabs = tabs;
-
-const fallbackStories = [
-  { name: 'TRB', accent: 'from-[#fb7185] via-[#f59e0b] to-[#0070f3]' },
-  { name: 'Drops', accent: 'from-[#22c55e] via-[#66a8ff] to-[#a78bfa]' },
-  { name: 'Live', accent: 'from-[#f97316] via-[#fb7185] to-[#ef4444]' },
-  { name: 'Charts', accent: 'from-[#facc15] via-[#22c55e] to-[#0070f3]' },
-  { name: 'Indie', accent: 'from-[#38bdf8] via-[#a78bfa] to-[#fb7185]' },
-  { name: 'Videos', accent: 'from-[#f59e0b] via-[#ef4444] to-[#7c3aed]' },
-];
-
-const suggestedCreators = [
-  { name: 'Nova Vale', handle: '@novavale', role: 'Rising pop artist' },
-  { name: 'Eastline Records', handle: '@eastline', role: 'Label' },
-  { name: 'Mika Dawn', handle: '@mikadawn', role: 'Producer' },
-];
 
 function formatApiDetail(detail, fallback) {
   if (detail == null) return fallback;
@@ -98,12 +84,35 @@ function getProfileDisplayName(profile, user) {
   return profile?.display_name || user?.social_display_name || user?.name || user?.artist_name || user?.email || 'Your profile';
 }
 
+function readVideoMetadata(file) {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      URL.revokeObjectURL(url);
+      resolve({ width: video.videoWidth, height: video.videoHeight, duration: video.duration });
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read video dimensions.'));
+    };
+    video.src = url;
+  });
+}
+
+function isVideoUrl(url = '') {
+  return /\.(mp4|mov|m4v|webm)(\?|#|$)/i.test(String(url));
+}
+
 export default function SocialFeed() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('feed');
   const [posts, setPosts] = useState([]);
+  const [instants, setInstants] = useState([]);
   const [releases, setReleases] = useState([]);
   const [socialProfile, setSocialProfile] = useState(null);
+  const [suggestedUsers, setSuggestedUsers] = useState([]);
   const [socialProfileForm, setSocialProfileForm] = useState(emptySocialProfile);
   const [verification, setVerification] = useState(null);
   const [myStatus, setMyStatus] = useState(null);
@@ -119,6 +128,8 @@ export default function SocialFeed() {
   const [submittingPost, setSubmittingPost] = useState(false);
   const [submittingVerification, setSubmittingVerification] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingImageKind, setUploadingImageKind] = useState('');
+  const [uploadingInstantVideo, setUploadingInstantVideo] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -126,12 +137,16 @@ export default function SocialFeed() {
     setLoading(true);
     try {
       const feedPromise = socialAPI.getFeed();
+      const instantsPromise = socialAPI.getInstants().catch(() => ({ data: { items: [] } }));
       const releasePromise = user ? releasesAPI.getAll(undefined, true, 100).catch(() => ({ data: [] })) : Promise.resolve({ data: [] });
       const verificationPromise = user ? verificationAPI.getMine().catch(() => ({ data: null })) : Promise.resolve({ data: null });
       const statusPromise = user ? socialAPI.getMyStatus().catch(() => ({ data: null })) : Promise.resolve({ data: null });
       const reasonsPromise = socialAPI.getReportReasons().catch(() => ({ data: { items: [] } }));
-      const [{ data: feedData }, { data: releaseData }, { data: verificationData }, { data: statusData }, { data: reasonsData }] = await Promise.all([feedPromise, releasePromise, verificationPromise, statusPromise, reasonsPromise]);
+      const suggestionsPromise = socialAPI.getSuggestions({ limit: 8 }).catch(() => ({ data: { items: [] } }));
+      const [{ data: feedData }, { data: instantData }, { data: releaseData }, { data: verificationData }, { data: statusData }, { data: reasonsData }, { data: suggestionsData }] = await Promise.all([feedPromise, instantsPromise, releasePromise, verificationPromise, statusPromise, reasonsPromise, suggestionsPromise]);
       setPosts(feedData?.items || []);
+      setInstants(instantData?.items || []);
+      setSuggestedUsers(suggestionsData?.items || []);
       setReleases(Array.isArray(releaseData) ? releaseData : []);
       setVerification(verificationData);
       setMyStatus(statusData);
@@ -192,12 +207,65 @@ export default function SocialFeed() {
     }
   };
 
+  const uploadSocialProfileImage = async (kind, file) => {
+    if (!file) return;
+    setMessage('');
+    setError('');
+    setUploadingImageKind(kind);
+    try {
+      const { data } = await socialAPI.uploadProfileImage(file, kind);
+      const nextProfile = data?.profile || null;
+      if (nextProfile) {
+        setSocialProfile(nextProfile);
+        setSocialProfileForm({ ...emptySocialProfile, ...nextProfile });
+      } else if (data?.image_url) {
+        const field = kind === 'banner' ? 'banner_image_url' : 'profile_image_url';
+        setSocialProfileForm((current) => ({ ...current, [field]: data.image_url }));
+      }
+      setMessage(kind === 'banner' ? 'Banner image uploaded.' : 'Profile picture uploaded.');
+    } catch (err) {
+      setError(getApiErrorMessage(err, kind === 'banner' ? 'Could not upload banner image.' : 'Could not upload profile picture.'));
+    } finally {
+      setUploadingImageKind('');
+    }
+  };
+
+  const uploadInstantVideo = async (file) => {
+    if (!file) return;
+    setMessage('');
+    setError('');
+    setUploadingInstantVideo(true);
+    try {
+      const metadata = await readVideoMetadata(file);
+      const ratio = metadata.width / metadata.height;
+      if (metadata.height <= metadata.width || Math.abs(ratio - (9 / 16)) > 0.03) {
+        setError(`Instants must be vertical 9:16 video. This file is ${metadata.width}x${metadata.height}.`);
+        return;
+      }
+      const { data } = await socialAPI.uploadInstantVideo(file);
+      setPostForm((current) => ({
+        ...current,
+        post_type: 'instant',
+        media_url: data?.video_url || '',
+      }));
+      setMessage('Instant video uploaded. Add a caption and submit it for review.');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Could not upload Instant video.'));
+    } finally {
+      setUploadingInstantVideo(false);
+    }
+  };
+
   const submitPost = async (event) => {
     event.preventDefault();
     setMessage('');
     setError('');
     if (!postForm.body.trim()) {
-      setError('Post text is required.');
+      setError(postForm.post_type === 'instant' ? 'Caption is required.' : 'Post text is required.');
+      return;
+    }
+    if (postForm.post_type === 'instant' && !postForm.media_url.trim()) {
+      setError('Upload a 9:16 Instant video before submitting.');
       return;
     }
     setSubmittingPost(true);
@@ -269,6 +337,7 @@ export default function SocialFeed() {
     try {
       await socialAPI.likePost(post.id);
       setPosts((current) => current.map((item) => item.id === post.id ? { ...item, like_count: (item.like_count || 0) + 1, viewer_liked: true } : item));
+      setInstants((current) => current.map((item) => item.id === post.id ? { ...item, like_count: (item.like_count || 0) + 1, viewer_liked: true } : item));
     } catch (err) {
       setError(getApiErrorMessage(err, 'Could not like post.'));
     }
@@ -332,11 +401,14 @@ export default function SocialFeed() {
             )}
 
             {activeTab === 'feed' && (
-              <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('create')} />
+              <FeedView loading={loading} posts={posts} user={user} socialProfile={socialProfile} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('create')} onCreateInstant={() => {
+                setPostForm((current) => ({ ...current, post_type: 'instant' }));
+                setActiveTab('create');
+              }} />
             )}
 
-            {activeTab === 'reels' && (
-              <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('create')} />
+            {activeTab === 'instants' && (
+              <InstantsView loading={loading} instants={instants} onLike={likePost} onReport={openReport} onCreate={() => setActiveTab('create')} />
             )}
 
             {activeTab === 'create' && (
@@ -348,6 +420,8 @@ export default function SocialFeed() {
                 submittingPost={submittingPost}
                 submitPost={submitPost}
                 socialSuspension={socialSuspension}
+                uploadingInstantVideo={uploadingInstantVideo}
+                uploadInstantVideo={uploadInstantVideo}
               />
             )}
 
@@ -371,6 +445,8 @@ export default function SocialFeed() {
                 updateSocialProfile={updateSocialProfile}
                 savingProfile={savingProfile}
                 saveSocialProfile={saveSocialProfile}
+                uploadSocialProfileImage={uploadSocialProfileImage}
+                uploadingImageKind={uploadingImageKind}
                 socialSuspension={socialSuspension}
                 myStatus={myStatus}
                 profileStats={profileStats}
@@ -395,7 +471,7 @@ export default function SocialFeed() {
 
           </main>
 
-          <SocialRightRail user={user} socialProfile={socialProfile} profileStats={profileStats} verification={verification} onUpload={() => setActiveTab('create')} onVerify={() => setActiveTab('verification')} />
+          <SocialRightRail user={user} socialProfile={socialProfile} profileStats={profileStats} verification={verification} suggestedUsers={suggestedUsers} onUpload={() => setActiveTab('create')} onVerify={() => setActiveTab('verification')} />
         </div>
 
         <SocialMobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
@@ -520,7 +596,7 @@ function SocialSidebar({ activeTab, setActiveTab, user, onRefresh }) {
   );
 }
 
-function SocialRightRail({ user, socialProfile, profileStats, verification, onUpload, onVerify }) {
+function SocialRightRail({ user, socialProfile, profileStats, verification, suggestedUsers, onUpload, onVerify }) {
   const profileImage = getProfileImage(socialProfile, user);
   const displayName = getProfileDisplayName(socialProfile, user);
   return (
@@ -565,26 +641,38 @@ function SocialRightRail({ user, socialProfile, profileStats, verification, onUp
 
         <section className="rounded-2xl border border-white/10 bg-surface p-5">
           <div className="flex items-center justify-between">
-            <p className="text-xs uppercase tracking-[0.22em] text-gray-500">Suggested</p>
+            <p className="text-xs uppercase tracking-[0.22em] text-gray-500">On TRB</p>
             <Link to="/community-guidelines" className="text-xs text-[#66a8ff] hover:text-white">Safety</Link>
           </div>
-          <div className="mt-4 space-y-4">
-            {suggestedCreators.map((creator) => (
-              <div key={creator.handle} className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#fb7185] via-[#f59e0b] to-[#0070f3] text-sm font-bold text-white">
-                  {creator.name.slice(0, 1)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-white">{creator.name}</p>
-                  <p className="truncate text-xs text-gray-500">{creator.role}</p>
-                </div>
-                <Button type="button" variant="ghost" className="h-8 px-2 text-xs text-[#66a8ff] hover:text-white">
-                  <UserPlus className="mr-1 h-3 w-3" />
-                  Follow
-                </Button>
-              </div>
-            ))}
-          </div>
+          {suggestedUsers?.length ? (
+            <div className="mt-4 space-y-4">
+              {suggestedUsers.map((person) => {
+                const displayName = person.display_name || 'TRB user';
+                return (
+                  <div key={person.id} className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#0d2b5f] text-sm font-bold text-white">
+                      {person.profile_image_url ? (
+                        <img src={person.profile_image_url} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center">{displayName.slice(0, 1).toUpperCase()}</div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-white">{displayName}</p>
+                        {person.verified && <VerifiedBadge />}
+                      </div>
+                      <p className="truncate text-xs text-gray-500">{person.post_count || 0} approved posts</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-4 rounded-lg border border-dashed border-white/10 p-4 text-sm leading-6 text-gray-500">
+              Signed-up accounts will appear here after they create social profiles or approved posts.
+            </p>
+          )}
         </section>
       </div>
     </aside>
@@ -624,36 +712,10 @@ function RailStat({ label, value }) {
   );
 }
 
-function FeedView({ loading, posts, onLike, onReport, onUpload }) {
-  const storyItems = posts.slice(0, 8).map((post) => ({
-    id: post.id,
-    name: post.author?.name || post.artist_name || 'Artist',
-    image: post.author?.profile_image_url || post.media_url || '',
-  }));
-  const stories = storyItems.length ? storyItems : fallbackStories.map((item) => ({ ...item, id: item.name, image: '' }));
-
+function FeedView({ loading, posts, user, socialProfile, onLike, onReport, onUpload, onCreateInstant }) {
   return (
     <main className="mx-auto max-w-[640px] space-y-4">
-      <section className="overflow-x-auto rounded-lg border border-white/10 bg-[#101010] px-4 py-4">
-        <div className="flex min-w-max gap-4">
-          <button type="button" onClick={onUpload} className="flex w-20 flex-col items-center gap-2 text-center">
-            <span className="flex h-16 w-16 items-center justify-center rounded-full border border-dashed border-white/25 bg-white/5 text-white">
-              <PlusSquare className="h-6 w-6" />
-            </span>
-            <span className="w-full truncate text-xs text-gray-300">Your story</span>
-          </button>
-          {stories.map((story, index) => (
-            <button key={story.id} type="button" className="flex w-20 flex-col items-center gap-2 text-center">
-              <span className={`flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br ${story.accent || fallbackStories[index % fallbackStories.length].accent} p-[2px]`}>
-                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#111] text-sm font-bold text-white">
-                  {story.image ? <img src={story.image} alt="" className="h-full w-full object-cover" /> : story.name.slice(0, 1)}
-                </span>
-              </span>
-              <span className="w-full truncate text-xs text-gray-300">{story.name}</span>
-            </button>
-          ))}
-        </div>
-      </section>
+      <ComposerPrompt user={user} socialProfile={socialProfile} onUpload={onUpload} onCreateInstant={onCreateInstant} />
 
       {loading ? (
         <div className="flex items-center justify-center py-24">
@@ -662,13 +724,90 @@ function FeedView({ loading, posts, onLike, onReport, onUpload }) {
       ) : posts.length ? (
         posts.map((post) => <SocialPostCard key={post.id} post={post} onLike={onLike} onReport={onReport} />)
       ) : (
-        <EmptySocialState title="No approved posts yet" body="Posts will appear here after admin review." />
+        <EmptySocialState title="No approved posts yet" body="Published updates from real Record Base accounts will appear here after moderation approval." />
       )}
     </main>
   );
 }
 
-function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost, socialSuspension }) {
+function ComposerPrompt({ user, socialProfile, onUpload, onCreateInstant }) {
+  const displayName = getProfileDisplayName(socialProfile, user);
+  const profileImage = getProfileImage(socialProfile, user);
+  return (
+    <section className="rounded-lg border border-white/10 bg-[#101010] p-4">
+      <div className="flex items-center gap-3">
+        <div className="flex h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[#0d2b5f] text-sm font-semibold text-white">
+          {profileImage ? (
+            <img src={profileImage} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center">{displayName.slice(0, 1).toUpperCase()}</div>
+          )}
+        </div>
+        <button type="button" onClick={onUpload} className="flex min-h-11 flex-1 items-center rounded-full border border-white/10 bg-black/20 px-4 text-left text-sm text-gray-500 hover:border-[#66a8ff]/30 hover:text-gray-300">
+          Share an update, release, image, or link...
+        </button>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button type="button" onClick={onUpload} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+          <Megaphone className="mr-2 h-4 w-4" />
+          Feed Post
+        </Button>
+        <Button type="button" onClick={onCreateInstant} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+          <Clapperboard className="mr-2 h-4 w-4" />
+          Instant
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function InstantsView({ loading, instants, onLike, onReport, onCreate }) {
+  return (
+    <main className="mx-auto max-w-[520px] space-y-5">
+      {loading ? (
+        <div className="flex items-center justify-center py-24">
+          <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
+        </div>
+      ) : instants.length ? (
+        instants.map((post) => {
+          const authorName = post.author?.name || post.artist_name || 'Record Base Artist';
+          return (
+            <article key={post.id} className="relative h-[min(760px,calc(100vh-130px))] min-h-[560px] overflow-hidden rounded-xl border border-white/10 bg-black">
+              <video src={post.media_url} className="h-full w-full object-cover" controls playsInline preload="metadata" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent p-5 pr-20">
+                <div className="mb-3 flex items-center gap-2">
+                  <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#0d2b5f] text-sm font-bold text-white">
+                    {post.author?.profile_image_url ? <img src={post.author.profile_image_url} alt="" className="h-full w-full object-cover" /> : authorName.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="font-semibold text-white">{authorName}</span>
+                  {post.author?.verified && <VerifiedBadge />}
+                </div>
+                <p className="line-clamp-3 text-sm leading-6 text-white">{post.body}</p>
+              </div>
+              <div className="absolute bottom-6 right-4 flex flex-col items-center gap-3">
+                <Button type="button" onClick={() => onLike?.(post)} className="h-11 w-11 rounded-full bg-black/55 p-0 text-white hover:bg-black/75" aria-label="Like Instant">
+                  <Heart className="h-5 w-5" />
+                </Button>
+                <Link to={`/social/posts/${post.id}`} className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75" aria-label="Open comments">
+                  <MessageCircle className="h-5 w-5" />
+                </Link>
+                <Button type="button" variant="ghost" onClick={() => onReport?.(post)} className="h-11 w-11 rounded-full bg-black/55 p-0 text-white hover:bg-black/75" aria-label="Report Instant">
+                  <ShieldCheck className="h-5 w-5" />
+                </Button>
+              </div>
+            </article>
+          );
+        })
+      ) : (
+        <CenteredPanel icon={Clapperboard} title="Instants" body="Approved vertical 9:16 videos will appear here.">
+          <Button type="button" onClick={onCreate} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Create Instant</Button>
+        </CenteredPanel>
+      )}
+    </main>
+  );
+}
+
+function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost, socialSuspension, uploadingInstantVideo, uploadInstantVideo }) {
   if (!user) {
     return (
       <CenteredPanel icon={PlusSquare} title="Log in to upload" body="Artist and label accounts can submit posts for admin review.">
@@ -679,25 +818,60 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
     );
   }
 
+  const isInstant = postForm.post_type === 'instant';
+
   return (
     <main className="mx-auto max-w-2xl">
       <section className="rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
         <div className="mb-5 flex items-center gap-3">
-          <Megaphone className="h-5 w-5 text-[#66a8ff]" />
+          {isInstant ? <Clapperboard className="h-5 w-5 text-[#66a8ff]" /> : <Megaphone className="h-5 w-5 text-[#66a8ff]" />}
           <div>
-            <h2 className="font-unbounded text-xl text-white">Upload a post</h2>
-            <p className="text-sm text-gray-400">Share a recent song, visual, smart link, or artist update.</p>
+            <h2 className="font-unbounded text-xl text-white">{isInstant ? 'Create an Instant' : 'Create a feed post'}</h2>
+            <p className="text-sm text-gray-400">{isInstant ? 'Upload a vertical 9:16 video for the Instants scroll feed.' : 'Share a release update, image, smart link, or artist note.'}</p>
           </div>
         </div>
         <form onSubmit={submitPost} className="space-y-3">
-          <Textarea disabled={socialSuspension?.active} value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder="What are you sharing?" className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
+          <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-black/20 p-1">
+            {[
+              { value: 'update', label: 'Feed Post', icon: Megaphone },
+              { value: 'instant', label: 'Instant', icon: Clapperboard },
+            ].map((mode) => {
+              const Icon = mode.icon;
+              const active = postForm.post_type === mode.value;
+              return (
+                <button
+                  key={mode.value}
+                  type="button"
+                  disabled={socialSuspension?.active || submittingPost || uploadingInstantVideo}
+                  onClick={() => updatePost('post_type', mode.value)}
+                  className={`flex min-h-11 items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors ${active ? 'bg-[#0070f3] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {isInstant && (
+            <InstantVideoUpload
+              videoUrl={postForm.media_url}
+              disabled={socialSuspension?.active || uploadingInstantVideo || submittingPost}
+              uploading={uploadingInstantVideo}
+              onUpload={uploadInstantVideo}
+            />
+          )}
+
+          <Textarea disabled={socialSuspension?.active} value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder={isInstant ? 'Write a caption for this Instant...' : 'What are you sharing?'} className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
           <select disabled={socialSuspension?.active} value={postForm.release_id} onChange={(e) => updatePost('release_id', e.target.value)} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
             <option value="">Attach a recent release</option>
             {liveReleases.map((release) => (
               <option key={release.id} value={release.id}>{release.title}</option>
             ))}
           </select>
-          <Input disabled={socialSuspension?.active} value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image or video URL" className="bg-surface-elevated border-white/10 text-white" />
+          {!isInstant && (
+            <Input disabled={socialSuspension?.active} value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image URL" className="bg-surface-elevated border-white/10 text-white" />
+          )}
           <Input disabled={socialSuspension?.active} value={postForm.link_url} onChange={(e) => updatePost('link_url', e.target.value)} placeholder="Smart link or external URL" className="bg-surface-elevated border-white/10 text-white" />
           <label className="flex items-center gap-2 text-sm text-gray-300">
             <Checkbox disabled={socialSuspension?.active} checked={postForm.is_sponsored} onCheckedChange={(checked) => updatePost('is_sponsored', Boolean(checked))} />
@@ -709,9 +883,12 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
           {postForm.is_sponsored && (
             <Input disabled={socialSuspension?.active} value={postForm.sponsor_name} onChange={(e) => updatePost('sponsor_name', e.target.value)} placeholder="Sponsor or brand name" className="bg-surface-elevated border-white/10 text-white" />
           )}
+          <div className="rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 px-4 py-3 text-sm leading-6 text-[#c7ddff]">
+            Submissions are reviewed before publication. Approved feed posts appear on Home; approved Instants appear in the vertical Instants feed.
+          </div>
           <Button type="submit" disabled={submittingPost || socialSuspension?.active} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
             {submittingPost ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
-            Submit For Review
+            Submit for Review
           </Button>
         </form>
       </section>
@@ -719,9 +896,46 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
   );
 }
 
+function InstantVideoUpload({ videoUrl, onUpload, uploading = false, disabled = false }) {
+  return (
+    <section className="rounded-lg border border-white/10 bg-black/20 p-4">
+      <div className="grid gap-4 sm:grid-cols-[140px_1fr] sm:items-center">
+        <div className="aspect-[9/16] overflow-hidden rounded-lg border border-white/10 bg-black">
+          {videoUrl ? (
+            <video src={videoUrl} className="h-full w-full object-cover" controls playsInline preload="metadata" />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center p-4 text-center">
+              <Clapperboard className="mb-3 h-8 w-8 text-[#66a8ff]" />
+              <p className="text-xs text-gray-500">9:16 video</p>
+            </div>
+          )}
+        </div>
+        <div>
+          <p className="font-semibold text-white">Instant video</p>
+          <p className="mt-2 text-sm leading-6 text-gray-400">Upload a vertical 9:16 MP4, MOV, or M4V file. Instants go to moderation before appearing in the scroll feed.</p>
+          <label className={`mt-4 inline-flex min-h-10 cursor-pointer items-center justify-center rounded-md border border-white/10 px-4 text-sm font-medium text-white transition-colors ${disabled ? 'cursor-not-allowed opacity-60' : 'hover:bg-white/5'}`}>
+            {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Clapperboard className="mr-2 h-4 w-4" />}
+            {uploading ? 'Uploading video' : videoUrl ? 'Replace video' : 'Upload video'}
+            <input
+              type="file"
+              accept="video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v"
+              disabled={disabled}
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) onUpload?.(file);
+              }}
+            />
+          </label>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ExploreView({ searchTerm, setSearchTerm, runSearch, searching, results, onLike, onReport }) {
   const hasResults = results.artists.length || results.posts.length;
-  const explorePosts = hasResults ? results.posts : [];
   return (
     <main className="mx-auto max-w-4xl space-y-5">
       <form onSubmit={runSearch} className="rounded-2xl border border-white/10 bg-surface p-4">
@@ -761,14 +975,7 @@ function ExploreView({ searchTerm, setSearchTerm, runSearch, searching, results,
           </section>
         </div>
       ) : (
-        <section className="grid gap-2 sm:grid-cols-3">
-          {fallbackStories.concat(fallbackStories.slice(0, 3)).map((item, index) => (
-            <button key={`${item.name}-${index}`} type="button" className={`relative aspect-square overflow-hidden rounded-lg bg-gradient-to-br ${item.accent} p-[1px]`}>
-              <span className="flex h-full w-full items-center justify-center bg-black/30 text-lg font-bold text-white">{item.name}</span>
-            </button>
-          ))}
-          {explorePosts.map((post) => <SocialPostCard key={post.id} post={post} onLike={onLike} onReport={onReport} compact />)}
-        </section>
+        <EmptySocialState title="Search TRB Social" body="Find approved posts, signed-up artists, and public artist profiles." icon={Search} />
       )}
     </main>
   );
@@ -781,6 +988,8 @@ function ProfileView({
   updateSocialProfile,
   savingProfile,
   saveSocialProfile,
+  uploadSocialProfileImage,
+  uploadingImageKind,
   socialSuspension,
   myStatus,
   profileStats,
@@ -790,6 +999,8 @@ function ProfileView({
   onUpload,
   onVerify,
 }) {
+  const [profileTab, setProfileTab] = useState('grid');
+
   if (!user) {
     return (
       <CenteredPanel icon={UserCircle} title="Log in to view your profile" body="Your social profile shows posts, pending reviews, appeals, and blue badge status.">
@@ -802,84 +1013,104 @@ function ProfileView({
 
   const profileImage = getProfileImage(socialProfile, user);
   const displayName = getProfileDisplayName(socialProfile, user);
-  const bannerImage = socialProfile?.banner_image_url || user?.social_banner_image_url || '';
+  const username = String(user.username || user.artist_slug || user.email?.split('@')[0] || displayName).replace(/\s+/g, '').toLowerCase();
+  const ownPosts = myStatus?.posts || [];
+  const profileInstants = ownPosts.filter((post) => post.post_type === 'instant');
+  const reviewItems = ownPosts.filter((post) => ['pending_review', 'rejected', 'hidden'].includes(post.review_status));
+  const visiblePosts = profileTab === 'instants' ? profileInstants : profileTab === 'review' ? reviewItems : ownPosts;
+  const profileLinks = [
+    socialProfile?.website,
+    socialProfile?.instagram,
+    socialProfile?.tiktok,
+    socialProfile?.youtube,
+  ].filter(Boolean);
+  const highlights = [
+    { label: 'Posts', value: profileStats.posts, icon: Grid3X3 },
+    { label: 'Instants', value: profileInstants.length, icon: Clapperboard },
+    { label: 'Review', value: reviewItems.length, icon: ShieldCheck },
+    { label: 'Links', value: profileLinks.length, icon: LinkIcon },
+  ];
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6">
-      <section className="overflow-hidden rounded-2xl border border-white/10 bg-surface">
-        <div className="relative h-44 bg-gradient-to-br from-[#111827] via-[#123b7a] to-[#0a0a0a]">
-          {bannerImage ? <img src={bannerImage} alt="" className="h-full w-full object-cover" /> : null}
-          <div className="absolute inset-0 bg-black/20" />
-        </div>
-        <div className="px-5 pb-5 sm:px-6 sm:pb-6">
-          <div className="-mt-12 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-end gap-4">
-              <div className="flex h-24 w-24 shrink-0 overflow-hidden rounded-full border-4 border-surface bg-[#0070f3] text-3xl font-bold text-white shadow-xl">
+    <main className="mx-auto max-w-5xl space-y-8">
+      <section className="border-b border-white/10 pb-8">
+        <div className="grid gap-7 md:grid-cols-[220px_1fr] md:items-start">
+          <div className="flex justify-center md:justify-end">
+            <div className="rounded-full bg-gradient-to-tr from-[#f7c948] via-[#ff4545] to-[#8b5cf6] p-[4px]">
+              <div className="flex h-32 w-32 overflow-hidden rounded-full border-4 border-black bg-[#0070f3] text-4xl font-bold text-white sm:h-40 sm:w-40">
                 {profileImage ? (
                   <img src={profileImage} alt="" className="h-full w-full object-cover" />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center">{displayName.slice(0, 1).toUpperCase()}</div>
                 )}
               </div>
-              <div className="pb-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-unbounded text-2xl text-white">{displayName}</h2>
-                  {user.verified && <VerifiedBadge />}
-                </div>
-                <p className="text-sm text-gray-400">{socialProfile?.bio || user.email}</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <a href="#social-profile-editor" className="inline-flex h-10 items-center justify-center rounded-md border border-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/5">
-                <Pencil className="mr-2 h-4 w-4" />
-                Edit Profile
-              </a>
-              <Button type="button" variant="outline" onClick={onVerify} className="border-white/10 text-white hover:bg-white/5">
-                <BadgeCheck className="mr-2 h-4 w-4" />
-                Verify
-              </Button>
-              <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-                <PlusSquare className="mr-2 h-4 w-4" />
-                Upload
-              </Button>
             </div>
           </div>
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <ProfileStat label="Posts" value={profileStats.posts} />
-            <ProfileStat label="Pending" value={profileStats.pending} />
-            <ProfileStat label="Appeals" value={profileStats.appeals} />
-            <ProfileStat label="Needs review" value={profileStats.rejected} />
+
+          <div className="min-w-0 space-y-5 text-center md:text-left">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center">
+              <div className="flex min-w-0 items-center justify-center gap-2 md:justify-start">
+                <h1 className="truncate font-unbounded text-2xl text-white sm:text-3xl">{username}</h1>
+                {user.verified && <VerifiedBadge />}
+              </div>
+              <div className="flex flex-wrap justify-center gap-2 md:justify-start">
+                <a href="#social-profile-editor" className="inline-flex h-9 items-center justify-center rounded-md border border-white/10 px-3 text-sm font-medium text-white transition-colors hover:bg-white/5">
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit Profile
+                </a>
+                <Button type="button" onClick={onUpload} className="h-9 bg-white px-3 text-sm text-black hover:bg-gray-200">
+                  <PlusSquare className="mr-2 h-4 w-4" />
+                  Upload
+                </Button>
+                <Button type="button" variant="outline" onClick={onVerify} className="h-9 border-white/10 px-3 text-sm text-white hover:bg-white/5">
+                  <BadgeCheck className="mr-2 h-4 w-4" />
+                  Verify
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-base text-gray-300 md:justify-start">
+              <ProfileCount label="posts" value={profileStats.posts} />
+              <ProfileCount label="instants" value={profileInstants.length} />
+              <ProfileCount label="pending" value={profileStats.pending} />
+              <ProfileCount label="appeals" value={profileStats.appeals} />
+            </div>
+
+            <div className="mx-auto max-w-xl space-y-1 text-sm leading-6 text-gray-200 md:mx-0">
+              <div className="font-semibold text-white">{displayName}</div>
+              {socialProfile?.bio ? <p className="whitespace-pre-line">{socialProfile.bio}</p> : <p className="text-gray-500">{user.email}</p>}
+              {socialProfile?.website ? (
+                <a href={socialProfile.website} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 truncate font-medium text-[#66a8ff] hover:text-white">
+                  <LinkIcon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{socialProfile.website.replace(/^https?:\/\//, '')}</span>
+                </a>
+              ) : null}
+            </div>
           </div>
         </div>
       </section>
 
-      <ProfileEditor
-        form={socialProfileForm}
-        updateField={updateSocialProfile}
-        saving={savingProfile}
-        onSubmit={saveSocialProfile}
-        disabled={socialSuspension?.active}
-      />
+      <section className="flex gap-5 overflow-x-auto pb-1 sm:justify-center">
+        {highlights.map((item) => (
+          <ProfileHighlight key={item.label} {...item} />
+        ))}
+      </section>
+
+      <section className="space-y-5">
+        <ProfileContentTabs active={profileTab} onChange={setProfileTab} counts={{ grid: ownPosts.length, instants: profileInstants.length, review: reviewItems.length }} />
+        <ProfileMediaGrid posts={visiblePosts} />
+      </section>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
-        <section className="rounded-2xl border border-white/10 bg-surface p-5">
-          <div className="mb-4 flex items-center gap-3">
-            <Grid3X3 className="h-5 w-5 text-[#66a8ff]" />
-            <h3 className="font-unbounded text-lg text-white">Your posts</h3>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {(myStatus?.posts || []).slice(0, 12).map((post) => (
-              <div key={post.id} className="rounded-xl border border-white/10 bg-black/20 p-4">
-                <p className="line-clamp-4 min-h-20 text-sm leading-6 text-gray-200">{post.body}</p>
-                <div className="mt-3 flex items-center justify-between text-xs">
-                  <span className="capitalize text-gray-500">{(post.review_status || '').replace(/_/g, ' ')}</span>
-                  <span className="text-gray-600">{post.created_at ? new Date(post.created_at).toLocaleDateString() : ''}</span>
-                </div>
-              </div>
-            ))}
-            {!(myStatus?.posts || []).length && <EmptyLine text="No posts submitted yet." />}
-          </div>
-        </section>
+        <ProfileEditor
+          form={socialProfileForm}
+          updateField={updateSocialProfile}
+          saving={savingProfile}
+          onSubmit={saveSocialProfile}
+          onUploadImage={uploadSocialProfileImage}
+          uploadingImageKind={uploadingImageKind}
+          disabled={socialSuspension?.active}
+        />
 
         <AppealPanel myStatus={myStatus} appealDraft={appealDraft} setAppealDraft={setAppealDraft} submitAppeal={submitAppeal} />
       </div>
@@ -887,7 +1118,98 @@ function ProfileView({
   );
 }
 
-function ProfileEditor({ form, updateField, saving, onSubmit, disabled = false }) {
+function ProfileCount({ label, value }) {
+  return (
+    <div>
+      <span className="font-semibold text-white">{value}</span> <span>{label}</span>
+    </div>
+  );
+}
+
+function ProfileHighlight({ label, value, icon: Icon }) {
+  return (
+    <div className="w-24 shrink-0 text-center">
+      <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-white/15 bg-surface-elevated text-white ring-4 ring-white/10">
+        <Icon className="h-7 w-7" />
+      </div>
+      <div className="mt-2 truncate text-sm font-semibold text-white">{label}</div>
+      <div className="text-xs text-gray-500">{value}</div>
+    </div>
+  );
+}
+
+function ProfileContentTabs({ active, onChange, counts }) {
+  const items = [
+    { key: 'grid', label: 'Posts', icon: Grid3X3 },
+    { key: 'instants', label: 'Instants', icon: Clapperboard },
+    { key: 'review', label: 'Review', icon: ShieldCheck },
+  ];
+  return (
+    <div className="grid grid-cols-3 border-t border-white/10">
+      {items.map(({ key, label, icon: Icon }) => {
+        const selected = active === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onChange(key)}
+            className={`flex h-14 items-center justify-center gap-2 border-t-2 text-xs font-semibold uppercase tracking-[0.18em] transition-colors ${
+              selected ? 'border-white text-white' : 'border-transparent text-gray-500 hover:text-gray-300'
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            <span className="hidden sm:inline">{label}</span>
+            <span className="text-[10px] tracking-normal">{counts[key] || 0}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProfileMediaGrid({ posts }) {
+  if (!posts.length) {
+    return <EmptySocialState title="No profile posts yet" body="Upload a feed post or Instant and it will appear on your profile grid after review." icon={Grid3X3} />;
+  }
+
+  return (
+    <div className="grid grid-cols-3 gap-1 sm:gap-2">
+      {posts.map((post) => (
+        <ProfileMediaTile key={post.id} post={post} />
+      ))}
+    </div>
+  );
+}
+
+function ProfileMediaTile({ post }) {
+  const mediaUrl = post.media_url || '';
+  const status = String(post.review_status || '').replace(/_/g, ' ');
+  const isInstant = post.post_type === 'instant';
+  return (
+    <article className="group relative aspect-square overflow-hidden bg-surface-elevated">
+      {mediaUrl ? (
+        isVideoUrl(mediaUrl) ? (
+          <video src={mediaUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+        ) : (
+          <img src={mediaUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+        )
+      ) : (
+        <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm leading-5 text-gray-300">
+          <span className="line-clamp-6">{post.body || 'Text post'}</span>
+        </div>
+      )}
+      {isInstant ? (
+        <div className="absolute right-2 top-2 rounded-full bg-black/65 p-1 text-white">
+          <Clapperboard className="h-4 w-4" />
+        </div>
+      ) : null}
+      {status && status !== 'approved' ? <div className="absolute bottom-2 left-2 rounded-full bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-white">{status}</div> : null}
+      <div className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/20" />
+    </article>
+  );
+}
+
+function ProfileEditor({ form, updateField, saving, onSubmit, onUploadImage, uploadingImageKind = '', disabled = false }) {
   return (
     <section id="social-profile-editor" className="scroll-mt-24 rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -907,8 +1229,26 @@ function ProfileEditor({ form, updateField, saving, onSubmit, disabled = false }
         </div>
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <IconInput disabled={disabled} icon={Camera} value={form.profile_image_url} onChange={(value) => updateField('profile_image_url', value)} placeholder="Profile picture URL" />
-            <IconInput disabled={disabled} icon={ImageIcon} value={form.banner_image_url} onChange={(value) => updateField('banner_image_url', value)} placeholder="Banner image URL" />
+            <ImageUploadControl
+              disabled={disabled}
+              icon={Camera}
+              label="Profile picture"
+              value={form.profile_image_url}
+              onChange={(value) => updateField('profile_image_url', value)}
+              onUpload={(file) => onUploadImage?.('profile', file)}
+              uploading={uploadingImageKind === 'profile'}
+              shape="avatar"
+            />
+            <ImageUploadControl
+              disabled={disabled}
+              icon={ImageIcon}
+              label="Banner image"
+              value={form.banner_image_url}
+              onChange={(value) => updateField('banner_image_url', value)}
+              onUpload={(file) => onUploadImage?.('banner', file)}
+              uploading={uploadingImageKind === 'banner'}
+              shape="banner"
+            />
           </div>
           <IconInput disabled={disabled} icon={LinkIcon} value={form.website} onChange={(value) => updateField('website', value)} placeholder="Website" />
           <div className="grid gap-3 sm:grid-cols-3">
@@ -923,6 +1263,48 @@ function ProfileEditor({ form, updateField, saving, onSubmit, disabled = false }
         </div>
       </form>
     </section>
+  );
+}
+
+function ImageUploadControl({ icon: Icon, label, value, onChange, onUpload, uploading = false, disabled = false, shape = 'avatar' }) {
+  const inputId = `social-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  return (
+    <div className="rounded-lg border border-white/10 bg-surface-elevated p-3">
+      <div className="flex items-center gap-3">
+        <div className={`${shape === 'banner' ? 'h-12 w-20 rounded-md' : 'h-12 w-12 rounded-full'} flex shrink-0 overflow-hidden border border-white/10 bg-black/30`}>
+          {value ? (
+            <img src={value} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center">
+              <Icon className="h-5 w-5 text-gray-500" />
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-white">{label}</p>
+          <p className="truncate text-xs text-gray-500">{uploading ? 'Uploading...' : 'JPG, PNG, or WebP up to 8 MB'}</p>
+        </div>
+      </div>
+      <div className="mt-3 grid gap-2">
+        <label htmlFor={inputId} className={`inline-flex min-h-10 cursor-pointer items-center justify-center rounded-md border border-white/10 px-3 text-sm font-medium text-white transition-colors ${disabled || uploading ? 'cursor-not-allowed opacity-60' : 'hover:bg-white/5'}`}>
+          {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Icon className="mr-2 h-4 w-4" />}
+          {uploading ? 'Uploading' : 'Upload image'}
+        </label>
+        <input
+          id={inputId}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          disabled={disabled || uploading}
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) onUpload?.(file);
+          }}
+        />
+        <Input disabled={disabled || uploading} value={value} onChange={(e) => onChange(e.target.value)} placeholder={`${label} URL`} className="bg-black/20 border-white/10 text-white" />
+      </div>
+    </div>
   );
 }
 

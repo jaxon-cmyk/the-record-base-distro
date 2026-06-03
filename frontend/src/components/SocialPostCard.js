@@ -4,6 +4,10 @@ import { Bookmark, Flag, Heart, MessageCircle, MoreHorizontal, Music2, Send, Shi
 import { Button } from './ui/button';
 import VerifiedBadge from './VerifiedBadge';
 
+function isVideoUrl(url = '') {
+  return /\.(mp4|mov|m4v|webm)(\?|#|$)/i.test(String(url));
+}
+
 export default function SocialPostCard({ post, onLike, onReport, compact = false }) {
   const [saved, setSaved] = useState(false);
   const [shared, setShared] = useState(false);
@@ -52,9 +56,15 @@ export default function SocialPostCard({ post, onLike, onReport, compact = false
       </div>
 
       {post?.media_url && (
-        <Link to={`/social/posts/${post.id}`} className="block bg-black">
-          <img src={post.media_url} alt="" className="max-h-[680px] w-full object-cover" />
-        </Link>
+        <div className="block bg-black">
+          {isVideoUrl(post.media_url) ? (
+            <video src={post.media_url} className="max-h-[680px] w-full object-cover" controls playsInline preload="metadata" />
+          ) : (
+            <Link to={`/social/posts/${post.id}`} className="block">
+              <img src={post.media_url} alt="" className="max-h-[680px] w-full object-cover" />
+            </Link>
+          )}
+        </div>
       )}
 
       {release && (

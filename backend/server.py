@@ -411,6 +411,7 @@ RELEASE_DOC_UPLOAD_DIR = UPLOADS_ROOT / "release-docs"
 RESUME_UPLOAD_DIR = UPLOADS_ROOT / "resumes"
 LABEL_SITE_UPLOAD_DIR = UPLOADS_ROOT / "label-sites"
 ARTIST_SITE_UPLOAD_DIR = UPLOADS_ROOT / "artist-sites"
+SOCIAL_UPLOAD_DIR = UPLOADS_ROOT / "social"
 CMG_UPLOAD_DIR = UPLOADS_ROOT / "cmg"
 OUR_DESIGNS_UPLOAD_DIR = UPLOADS_ROOT / "ourdesigns"
 SITE_STAFF_UPLOAD_DIR = UPLOADS_ROOT / "site-staff"
@@ -512,6 +513,7 @@ PUBLIC_UPLOAD_DIRECTORIES = {
     "artwork": ARTWORK_UPLOAD_DIR,
     "label-sites": LABEL_SITE_UPLOAD_DIR,
     "artist-sites": ARTIST_SITE_UPLOAD_DIR,
+    "social": SOCIAL_UPLOAD_DIR,
     "cmg": CMG_UPLOAD_DIR,
     "ourdesigns": OUR_DESIGNS_UPLOAD_DIR,
     "site-staff": SITE_STAFF_UPLOAD_DIR,
@@ -563,6 +565,7 @@ def ensure_upload_dirs() -> None:
     RESUME_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     LABEL_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     ARTIST_SITE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    SOCIAL_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CMG_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     SITE_STAFF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     AFFILIATE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -6607,6 +6610,32 @@ async def upload_image_file(file: UploadFile, *, upload_dir: Path, url_prefix: s
         "image_url": f"{url_prefix}/{filename}",
         "filename": filename,
     }
+
+
+async def inspect_video_dimensions(path: Path) -> dict:
+    probe_result = await run_ffprobe_json(str(path))
+    if not probe_result.get("passed"):
+        raise HTTPException(status_code=400, detail=probe_result.get("reason") or "Video could not be inspected")
+    payload = probe_result.get("payload") or {}
+    video_stream = next((stream for stream in payload.get("streams", []) if stream.get("codec_type") == "video"), None)
+    if not video_stream:
+        raise HTTPException(status_code=400, detail="Video file must contain a video stream")
+    width = int(video_stream.get("width") or 0)
+    height = int(video_stream.get("height") or 0)
+    if width <= 0 or height <= 0:
+        raise HTTPException(status_code=400, detail="Video dimensions could not be detected")
+    return {"width": width, "height": height}
+
+
+async def require_vertical_nine_by_sixteen_video(path: Path) -> dict:
+    dimensions = await inspect_video_dimensions(path)
+    width = dimensions["width"]
+    height = dimensions["height"]
+    ratio = width / height
+    target_ratio = 9 / 16
+    if height <= width or abs(ratio - target_ratio) > 0.03:
+        raise HTTPException(status_code=400, detail=f"Instants must be vertical 9:16 video. This file is {width}x{height}.")
+    return dimensions
 
 
 async def append_system_health_log(message: str) -> None:
@@ -26580,6 +26609,26 @@ def serialize_social_profile(user: dict) -> dict:
     })
 
 
+async def serialize_public_social_user(user: dict) -> dict:
+    user_id = str(user.get("_id") or user.get("id") or "")
+    approved_posts = await db.social_posts.count_documents({
+        "author_user_id": user_id,
+        "review_status": "approved",
+        "visibility": "public",
+    })
+    return _json_safe_value({
+        "id": user_id,
+        "display_name": get_social_display_name(user),
+        "bio": user.get("social_bio") or "",
+        "profile_image_url": user.get("social_profile_image_url") or "",
+        "banner_image_url": user.get("social_banner_image_url") or "",
+        "verified": user_is_verified(user),
+        "verification_status": user.get("verification_status") or "unverified",
+        "post_count": approved_posts,
+        "created_at": user.get("created_at"),
+    })
+
+
 async def serialize_admin_social_user(user: dict) -> dict:
     user_id = str(user.get("_id") or user.get("id") or "")
     post_count = await db.social_posts.count_documents({"author_user_id": user_id})
@@ -26739,10 +26788,19 @@ async def get_release_for_social_attachment(user: dict, release_id: Optional[str
 
 @api_router.get("/social/feed")
 async def get_social_feed(limit: int = Query(25, ge=1, le=100), artist_id: Optional[str] = Query(None)):
-    query = {"review_status": "approved", "visibility": "public"}
+    query = {"review_status": "approved", "visibility": "public", "post_type": {"$ne": "instant"}}
     if artist_id:
         query["artist_id"] = artist_id
     posts = await db.social_posts.find(query, {"_id": 0}).sort("approved_at", -1).to_list(limit)
+    return {"items": [await serialize_social_post(post) for post in posts]}
+
+
+@api_router.get("/social/instants")
+async def get_social_instants(limit: int = Query(25, ge=1, le=100)):
+    posts = await db.social_posts.find(
+        {"review_status": "approved", "visibility": "public", "post_type": "instant", "media_url": {"$exists": True, "$ne": None}},
+        {"_id": 0},
+    ).sort("approved_at", -1).to_list(limit)
     return {"items": [await serialize_social_post(post) for post in posts]}
 
 
@@ -26758,7 +26816,7 @@ async def search_social(q: str = Query("", min_length=0, max_length=120), limit:
         {"_id": 0},
     ).sort("updated_at", -1).to_list(limit)
     posts = await db.social_posts.find(
-        {"review_status": "approved", "visibility": "public", "$or": [{"body": regex}, {"artist_name": regex}, {"sponsor_name": regex}]},
+        {"review_status": "approved", "visibility": "public", "post_type": {"$ne": "instant"}, "$or": [{"body": regex}, {"artist_name": regex}, {"sponsor_name": regex}]},
         {"_id": 0},
     ).sort("approved_at", -1).to_list(limit)
 
@@ -26787,6 +26845,23 @@ async def get_social_report_reasons():
         "items": [{"id": key, "label": label} for key, label in SOCIAL_REPORT_REASONS.items()],
         "dmca_reason": "copyright",
     }
+
+
+@api_router.get("/social/suggestions")
+async def get_social_suggestions(limit: int = Query(8, ge=1, le=25)):
+    query = {
+        "email": {"$exists": True, "$ne": None},
+        "banned_at": {"$exists": False},
+        "$or": [
+            {"social_display_name": {"$exists": True, "$nin": [None, ""]}},
+            {"artist_name": {"$exists": True, "$nin": [None, ""]}},
+            {"label_name": {"$exists": True, "$nin": [None, ""]}},
+            {"name": {"$exists": True, "$nin": [None, ""]}},
+            {"verification_status": "verified"},
+        ],
+    }
+    users = await db.users.find(query, {"password_hash": 0}).sort("updated_at", -1).to_list(limit)
+    return {"items": [await serialize_public_social_user(user) for user in users]}
 
 
 @api_router.get("/social/me/profile")
@@ -26826,6 +26901,80 @@ async def update_my_social_profile(payload: SocialProfileUpdate, request: Reques
     if updated_user:
         updated_user["_id"] = str(updated_user["_id"])
     return serialize_social_profile(updated_user or {**user, **update_data})
+
+
+@api_router.post("/social/me/upload-image")
+async def upload_my_social_image(
+    request: Request,
+    kind: str = Query("profile", pattern="^(profile|banner)$"),
+    file: UploadFile = File(...),
+):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "upload social profile images")
+    require_social_not_suspended(user, "upload social profile images")
+
+    upload = await upload_image_file(
+        file,
+        upload_dir=SOCIAL_UPLOAD_DIR,
+        url_prefix="/uploads/social",
+        label="Social profile image" if kind == "profile" else "Social banner image",
+    )
+    field = "social_profile_image_url" if kind == "profile" else "social_banner_image_url"
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user["_id"])},
+        {"$set": {field: upload["image_url"], "updated_at": now}},
+    )
+    updated_user = await db.users.find_one({"_id": resolve_user_record_id(user["_id"])}, {"password_hash": 0})
+    if updated_user:
+        updated_user["_id"] = str(updated_user["_id"])
+    return {
+        **upload,
+        "kind": kind,
+        "profile": serialize_social_profile(updated_user or {**user, field: upload["image_url"]}),
+    }
+
+
+@api_router.post("/social/me/upload-instant-video")
+async def upload_my_social_instant_video(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "upload Instants")
+    require_social_not_suspended(user, "upload Instants")
+    if not social_user_age_allowed(user):
+        raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
+
+    extension = validate_upload_file(
+        file,
+        allowed_extensions={"mp4", "mov", "m4v"},
+        max_bytes=250 * 1024 * 1024,
+        label="Instant video",
+    )
+    SOCIAL_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"instant-{uuid.uuid4().hex}.{extension}"
+    path = SOCIAL_UPLOAD_DIR / filename
+    temp_path = path.with_name(f"{path.name}.part")
+    try:
+        bytes_written = await stream_upload_file_to_path(
+            file,
+            temp_path,
+            max_bytes=250 * 1024 * 1024,
+            size_error_detail="Instant video exceeds the 250MB upload limit",
+            extension=extension,
+            label="Instant video",
+        )
+        dimensions = await require_vertical_nine_by_sixteen_video(temp_path)
+        os.replace(temp_path, path)
+    except Exception:
+        remove_file_if_exists(temp_path)
+        raise
+
+    return {
+        "message": "Instant video uploaded",
+        "video_url": f"/uploads/social/{filename}",
+        "filename": filename,
+        "size_bytes": bytes_written,
+        **dimensions,
+    }
 
 
 @api_router.get("/social/me/status")

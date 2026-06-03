@@ -7,19 +7,19 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import {
-  BadgeCheck, CheckCircle2, EyeOff, FileText, Flag, Loader2, MessageSquare, RotateCcw, Search, ShieldCheck, UserCheck, UserX, XCircle,
+  BadgeCheck, BarChart3, CheckCircle2, Clock3, Copyright, EyeOff, FileText, Flag, Grid3X3, Loader2, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, UserCheck, Users, UserX, XCircle,
 } from 'lucide-react';
 
 const tabs = [
-  { key: 'queue', label: 'Moderation Queue' },
-  { key: 'posts', label: 'Posts' },
-  { key: 'published', label: 'Published' },
-  { key: 'reports', label: 'Reports' },
-  { key: 'appeals', label: 'Appeals' },
-  { key: 'dmca', label: 'DMCA / Copyright' },
-  { key: 'people', label: 'People' },
-  { key: 'verification', label: 'Verification' },
-  { key: 'settings', label: 'Policy Settings' },
+  { key: 'queue', label: 'Queue', icon: Clock3 },
+  { key: 'posts', label: 'Posts', icon: Grid3X3 },
+  { key: 'published', label: 'Published', icon: CheckCircle2 },
+  { key: 'reports', label: 'Reports', icon: Flag },
+  { key: 'appeals', label: 'Appeals', icon: RotateCcw },
+  { key: 'dmca', label: 'Copyright', icon: Copyright },
+  { key: 'people', label: 'People', icon: Users },
+  { key: 'verification', label: 'Verification', icon: BadgeCheck },
+  { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
 const reviewStatuses = [
@@ -212,20 +212,55 @@ export default function AdminSocial() {
     );
   };
 
+  const queueCount = (queue.posts || []).length + (queue.comments || []).length;
+  const publishedCount = (published.posts || []).length + (published.comments || []).length;
+  const dashboardStats = [
+    { label: 'Queue', value: queueCount, icon: Clock3, tone: 'amber' },
+    { label: 'Published', value: publishedCount, icon: CheckCircle2, tone: 'green' },
+    { label: 'Reports', value: reports.length, icon: Flag, tone: reports.length ? 'red' : 'neutral' },
+    { label: 'Appeals', value: appeals.length, icon: RotateCcw, tone: appeals.length ? 'amber' : 'neutral' },
+    { label: 'Copyright', value: dmcaNotices.length, icon: Copyright, tone: dmcaNotices.length ? 'red' : 'neutral' },
+    { label: 'Badge Apps', value: applications.length, icon: BadgeCheck, tone: applications.length ? 'blue' : 'neutral' },
+    { label: 'People', value: socialUsers.length, icon: Users, tone: 'blue' },
+  ];
+
   return (
     <Layout>
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="mb-3 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Admin Social</p>
-            <h1 className="font-unbounded text-3xl text-white">Social Moderation</h1>
-            <p className="mt-2 text-gray-400">Review posts, comments, reports, and blue badge applications.</p>
+        <section className="mb-6 overflow-hidden rounded-xl border border-white/10 bg-surface">
+          <div className="grid gap-0 lg:grid-cols-[1fr_320px]">
+            <div className="p-5 sm:p-6">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                  <p className="mb-3 text-sm uppercase tracking-[0.24em] text-[#66a8ff]">Admin Social</p>
+                  <h1 className="font-unbounded text-3xl text-white">Social Operations</h1>
+                  <p className="mt-2 max-w-2xl text-gray-400">Moderate the feed, review reported content, manage real signed-up accounts, and control blue badge decisions from one dashboard.</p>
+                </div>
+                <Button onClick={load} variant="outline" className="border-white/10 text-white hover:bg-white/5">
+                  <RotateCcw className="mr-2 h-4 w-4" />
+                  Refresh
+                </Button>
+              </div>
+              <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {dashboardStats.slice(0, 4).map((stat) => <AdminMetric key={stat.label} {...stat} />)}
+              </div>
+            </div>
+            <div className="border-t border-white/10 bg-black/20 p-5 lg:border-l lg:border-t-0">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0070f3]/15 text-[#66a8ff]">
+                  <BarChart3 className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="font-semibold text-white">Platform health</p>
+                  <p className="text-xs text-gray-500">Current admin snapshot</p>
+                </div>
+              </div>
+              <div className="mt-5 space-y-3">
+                {dashboardStats.slice(4).map((stat) => <CompactMetric key={stat.label} {...stat} />)}
+              </div>
+            </div>
           </div>
-          <Button onClick={load} variant="outline" className="border-white/10 text-white hover:bg-white/5">
-            <RotateCcw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-        </div>
+        </section>
 
         {(message || error) && (
           <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'}`}>
@@ -233,12 +268,21 @@ export default function AdminSocial() {
           </div>
         )}
 
-        <div className="mb-6 flex flex-wrap gap-2">
-          {tabs.map((tab) => (
-            <Button key={tab.key} type="button" onClick={() => setActiveTab(tab.key)} variant={activeTab === tab.key ? 'default' : 'outline'} className={activeTab === tab.key ? 'bg-[#0070f3] text-white hover:bg-[#328bf6]' : 'border-white/10 text-white hover:bg-white/5'}>
-              {tab.label}
-            </Button>
-          ))}
+        <div className="mb-6 grid gap-2 rounded-xl border border-white/10 bg-surface p-2 sm:grid-cols-3 lg:grid-cols-9">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`flex min-h-12 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors ${activeTab === tab.key ? 'bg-[#0070f3] text-white' : 'text-gray-300 hover:bg-white/5 hover:text-white'}`}
+              >
+                <Icon className="h-4 w-4" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Admin note for rejections, hiding, dismissals, appeals, copyright actions, and verification denials" className="mb-6 min-h-[74px] bg-surface border-white/10 text-white" />
@@ -523,6 +567,44 @@ function PeoplePanel({
         {!users.length && <EmptyLine text="No social users found." />}
       </div>
     </section>
+  );
+}
+
+function AdminMetric({ label, value, icon: Icon, tone = 'neutral' }) {
+  const tones = {
+    blue: 'text-[#66a8ff] bg-[#0070f3]/10 border-[#66a8ff]/20',
+    green: 'text-emerald-200 bg-emerald-400/10 border-emerald-400/20',
+    amber: 'text-amber-200 bg-amber-400/10 border-amber-400/20',
+    red: 'text-red-200 bg-red-400/10 border-red-400/20',
+    neutral: 'text-gray-300 bg-white/5 border-white/10',
+  };
+  return (
+    <div className={`rounded-lg border p-4 ${tones[tone] || tones.neutral}`}>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em]">{label}</p>
+        <Icon className="h-5 w-5" />
+      </div>
+      <p className="mt-4 font-unbounded text-3xl text-white">{value}</p>
+    </div>
+  );
+}
+
+function CompactMetric({ label, value, icon: Icon, tone = 'neutral' }) {
+  const toneClass = {
+    blue: 'text-[#66a8ff]',
+    green: 'text-emerald-300',
+    amber: 'text-amber-300',
+    red: 'text-red-300',
+    neutral: 'text-gray-400',
+  }[tone] || 'text-gray-400';
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/25 px-3 py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <Icon className={`h-4 w-4 ${toneClass}`} />
+        <p className="truncate text-sm text-gray-300">{label}</p>
+      </div>
+      <p className="font-unbounded text-lg text-white">{value}</p>
+    </div>
   );
 }
 
