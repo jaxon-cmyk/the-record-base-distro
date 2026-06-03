@@ -783,6 +783,7 @@ export const adminAPI = {
   getComplianceEnforcement: () => api.get('/admin/compliance/enforcement'),
   getComplianceEvidencePack: (userId) => api.get(`/admin/compliance/accounts/${userId}/evidence-pack`),
   updateRightsAppeal: (id, data) => api.patch(`/admin/compliance/rights-appeals/${id}`, data),
+  removeRiskStrike: (id, data = {}) => api.delete(`/admin/compliance/strikes/${id}`, { data }),
   getComplianceDocument: (userId) => api.get(`/admin/compliance/${userId}/document`, { responseType: 'blob' }),
   getOwnerVaultDocument: (userId) => api.get(`/admin/owner-vault/${userId}/document`, { responseType: 'blob' }),
   verifyCompliance: (userId) => api.post(`/admin/compliance/${userId}/verify`),

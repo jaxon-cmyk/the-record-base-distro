@@ -64,6 +64,11 @@ const releaseStatusOptions = [
   'deleted',
 ];
 
+const releaseStatusFilters = [
+  { key: 'all', label: 'All Releases' },
+  ...releaseStatusOptions.map((status) => ({ key: status, label: statusLabels[status] || status })),
+];
+
 const isPartnerOwner = (owner) => (owner?.plan || '').toLowerCase() === 'partner';
 const hasPartnerReviewLane = (owner) => isPartnerOwner(owner) && owner?.partner_review_lane_enabled !== false;
 const AccountPriorityBadge = ({ level }) => {
@@ -135,6 +140,7 @@ export default function AdminReleases() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [actionLoadingId, setActionLoadingId] = useState('');
   const [catalogFile, setCatalogFile] = useState(null);
   const [catalogScan, setCatalogScan] = useState(null);
@@ -307,8 +313,8 @@ export default function AdminReleases() {
 
   const filteredSections = useMemo(() => {
     const sourceSections = sortSectionsByPlan(sections);
-    if (!search.trim()) return sourceSections;
     const searchValue = search.toLowerCase();
+    const normalizedStatusFilter = statusFilter === 'all' ? '' : statusFilter;
 
     return sortSectionsByPlan(sourceSections
       .map((section) => ({
@@ -317,6 +323,12 @@ export default function AdminReleases() {
           .map((group) => ({
             ...group,
             releases: group.releases.filter((release) => {
+              if (normalizedStatusFilter && release.status !== normalizedStatusFilter) {
+                return false;
+              }
+              if (!search.trim()) {
+                return true;
+              }
               const haystack = [
                 release.title,
                 release.primary_artists?.join(' '),
@@ -326,6 +338,7 @@ export default function AdminReleases() {
                 release.owner?.label_name,
                 release.owner?.email,
                 release.assigned_artist_name,
+                statusLabels[release.status] || release.status,
               ].join(' ').toLowerCase();
               return haystack.includes(searchValue);
             }),
@@ -333,7 +346,29 @@ export default function AdminReleases() {
           .filter((group) => group.releases.length > 0),
       }))
       .filter((section) => section.groups.length > 0));
-  }, [sections, search]);
+  }, [sections, search, statusFilter]);
+
+  const releaseStatusCounts = useMemo(() => {
+    const counts = { all: 0 };
+    sections.forEach((section) => {
+      (section.groups || []).forEach((group) => {
+        (group.releases || []).forEach((release) => {
+          const status = release.status || 'unknown';
+          counts.all += 1;
+          counts[status] = (counts[status] || 0) + 1;
+        });
+      });
+    });
+    return counts;
+  }, [sections]);
+
+  const filteredReleaseCount = useMemo(() => filteredSections.reduce(
+    (sectionTotal, section) => sectionTotal + (section.groups || []).reduce(
+      (groupTotal, group) => groupTotal + (group.releases || []).length,
+      0,
+    ),
+    0,
+  ), [filteredSections]);
 
   const readyMissingCatalogItems = useMemo(
     () => (catalogScan?.missing || []).filter((item) => {
@@ -527,6 +562,52 @@ export default function AdminReleases() {
               placeholder="Search release, artist, label, or owner..."
               className="pl-10 bg-surface border-white/10 text-white"
             />
+          </div>
+        </div>
+
+        <div className="mb-8 rounded-lg border border-white/10 bg-surface p-4">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Release Filters</p>
+              <p className="mt-1 text-sm text-gray-300">
+                Showing {filteredReleaseCount} of {releaseStatusCounts.all || 0} releases
+                {statusFilter !== 'all' ? ` • ${statusLabels[statusFilter] || statusFilter}` : ''}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('all');
+              }}
+              disabled={!search.trim() && statusFilter === 'all'}
+              className="border-white/10 text-white hover:bg-white/5 disabled:opacity-40"
+            >
+              Clear Filters
+            </Button>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {releaseStatusFilters.map((filter) => {
+              const count = releaseStatusCounts[filter.key] || 0;
+              const active = statusFilter === filter.key;
+              return (
+                <button
+                  key={filter.key}
+                  type="button"
+                  onClick={() => setStatusFilter(filter.key)}
+                  className={`rounded-md border px-3 py-2 text-sm transition ${
+                    active
+                      ? 'border-white bg-white text-black'
+                      : 'border-white/10 bg-black/20 text-gray-300 hover:bg-white/5'
+                  }`}
+                >
+                  <span>{filter.label}</span>
+                  <span className={`ml-2 text-xs ${active ? 'text-black/60' : 'text-gray-500'}`}>{count}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -777,7 +858,7 @@ export default function AdminReleases() {
           </div>
         ) : filteredSections.length === 0 ? (
           <div className="rounded-lg border border-white/10 bg-surface p-10 text-center text-gray-400">
-            {search.trim() ? 'No releases matched this search.' : 'No releases are available in the library yet.'}
+            {search.trim() || statusFilter !== 'all' ? 'No releases matched these filters.' : 'No releases are available in the library yet.'}
           </div>
         ) : (
           <div className="space-y-8">
@@ -833,7 +914,7 @@ export default function AdminReleases() {
 
                         <div className="divide-y divide-white/5">
                           {group.releases.map((release) => (
-                            <div key={release.id} className="px-5 py-4 flex flex-col xl:flex-row xl:items-center gap-4">
+                            <div key={release.id} className="grid gap-5 px-5 py-5 xl:grid-cols-[minmax(0,1fr)_240px] xl:items-start">
                               <div className="flex-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-3 mb-1">
                                   <p className="text-white font-medium truncate">{release.title}</p>
@@ -947,12 +1028,13 @@ export default function AdminReleases() {
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap gap-2">
+                              <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                                <p className="mb-2 text-[11px] uppercase tracking-[0.18em] text-gray-500">Release Actions</p>
                                 <select
                                   value={release.status || ''}
                                   onChange={(event) => handleReleaseStatusChange(release, event.target.value)}
                                   disabled={actionLoadingId === `${release.id}:status`}
-                                  className="min-h-10 rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
+                                  className="mb-3 min-h-10 w-full rounded-md border border-white/10 bg-surface px-3 py-2 text-sm text-white outline-none hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
                                   aria-label={`Change status for ${release.title}`}
                                 >
                                   {releaseStatusOptions.map((status) => (
@@ -961,88 +1043,90 @@ export default function AdminReleases() {
                                     </option>
                                   ))}
                                 </select>
-                                {!release.imported_from_catalog && (
-                                  <Link to={`/upload?releaseId=${release.id}&adminEdit=1&returnTo=/admin/releases`}>
-                                    <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                                      <Pencil className="w-4 h-4 mr-2" />
-                                      Edit Release
+                                <div className="grid gap-2">
+                                  {!release.imported_from_catalog && (
+                                    <Link className="w-full" to={`/upload?releaseId=${release.id}&adminEdit=1&returnTo=/admin/releases`}>
+                                      <Button className="w-full justify-start bg-[#0070f3] hover:bg-[#328bf6] text-white">
+                                        <Pencil className="w-4 h-4 mr-2" />
+                                        Edit Release
+                                      </Button>
+                                    </Link>
+                                  )}
+                                  {release.status === 'distributed' && (
+                                    <Button
+                                      variant="outline"
+                                      disabled
+                                      className="w-full justify-start border-emerald-500/20 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/10"
+                                    >
+                                      Sent to Stores
                                     </Button>
-                                  </Link>
-                                )}
-                                {release.status === 'distributed' && (
+                                  )}
+                                  {canAdminResubmitRelease(release) && (
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => handleResubmitRelease(release)}
+                                      disabled={actionLoadingId === release.id}
+                                      className="w-full justify-start border-[#0070f3]/20 text-[#8fc2ff] hover:bg-[#0070f3]/10"
+                                    >
+                                      {actionLoadingId === release.id ? (
+                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                      ) : (
+                                        <CheckCheck className="w-4 h-4 mr-2" />
+                                      )}
+                                      Resubmit for Review
+                                    </Button>
+                                  )}
+                                  {release.status === 'store_rejected' ? (
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => handleMarkAcceptedByStores(release)}
+                                      disabled={actionLoadingId === release.id}
+                                      className="w-full justify-start border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10"
+                                    >
+                                      {actionLoadingId === release.id ? (
+                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                      ) : null}
+                                      Accepted by Stores
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="outline"
+                                      onClick={() => handleMarkStoreRejected(release)}
+                                      disabled={actionLoadingId === release.id}
+                                      className="w-full justify-start border-red-500/20 text-red-300 hover:bg-red-500/10"
+                                    >
+                                      {actionLoadingId === release.id ? (
+                                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                      ) : null}
+                                      Rejected by Stores
+                                    </Button>
+                                  )}
                                   <Button
                                     variant="outline"
-                                    disabled
-                                    className="border-emerald-500/20 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/10"
-                                  >
-                                    Sent to Stores
-                                  </Button>
-                                )}
-                                {canAdminResubmitRelease(release) && (
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => handleResubmitRelease(release)}
+                                    onClick={() => handleDeleteRelease(release)}
                                     disabled={actionLoadingId === release.id}
-                                    className="border-[#0070f3]/20 text-[#8fc2ff] hover:bg-[#0070f3]/10"
-                                  >
-                                    {actionLoadingId === release.id ? (
-                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                    ) : (
-                                      <CheckCheck className="w-4 h-4 mr-2" />
-                                    )}
-                                    Resubmit for Review
-                                  </Button>
-                                )}
-                                {release.status === 'store_rejected' ? (
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => handleMarkAcceptedByStores(release)}
-                                    disabled={actionLoadingId === release.id}
-                                    className="border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10"
+                                    className="w-full justify-start border-red-500/20 text-red-300 hover:bg-red-500/10"
                                   >
                                     {actionLoadingId === release.id ? (
                                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                                     ) : null}
-                                    Accepted by Stores
+                                    Mark Taken Down
                                   </Button>
-                                ) : (
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => handleMarkStoreRejected(release)}
-                                    disabled={actionLoadingId === release.id}
-                                    className="border-red-500/20 text-red-300 hover:bg-red-500/10"
-                                  >
-                                    {actionLoadingId === release.id ? (
-                                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                    ) : null}
-                                    Rejected by Stores
-                                  </Button>
-                                )}
-                                <Button
-                                  variant="outline"
-                                  onClick={() => handleDeleteRelease(release)}
-                                  disabled={actionLoadingId === release.id}
-                                  className="border-red-500/20 text-red-300 hover:bg-red-500/10"
-                                >
-                                  {actionLoadingId === release.id ? (
-                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                  ) : null}
-                                  Mark Taken Down
-                                </Button>
-                                {(release.release_link || release.smart_link_url) && (
-                                  <a href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : release.smart_link_url} target="_blank" rel="noreferrer">
-                                    <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                                      {release.imported_from_catalog ? 'Open Live Link' : 'Open Promo Link'}
-                                    </Button>
-                                  </a>
-                                )}
-                                {release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
-                                  <a href={release.pre_save_url} target="_blank" rel="noreferrer">
-                                    <Button variant="outline" className="border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10">
-                                      Open Pre-Save Page
-                                    </Button>
-                                  </a>
-                                )}
+                                  {(release.release_link || release.smart_link_url) && (
+                                    <a className="w-full" href={release.imported_from_catalog ? (release.release_link || release.smart_link_url) : release.smart_link_url} target="_blank" rel="noreferrer">
+                                      <Button variant="outline" className="w-full justify-start border-white/10 text-white hover:bg-white/5">
+                                        {release.imported_from_catalog ? 'Open Live Link' : 'Open Promo Link'}
+                                      </Button>
+                                    </a>
+                                  )}
+                                  {release.pre_save_url && release.release_date && new Date(release.release_date) > new Date() && (
+                                    <a className="w-full" href={release.pre_save_url} target="_blank" rel="noreferrer">
+                                      <Button variant="outline" className="w-full justify-start border-emerald-500/20 text-emerald-300 hover:bg-emerald-500/10">
+                                        Open Pre-Save Page
+                                      </Button>
+                                    </a>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           ))}

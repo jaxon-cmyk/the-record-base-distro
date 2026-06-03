@@ -12,7 +12,7 @@ import {
   BadgeCheck,
   Bell,
   Camera,
-  Compass,
+  Clapperboard,
   Grid3X3,
   Home,
   Image as ImageIcon,
@@ -25,6 +25,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   UserCircle,
 } from 'lucide-react';
 
@@ -50,11 +51,28 @@ const emptySocialProfile = {
 };
 
 const tabs = [
-  { key: 'feed', label: 'Feed', icon: Compass },
-  { key: 'upload', label: 'Upload', icon: PlusSquare },
-  { key: 'search', label: 'Search', icon: Search },
+  { key: 'feed', label: 'Home', icon: Home },
+  { key: 'reels', label: 'Reels', icon: Clapperboard },
+  { key: 'explore', label: 'Explore', icon: Search },
+  { key: 'create', label: 'Create', icon: PlusSquare },
   { key: 'profile', label: 'Profile', icon: UserCircle },
-  { key: 'verification', label: 'Verify', icon: BadgeCheck },
+];
+
+const mobileTabs = tabs;
+
+const fallbackStories = [
+  { name: 'TRB', accent: 'from-[#fb7185] via-[#f59e0b] to-[#0070f3]' },
+  { name: 'Drops', accent: 'from-[#22c55e] via-[#66a8ff] to-[#a78bfa]' },
+  { name: 'Live', accent: 'from-[#f97316] via-[#fb7185] to-[#ef4444]' },
+  { name: 'Charts', accent: 'from-[#facc15] via-[#22c55e] to-[#0070f3]' },
+  { name: 'Indie', accent: 'from-[#38bdf8] via-[#a78bfa] to-[#fb7185]' },
+  { name: 'Videos', accent: 'from-[#f59e0b] via-[#ef4444] to-[#7c3aed]' },
+];
+
+const suggestedCreators = [
+  { name: 'Nova Vale', handle: '@novavale', role: 'Rising pop artist' },
+  { name: 'Eastline Records', handle: '@eastline', role: 'Label' },
+  { name: 'Mika Dawn', handle: '@mikadawn', role: 'Producer' },
 ];
 
 function formatApiDetail(detail, fallback) {
@@ -314,10 +332,14 @@ export default function SocialFeed() {
             )}
 
             {activeTab === 'feed' && (
-              <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('upload')} />
+              <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('create')} />
             )}
 
-            {activeTab === 'upload' && (
+            {activeTab === 'reels' && (
+              <FeedView loading={loading} posts={posts} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('create')} />
+            )}
+
+            {activeTab === 'create' && (
               <UploadView
                 user={user}
                 postForm={postForm}
@@ -329,8 +351,8 @@ export default function SocialFeed() {
               />
             )}
 
-            {activeTab === 'search' && (
-              <SearchView
+            {activeTab === 'explore' && (
+              <ExploreView
                 searchTerm={searchTerm}
                 setSearchTerm={setSearchTerm}
                 runSearch={runSearch}
@@ -355,7 +377,8 @@ export default function SocialFeed() {
                 appealDraft={appealDraft}
                 setAppealDraft={setAppealDraft}
                 submitAppeal={submitAppeal}
-                onUpload={() => setActiveTab('upload')}
+                onUpload={() => setActiveTab('create')}
+                onVerify={() => setActiveTab('verification')}
               />
             )}
 
@@ -369,9 +392,10 @@ export default function SocialFeed() {
                 submitVerification={submitVerification}
               />
             )}
+
           </main>
 
-          <SocialRightRail user={user} socialProfile={socialProfile} profileStats={profileStats} verification={verification} onUpload={() => setActiveTab('upload')} />
+          <SocialRightRail user={user} socialProfile={socialProfile} profileStats={profileStats} verification={verification} onUpload={() => setActiveTab('create')} onVerify={() => setActiveTab('verification')} />
         </div>
 
         <SocialMobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
@@ -484,13 +508,19 @@ function SocialSidebar({ activeTab, setActiveTab, user, onRefresh }) {
             <Bell className="mr-2 h-4 w-4" />
             Refresh
           </Button>
+          {user && (
+            <button type="button" onClick={() => setActiveTab('verification')} className="mt-2 flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-sm text-gray-400 hover:bg-white/5 hover:text-white">
+              <BadgeCheck className="h-4 w-4" />
+              Blue badge
+            </button>
+          )}
         </div>
       </div>
     </aside>
   );
 }
 
-function SocialRightRail({ user, socialProfile, profileStats, verification, onUpload }) {
+function SocialRightRail({ user, socialProfile, profileStats, verification, onUpload, onVerify }) {
   const profileImage = getProfileImage(socialProfile, user);
   const displayName = getProfileDisplayName(socialProfile, user);
   return (
@@ -498,11 +528,14 @@ function SocialRightRail({ user, socialProfile, profileStats, verification, onUp
       <div className="sticky top-24 space-y-4">
         <section className="rounded-2xl border border-white/10 bg-surface p-5">
           <p className="text-xs uppercase tracking-[0.22em] text-[#66a8ff]">Now on TRB</p>
-          <h2 className="mt-2 font-unbounded text-lg text-white">Music-first social</h2>
-          <p className="mt-2 text-sm leading-6 text-gray-400">Share new songs, smart links, videos, and artist updates. Posts appear after moderation review.</p>
+          <h2 className="mt-2 font-unbounded text-lg text-white">Creator network</h2>
           <Button type="button" onClick={onUpload} className="mt-4 w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
             <PlusSquare className="mr-2 h-4 w-4" />
-            Upload Post
+            Create
+          </Button>
+          <Button type="button" onClick={onVerify} variant="outline" className="mt-2 w-full border-white/10 text-white hover:bg-white/5">
+            <BadgeCheck className="mr-2 h-4 w-4" />
+            Verification
           </Button>
         </section>
 
@@ -531,11 +564,26 @@ function SocialRightRail({ user, socialProfile, profileStats, verification, onUp
         </section>
 
         <section className="rounded-2xl border border-white/10 bg-surface p-5">
-          <p className="text-xs uppercase tracking-[0.22em] text-gray-500">Community</p>
-          <div className="mt-3 space-y-3 text-sm leading-6 text-gray-400">
-            <p>No DMs in v1.</p>
-            <p>All posts and comments require admin approval.</p>
-            <Link to="/community-guidelines" className="block text-[#66a8ff] hover:text-white">Community Guidelines</Link>
+          <div className="flex items-center justify-between">
+            <p className="text-xs uppercase tracking-[0.22em] text-gray-500">Suggested</p>
+            <Link to="/community-guidelines" className="text-xs text-[#66a8ff] hover:text-white">Safety</Link>
+          </div>
+          <div className="mt-4 space-y-4">
+            {suggestedCreators.map((creator) => (
+              <div key={creator.handle} className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#fb7185] via-[#f59e0b] to-[#0070f3] text-sm font-bold text-white">
+                  {creator.name.slice(0, 1)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-white">{creator.name}</p>
+                  <p className="truncate text-xs text-gray-500">{creator.role}</p>
+                </div>
+                <Button type="button" variant="ghost" className="h-8 px-2 text-xs text-[#66a8ff] hover:text-white">
+                  <UserPlus className="mr-1 h-3 w-3" />
+                  Follow
+                </Button>
+              </div>
+            ))}
           </div>
         </section>
       </div>
@@ -547,7 +595,7 @@ function SocialMobileNav({ activeTab, setActiveTab }) {
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#050505]/95 px-3 py-2 backdrop-blur lg:hidden">
       <div className="grid grid-cols-5 gap-1">
-        {tabs.map((tab) => {
+        {mobileTabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
           return (
@@ -577,18 +625,36 @@ function RailStat({ label, value }) {
 }
 
 function FeedView({ loading, posts, onLike, onReport, onUpload }) {
+  const storyItems = posts.slice(0, 8).map((post) => ({
+    id: post.id,
+    name: post.author?.name || post.artist_name || 'Artist',
+    image: post.author?.profile_image_url || post.media_url || '',
+  }));
+  const stories = storyItems.length ? storyItems : fallbackStories.map((item) => ({ ...item, id: item.name, image: '' }));
+
   return (
-    <main className="mx-auto max-w-2xl space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Feed</p>
-          <h2 className="font-unbounded text-2xl text-white">Latest music posts</h2>
+    <main className="mx-auto max-w-[640px] space-y-4">
+      <section className="overflow-x-auto rounded-lg border border-white/10 bg-[#101010] px-4 py-4">
+        <div className="flex min-w-max gap-4">
+          <button type="button" onClick={onUpload} className="flex w-20 flex-col items-center gap-2 text-center">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full border border-dashed border-white/25 bg-white/5 text-white">
+              <PlusSquare className="h-6 w-6" />
+            </span>
+            <span className="w-full truncate text-xs text-gray-300">Your story</span>
+          </button>
+          {stories.map((story, index) => (
+            <button key={story.id} type="button" className="flex w-20 flex-col items-center gap-2 text-center">
+              <span className={`flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br ${story.accent || fallbackStories[index % fallbackStories.length].accent} p-[2px]`}>
+                <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#111] text-sm font-bold text-white">
+                  {story.image ? <img src={story.image} alt="" className="h-full w-full object-cover" /> : story.name.slice(0, 1)}
+                </span>
+              </span>
+              <span className="w-full truncate text-xs text-gray-300">{story.name}</span>
+            </button>
+          ))}
         </div>
-        <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
-          <PlusSquare className="mr-2 h-4 w-4" />
-          Post
-        </Button>
-      </div>
+      </section>
+
       {loading ? (
         <div className="flex items-center justify-center py-24">
           <Loader2 className="h-8 w-8 animate-spin text-[#0070f3]" />
@@ -653,8 +719,9 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
   );
 }
 
-function SearchView({ searchTerm, setSearchTerm, runSearch, searching, results, onLike, onReport }) {
+function ExploreView({ searchTerm, setSearchTerm, runSearch, searching, results, onLike, onReport }) {
   const hasResults = results.artists.length || results.posts.length;
+  const explorePosts = hasResults ? results.posts : [];
   return (
     <main className="mx-auto max-w-4xl space-y-5">
       <form onSubmit={runSearch} className="rounded-2xl border border-white/10 bg-surface p-4">
@@ -694,7 +761,14 @@ function SearchView({ searchTerm, setSearchTerm, runSearch, searching, results, 
           </section>
         </div>
       ) : (
-        <EmptySocialState title="Search TRB Social" body="Find approved posts, songs, artist updates, and public artist profiles." icon={Search} />
+        <section className="grid gap-2 sm:grid-cols-3">
+          {fallbackStories.concat(fallbackStories.slice(0, 3)).map((item, index) => (
+            <button key={`${item.name}-${index}`} type="button" className={`relative aspect-square overflow-hidden rounded-lg bg-gradient-to-br ${item.accent} p-[1px]`}>
+              <span className="flex h-full w-full items-center justify-center bg-black/30 text-lg font-bold text-white">{item.name}</span>
+            </button>
+          ))}
+          {explorePosts.map((post) => <SocialPostCard key={post.id} post={post} onLike={onLike} onReport={onReport} compact />)}
+        </section>
       )}
     </main>
   );
@@ -714,6 +788,7 @@ function ProfileView({
   setAppealDraft,
   submitAppeal,
   onUpload,
+  onVerify,
 }) {
   if (!user) {
     return (
@@ -759,6 +834,10 @@ function ProfileView({
                 <Pencil className="mr-2 h-4 w-4" />
                 Edit Profile
               </a>
+              <Button type="button" variant="outline" onClick={onVerify} className="border-white/10 text-white hover:bg-white/5">
+                <BadgeCheck className="mr-2 h-4 w-4" />
+                Verify
+              </Button>
               <Button type="button" onClick={onUpload} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 <PlusSquare className="mr-2 h-4 w-4" />
                 Upload

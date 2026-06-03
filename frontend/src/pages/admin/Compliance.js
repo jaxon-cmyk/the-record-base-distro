@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { CheckCircle2, Clock3, FileText, Loader2, Scale, Shield, Users2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, FileText, Loader2, Scale, Shield, Trash2, Users2 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { adminAPI } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -29,6 +29,7 @@ export default function AdminCompliance() {
   const [search, setSearch] = useState('');
   const [verifyingId, setVerifyingId] = useState(null);
   const [appealActionId, setAppealActionId] = useState('');
+  const [strikeActionId, setStrikeActionId] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -109,6 +110,30 @@ export default function AdminCompliance() {
       setError(err.response?.data?.detail || 'Failed to update rights appeal.');
     } finally {
       setAppealActionId('');
+    }
+  };
+
+  const removeStrike = async (strike) => {
+    if (!strike?.id) return;
+    const reason = window.prompt(`Why are you removing ${strike.category_label || 'this policy'} strike ${strike.strike_number || ''}?`);
+    if (reason === null) return;
+    if (!reason.trim()) {
+      setError('A removal reason is required.');
+      return;
+    }
+    if (!window.confirm('Remove this strike from the account standing record?')) return;
+    setStrikeActionId(strike.id);
+    setError('');
+    try {
+      await adminAPI.removeRiskStrike(strike.id, { reason });
+      await loadEnforcement();
+      if (evidencePack?.owner?.id) {
+        await loadEvidencePack(evidencePack.owner.id);
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to remove policy strike.');
+    } finally {
+      setStrikeActionId('');
     }
   };
 
@@ -255,7 +280,7 @@ export default function AdminCompliance() {
                 </div>
               ))}
             </div>
-            <EvidencePackPanel evidencePack={evidencePack} onUpdateAppeal={updateAppeal} appealActionId={appealActionId} />
+            <EvidencePackPanel evidencePack={evidencePack} onUpdateAppeal={updateAppeal} onRemoveStrike={removeStrike} appealActionId={appealActionId} strikeActionId={strikeActionId} />
           </div>
         )}
 
@@ -323,7 +348,7 @@ function SideNote({ title, text }) {
   );
 }
 
-function EvidencePackPanel({ evidencePack, onUpdateAppeal, appealActionId }) {
+function EvidencePackPanel({ evidencePack, onUpdateAppeal, onRemoveStrike, appealActionId, strikeActionId }) {
   if (!evidencePack) {
     return (
       <div className="rounded-2xl border border-white/10 bg-surface p-6 h-fit">
@@ -348,6 +373,28 @@ function EvidencePackPanel({ evidencePack, onUpdateAppeal, appealActionId }) {
         <MiniStat label="Rejected" value={evidencePack.release_summary?.rejected || 0} />
         <MiniStat label="Flagged" value={evidencePack.release_summary?.flagged || 0} />
       </div>
+
+      <EvidenceSection title="Policy Strikes" icon={<AlertTriangle className="w-4 h-4" />}>
+        {(evidencePack.strikes || []).length === 0 ? <p className="text-sm text-gray-500">No active strikes.</p> : evidencePack.strikes.map((strike) => (
+          <div key={strike.id} className="rounded-lg border border-white/10 bg-surface-elevated p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-white font-medium">{strike.category_label || 'Policy'} strike {strike.strike_number || ''}</p>
+                <p className="mt-1 text-xs text-gray-500">{formatDate(strike.created_at)} • {strike.action_label || 'Warning'}</p>
+              </div>
+              <span className={`rounded-full border px-2 py-1 text-xs ${statusBadge(Number(strike.strike_number || 1) >= 2 ? 'restricted' : 'warning')}`}>
+                {strike.ban_days ? `${strike.ban_days} day ban` : 'warning'}
+              </span>
+            </div>
+            <p className="text-sm text-gray-400 mt-3">{strike.reason || 'No reason recorded.'}</p>
+            {Number(strike.fee_amount || 0) > 0 && <p className="mt-2 text-sm text-red-200">${Number(strike.fee_amount || 0).toFixed(2)} fee applied</p>}
+            <Button type="button" size="sm" onClick={() => onRemoveStrike(strike)} disabled={strikeActionId === strike.id} variant="outline" className="mt-3 border-red-500/30 text-red-200 hover:bg-red-500/10">
+              {strikeActionId === strike.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Trash2 className="w-4 h-4 mr-2" />}
+              Remove Strike
+            </Button>
+          </div>
+        ))}
+      </EvidenceSection>
 
       <EvidenceSection title="Rights Appeals" icon={<Scale className="w-4 h-4" />}>
         {(evidencePack.rights_appeals || []).length === 0 ? <p className="text-sm text-gray-500">No appeals.</p> : evidencePack.rights_appeals.map((appeal) => (

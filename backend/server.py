@@ -19141,6 +19141,10 @@ class AdminRiskStrikeCreate(BaseModel):
     paid_botting_confirmed: bool = False
 
 
+class AdminRiskStrikeRemove(BaseModel):
+    reason: Optional[str] = None
+
+
 class RightsAppealCreate(BaseModel):
     release_id: Optional[str] = None
     reason: str
@@ -19573,6 +19577,29 @@ def summarize_risk_strikes(strikes: Optional[List[dict]]) -> dict:
         "latest": _json_safe_value(latest) if latest else None,
         "items": [_json_safe_value(strike) for strike in strike_list[:5]],
     }
+
+
+async def renumber_active_risk_strikes(user_id: str, category: str) -> None:
+    strikes = await db.account_risk_strikes.find(
+        {"user_id": str(user_id), "category": category},
+        {"_id": 0},
+    ).sort("created_at", 1).to_list(1000)
+    for index, strike in enumerate(strikes, start=1):
+        policy = get_risk_strike_policy(
+            index,
+            category,
+            paid_botting_confirmed=bool(strike.get("paid_botting_confirmed")),
+        )
+        await db.account_risk_strikes.update_one(
+            {"id": strike.get("id")},
+            {"$set": {
+                "strike_number": index,
+                "enforcement_tier": policy["enforcement_tier"],
+                "ban_days": policy["ban_days"],
+                "action_label": policy["action_label"],
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
 
 
 def _compliance_event_sort_key(event: dict) -> str:
@@ -35839,6 +35866,7 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
 
     if is_email_delivery_configured() and target.get("email"):
         try:
+            appeal_url = f"{FRONTEND_URL}/account-standing"
             await send_notification_email(
                 target.get("email"),
                 f"The Record Base policy strike {strike_number}",
@@ -35848,7 +35876,11 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
                   <p style="color:#d1d5db;font-size:15px;line-height:1.6;">{escape(reason)}</p>
                   <p style="color:#d1d5db;font-size:15px;line-height:1.6;">Action: {escape(policy["action_label"])}.</p>
                   {"<p style='color:#fecaca;font-size:15px;line-height:1.6;'>A $100.00 takedown fee was applied because paid streaming bot activity was confirmed.</p>" if fee_amount else ""}
-                  <p style="color:#9ca3af;font-size:13px;line-height:1.6;margin-top:18px;">If you believe this was logged in error, contact The Record Base support with your evidence.</p>
+                  <div style="margin-top:18px;padding:16px;border:1px solid #1f2937;border-radius:10px;background:#111827;">
+                    <p style="color:#ffffff;font-size:15px;line-height:1.6;margin:0 0 10px 0;"><strong>Appeal this strike</strong></p>
+                    <p style="color:#d1d5db;font-size:14px;line-height:1.6;margin:0 0 14px 0;">If you believe this strike was logged in error, submit an appeal from Account Standing and include rights documentation, distributor or store notices, screenshots, contracts, licenses, or any other evidence that helps Compliance review the decision.</p>
+                    <a href="{appeal_url}" style="display:inline-block;background:#ffffff;color:#0a0a0a;text-decoration:none;font-weight:700;font-size:14px;padding:10px 14px;border-radius:8px;">Open Account Standing</a>
+                  </div>
                 </div>
                 """,
             )
@@ -35867,6 +35899,61 @@ async def create_admin_risk_strike(user_id: str, payload: AdminRiskStrikeCreate,
         "message": "Risk strike logged",
         "strike": _json_safe_value(strike_doc),
     }
+
+
+@api_router.delete("/admin/compliance/strikes/{strike_id}")
+async def remove_admin_risk_strike(strike_id: str, payload: AdminRiskStrikeRemove, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "compliance")
+    if admin.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Only the owner can remove policy strikes")
+
+    strike = await db.account_risk_strikes.find_one({"id": strike_id}, {"_id": 0})
+    if not strike:
+        raise HTTPException(status_code=404, detail="Risk strike not found")
+
+    result = await db.account_risk_strikes.delete_one({"id": strike_id})
+    deleted_count = getattr(result, "deleted_count", 0)
+    if deleted_count < 1:
+        raise HTTPException(status_code=404, detail="Risk strike not found")
+
+    strike_user_id = str(strike.get("user_id") or "")
+    await renumber_active_risk_strikes(strike_user_id, str(strike.get("category") or "streaming_bots"))
+    remaining_ban_tier_count = await db.account_risk_strikes.count_documents({
+        "user_id": strike_user_id,
+        "ban_days": {"$gt": 0},
+    })
+    if int(strike.get("ban_days") or 0) > 0 and remaining_ban_tier_count < 1:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(strike_user_id)},
+            {"$set": {
+                "banned_at": None,
+                "banned_until": None,
+                "banned_reason": None,
+                "banned_by": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }},
+        )
+
+    note = (payload.reason or "").strip() or "Policy strike removed from account standing."
+    await log_audit_event(
+        actor_user=admin,
+        action="removed",
+        subject=f"{strike.get('category_label') or 'Policy'} strike {strike.get('strike_number') or ''} for {strike.get('user_email') or strike.get('user_id')}",
+        note=note,
+        department="Compliance",
+        occurred_at=datetime.now(timezone.utc),
+    )
+    await create_user_notification(
+        user_id=str(strike.get("user_id") or ""),
+        user_email=strike.get("user_email"),
+        title="Policy strike removed",
+        body=note,
+        notification_type="risk_strike",
+        link="/account-standing",
+        metadata={"strike_id": strike_id, "removed": True},
+    )
+    return {"message": "Risk strike removed", "strike_id": strike_id}
 
 
 @api_router.get("/admin/vevo-channels")
