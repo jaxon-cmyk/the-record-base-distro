@@ -6627,14 +6627,14 @@ async def inspect_video_dimensions(path: Path) -> dict:
     return {"width": width, "height": height}
 
 
-async def require_vertical_nine_by_sixteen_video(path: Path) -> dict:
+async def require_vertical_nine_by_sixteen_video(path: Path, *, label: str = "Videos") -> dict:
     dimensions = await inspect_video_dimensions(path)
     width = dimensions["width"]
     height = dimensions["height"]
     ratio = width / height
     target_ratio = 9 / 16
     if height <= width or abs(ratio - target_ratio) > 0.03:
-        raise HTTPException(status_code=400, detail=f"Instants must be vertical 9:16 video. This file is {width}x{height}.")
+        raise HTTPException(status_code=400, detail=f"{label} must be vertical 9:16 video. This file is {width}x{height}.")
     return dimensions
 
 
@@ -26615,6 +26615,7 @@ async def serialize_public_social_user(user: dict) -> dict:
         "author_user_id": user_id,
         "review_status": "approved",
         "visibility": "public",
+        "post_type": {"$nin": ["instant", "story"]},
     })
     return _json_safe_value({
         "id": user_id,
@@ -26788,7 +26789,7 @@ async def get_release_for_social_attachment(user: dict, release_id: Optional[str
 
 @api_router.get("/social/feed")
 async def get_social_feed(limit: int = Query(25, ge=1, le=100), artist_id: Optional[str] = Query(None)):
-    query = {"review_status": "approved", "visibility": "public", "post_type": {"$ne": "instant"}}
+    query = {"review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}}
     if artist_id:
         query["artist_id"] = artist_id
     posts = await db.social_posts.find(query, {"_id": 0}).sort("approved_at", -1).to_list(limit)
@@ -26816,13 +26817,13 @@ async def search_social(q: str = Query("", min_length=0, max_length=120), limit:
         {"_id": 0},
     ).sort("updated_at", -1).to_list(limit)
     posts = await db.social_posts.find(
-        {"review_status": "approved", "visibility": "public", "post_type": {"$ne": "instant"}, "$or": [{"body": regex}, {"artist_name": regex}, {"sponsor_name": regex}]},
+        {"review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}, "$or": [{"body": regex}, {"artist_name": regex}, {"sponsor_name": regex}]},
         {"_id": 0},
     ).sort("approved_at", -1).to_list(limit)
 
     artist_results = []
     for artist in artists:
-        post_count = await db.social_posts.count_documents({"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public"})
+        post_count = await db.social_posts.count_documents({"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public", "post_type": {"$nin": ["instant", "story"]}})
         artist_results.append({
             "id": artist.get("id"),
             "name": artist.get("name"),
@@ -26962,7 +26963,7 @@ async def upload_my_social_instant_video(request: Request, file: UploadFile = Fi
             extension=extension,
             label="Instant video",
         )
-        dimensions = await require_vertical_nine_by_sixteen_video(temp_path)
+        dimensions = await require_vertical_nine_by_sixteen_video(temp_path, label="Instants")
         os.replace(temp_path, path)
     except Exception:
         remove_file_if_exists(temp_path)
@@ -26972,6 +26973,65 @@ async def upload_my_social_instant_video(request: Request, file: UploadFile = Fi
         "message": "Instant video uploaded",
         "video_url": f"/uploads/social/{filename}",
         "filename": filename,
+        "size_bytes": bytes_written,
+        **dimensions,
+    }
+
+
+@api_router.post("/social/me/upload-story-media")
+async def upload_my_social_story_media(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    require_not_manual_review(user, "upload Stories")
+    require_social_not_suspended(user, "upload Stories")
+    if not social_user_age_allowed(user):
+        raise HTTPException(status_code=403, detail="Social features are available to users 13 and older")
+
+    filename = file.filename or ""
+    extension = filename.split(".")[-1].lower() if "." in filename else ""
+    if extension in {"jpg", "jpeg", "png", "webp"}:
+        upload = await upload_image_file(
+            file,
+            upload_dir=SOCIAL_UPLOAD_DIR,
+            url_prefix="/uploads/social",
+            label="Story image",
+        )
+        return {
+            "message": "Story image uploaded",
+            "media_url": upload["image_url"],
+            "media_type": "image",
+            "filename": upload["filename"],
+        }
+
+    extension = validate_upload_file(
+        file,
+        allowed_extensions={"mp4", "mov", "m4v"},
+        max_bytes=250 * 1024 * 1024,
+        label="Story video",
+    )
+    SOCIAL_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    story_filename = f"story-{uuid.uuid4().hex}.{extension}"
+    path = SOCIAL_UPLOAD_DIR / story_filename
+    temp_path = path.with_name(f"{path.name}.part")
+    try:
+        bytes_written = await stream_upload_file_to_path(
+            file,
+            temp_path,
+            max_bytes=250 * 1024 * 1024,
+            size_error_detail="Story video exceeds the 250MB upload limit",
+            extension=extension,
+            label="Story video",
+        )
+        dimensions = await require_vertical_nine_by_sixteen_video(temp_path, label="Stories")
+        os.replace(temp_path, path)
+    except Exception:
+        remove_file_if_exists(temp_path)
+        raise
+
+    return {
+        "message": "Story video uploaded",
+        "media_url": f"/uploads/social/{story_filename}",
+        "media_type": "video",
+        "filename": story_filename,
         "size_bytes": bytes_written,
         **dimensions,
     }

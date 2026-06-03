@@ -177,6 +177,13 @@ export const socialAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  uploadStoryMedia: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/social/me/upload-story-media', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   getMyStatus: () => api.get('/social/me/status'),
   exportMine: () => api.get('/social/me/export'),
   createPost: (data) => api.post('/social/posts', data),

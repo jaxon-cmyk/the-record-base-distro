@@ -130,6 +130,7 @@ export default function SocialFeed() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingImageKind, setUploadingImageKind] = useState('');
   const [uploadingInstantVideo, setUploadingInstantVideo] = useState(false);
+  const [uploadingStoryMedia, setUploadingStoryMedia] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -174,8 +175,9 @@ export default function SocialFeed() {
   const profileStats = useMemo(() => {
     const ownPosts = myStatus?.posts || [];
     const ownComments = myStatus?.comments || [];
+    const feedPosts = ownPosts.filter((item) => !['instant', 'story'].includes(item.post_type));
     return {
-      posts: ownPosts.length,
+      posts: feedPosts.length,
       pending: ownPosts.filter((item) => item.review_status === 'pending_review').length + ownComments.filter((item) => item.review_status === 'pending_review').length,
       appeals: (myStatus?.appeals || []).filter((item) => ['pending', 'reviewing'].includes(item.status)).length,
       rejected: ownPosts.filter((item) => ['rejected', 'hidden'].includes(item.review_status)).length + ownComments.filter((item) => ['rejected', 'hidden'].includes(item.review_status)).length,
@@ -256,16 +258,48 @@ export default function SocialFeed() {
     }
   };
 
+  const uploadStoryMedia = async (file) => {
+    if (!file) return;
+    setMessage('');
+    setError('');
+    setUploadingStoryMedia(true);
+    try {
+      if (file.type?.startsWith('video/')) {
+        const metadata = await readVideoMetadata(file);
+        const ratio = metadata.width / metadata.height;
+        if (metadata.height <= metadata.width || Math.abs(ratio - (9 / 16)) > 0.03) {
+          setError(`Stories must be vertical 9:16 video. This file is ${metadata.width}x${metadata.height}.`);
+          return;
+        }
+      }
+      const { data } = await socialAPI.uploadStoryMedia(file);
+      setPostForm((current) => ({
+        ...current,
+        post_type: 'story',
+        media_url: data?.media_url || '',
+      }));
+      setMessage('Story media uploaded. Add a caption and submit it for review.');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Could not upload Story media.'));
+    } finally {
+      setUploadingStoryMedia(false);
+    }
+  };
+
   const submitPost = async (event) => {
     event.preventDefault();
     setMessage('');
     setError('');
     if (!postForm.body.trim()) {
-      setError(postForm.post_type === 'instant' ? 'Caption is required.' : 'Post text is required.');
+      setError(['instant', 'story'].includes(postForm.post_type) ? 'Caption is required.' : 'Post text is required.');
       return;
     }
     if (postForm.post_type === 'instant' && !postForm.media_url.trim()) {
       setError('Upload a 9:16 Instant video before submitting.');
+      return;
+    }
+    if (postForm.post_type === 'story' && !postForm.media_url.trim()) {
+      setError('Upload Story media before submitting.');
       return;
     }
     setSubmittingPost(true);
@@ -404,6 +438,9 @@ export default function SocialFeed() {
               <FeedView loading={loading} posts={posts} user={user} socialProfile={socialProfile} onLike={likePost} onReport={openReport} onUpload={() => setActiveTab('create')} onCreateInstant={() => {
                 setPostForm((current) => ({ ...current, post_type: 'instant' }));
                 setActiveTab('create');
+              }} onCreateStory={() => {
+                setPostForm((current) => ({ ...current, post_type: 'story' }));
+                setActiveTab('create');
               }} />
             )}
 
@@ -422,6 +459,8 @@ export default function SocialFeed() {
                 socialSuspension={socialSuspension}
                 uploadingInstantVideo={uploadingInstantVideo}
                 uploadInstantVideo={uploadInstantVideo}
+                uploadingStoryMedia={uploadingStoryMedia}
+                uploadStoryMedia={uploadStoryMedia}
               />
             )}
 
@@ -454,6 +493,10 @@ export default function SocialFeed() {
                 setAppealDraft={setAppealDraft}
                 submitAppeal={submitAppeal}
                 onUpload={() => setActiveTab('create')}
+                onUploadStory={() => {
+                  setPostForm((current) => ({ ...current, post_type: 'story' }));
+                  setActiveTab('create');
+                }}
                 onVerify={() => setActiveTab('verification')}
               />
             )}
@@ -662,7 +705,7 @@ function SocialRightRail({ user, socialProfile, profileStats, verification, sugg
                         <p className="truncate text-sm font-semibold text-white">{displayName}</p>
                         {person.verified && <VerifiedBadge />}
                       </div>
-                      <p className="truncate text-xs text-gray-500">{person.post_count || 0} approved posts</p>
+                      <p className="truncate text-xs text-gray-500">{person.post_count || 0} posts</p>
                     </div>
                   </div>
                 );
@@ -670,7 +713,7 @@ function SocialRightRail({ user, socialProfile, profileStats, verification, sugg
             </div>
           ) : (
             <p className="mt-4 rounded-lg border border-dashed border-white/10 p-4 text-sm leading-6 text-gray-500">
-              Signed-up accounts will appear here after they create social profiles or approved posts.
+              Signed-up accounts will appear here after they create social profiles or posts.
             </p>
           )}
         </section>
@@ -712,10 +755,10 @@ function RailStat({ label, value }) {
   );
 }
 
-function FeedView({ loading, posts, user, socialProfile, onLike, onReport, onUpload, onCreateInstant }) {
+function FeedView({ loading, posts, user, socialProfile, onLike, onReport, onUpload, onCreateInstant, onCreateStory }) {
   return (
     <main className="mx-auto max-w-[640px] space-y-4">
-      <ComposerPrompt user={user} socialProfile={socialProfile} onUpload={onUpload} onCreateInstant={onCreateInstant} />
+      <ComposerPrompt user={user} socialProfile={socialProfile} onUpload={onUpload} onCreateInstant={onCreateInstant} onCreateStory={onCreateStory} />
 
       {loading ? (
         <div className="flex items-center justify-center py-24">
@@ -724,13 +767,13 @@ function FeedView({ loading, posts, user, socialProfile, onLike, onReport, onUpl
       ) : posts.length ? (
         posts.map((post) => <SocialPostCard key={post.id} post={post} onLike={onLike} onReport={onReport} />)
       ) : (
-        <EmptySocialState title="No approved posts yet" body="Published updates from real Record Base accounts will appear here after moderation approval." />
+        <EmptySocialState title="No posts yet" body="Published updates from real Record Base accounts will appear here." />
       )}
     </main>
   );
 }
 
-function ComposerPrompt({ user, socialProfile, onUpload, onCreateInstant }) {
+function ComposerPrompt({ user, socialProfile, onUpload, onCreateInstant, onCreateStory }) {
   const displayName = getProfileDisplayName(socialProfile, user);
   const profileImage = getProfileImage(socialProfile, user);
   return (
@@ -747,14 +790,18 @@ function ComposerPrompt({ user, socialProfile, onUpload, onCreateInstant }) {
           Share an update, release, image, or link...
         </button>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Button type="button" onClick={onUpload} variant="outline" className="border-white/10 text-white hover:bg-white/5">
-          <Megaphone className="mr-2 h-4 w-4" />
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <Button type="button" onClick={onUpload} variant="outline" className="min-w-0 px-2 text-xs border-white/10 text-white hover:bg-white/5 sm:text-sm">
+          <Megaphone className="mr-1 h-4 w-4 sm:mr-2" />
           Feed Post
         </Button>
-        <Button type="button" onClick={onCreateInstant} variant="outline" className="border-white/10 text-white hover:bg-white/5">
-          <Clapperboard className="mr-2 h-4 w-4" />
+        <Button type="button" onClick={onCreateInstant} variant="outline" className="min-w-0 px-2 text-xs border-white/10 text-white hover:bg-white/5 sm:text-sm">
+          <Clapperboard className="mr-1 h-4 w-4 sm:mr-2" />
           Instant
+        </Button>
+        <Button type="button" onClick={onCreateStory} variant="outline" className="min-w-0 px-2 text-xs border-white/10 text-white hover:bg-white/5 sm:text-sm">
+          <Camera className="mr-1 h-4 w-4 sm:mr-2" />
+          Story
         </Button>
       </div>
     </section>
@@ -799,7 +846,7 @@ function InstantsView({ loading, instants, onLike, onReport, onCreate }) {
           );
         })
       ) : (
-        <CenteredPanel icon={Clapperboard} title="Instants" body="Approved vertical 9:16 videos will appear here.">
+        <CenteredPanel icon={Clapperboard} title="Instants" body="Vertical 9:16 videos will appear here after review.">
           <Button type="button" onClick={onCreate} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Create Instant</Button>
         </CenteredPanel>
       )}
@@ -807,7 +854,7 @@ function InstantsView({ loading, instants, onLike, onReport, onCreate }) {
   );
 }
 
-function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost, socialSuspension, uploadingInstantVideo, uploadInstantVideo }) {
+function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, submitPost, socialSuspension, uploadingInstantVideo, uploadInstantVideo, uploadingStoryMedia, uploadStoryMedia }) {
   if (!user) {
     return (
       <CenteredPanel icon={PlusSquare} title="Log in to upload" body="Artist and label accounts can submit posts for admin review.">
@@ -819,22 +866,27 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
   }
 
   const isInstant = postForm.post_type === 'instant';
+  const isStory = postForm.post_type === 'story';
+  const mediaUploadBusy = uploadingInstantVideo || uploadingStoryMedia;
 
   return (
     <main className="mx-auto max-w-2xl">
       <section className="rounded-2xl border border-white/10 bg-surface p-5 sm:p-6">
         <div className="mb-5 flex items-center gap-3">
-          {isInstant ? <Clapperboard className="h-5 w-5 text-[#66a8ff]" /> : <Megaphone className="h-5 w-5 text-[#66a8ff]" />}
+          {isInstant ? <Clapperboard className="h-5 w-5 text-[#66a8ff]" /> : isStory ? <Camera className="h-5 w-5 text-[#66a8ff]" /> : <Megaphone className="h-5 w-5 text-[#66a8ff]" />}
           <div>
-            <h2 className="font-unbounded text-xl text-white">{isInstant ? 'Create an Instant' : 'Create a feed post'}</h2>
-            <p className="text-sm text-gray-400">{isInstant ? 'Upload a vertical 9:16 video for the Instants scroll feed.' : 'Share a release update, image, smart link, or artist note.'}</p>
+            <h2 className="font-unbounded text-xl text-white">{isInstant ? 'Create an Instant' : isStory ? 'Create a Story' : 'Create a feed post'}</h2>
+            <p className="text-sm text-gray-400">
+              {isInstant ? 'Upload a vertical 9:16 video for the Instants scroll feed.' : isStory ? 'Upload a 9:16 photo or video for your profile Stories.' : 'Share a release update, image, smart link, or artist note.'}
+            </p>
           </div>
         </div>
         <form onSubmit={submitPost} className="space-y-3">
-          <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-black/20 p-1">
+          <div className="grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-black/20 p-1">
             {[
               { value: 'update', label: 'Feed Post', icon: Megaphone },
               { value: 'instant', label: 'Instant', icon: Clapperboard },
+              { value: 'story', label: 'Story', icon: Camera },
             ].map((mode) => {
               const Icon = mode.icon;
               const active = postForm.post_type === mode.value;
@@ -842,7 +894,7 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
                 <button
                   key={mode.value}
                   type="button"
-                  disabled={socialSuspension?.active || submittingPost || uploadingInstantVideo}
+                  disabled={socialSuspension?.active || submittingPost || mediaUploadBusy}
                   onClick={() => updatePost('post_type', mode.value)}
                   className={`flex min-h-11 items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors ${active ? 'bg-[#0070f3] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
                 >
@@ -862,14 +914,23 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
             />
           )}
 
-          <Textarea disabled={socialSuspension?.active} value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder={isInstant ? 'Write a caption for this Instant...' : 'What are you sharing?'} className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
+          {isStory && (
+            <StoryMediaUpload
+              mediaUrl={postForm.media_url}
+              disabled={socialSuspension?.active || uploadingStoryMedia || submittingPost}
+              uploading={uploadingStoryMedia}
+              onUpload={uploadStoryMedia}
+            />
+          )}
+
+          <Textarea disabled={socialSuspension?.active} value={postForm.body} onChange={(e) => updatePost('body', e.target.value)} placeholder={isInstant ? 'Write a caption for this Instant...' : isStory ? 'Write a caption for this Story...' : 'What are you sharing?'} className="min-h-[180px] bg-surface-elevated border-white/10 text-white" />
           <select disabled={socialSuspension?.active} value={postForm.release_id} onChange={(e) => updatePost('release_id', e.target.value)} className="w-full rounded-md border border-white/10 bg-surface-elevated px-3 py-2 text-sm text-white">
             <option value="">Attach a recent release</option>
             {liveReleases.map((release) => (
               <option key={release.id} value={release.id}>{release.title}</option>
             ))}
           </select>
-          {!isInstant && (
+          {!isInstant && !isStory && (
             <Input disabled={socialSuspension?.active} value={postForm.media_url} onChange={(e) => updatePost('media_url', e.target.value)} placeholder="Image URL" className="bg-surface-elevated border-white/10 text-white" />
           )}
           <Input disabled={socialSuspension?.active} value={postForm.link_url} onChange={(e) => updatePost('link_url', e.target.value)} placeholder="Smart link or external URL" className="bg-surface-elevated border-white/10 text-white" />
@@ -884,7 +945,7 @@ function UploadView({ user, postForm, updatePost, liveReleases, submittingPost, 
             <Input disabled={socialSuspension?.active} value={postForm.sponsor_name} onChange={(e) => updatePost('sponsor_name', e.target.value)} placeholder="Sponsor or brand name" className="bg-surface-elevated border-white/10 text-white" />
           )}
           <div className="rounded-lg border border-[#66a8ff]/20 bg-[#0070f3]/10 px-4 py-3 text-sm leading-6 text-[#c7ddff]">
-            Submissions are reviewed before publication. Approved feed posts appear on Home; approved Instants appear in the vertical Instants feed.
+            Submissions are reviewed before publication. Feed posts appear on Home, Instants appear in the vertical feed, and Stories appear as profile circles.
           </div>
           <Button type="submit" disabled={submittingPost || socialSuspension?.active} className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
             {submittingPost ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
@@ -919,6 +980,49 @@ function InstantVideoUpload({ videoUrl, onUpload, uploading = false, disabled = 
             <input
               type="file"
               accept="video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v"
+              disabled={disabled}
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) onUpload?.(file);
+              }}
+            />
+          </label>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function StoryMediaUpload({ mediaUrl, onUpload, uploading = false, disabled = false }) {
+  const hasVideo = isVideoUrl(mediaUrl);
+  return (
+    <section className="rounded-lg border border-white/10 bg-black/20 p-4">
+      <div className="grid gap-4 sm:grid-cols-[140px_1fr] sm:items-center">
+        <div className="aspect-[9/16] overflow-hidden rounded-lg border border-white/10 bg-black">
+          {mediaUrl ? (
+            hasVideo ? (
+              <video src={mediaUrl} className="h-full w-full object-cover" controls playsInline preload="metadata" />
+            ) : (
+              <img src={mediaUrl} alt="" className="h-full w-full object-cover" />
+            )
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center p-4 text-center">
+              <Camera className="mb-3 h-8 w-8 text-[#66a8ff]" />
+              <p className="text-xs text-gray-500">Story media</p>
+            </div>
+          )}
+        </div>
+        <div>
+          <p className="font-semibold text-white">Story media</p>
+          <p className="mt-2 text-sm leading-6 text-gray-400">Upload a vertical photo or 9:16 video. Stories become the circular profile items under your bio after review.</p>
+          <label className={`mt-4 inline-flex min-h-10 cursor-pointer items-center justify-center rounded-md border border-white/10 px-4 text-sm font-medium text-white transition-colors ${disabled ? 'cursor-not-allowed opacity-60' : 'hover:bg-white/5'}`}>
+            {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Camera className="mr-2 h-4 w-4" />}
+            {uploading ? 'Uploading story' : mediaUrl ? 'Replace story media' : 'Upload story media'}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/x-m4v,.jpg,.jpeg,.png,.webp,.mp4,.mov,.m4v"
               disabled={disabled}
               className="hidden"
               onChange={(event) => {
@@ -975,7 +1079,7 @@ function ExploreView({ searchTerm, setSearchTerm, runSearch, searching, results,
           </section>
         </div>
       ) : (
-        <EmptySocialState title="Search TRB Social" body="Find approved posts, signed-up artists, and public artist profiles." icon={Search} />
+        <EmptySocialState title="Search TRB Social" body="Find posts, signed-up artists, and public artist profiles." icon={Search} />
       )}
     </main>
   );
@@ -997,6 +1101,7 @@ function ProfileView({
   setAppealDraft,
   submitAppeal,
   onUpload,
+  onUploadStory,
   onVerify,
 }) {
   const [profileTab, setProfileTab] = useState('grid');
@@ -1015,21 +1120,11 @@ function ProfileView({
   const displayName = getProfileDisplayName(socialProfile, user);
   const username = String(user.username || user.artist_slug || user.email?.split('@')[0] || displayName).replace(/\s+/g, '').toLowerCase();
   const ownPosts = myStatus?.posts || [];
+  const profileFeedPosts = ownPosts.filter((post) => !['instant', 'story'].includes(post.post_type));
   const profileInstants = ownPosts.filter((post) => post.post_type === 'instant');
+  const profileStories = ownPosts.filter((post) => post.post_type === 'story' && post.review_status === 'approved');
   const reviewItems = ownPosts.filter((post) => ['pending_review', 'rejected', 'hidden'].includes(post.review_status));
-  const visiblePosts = profileTab === 'instants' ? profileInstants : profileTab === 'review' ? reviewItems : ownPosts;
-  const profileLinks = [
-    socialProfile?.website,
-    socialProfile?.instagram,
-    socialProfile?.tiktok,
-    socialProfile?.youtube,
-  ].filter(Boolean);
-  const highlights = [
-    { label: 'Posts', value: profileStats.posts, icon: Grid3X3 },
-    { label: 'Instants', value: profileInstants.length, icon: Clapperboard },
-    { label: 'Review', value: reviewItems.length, icon: ShieldCheck },
-    { label: 'Links', value: profileLinks.length, icon: LinkIcon },
-  ];
+  const visiblePosts = profileTab === 'instants' ? profileInstants : profileTab === 'review' ? reviewItems : profileFeedPosts;
 
   return (
     <main className="mx-auto max-w-5xl space-y-8">
@@ -1090,14 +1185,10 @@ function ProfileView({
         </div>
       </section>
 
-      <section className="flex gap-5 overflow-x-auto pb-1 sm:justify-center">
-        {highlights.map((item) => (
-          <ProfileHighlight key={item.label} {...item} />
-        ))}
-      </section>
+      <ProfileStories stories={profileStories} onCreate={onUploadStory} />
 
       <section className="space-y-5">
-        <ProfileContentTabs active={profileTab} onChange={setProfileTab} counts={{ grid: ownPosts.length, instants: profileInstants.length, review: reviewItems.length }} />
+        <ProfileContentTabs active={profileTab} onChange={setProfileTab} counts={{ grid: profileFeedPosts.length, instants: profileInstants.length, review: reviewItems.length }} />
         <ProfileMediaGrid posts={visiblePosts} />
       </section>
 
@@ -1126,15 +1217,48 @@ function ProfileCount({ label, value }) {
   );
 }
 
-function ProfileHighlight({ label, value, icon: Icon }) {
+function ProfileStories({ stories, onCreate }) {
   return (
-    <div className="w-24 shrink-0 text-center">
-      <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-white/15 bg-surface-elevated text-white ring-4 ring-white/10">
-        <Icon className="h-7 w-7" />
+    <section className="border-b border-white/10 pb-7">
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">Stories</h2>
+        <button type="button" onClick={onCreate} className="text-sm font-medium text-[#66a8ff] hover:text-white">New Story</button>
       </div>
-      <div className="mt-2 truncate text-sm font-semibold text-white">{label}</div>
-      <div className="text-xs text-gray-500">{value}</div>
-    </div>
+      <div className="flex gap-5 overflow-x-auto pb-1">
+        <button type="button" onClick={onCreate} className="w-24 shrink-0 text-center">
+          <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-dashed border-white/25 bg-surface-elevated text-white ring-4 ring-white/10">
+            <PlusSquare className="h-7 w-7" />
+          </span>
+          <span className="mt-2 block truncate text-sm font-semibold text-white">New</span>
+        </button>
+        {stories.map((story) => (
+          <StoryCircle key={story.id} story={story} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function StoryCircle({ story }) {
+  const mediaUrl = story.media_url || '';
+  const fallback = story.body || 'Story';
+  return (
+    <Link to={`/social/posts/${story.id}`} className="w-24 shrink-0 text-center">
+      <span className="mx-auto block rounded-full bg-gradient-to-tr from-[#f7c948] via-[#ff4545] to-[#8b5cf6] p-[3px]">
+        <span className="flex h-20 w-20 overflow-hidden rounded-full border-4 border-black bg-surface-elevated text-white">
+          {mediaUrl ? (
+            isVideoUrl(mediaUrl) ? (
+              <video src={mediaUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+            ) : (
+              <img src={mediaUrl} alt="" className="h-full w-full object-cover" />
+            )
+          ) : (
+            <span className="flex h-full w-full items-center justify-center px-2 text-sm font-semibold">{fallback.slice(0, 1).toUpperCase()}</span>
+          )}
+        </span>
+      </span>
+      <span className="mt-2 block truncate text-sm font-semibold text-white">{fallback}</span>
+    </Link>
   );
 }
 
@@ -1185,6 +1309,7 @@ function ProfileMediaTile({ post }) {
   const mediaUrl = post.media_url || '';
   const status = String(post.review_status || '').replace(/_/g, ' ');
   const isInstant = post.post_type === 'instant';
+  const isStory = post.post_type === 'story';
   return (
     <article className="group relative aspect-square overflow-hidden bg-surface-elevated">
       {mediaUrl ? (
@@ -1198,9 +1323,9 @@ function ProfileMediaTile({ post }) {
           <span className="line-clamp-6">{post.body || 'Text post'}</span>
         </div>
       )}
-      {isInstant ? (
+      {isInstant || isStory ? (
         <div className="absolute right-2 top-2 rounded-full bg-black/65 p-1 text-white">
-          <Clapperboard className="h-4 w-4" />
+          {isStory ? <Camera className="h-4 w-4" /> : <Clapperboard className="h-4 w-4" />}
         </div>
       ) : null}
       {status && status !== 'approved' ? <div className="absolute bottom-2 left-2 rounded-full bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-white">{status}</div> : null}
