@@ -265,6 +265,7 @@ TOOLOST_SANDBOX_CLIENT_SECRET = (os.environ.get("TOOLOST_SANDBOX_CLIENT_SECRET")
 TOOLOST_SANDBOX_REDIRECT_URI = (os.environ.get("TOOLOST_SANDBOX_REDIRECT_URI") or "https://therecordbase.com/api").strip()
 TOOLOST_SANDBOX_API_BASE_URL = (os.environ.get("TOOLOST_SANDBOX_API_BASE_URL") or "https://api-sandbox.toolost.com/v1").strip().rstrip("/")
 TOOLOST_SANDBOX_AUTHORIZE_URL = (os.environ.get("TOOLOST_SANDBOX_AUTHORIZE_URL") or "https://sandbox.toolost.com/oauth/authorize").strip()
+TOOLOST_SANDBOX_REGISTER_URL = (os.environ.get("TOOLOST_SANDBOX_REGISTER_URL") or "https://sandbox.toolost.com/oauth/register").strip()
 TOOLOST_SANDBOX_TOKEN_URL = (os.environ.get("TOOLOST_SANDBOX_TOKEN_URL") or "https://sandbox.toolost.com/oauth/token").strip()
 TOOLOST_SANDBOX_SCOPES = [
     scope.strip()
@@ -904,6 +905,7 @@ def build_toolost_sandbox_status(token_doc: Optional[dict]) -> dict:
         "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI,
         "api_base_url": TOOLOST_SANDBOX_API_BASE_URL,
         "authorize_url": TOOLOST_SANDBOX_AUTHORIZE_URL,
+        "register_url": TOOLOST_SANDBOX_REGISTER_URL,
         "token_url": TOOLOST_SANDBOX_TOKEN_URL,
         "scopes": TOOLOST_SANDBOX_SCOPES,
         "connected": bool(token_doc),
@@ -918,7 +920,7 @@ def build_toolost_pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-async def create_toolost_sandbox_authorization_url(user: dict) -> str:
+async def create_toolost_sandbox_authorization_url(user: dict, mode: str = "authorize") -> str:
     if not TOOLOST_SANDBOX_CLIENT_ID:
         raise HTTPException(status_code=400, detail="TOOLOST_SANDBOX_CLIENT_ID is not configured")
     state = secrets.token_urlsafe(32)
@@ -944,7 +946,9 @@ async def create_toolost_sandbox_authorization_url(user: dict) -> str:
     }
     if TOOLOST_SANDBOX_SCOPES:
         query["scope"] = " ".join(TOOLOST_SANDBOX_SCOPES)
-    return f"{TOOLOST_SANDBOX_AUTHORIZE_URL}?{urlencode(query)}"
+    normalized_mode = (mode or "authorize").strip().lower()
+    oauth_url = TOOLOST_SANDBOX_REGISTER_URL if normalized_mode == "register" else TOOLOST_SANDBOX_AUTHORIZE_URL
+    return f"{oauth_url}?{urlencode(query)}"
 
 
 def post_toolost_token_form(data: dict) -> dict:
@@ -25917,11 +25921,12 @@ async def get_admin_toolost_sandbox_status(request: Request):
 
 
 @api_router.get("/admin/toolost/sandbox/authorize-url")
-async def get_admin_toolost_sandbox_authorize_url(request: Request):
+async def get_admin_toolost_sandbox_authorize_url(request: Request, mode: Optional[str] = Query("authorize")):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
-    authorize_url = await create_toolost_sandbox_authorization_url(user)
-    return {"authorize_url": authorize_url, "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI}
+    normalized_mode = (mode or "authorize").strip().lower()
+    authorize_url = await create_toolost_sandbox_authorization_url(user, mode=normalized_mode)
+    return {"authorize_url": authorize_url, "mode": "register" if normalized_mode == "register" else "authorize", "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI}
 
 
 @api_router.post("/admin/toolost/sandbox/refresh")

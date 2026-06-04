@@ -6,16 +6,13 @@ import { Button } from '../../components/ui/button';
 import { adminAPI } from '../../lib/api';
 
 const statusGuide = [
-  ['200 OK', 'Request worked. For Too Lost tests, /me should usually return this.'],
+  ['200 Success', 'Request worked. For Too Lost tests, /me should usually return this.'],
   ['201 Created', 'Create request worked and a new Too Lost resource was created.'],
-  ['400 Bad Request', 'Payload shape or required field is wrong. Check the response body.'],
-  ['401 Unauthorized', 'OAuth token is missing, expired, or invalid. Reconnect or refresh.'],
-  ['403 Forbidden', 'Token is valid but does not have permission for that action/scope.'],
+  ['401 Invalid or expired token', 'The response body can be {"message":"Unauthenticated"}. Reconnect OAuth.'],
+  ['403 Missing required scope', 'Token is valid, but the OAuth scope is not enough for this API call.'],
   ['404 Not Found', 'Endpoint or release ID was not found in the Too Lost sandbox.'],
-  ['409 Conflict', 'Duplicate or conflicting resource, often UPC/ISRC/title state.'],
-  ['422 Unprocessable Entity', 'Validation failed even though JSON was readable.'],
-  ['429 Too Many Requests', 'Rate limit. Wait and retry.'],
-  ['500/502', 'Server/provider failure. 502 here can mean our backend could not reach Too Lost.'],
+  ['422 Validation error', 'Payload shape or required field is wrong. Check the response body.'],
+  ['500 Internal server error', 'Too Lost server failure. 502 here can mean our backend could not reach Too Lost.'],
 ];
 
 function StatusBadge({ response }) {
@@ -78,11 +75,11 @@ export default function AdminSandboxExport() {
     }
   }, [loadPage]);
 
-  const connectTooLost = async () => {
+  const connectTooLost = async (mode = 'authorize') => {
     setToolostLoading(true);
     setToolostMessage('');
     try {
-      const { data } = await adminAPI.getTooLostSandboxAuthorizeUrl();
+      const { data } = await adminAPI.getTooLostSandboxAuthorizeUrl(mode);
       window.location.assign(data.authorize_url);
     } catch (error) {
       setToolostMessage(error.response?.data?.detail || error.message || 'Failed to create Too Lost authorization URL.');
@@ -188,6 +185,9 @@ export default function AdminSandboxExport() {
                   <Button type="button" onClick={connectTooLost} disabled={toolostLoading || !toolostStatus?.client_id_configured} className="bg-white text-black hover:bg-white/90">
                     {toolostLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                     Connect
+                  </Button>
+                  <Button type="button" onClick={() => connectTooLost('register')} disabled={toolostLoading || !toolostStatus?.client_id_configured} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+                    Register / Connect
                   </Button>
                   <Button type="button" onClick={testTooLost} disabled={toolostLoading || !toolostStatus?.connected} variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
                     Test /me

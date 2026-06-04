@@ -71,6 +71,7 @@ TOOLOST_SANDBOX_CLIENT_SECRET=<your Too Lost sandbox client secret>
 TOOLOST_SANDBOX_REDIRECT_URI=https://therecordbase.com/api
 TOOLOST_SANDBOX_API_BASE_URL=https://api-sandbox.toolost.com/v1
 TOOLOST_SANDBOX_AUTHORIZE_URL=https://sandbox.toolost.com/oauth/authorize
+TOOLOST_SANDBOX_REGISTER_URL=https://sandbox.toolost.com/oauth/register
 TOOLOST_SANDBOX_TOKEN_URL=https://sandbox.toolost.com/oauth/token
 ```
 

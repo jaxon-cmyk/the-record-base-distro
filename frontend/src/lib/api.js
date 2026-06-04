@@ -711,7 +711,7 @@ export const adminAPI = {
   updateQueueSettings: (id, data) => api.patch(`/admin/releases/${id}/queue`, data),
   createSandboxRelease: (data) => api.post('/admin/sandbox/releases', data),
   getTooLostSandboxStatus: () => api.get('/admin/toolost/sandbox/status'),
-  getTooLostSandboxAuthorizeUrl: () => api.get('/admin/toolost/sandbox/authorize-url'),
+  getTooLostSandboxAuthorizeUrl: (mode = 'authorize') => api.get('/admin/toolost/sandbox/authorize-url', { params: { mode } }),
   refreshTooLostSandboxToken: () => api.post('/admin/toolost/sandbox/refresh'),
   testTooLostSandboxMe: () => api.post('/admin/toolost/sandbox/test-me'),
   getTooLostSandboxExports: () => api.get('/admin/toolost/sandbox/exports'),

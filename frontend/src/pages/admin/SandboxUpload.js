@@ -227,12 +227,12 @@ export default function AdminSandboxUpload() {
 
   const selectedExportRelease = sandboxExports.releases.find((release) => release.id === selectedExportReleaseId);
 
-  const connectTooLost = async () => {
+  const connectTooLost = async (mode = 'authorize') => {
     setToolostLoading(true);
     setToolostMessage('');
     setToolostTestResult(null);
     try {
-      const { data } = await adminAPI.getTooLostSandboxAuthorizeUrl();
+      const { data } = await adminAPI.getTooLostSandboxAuthorizeUrl(mode);
       window.location.assign(data.authorize_url);
     } catch (error) {
       setToolostMessage(error.response?.data?.detail || error.message || 'Failed to create Too Lost authorization URL.');
