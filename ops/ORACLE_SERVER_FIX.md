@@ -66,6 +66,12 @@ ADMIN_PASSWORD=<set a strong password>
 RESEND_API_KEY=<if used>
 SENDER_EMAIL=noreply@therecordbase.com
 STRIPE_API_KEY=<if used>
+TOOLOST_SANDBOX_CLIENT_ID=a1f09ea4-70a2-4625-9ee7-6660aad07385
+TOOLOST_SANDBOX_CLIENT_SECRET=<your Too Lost sandbox client secret>
+TOOLOST_SANDBOX_REDIRECT_URI=https://therecordbase.com/api
+TOOLOST_SANDBOX_API_BASE_URL=https://api-sandbox.toolost.com/v1
+TOOLOST_SANDBOX_AUTHORIZE_URL=https://sandbox.toolost.com/oauth/authorize
+TOOLOST_SANDBOX_TOKEN_URL=https://sandbox.toolost.com/oauth/token
 ```
 
 ### 4. Install and enable the persistent backend service

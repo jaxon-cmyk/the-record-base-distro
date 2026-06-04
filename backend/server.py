@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, UploadFile, File, Form, Query, Header, Response, Depends, BackgroundTasks
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse, RedirectResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -259,6 +259,20 @@ RSS_COM_DEFAULT_CATEGORY_ID = max(1, int((os.environ.get("RSS_COM_DEFAULT_CATEGO
 ODESLI_API_BASE_URL = (os.environ.get("ODESLI_API_BASE_URL") or "https://api.song.link/v1-alpha.1").rstrip("/")
 ODESLI_USER_COUNTRY = (os.environ.get("ODESLI_USER_COUNTRY") or "US").strip().upper() or "US"
 ODESLI_API_KEY = (os.environ.get("ODESLI_API_KEY") or "").strip()
+TOOLOST_SANDBOX_CLIENT_ID = (os.environ.get("TOOLOST_SANDBOX_CLIENT_ID") or "a1f09ea4-70a2-4625-9ee7-6660aad07385").strip()
+TOOLOST_SANDBOX_CLIENT_SECRET = (os.environ.get("TOOLOST_SANDBOX_CLIENT_SECRET") or "").strip()
+TOOLOST_SANDBOX_REDIRECT_URI = (os.environ.get("TOOLOST_SANDBOX_REDIRECT_URI") or "https://therecordbase.com/api").strip()
+TOOLOST_SANDBOX_API_BASE_URL = (os.environ.get("TOOLOST_SANDBOX_API_BASE_URL") or "https://api-sandbox.toolost.com/v1").strip().rstrip("/")
+TOOLOST_SANDBOX_AUTHORIZE_URL = (os.environ.get("TOOLOST_SANDBOX_AUTHORIZE_URL") or "https://sandbox.toolost.com/oauth/authorize").strip()
+TOOLOST_SANDBOX_TOKEN_URL = (os.environ.get("TOOLOST_SANDBOX_TOKEN_URL") or "https://sandbox.toolost.com/oauth/token").strip()
+TOOLOST_SANDBOX_SCOPES = [
+    scope.strip()
+    for scope in (
+        os.environ.get("TOOLOST_SANDBOX_SCOPES")
+        or "read:profile read:releases write:releases read:preferences write:preferences read:catalog read:analytics"
+    ).replace(",", " ").split()
+    if scope.strip()
+]
 
 
 def get_paid_plan_config(plan: str) -> dict:
@@ -791,10 +805,239 @@ OWNER_VAULT_ACCESS_COOKIE = "owner_vault_access"
 OWNER_VAULT_FILE_ACCESS_COOKIE = "owner_vault_file_access"
 OWNER_VAULT_SETTINGS_KEY = "owner_vault_password"
 OWNER_VAULT_FILE_SETTINGS_KEY = "owner_vault_file_password"
+TOOLOST_SANDBOX_TOKEN_SETTINGS_KEY = "toolost_sandbox_oauth_token"
+TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY = "toolost_sandbox_oauth_state"
+TOOLOST_SANDBOX_ENCRYPTION_MAGIC = "trb-toolost-v1:"
+TOOLOST_SANDBOX_TOKEN_REFRESH_MARGIN_SECONDS = 60
 
 
 def create_owner_vault_token(user_id: str) -> str:
     return create_signed_token({"sub": user_id, "type": "owner_vault"}, ttl_seconds=OWNER_VAULT_TOKEN_TTL_SECONDS)
+
+
+def get_toolost_sandbox_encryption_key() -> bytes:
+    secret = os.environ.get("TOOLOST_SANDBOX_TOKEN_ENCRYPTION_SECRET", "").strip() or get_jwt_secret()
+    return hashlib.sha256(secret.encode("utf-8")).digest()
+
+
+def encrypt_toolost_sandbox_payload(payload: dict) -> str:
+    nonce = secrets.token_bytes(12)
+    plaintext = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
+    ciphertext = AESGCM(get_toolost_sandbox_encryption_key()).encrypt(nonce, plaintext, None)
+    return TOOLOST_SANDBOX_ENCRYPTION_MAGIC + base64.urlsafe_b64encode(nonce + ciphertext).decode("utf-8")
+
+
+def decrypt_toolost_sandbox_payload(value: str) -> dict:
+    text = (value or "").strip()
+    if not text:
+        return {}
+    if not text.startswith(TOOLOST_SANDBOX_ENCRYPTION_MAGIC):
+        return {}
+    raw = base64.urlsafe_b64decode(text[len(TOOLOST_SANDBOX_ENCRYPTION_MAGIC):].encode("utf-8"))
+    nonce = raw[:12]
+    ciphertext = raw[12:]
+    plaintext = AESGCM(get_toolost_sandbox_encryption_key()).decrypt(nonce, ciphertext, None)
+    return json.loads(plaintext.decode("utf-8"))
+
+
+def build_toolost_token_metadata(token_payload: dict) -> dict:
+    now = datetime.now(timezone.utc)
+    expires_in = token_payload.get("expires_in") or token_payload.get("expiresIn")
+    try:
+        expires_seconds = int(expires_in)
+    except (TypeError, ValueError):
+        expires_seconds = 0
+    return {
+        "token_type": token_payload.get("token_type") or token_payload.get("tokenType") or "Bearer",
+        "scope": token_payload.get("scope"),
+        "expires_in": expires_seconds or None,
+        "expires_at": (now + timedelta(seconds=expires_seconds)).isoformat() if expires_seconds else None,
+        "updated_at": now.isoformat(),
+    }
+
+
+def normalize_toolost_token_payload(token_payload: dict, existing: Optional[dict] = None) -> dict:
+    existing = existing or {}
+    access_token = token_payload.get("access_token") or token_payload.get("accessToken")
+    refresh_token = token_payload.get("refresh_token") or token_payload.get("refreshToken") or existing.get("refresh_token")
+    if not access_token:
+        raise HTTPException(status_code=502, detail="Too Lost token response did not include an access token")
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        **build_toolost_token_metadata(token_payload),
+    }
+
+
+async def save_toolost_sandbox_token(token_doc: dict) -> None:
+    encrypted = encrypt_toolost_sandbox_payload(token_doc)
+    await db.site_settings.update_one(
+        {"key": TOOLOST_SANDBOX_TOKEN_SETTINGS_KEY},
+        {"$set": {
+            "key": TOOLOST_SANDBOX_TOKEN_SETTINGS_KEY,
+            "encrypted_value": encrypted,
+            "metadata": {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")},
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }},
+        upsert=True,
+    )
+
+
+async def load_toolost_sandbox_token(include_secret: bool = False) -> Optional[dict]:
+    record = await db.site_settings.find_one({"key": TOOLOST_SANDBOX_TOKEN_SETTINGS_KEY}, {"_id": 0})
+    if not record:
+        return None
+    token_doc = decrypt_toolost_sandbox_payload(record.get("encrypted_value") or "")
+    if not token_doc:
+        return None
+    if include_secret:
+        return token_doc
+    return {key: token_doc.get(key) for key in ("token_type", "scope", "expires_in", "expires_at", "updated_at")}
+
+
+def build_toolost_sandbox_status(token_doc: Optional[dict]) -> dict:
+    return {
+        "configured": bool(TOOLOST_SANDBOX_CLIENT_ID and TOOLOST_SANDBOX_CLIENT_SECRET),
+        "client_id_configured": bool(TOOLOST_SANDBOX_CLIENT_ID),
+        "client_secret_configured": bool(TOOLOST_SANDBOX_CLIENT_SECRET),
+        "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI,
+        "api_base_url": TOOLOST_SANDBOX_API_BASE_URL,
+        "authorize_url": TOOLOST_SANDBOX_AUTHORIZE_URL,
+        "token_url": TOOLOST_SANDBOX_TOKEN_URL,
+        "scopes": TOOLOST_SANDBOX_SCOPES,
+        "connected": bool(token_doc),
+        "token": token_doc or None,
+    }
+
+
+def build_toolost_pkce_pair() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8").rstrip("=")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest()).decode("utf-8").rstrip("=")
+    return verifier, challenge
+
+
+async def create_toolost_sandbox_authorization_url(user: dict) -> str:
+    if not TOOLOST_SANDBOX_CLIENT_ID:
+        raise HTTPException(status_code=400, detail="TOOLOST_SANDBOX_CLIENT_ID is not configured")
+    state = secrets.token_urlsafe(32)
+    verifier, challenge = build_toolost_pkce_pair()
+    await db.site_settings.update_one(
+        {"key": TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY},
+        {"$set": {
+            "key": TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY,
+            "state": state,
+            "code_verifier": verifier,
+            "created_by": str(user.get("_id") or ""),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }},
+        upsert=True,
+    )
+    query = {
+        "response_type": "code",
+        "client_id": TOOLOST_SANDBOX_CLIENT_ID,
+        "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    if TOOLOST_SANDBOX_SCOPES:
+        query["scope"] = " ".join(TOOLOST_SANDBOX_SCOPES)
+    return f"{TOOLOST_SANDBOX_AUTHORIZE_URL}?{urlencode(query)}"
+
+
+def post_toolost_token_form(data: dict) -> dict:
+    if not TOOLOST_SANDBOX_CLIENT_ID or not TOOLOST_SANDBOX_CLIENT_SECRET:
+        raise HTTPException(status_code=400, detail="Too Lost sandbox Client ID and Client Secret must be configured")
+    try:
+        response = requests.post(TOOLOST_SANDBOX_TOKEN_URL, data=data, timeout=30)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Too Lost token request failed: {exc}") from exc
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {"message": response.text[:500]}
+    if response.status_code >= 400:
+        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "Too Lost token request failed"
+        raise HTTPException(status_code=response.status_code, detail=message)
+    return payload
+
+
+async def exchange_toolost_sandbox_code(code: str, state: Optional[str]) -> dict:
+    state_record = await db.site_settings.find_one({"key": TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY}, {"_id": 0})
+    expected_state = (state_record or {}).get("state")
+    if expected_state and state != expected_state:
+        raise HTTPException(status_code=400, detail="Too Lost OAuth state did not match")
+    data = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI,
+        "client_id": TOOLOST_SANDBOX_CLIENT_ID,
+        "client_secret": TOOLOST_SANDBOX_CLIENT_SECRET,
+    }
+    code_verifier = (state_record or {}).get("code_verifier")
+    if code_verifier:
+        data["code_verifier"] = code_verifier
+    token_payload = await asyncio.to_thread(post_toolost_token_form, data)
+    token_doc = normalize_toolost_token_payload(token_payload)
+    await save_toolost_sandbox_token(token_doc)
+    await db.site_settings.delete_one({"key": TOOLOST_SANDBOX_OAUTH_STATE_SETTINGS_KEY})
+    return await load_toolost_sandbox_token(include_secret=False) or {}
+
+
+def toolost_token_is_expiring(token_doc: dict) -> bool:
+    expires_at = token_doc.get("expires_at")
+    if not expires_at:
+        return False
+    try:
+        expires_at_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return expires_at_dt <= datetime.now(timezone.utc) + timedelta(seconds=TOOLOST_SANDBOX_TOKEN_REFRESH_MARGIN_SECONDS)
+
+
+async def refresh_toolost_sandbox_token(token_doc: Optional[dict] = None) -> dict:
+    token_doc = token_doc or await load_toolost_sandbox_token(include_secret=True)
+    if not token_doc or not token_doc.get("refresh_token"):
+        raise HTTPException(status_code=400, detail="Too Lost sandbox refresh token is not available")
+    data = {
+        "grant_type": "refresh_token",
+        "refresh_token": token_doc["refresh_token"],
+        "client_id": TOOLOST_SANDBOX_CLIENT_ID,
+        "client_secret": TOOLOST_SANDBOX_CLIENT_SECRET,
+    }
+    token_payload = await asyncio.to_thread(post_toolost_token_form, data)
+    updated = normalize_toolost_token_payload(token_payload, existing=token_doc)
+    await save_toolost_sandbox_token(updated)
+    return updated
+
+
+async def get_toolost_sandbox_access_token() -> str:
+    token_doc = await load_toolost_sandbox_token(include_secret=True)
+    if not token_doc:
+        raise HTTPException(status_code=400, detail="Too Lost sandbox OAuth is not connected")
+    if toolost_token_is_expiring(token_doc):
+        token_doc = await refresh_toolost_sandbox_token(token_doc)
+    return token_doc["access_token"]
+
+
+def get_toolost_sandbox_json(path: str, access_token: str) -> dict:
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    try:
+        response = requests.get(
+            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {"message": response.text[:500]}
+    if response.status_code >= 400:
+        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "Too Lost sandbox API request failed"
+        raise HTTPException(status_code=response.status_code, detail=message)
+    return payload
 
 
 def create_owner_vault_file_token(user_id: str) -> str:
@@ -19091,6 +19334,12 @@ class ReleaseCreate(BaseModel):
     selected_delivery_stores: Optional[List[str]] = []
     marketing_settings: Optional[MarketingSettings] = None
 
+
+class AdminSandboxReleaseCreate(BaseModel):
+    release: ReleaseCreate
+    notes: Optional[str] = None
+
+
 class ReleaseUpdate(BaseModel):
     title: Optional[str] = None
     distribution_mode: Optional[str] = None
@@ -25167,6 +25416,7 @@ async def create_release_for_user(
     user: dict,
     label_context: Optional[dict] = None,
     extra_fields: Optional[dict] = None,
+    notify_owner: bool = True,
 ):
     require_non_viewer(user, "Viewer accounts cannot create releases")
     distribution_mode = (release_data.distribution_mode or "music").strip().lower()
@@ -25370,7 +25620,7 @@ async def create_release_for_user(
         release=release_doc,
         metadata={"status": release_doc.get("status")},
     )
-    if user.get("email"):
+    if notify_owner and user.get("email"):
         await send_release_share_link_email(user["email"], release_doc)
     return {"id": release_doc["id"], "message": "Release created", "upc": upc, "isrc": release_doc["isrc"]}
 
@@ -25380,6 +25630,68 @@ async def create_release(release_data: ReleaseCreate, request: Request):
     user = await get_current_user(request)
     require_not_manual_review(user, "create new releases")
     return await create_release_for_user(release_data, request, user)
+
+
+@api_router.post("/admin/sandbox/releases")
+async def create_admin_sandbox_release(payload: AdminSandboxReleaseCreate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+
+    now = datetime.now(timezone.utc).isoformat()
+    result = await create_release_for_user(
+        payload.release,
+        request,
+        user,
+        extra_fields={
+            "toolost_sandbox_test": True,
+            "sandbox_test_release": True,
+            "sandbox_provider": "toolost",
+            "sandbox_created_by": user.get("_id"),
+            "sandbox_created_at": now,
+            "catalog_hidden": True,
+            "hidden_from_catalog": True,
+            "catalog_hidden_at": now,
+            "catalog_hidden_by": str(user.get("_id") or ""),
+            "admin_internal_notes": (payload.notes or "").strip() or "Too Lost sandbox API test release.",
+        },
+        notify_owner=False,
+    )
+
+    return {**result, "sandbox": True, "provider": "toolost"}
+
+
+@api_router.get("/admin/toolost/sandbox/status")
+async def get_admin_toolost_sandbox_status(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    token_doc = await load_toolost_sandbox_token(include_secret=False)
+    return build_toolost_sandbox_status(token_doc)
+
+
+@api_router.get("/admin/toolost/sandbox/authorize-url")
+async def get_admin_toolost_sandbox_authorize_url(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    authorize_url = await create_toolost_sandbox_authorization_url(user)
+    return {"authorize_url": authorize_url, "redirect_uri": TOOLOST_SANDBOX_REDIRECT_URI}
+
+
+@api_router.post("/admin/toolost/sandbox/refresh")
+async def refresh_admin_toolost_sandbox(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    await refresh_toolost_sandbox_token()
+    token_doc = await load_toolost_sandbox_token(include_secret=False)
+    return {"message": "Too Lost sandbox token refreshed", "token": token_doc}
+
+
+@api_router.post("/admin/toolost/sandbox/test-me")
+async def test_admin_toolost_sandbox_me(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    access_token = await get_toolost_sandbox_access_token()
+    payload = await asyncio.to_thread(get_toolost_sandbox_json, "/me", access_token)
+    return {"message": "Too Lost sandbox /me request succeeded", "data": payload}
 
 
 @api_router.post("/mobile/releases")
@@ -35934,11 +36246,19 @@ def get_release_acrcloud_queue_rank(release: dict) -> int:
 
 
 @api_router.get("/admin/queue")
-async def get_admin_queue(request: Request, distribution_mode: Optional[str] = Query(None)):
+async def get_admin_queue(
+    request: Request,
+    distribution_mode: Optional[str] = Query(None),
+    sandbox: bool = Query(False),
+):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
 
     query = {"status": "pending"}
+    if sandbox:
+        query["toolost_sandbox_test"] = True
+    else:
+        query["toolost_sandbox_test"] = {"$ne": True}
     normalized_distribution_mode = (distribution_mode or "").strip().lower()
     if normalized_distribution_mode in {"music", "video"}:
         query["distribution_mode"] = normalized_distribution_mode
@@ -44363,7 +44683,20 @@ async def delete_staff(user_id: str, request: Request):
 
 # Health check
 @api_router.api_route("/", methods=["GET", "HEAD"])
-async def root():
+async def root(request: Request):
+    code = (request.query_params.get("code") or "").strip()
+    oauth_error = (request.query_params.get("error") or "").strip()
+    if code or oauth_error:
+        redirect_base = f"{ADMIN_FRONTEND_URL}/admin/sandbox-upload"
+        if oauth_error:
+            message = request.query_params.get("error_description") or oauth_error
+            return RedirectResponse(f"{redirect_base}?toolost=error&message={quote_plus(message)}")
+        try:
+            await exchange_toolost_sandbox_code(code, request.query_params.get("state"))
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else "Too Lost OAuth connection failed"
+            return RedirectResponse(f"{redirect_base}?toolost=error&message={quote_plus(detail)}")
+        return RedirectResponse(f"{redirect_base}?toolost=connected")
     return {"message": "The Record Base API", "version": APP_VERSION}
 
 

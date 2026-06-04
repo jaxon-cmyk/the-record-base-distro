@@ -109,6 +109,7 @@ import DummyStoreDashboard from "./pages/DummyStoreDashboard";
 
 // Admin Pages
 const AdminQueue = lazy(() => import("./pages/admin/Queue"));
+const AdminSandboxUpload = lazy(() => import("./pages/admin/SandboxUpload"));
 const AdminRiskQueue = lazy(() => import("./pages/admin/RiskQueue"));
 const AdminReleases = lazy(() => import("./pages/admin/Releases"));
 import AdminBank from "./pages/admin/Bank";
@@ -739,6 +740,16 @@ function App() {
           <Route path="/admin/queue" element={
             <AdminRoute requiredRoles={adminPanelRoles.queue}>
               <AdminQueue />
+            </AdminRoute>
+          } />
+          <Route path="/admin/sandbox-test-queue" element={
+            <AdminRoute requiredRoles={adminPanelRoles.queue}>
+              <AdminQueue sandboxMode />
+            </AdminRoute>
+          } />
+          <Route path="/admin/sandbox-upload" element={
+            <AdminRoute requiredRoles={adminPanelRoles.queue}>
+              <AdminSandboxUpload />
             </AdminRoute>
           } />
           <Route path="/admin/risk-queue" element={

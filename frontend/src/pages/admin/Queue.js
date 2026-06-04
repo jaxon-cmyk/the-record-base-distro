@@ -226,7 +226,7 @@ const agreementReviewConfig = {
   insufficient: { label: 'AI license check: weak proof', className: 'bg-red-500/10 text-red-300 border border-red-500/30' },
 };
 
-export default function AdminQueue() {
+export default function AdminQueue({ sandboxMode = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [releases, setReleases] = useState([]);
   const [vevoSignups, setVevoSignups] = useState([]);
@@ -246,14 +246,14 @@ export default function AdminQueue() {
   const loadQueue = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await adminAPI.getQueue(queueType);
+      const { data } = await adminAPI.getQueue(queueType, { sandbox: sandboxMode });
       setReleases(data);
     } catch (err) {
       console.error('Failed to load queue:', err);
     } finally {
       setLoading(false);
     }
-  }, [queueType]);
+  }, [queueType, sandboxMode]);
 
   useEffect(() => {
     loadQueue();
@@ -884,10 +884,12 @@ export default function AdminQueue() {
             </div>
             <div>
               <h1 className="font-unbounded text-2xl font-bold text-white" data-testid="admin-queue-title">
-                {isVideoQueue ? 'TRB Video Queue' : 'Release Queue'}
+                {sandboxMode ? 'Sandbox Test Queue' : isVideoQueue ? 'TRB Video Queue' : 'Release Queue'}
               </h1>
               <p className="text-gray-400 text-sm">
-                {isVideoQueue
+                {sandboxMode
+                  ? 'Review hidden Too Lost sandbox test releases before API delivery testing.'
+                  : isVideoQueue
                   ? 'Review pending TRB video releases, preview the master, and clear the queue.'
                   : 'Review and approve pending releases'}
               </p>
@@ -895,7 +897,7 @@ export default function AdminQueue() {
           </div>
         </div>
 
-        <div className="mb-6 inline-flex rounded-lg border border-white/10 bg-surface p-1">
+        {!sandboxMode && <div className="mb-6 inline-flex rounded-lg border border-white/10 bg-surface p-1">
           <Button
             type="button"
             variant="ghost"
@@ -912,7 +914,7 @@ export default function AdminQueue() {
           >
             TRB Video
           </Button>
-        </div>
+        </div>}
 
         {isVideoQueue && (
           <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/5 p-5">
@@ -959,7 +961,7 @@ export default function AdminQueue() {
             <CheckCircle2 className="w-16 h-16 text-emerald-500/50 mx-auto mb-4" />
             <h3 className="text-xl font-semibold text-white mb-2">Queue is empty</h3>
             <p className="text-gray-400">
-              {isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
+              {sandboxMode ? 'No Too Lost sandbox test releases are pending approval at this time' : isVideoQueue ? 'No video releases pending approval at this time' : 'No releases pending approval at this time'}
             </p>
           </div>
         ) : (
