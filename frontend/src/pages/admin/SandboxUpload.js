@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Loader2, Plus, Trash2, UploadCloud } from 'lucide-react';
+import { CheckCircle2, Loader2, Plus, Send, Trash2, UploadCloud } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -46,11 +46,15 @@ export default function AdminSandboxUpload() {
   const [artworkFile, setArtworkFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [toolostLoading, setToolostLoading] = useState(false);
+  const [exportLoading, setExportLoading] = useState('');
   const [phase, setPhase] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [toolostMessage, setToolostMessage] = useState('');
   const [toolostStatus, setToolostStatus] = useState(null);
   const [toolostTestResult, setToolostTestResult] = useState(null);
+  const [sandboxExports, setSandboxExports] = useState({ releases: [], logs: [] });
+  const [selectedExportReleaseId, setSelectedExportReleaseId] = useState('');
+  const [exportResult, setExportResult] = useState(null);
   const [createdRelease, setCreatedRelease] = useState(null);
 
   const loadTooLostStatus = async () => {
@@ -62,8 +66,23 @@ export default function AdminSandboxUpload() {
     }
   };
 
+  const loadSandboxExports = async () => {
+    try {
+      const { data } = await adminAPI.getTooLostSandboxExports();
+      setSandboxExports(data || { releases: [], logs: [] });
+      setSelectedExportReleaseId((current) => (
+        current && data?.releases?.some((release) => release.id === current)
+          ? current
+          : data?.releases?.[0]?.id || ''
+      ));
+    } catch (error) {
+      setToolostMessage(error.response?.data?.detail || error.message || 'Failed to load sandbox export releases.');
+    }
+  };
+
   useEffect(() => {
     loadTooLostStatus();
+    loadSandboxExports();
     const params = new URLSearchParams(window.location.search);
     const callbackStatus = params.get('toolost');
     if (callbackStatus === 'connected') {
@@ -171,6 +190,7 @@ export default function AdminSandboxUpload() {
       }
 
       setCreatedRelease({ id: releaseId, submitted: form.submitToQueue });
+      await loadSandboxExports();
       setPhase('');
     } catch (error) {
       setErrorMessage(error.response?.data?.detail || error.message || 'Sandbox upload failed.');
@@ -179,6 +199,33 @@ export default function AdminSandboxUpload() {
       setLoading(false);
     }
   };
+
+  const exportSelectedRelease = async () => {
+    if (!selectedExportReleaseId) return;
+    setExportLoading(selectedExportReleaseId);
+    setToolostMessage('');
+    setExportResult(null);
+    try {
+      const { data } = await adminAPI.exportTooLostSandboxRelease(selectedExportReleaseId);
+      setExportResult(data);
+      setToolostMessage('Sandbox release sent to Too Lost.');
+      await loadSandboxExports();
+    } catch (error) {
+      const detail = error.response?.data?.detail;
+      setToolostMessage(
+        typeof detail === 'string'
+          ? detail
+          : detail?.message || error.message || 'Too Lost sandbox export failed.'
+      );
+      if (detail?.response) {
+        setExportResult({ response_payload: detail.response });
+      }
+    } finally {
+      setExportLoading('');
+    }
+  };
+
+  const selectedExportRelease = sandboxExports.releases.find((release) => release.id === selectedExportReleaseId);
 
   const connectTooLost = async () => {
     setToolostLoading(true);
@@ -294,6 +341,97 @@ export default function AdminSandboxUpload() {
             <pre className="mt-4 max-h-64 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
               {JSON.stringify(toolostTestResult, null, 2)}
             </pre>
+          )}
+        </div>
+
+        <div className="mb-6 rounded-lg border border-white/10 bg-white/[0.03] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-[0.18em] text-white/45">Sandbox Export</p>
+              <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Send to Too Lost Sandbox</h2>
+              <p className="mt-2 max-w-2xl text-sm text-white/60">
+                Test the live Too Lost sandbox API using hidden sandbox releases. This does not mark production releases exported.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={exportSelectedRelease}
+              disabled={!selectedExportReleaseId || !toolostStatus?.connected || Boolean(exportLoading)}
+              className="bg-emerald-500 text-black hover:bg-emerald-400"
+            >
+              {exportLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+              Send export
+            </Button>
+          </div>
+
+          <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,360px)_1fr]">
+            <div className="space-y-3">
+              {sandboxExports.releases.length === 0 ? (
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4 text-sm text-white/60">
+                  No hidden sandbox releases are ready yet.
+                </div>
+              ) : sandboxExports.releases.map((release) => (
+                <button
+                  key={release.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedExportReleaseId(release.id);
+                    setExportResult(null);
+                  }}
+                  className={`w-full rounded-lg border p-4 text-left transition ${
+                    release.id === selectedExportReleaseId
+                      ? 'border-emerald-400/40 bg-emerald-400/10'
+                      : 'border-white/10 bg-black/20 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <p className="font-semibold text-white">{release.title}</p>
+                  <p className="mt-1 text-xs text-white/50">{release.primary_artists?.join(', ') || 'No artist'} • {release.status}</p>
+                  {release.toolost_sandbox_release_id && (
+                    <p className="mt-2 break-all text-xs text-emerald-200">Too Lost ID: {release.toolost_sandbox_release_id}</p>
+                  )}
+                  {release.toolost_latest_export?.status && (
+                    <p className="mt-2 text-xs text-white/45">Last export: {release.toolost_latest_export.status}</p>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="min-w-0 rounded-lg border border-white/10 bg-black/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-unbounded text-sm font-semibold text-white">Outgoing payload</h3>
+                {selectedExportRelease?.toolost_export_payload && (
+                  <span className="text-xs text-white/45">{selectedExportRelease.toolost_export_payload.tracks?.length || 0} track(s)</span>
+                )}
+              </div>
+              <pre className="mt-3 max-h-80 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
+                {selectedExportRelease?.toolost_export_payload
+                  ? JSON.stringify(selectedExportRelease.toolost_export_payload, null, 2)
+                  : 'Select a sandbox release to preview the Too Lost request.'}
+              </pre>
+            </div>
+          </div>
+
+          {exportResult && (
+            <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+              <h3 className="font-unbounded text-sm font-semibold text-white">Too Lost response</h3>
+              <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs text-white/70">
+                {JSON.stringify(exportResult.response_payload || exportResult, null, 2)}
+              </pre>
+            </div>
+          )}
+
+          {sandboxExports.logs?.length > 0 && (
+            <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-4">
+              <h3 className="font-unbounded text-sm font-semibold text-white">Recent sandbox export attempts</h3>
+              <div className="mt-3 space-y-2">
+                {sandboxExports.logs.slice(0, 5).map((log) => (
+                  <div key={log.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm">
+                    <span className="text-white">{log.release_title || log.release_id}</span>
+                    <span className={log.status === 'succeeded' ? 'text-emerald-300' : 'text-red-300'}>{log.status}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
 

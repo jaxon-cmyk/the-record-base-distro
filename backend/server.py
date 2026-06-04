@@ -1040,6 +1040,107 @@ def get_toolost_sandbox_json(path: str, access_token: str) -> dict:
     return payload
 
 
+def post_toolost_sandbox_json(path: str, access_token: str, payload: dict) -> dict:
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    try:
+        response = requests.post(
+            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=45,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
+    try:
+        response_payload = response.json()
+    except ValueError:
+        response_payload = {"message": response.text[:1000]}
+    if response.status_code >= 400:
+        message = response_payload.get("error_description") or response_payload.get("message") or response_payload.get("error") or "Too Lost sandbox API request failed"
+        raise HTTPException(status_code=response.status_code, detail={"message": message, "response": response_payload})
+    return response_payload
+
+
+def infer_toolost_release_type(release: dict) -> str:
+    track_count = len(release.get("tracks") or [])
+    if track_count <= 1:
+        return "Single"
+    if track_count <= 6:
+        return "EP"
+    return "Album"
+
+
+def build_toolost_sandbox_release_payload(release: dict) -> dict:
+    tracks = release.get("tracks") or []
+    primary_artists = extract_artist_names(release) or release.get("primary_artists") or ["TRB Sandbox Artist"]
+    participants = [{"name": name, "role": ["primary"]} for name in primary_artists if name]
+    if not participants:
+        participants = [{"name": "TRB Sandbox Artist", "role": ["primary"]}]
+
+    track_payloads = []
+    for index, track in enumerate(tracks, start=1):
+        track_artists = track.get("artists") or track.get("primary_artists") or primary_artists
+        track_payloads.append({
+            "title": track.get("title") or f"Track {index}",
+            "sequence": int(track.get("track_number") or index),
+            "isrc": sanitize_export_code(track.get("isrc")) or None,
+            "explicit": bool(track.get("explicit") or track.get("is_explicit")),
+            "participants": [{"name": str(name), "role": ["primary"]} for name in track_artists if str(name or "").strip()],
+        })
+
+    payload = {
+        "type": infer_toolost_release_type(release),
+        "title": release.get("title") or "TRB Sandbox Test Release",
+        "release_date": release.get("release_date"),
+        "release_time": release.get("release_time") or "00:00",
+        "participants": participants,
+        "tracks": track_payloads,
+        "genre": release.get("genre"),
+        "language": release.get("language"),
+        "upc": sanitize_export_code(release.get("upc")) or None,
+        "label": release.get("label_name") or release.get("sublabel_name") or "The Record Base",
+        "p_line": release.get("p_line"),
+        "c_line": release.get("c_line"),
+        "explicit": bool(release.get("explicit") or release.get("is_explicit")),
+        "metadata": {
+            "source": "the_record_base_sandbox",
+            "trb_release_id": release.get("id"),
+            "sandbox": True,
+        },
+    }
+    return {key: value for key, value in payload.items() if value not in (None, "", [])}
+
+
+async def create_toolost_sandbox_export_log(
+    *,
+    release: dict,
+    actor: dict,
+    request_payload: dict,
+    response_payload: Optional[dict] = None,
+    status: str = "succeeded",
+    error: Optional[Any] = None,
+) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    log_doc = {
+        "id": str(uuid.uuid4()),
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "provider": "toolost",
+        "environment": "sandbox",
+        "status": status,
+        "request_payload": request_payload,
+        "response_payload": response_payload,
+        "error": error,
+        "created_by": str(actor.get("_id") or ""),
+        "created_at": now,
+    }
+    await db.toolost_sandbox_export_logs.insert_one(log_doc)
+    return {key: value for key, value in log_doc.items() if key != "_id"}
+
+
 def create_owner_vault_file_token(user_id: str) -> str:
     return create_signed_token({"sub": user_id, "type": "owner_vault_file"}, ttl_seconds=OWNER_VAULT_FILE_TOKEN_TTL_SECONDS)
 
@@ -25692,6 +25793,94 @@ async def test_admin_toolost_sandbox_me(request: Request):
     access_token = await get_toolost_sandbox_access_token()
     payload = await asyncio.to_thread(get_toolost_sandbox_json, "/me", access_token)
     return {"message": "Too Lost sandbox /me request succeeded", "data": payload}
+
+
+@api_router.get("/admin/toolost/sandbox/exports")
+async def get_admin_toolost_sandbox_exports(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    releases = await db.releases.find(
+        {
+            "toolost_sandbox_test": True,
+            "status": {"$in": ["pending", "approved", "rejected", "store_rejected"]},
+        },
+        {"_id": 0},
+    ).sort([("updated_at", -1), ("created_at", -1)]).to_list(100)
+    logs = await db.toolost_sandbox_export_logs.find({}, {"_id": 0}).sort("created_at", -1).to_list(250)
+    latest_by_release = {}
+    for log in logs:
+        release_id = str(log.get("release_id") or "")
+        if release_id and release_id not in latest_by_release:
+            latest_by_release[release_id] = log
+    return {
+        "releases": [
+            {
+                **serialize_release(release),
+                "toolost_latest_export": latest_by_release.get(str(release.get("id") or "")),
+                "toolost_export_payload": build_toolost_sandbox_release_payload(release),
+            }
+            for release in releases
+        ],
+        "logs": logs[:25],
+    }
+
+
+@api_router.post("/admin/toolost/sandbox/releases/{release_id}/export")
+async def export_admin_toolost_sandbox_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "queue")
+    release = await db.releases.find_one({"id": release_id, "toolost_sandbox_test": True}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Sandbox release not found")
+    if (release.get("status") or "").strip().lower() not in {"pending", "approved"}:
+        raise HTTPException(status_code=400, detail="Only pending or approved sandbox releases can be exported to Too Lost")
+
+    release = await reclaim_release_audio_links(release)
+    payload = build_toolost_sandbox_release_payload(release)
+    access_token = await get_toolost_sandbox_access_token()
+    try:
+        response_payload = await asyncio.to_thread(post_toolost_sandbox_json, "/releases", access_token, payload)
+    except HTTPException as exc:
+        error_detail = exc.detail
+        await create_toolost_sandbox_export_log(
+            release=release,
+            actor=user,
+            request_payload=payload,
+            status="failed",
+            error=error_detail,
+        )
+        raise
+
+    now = datetime.now(timezone.utc).isoformat()
+    toolost_release_id = (
+        response_payload.get("id")
+        or (response_payload.get("data") or {}).get("id")
+        or response_payload.get("release_id")
+    )
+    update_fields = {
+        "toolost_sandbox_exported_at": now,
+        "toolost_sandbox_exported_by": str(user.get("_id") or ""),
+        "toolost_sandbox_export_response": response_payload,
+        "updated_at": now,
+    }
+    if toolost_release_id:
+        update_fields["toolost_sandbox_release_id"] = str(toolost_release_id)
+    await db.releases.update_one({"id": release_id}, {"$set": update_fields})
+    log_doc = await create_toolost_sandbox_export_log(
+        release=release,
+        actor=user,
+        request_payload=payload,
+        response_payload=response_payload,
+        status="succeeded",
+    )
+    updated_release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    return {
+        "message": "Sandbox release sent to Too Lost",
+        "release": serialize_release(updated_release or {**release, **update_fields}),
+        "request_payload": payload,
+        "response_payload": response_payload,
+        "log": log_doc,
+    }
 
 
 @api_router.post("/mobile/releases")
