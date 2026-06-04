@@ -25077,6 +25077,48 @@ async def get_my_developer_account(request: Request):
     }
 
 
+@api_router.get("/developer/sandbox/test-users")
+async def get_developer_sandbox_test_users(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    base_name = user.get("name") or user.get("artist_name") or "Developer Sandbox"
+    api_portal_access = has_api_portal_access(user)
+    test_users = [
+        {
+            "id": f"sandbox_artist_{user_id[:8] or 'demo'}",
+            "email": f"sandbox-artist+{user_id[:8] or 'demo'}@therecordbase.test",
+            "name": f"{base_name} Artist Test",
+            "role": "artist",
+            "plan": "artist",
+            "mode": "test",
+            "scopes": ["releases:read", "releases:write", "uploads:write", "releases:submit"],
+        },
+        {
+            "id": f"sandbox_label_{user_id[:8] or 'demo'}",
+            "email": f"sandbox-label+{user_id[:8] or 'demo'}@therecordbase.test",
+            "name": f"{base_name} Label Test",
+            "role": "label_owner",
+            "plan": "label",
+            "mode": "test",
+            "scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
+        },
+    ]
+    return {
+        "status_code": 200,
+        "status_text": "OK",
+        "ok": True,
+        "account": {
+            "user_id": user_id,
+            "email": user_email,
+            "api_portal_access": api_portal_access,
+        },
+        "test_users": test_users,
+        "items": test_users,
+        "message": "Developer sandbox test users loaded",
+    }
+
+
 @api_router.post("/developer/keys")
 async def create_my_developer_api_key(payload: DeveloperApiKeyCreate, request: Request):
     user = await get_current_user(request)
