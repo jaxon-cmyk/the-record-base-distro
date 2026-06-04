@@ -145,6 +145,11 @@ export default function AdminSandboxExport() {
 
   const selectedRelease = sandboxExports.releases.find((release) => release.id === selectedReleaseId);
   const latestResponse = exportResult?.response_payload || testResponse;
+  const oauthHelper = toolostStatus?.connected
+    ? 'OAuth token is stored. Test /me should return 200 OK.'
+    : toolostStatus?.needs_oauth
+      ? 'Client credentials are loaded. Click Connect to create the OAuth token.'
+      : 'Client credentials are missing or the backend needs a restart after backend.env changes.';
 
   return (
     <Layout>
@@ -176,7 +181,7 @@ export default function AdminSandboxExport() {
                   <p className="text-xs uppercase tracking-[0.18em] text-white/45">Auth Test</p>
                   <h2 className="mt-2 font-unbounded text-xl font-semibold text-white">Too Lost OAuth</h2>
                   <p className="mt-2 text-sm text-white/60">
-                    {toolostStatus?.connected ? 'Connected. Test /me should return 200 OK.' : 'Connect OAuth before exporting.'}
+                    {oauthHelper}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -193,16 +198,37 @@ export default function AdminSandboxExport() {
                 </div>
               </div>
 
-              <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
+              <div className="mt-4 grid gap-3 text-sm md:grid-cols-3">
+                <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                  <p className="text-white/45">Client ID</p>
+                  <p className="mt-1 font-mono text-white">{toolostStatus?.client_id_configured ? 'Configured' : 'Missing'}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                  <p className="text-white/45">Client Secret</p>
+                  <p className="mt-1 font-mono text-white">{toolostStatus?.client_secret_configured ? 'Configured' : 'Missing'}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                  <p className="text-white/45">OAuth Token</p>
+                  <p className="mt-1 font-mono text-white">{toolostStatus?.connected ? 'Connected' : 'Not connected'}</p>
+                </div>
                 <div className="rounded-lg border border-white/10 bg-black/20 p-3">
                   <p className="text-white/45">API Base URL</p>
                   <p className="mt-1 break-all font-mono text-white">{toolostStatus?.api_base_url || 'Not loaded'}</p>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-black/20 p-3">
-                  <p className="text-white/45">Token</p>
-                  <p className="mt-1 font-mono text-white">{toolostStatus?.connected ? 'Connected' : 'Not connected'}</p>
+                  <p className="text-white/45">Redirect URI</p>
+                  <p className="mt-1 break-all font-mono text-white">{toolostStatus?.redirect_uri || 'Not loaded'}</p>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                  <p className="text-white/45">Token Expires</p>
+                  <p className="mt-1 break-all font-mono text-white">{toolostStatus?.token?.expires_at || 'No token yet'}</p>
                 </div>
               </div>
+              {toolostStatus?.needs_oauth && (
+                <div className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
+                  Your backend.env secret is loaded, but no OAuth token has been stored yet. Click Connect, approve Too Lost, then you should return here with OAuth Token: Connected.
+                </div>
+              )}
               {testResponse && (
                 <div className="mt-4">
                   <StatusBadge response={testResponse} />

@@ -907,6 +907,7 @@ def build_toolost_sandbox_status(token_doc: Optional[dict]) -> dict:
         "token_url": TOOLOST_SANDBOX_TOKEN_URL,
         "scopes": TOOLOST_SANDBOX_SCOPES,
         "connected": bool(token_doc),
+        "needs_oauth": bool(TOOLOST_SANDBOX_CLIENT_ID and TOOLOST_SANDBOX_CLIENT_SECRET and not token_doc),
         "token": token_doc or None,
     }
 
