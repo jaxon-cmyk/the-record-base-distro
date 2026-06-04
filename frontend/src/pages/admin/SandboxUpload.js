@@ -282,9 +282,14 @@ export default function AdminSandboxUpload() {
               Create hidden admin-only releases for Too Lost sandbox API testing.
             </p>
           </div>
-          <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
-            <Link to="/admin/sandbox-test-queue">Sandbox test queue</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+              <Link to="/admin/sandbox-test-queue">Sandbox test queue</Link>
+            </Button>
+            <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-white hover:bg-white/[0.06]">
+              <Link to="/admin/sandbox-export">Sandbox export</Link>
+            </Button>
+          </div>
         </div>
 
         <div className="mb-6 rounded-lg border border-white/10 bg-white/[0.03] p-5">

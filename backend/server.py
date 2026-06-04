@@ -41,6 +41,7 @@ import time
 import requests
 import resend
 import stripe
+from http import HTTPStatus
 from functools import lru_cache
 from email.message import EmailMessage
 from pymongo import ReturnDocument
@@ -1040,6 +1041,45 @@ def get_toolost_sandbox_json(path: str, access_token: str) -> dict:
     return payload
 
 
+def describe_http_status(status_code: int) -> str:
+    try:
+        return HTTPStatus(status_code).phrase
+    except ValueError:
+        return "Unknown Status"
+
+
+def build_toolost_http_response_envelope(method: str, path: str, status_code: int, body: dict) -> dict:
+    return {
+        "method": method.upper(),
+        "endpoint": f"{TOOLOST_SANDBOX_API_BASE_URL}{path if path.startswith('/') else f'/{path}'}",
+        "status_code": int(status_code),
+        "status_text": describe_http_status(int(status_code)),
+        "ok": 200 <= int(status_code) < 300,
+        "body": body,
+    }
+
+
+def get_toolost_sandbox_response(path: str, access_token: str) -> dict:
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    try:
+        response = requests.get(
+            f"{TOOLOST_SANDBOX_API_BASE_URL}{normalized_path}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Too Lost sandbox API request failed: {exc}") from exc
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {"message": response.text[:1000]}
+    envelope = build_toolost_http_response_envelope("GET", normalized_path, response.status_code, payload)
+    if response.status_code >= 400:
+        message = payload.get("error_description") or payload.get("message") or payload.get("error") or "Too Lost sandbox API request failed"
+        raise HTTPException(status_code=response.status_code, detail={"message": message, "response": envelope})
+    return envelope
+
+
 def post_toolost_sandbox_json(path: str, access_token: str, payload: dict) -> dict:
     normalized_path = path if path.startswith("/") else f"/{path}"
     try:
@@ -1058,10 +1098,11 @@ def post_toolost_sandbox_json(path: str, access_token: str, payload: dict) -> di
         response_payload = response.json()
     except ValueError:
         response_payload = {"message": response.text[:1000]}
+    envelope = build_toolost_http_response_envelope("POST", normalized_path, response.status_code, response_payload)
     if response.status_code >= 400:
         message = response_payload.get("error_description") or response_payload.get("message") or response_payload.get("error") or "Too Lost sandbox API request failed"
-        raise HTTPException(status_code=response.status_code, detail={"message": message, "response": response_payload})
-    return response_payload
+        raise HTTPException(status_code=response.status_code, detail={"message": message, "response": envelope})
+    return envelope
 
 
 def infer_toolost_release_type(release: dict) -> str:
@@ -25791,8 +25832,8 @@ async def test_admin_toolost_sandbox_me(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "queue")
     access_token = await get_toolost_sandbox_access_token()
-    payload = await asyncio.to_thread(get_toolost_sandbox_json, "/me", access_token)
-    return {"message": "Too Lost sandbox /me request succeeded", "data": payload}
+    response = await asyncio.to_thread(get_toolost_sandbox_response, "/me", access_token)
+    return {"message": "Too Lost sandbox /me request succeeded", "response": response, "data": response.get("body")}
 
 
 @api_router.get("/admin/toolost/sandbox/exports")
@@ -25853,9 +25894,9 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
 
     now = datetime.now(timezone.utc).isoformat()
     toolost_release_id = (
-        response_payload.get("id")
-        or (response_payload.get("data") or {}).get("id")
-        or response_payload.get("release_id")
+        (response_payload.get("body") or {}).get("id")
+        or ((response_payload.get("body") or {}).get("data") or {}).get("id")
+        or (response_payload.get("body") or {}).get("release_id")
     )
     update_fields = {
         "toolost_sandbox_exported_at": now,
@@ -44876,7 +44917,7 @@ async def root(request: Request):
     code = (request.query_params.get("code") or "").strip()
     oauth_error = (request.query_params.get("error") or "").strip()
     if code or oauth_error:
-        redirect_base = f"{ADMIN_FRONTEND_URL}/admin/sandbox-upload"
+        redirect_base = f"{ADMIN_FRONTEND_URL}/admin/sandbox-export"
         if oauth_error:
             message = request.query_params.get("error_description") or oauth_error
             return RedirectResponse(f"{redirect_base}?toolost=error&message={quote_plus(message)}")
