@@ -12,10 +12,10 @@ import { createBreadcrumbSchema, createOrganizationSchema, createWebSiteSchema }
 import { publicTestimonials } from '../lib/publicProof';
 
 const releaseTiles = [
-  { title: 'First Light', artist: 'TRB Artist', tone: 'from-electric/55 via-surface-elevated to-background', rotate: '-rotate-6', offset: 'lg:translate-y-16' },
-  { title: 'Home Run', artist: 'Holy House', tone: 'from-chart-3/55 via-surface-elevated to-background', rotate: 'rotate-3', offset: 'lg:translate-y-4' },
-  { title: 'Blue Room', artist: 'Mennenga', tone: 'from-chart-2/45 via-surface-elevated to-background', rotate: 'rotate-6', offset: 'lg:translate-y-20' },
-  { title: 'Signal', artist: 'The Record Base', tone: 'from-chart-4/55 via-surface-elevated to-background', rotate: '-rotate-3', offset: 'lg:translate-y-10' },
+  { title: "God's Swagger", artist: 'Jaxon West', tone: 'from-electric/55 via-surface-elevated to-background', rotate: '-rotate-6', offset: 'lg:translate-y-16' },
+  { title: 'With Your Love', artist: 'Jaxon West', tone: 'from-chart-3/55 via-surface-elevated to-background', rotate: 'rotate-3', offset: 'lg:translate-y-4' },
+  { title: 'Jesus Is King', artist: 'Jaxon West', tone: 'from-chart-2/45 via-surface-elevated to-background', rotate: 'rotate-6', offset: 'lg:translate-y-20' },
+  { title: 'Holy Ground', artist: 'Jaxon West', tone: 'from-chart-4/55 via-surface-elevated to-background', rotate: '-rotate-3', offset: 'lg:translate-y-10' },
 ];
 
 const partnerMarks = ['Spotify', 'Apple Music', 'YouTube', 'TikTok', 'Instagram', 'Deezer', 'TIDAL', 'Amazon'];
