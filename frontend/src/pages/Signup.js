@@ -102,7 +102,7 @@ export default function Signup() {
         dob,
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
-        agreement_version: 'master_agreement_v5',
+        agreement_version: 'master_agreement_v6',
       });
       let nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       if (inviteId) {

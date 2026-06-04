@@ -2624,9 +2624,9 @@ def build_public_status_overview(*, maintenance_mode: bool, version: str, help_a
     }
 
 
-CURRENT_AGREEMENT_VERSION = 5
-CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v5"
-CURRENT_AGREEMENT_LAST_UPDATED = "Version 5.0 - Effective May 27, 2026"
+CURRENT_AGREEMENT_VERSION = 6
+CURRENT_AGREEMENT_TERMS_KEY = "master_agreement_v6"
+CURRENT_AGREEMENT_LAST_UPDATED = "Version 6.0 - Effective June 4, 2026"
 
 STREAMING_BOT_STRIKE_TERMS_BODY = (
     "Streaming bots, paid artificial streaming services, farms, click manipulation, fake saves, fake playlist activity, "
@@ -2648,15 +2648,85 @@ COPYRIGHT_STRIKE_TERMS_BODY = (
 
 def get_plan_terms_body() -> str:
     return "\n".join([
-        f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube delivery.",
+        f"{PLAN_CATALOG['artist']['display_name']} ({PLAN_CATALOG['artist']['price']}): 90% royalties, 1 artist, The Record Base label line, limited Spotify, Apple Music, and YouTube/YouTube Music delivery.",
         f"{PLAN_CATALOG['musician']['display_name']} ({PLAN_CATALOG['musician']['price']}): 100% royalties, 1 artist, The Record Base label line, all-store delivery.",
         f"{PLAN_CATALOG['musician_pro']['display_name']} ({PLAN_CATALOG['musician_pro']['price']}): 100% royalties, 5 artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
         f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
         "",
-        "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from amounts actually received and cleared from stores, minus third-party processing fees and any deductions required by law, payment processors, DSPs, or rights holders. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
+        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, and Enterprise releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
+        "",
+        "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
     ])
+
+DELIVERY_STORE_GROUPS = [
+    {
+        "title": "Major Streaming",
+        "stores": [
+            {"id": "spotify", "label": "Spotify"},
+            {"id": "apple_music", "label": "Apple Music"},
+            {"id": "youtube", "label": "YouTube/YouTube Music"},
+            {"id": "amazon_music", "label": "Amazon Music"},
+            {"id": "deezer", "label": "Deezer"},
+            {"id": "tidal", "label": "TIDAL"},
+            {"id": "pandora", "label": "Pandora"},
+            {"id": "soundcloud", "label": "SoundCloud"},
+        ],
+    },
+    {
+        "title": "Social and UGC",
+        "stores": [
+            {"id": "tiktok", "label": "TikTok"},
+            {"id": "instagram", "label": "Instagram"},
+            {"id": "facebook", "label": "Facebook"},
+            {"id": "youtube_ugc", "label": "YouTube"},
+            {"id": "snapchat", "label": "Snapchat"},
+            {"id": "capcut", "label": "CapCut"},
+            {"id": "twitch", "label": "Twitch"},
+        ],
+    },
+    {
+        "title": "Discovery and Rights",
+        "stores": [
+            {"id": "shazam", "label": "Shazam"},
+            {"id": "musixmatch", "label": "Musixmatch"},
+            {"id": "genius", "label": "Genius"},
+            {"id": "gracenote", "label": "Gracenote"},
+            {"id": "jaxsta", "label": "Jaxsta"},
+            {"id": "lyricfind", "label": "LyricFind"},
+        ],
+    },
+    {
+        "title": "International",
+        "stores": [
+            {"id": "boomplay", "label": "Boomplay"},
+            {"id": "audiomack", "label": "Audiomack"},
+            {"id": "anghami", "label": "Anghami"},
+            {"id": "jiosaavn", "label": "JioSaavn"},
+            {"id": "tencent_music", "label": "Tencent Music"},
+            {"id": "netease", "label": "NetEase Cloud Music"},
+            {"id": "melon", "label": "Melon"},
+        ],
+    },
+    {
+        "title": "DJ and Specialty",
+        "stores": [
+            {"id": "beatport", "label": "Beatport"},
+            {"id": "beatsource", "label": "Beatsource"},
+            {"id": "traxsource", "label": "Traxsource"},
+            {"id": "qobuz", "label": "Qobuz"},
+            {"id": "7digital", "label": "7digital"},
+            {"id": "kkbox", "label": "KKBOX"},
+            {"id": "napster", "label": "Napster"},
+        ],
+    },
+]
+SUPPORTED_DELIVERY_STORE_IDS = {
+    store["id"]
+    for group in DELIVERY_STORE_GROUPS
+    for store in group["stores"]
+}
 
 SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY = (
     "Musician, Musician Pro, Label, and API Portal are self-serve Stripe subscriptions from the Pricing page. Enterprise requires approval before checkout. "
@@ -2721,7 +2791,7 @@ LEGAL_PAGE_DEFAULTS = {
         "title": "Master Digital Distribution and Terms of Service Agreement",
         "subtitle": None,
         "last_updated": CURRENT_AGREEMENT_LAST_UPDATED,
-        "intro": "JW Systems LLC (\"The Record Base\") is the distributor and service provider for this platform.",
+        "intro": "JW Systems LLC (\"The Record Base,\" \"TRB,\" \"we,\" \"us,\" or \"our\") is the distributor, technology platform, and service provider for The Record Base. This Agreement governs your account, releases, uploaded content, royalty participation, TRB Feed use, distribution, Content ID, API, video, artist, label, and enterprise tools.",
         "badge_text": None,
         "callout_title": "Important Notice",
         "callout_body": "PLEASE READ CAREFULLY. THIS AGREEMENT CONTAINS INDEMNIFICATION PROVISIONS AND LIMITATIONS OF LIABILITY.",
@@ -2729,31 +2799,59 @@ LEGAL_PAGE_DEFAULTS = {
         "sections": [
             {
                 "title": "Eligibility and Representation",
-                "body": "You must be at least 18 years of age to enter into this Agreement. If you are between 13 and 17, your parent or legal guardian must agree to these terms on your behalf and supervise your account. Use by persons under 13 is strictly prohibited.",
+                "body": "You must be at least 18 years old to enter into this Agreement. If you are between 13 and 17, your parent or legal guardian must accept this Agreement on your behalf, supervise your account, and be responsible for your use of the Service. Users under 13 may not use the Service. If you use the Service for a band, label, company, partnership, estate, collective, manager, or other entity, you represent that you have authority to bind that party and all relevant members, owners, artists, contributors, and rights holders.",
             },
             {
-                "title": "The Service and Recordings",
-                "body": "You grant us a non-exclusive, sub-licensable, worldwide license to reproduce, distribute, and publicly perform your recordings and underlying musical compositions. JW Systems LLC does not take copyright ownership. You retain 100% of your master and publishing rights. You must provide accurate metadata, and we may format it to meet DSP specifications.",
+                "title": "Definitions",
+                "body": "\"Recordings\" means all audio, video, music videos, sound recordings, stems, files, artwork, metadata, titles, lyrics, credits, names, likenesses, release information, label information, contributor information, and other materials you submit. \"Compositions\" means the musical compositions, lyrics, and underlying publishing rights embodied in Recordings. \"DSPs\" means digital stores, streaming services, social platforms, UGC services, rights-management platforms, video services, and delivery partners. \"Net Receipts\" means amounts actually received and cleared by TRB after deductions, adjustments, refunds, chargebacks, taxes, platform fees, provider fees, currency conversion, and third-party claims.",
             },
             {
-                "title": "Tiers and Compensation",
+                "title": "The Service and Your Rights",
+                "body": "TRB provides music distribution, release management, royalty tools, artist and label workflows, API/developer tools, Content ID-related workflows, TRB Feed/community features, verification tools, smart links, and related services. JW Systems LLC does not take copyright ownership of your masters or publishing rights. You keep ownership of rights you already own, subject to the limited licenses and permissions needed for TRB to operate the Service.",
+            },
+            {
+                "title": "Distribution License",
+                "body": "You grant TRB a non-exclusive, worldwide, sublicensable, transferable license during the term to reproduce, encode, format, host, transmit, distribute, publicly perform, publicly display, make available, monetize, create previews, deliver, edit for technical formatting, use metadata, generate identifiers, create fingerprints/reference files, and otherwise use your Recordings, Compositions, artwork, metadata, names, likenesses, label names, and related materials as needed to provide the Service, deliver releases to DSPs, collect revenue, process takedowns, administer claims, prevent fraud, and promote or display releases within TRB-controlled surfaces.",
+            },
+            {
+                "title": "DSP and Store Discretion",
+                "body": "DSPs may reject, delay, remove, hide, modify, classify, demonetize, territorial-limit, price, bundle, editorially exclude, or otherwise control releases according to their own policies. TRB does not guarantee DSP acceptance, release timing, playlisting, search placement, artist profile mapping, monetization, lyrics display, credits display, analytics availability, or continued store availability.",
+            },
+            {
+                "title": "Delivery Targets by Plan",
                 "body": get_plan_terms_body(),
+            },
+            {
+                "title": "Store Selection",
+                "body": "Paid plans may request all-store delivery or manually select supported stores during upload. Store selections are requests, not guarantees. TRB may adjust delivery targets when required by DSP policy, rights restrictions, release type, territory, technical limitations, fraud review, legal risk, or partner availability. Free Artist releases remain limited to Spotify, Apple Music, and YouTube/YouTube Music unless the account upgrades or TRB approves an exception.",
             },
             {
                 "title": "Subscriptions, Checkout, and Plan Changes",
                 "body": SUBSCRIPTION_PLAN_CHANGE_TERMS_BODY,
             },
             {
-                "title": "Warranties and Indemnification",
-                "body": "You warrant that you own 100% of the rights to the material. You cannot upload remixes, samples, or covers unless you have written permission or have opted into a mechanical licensing service. You agree to indemnify and hold harmless JW Systems LLC and its officers from any claims, damages, or legal costs arising from your content.",
+                "title": "Royalties, Statements, and Payment Timing",
+                "body": "TRB pays the royalty share for your active plan from Net Receipts actually received and cleared. No payment is owed until DSPs or partners report and pay TRB. Statements, analytics, and balances may be delayed, estimated, corrected, reversed, or adjusted. No payouts are released until valid tax documentation and payment details are provided.",
+            },
+            {
+                "title": "Holds, Setoff, Chargebacks, and Forfeiture",
+                "body": "TRB may hold, offset, reverse, deduct, or freeze royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, refunds, taxes, unpaid fees, negative balances, DSP clawbacks, advances, takedown costs, payment processor issues, legal demands, or breach of this Agreement. Revenue connected to fraud, infringement, fake activity, or policy abuse may be forfeited.",
+            },
+            {
+                "title": "Warranties and Rights Clearance",
+                "body": "You represent that you own or control all rights needed for every Recording, Composition, artwork file, beat, loop, sample, melody, vocal, stem, video, name, likeness, lyric, credit, AI-generated element, and metadata item you submit. You may not upload remixes, samples, covers, leased beats, non-exclusive material, or third-party content unless you have the required written rights or have opted into an applicable licensing workflow.",
+            },
+            {
+                "title": "Covers, Samples, and Mechanical Licensing",
+                "body": "Cover song licensing, sample clearance, publishing splits, sync rights, lyric rights, and third-party permissions are your responsibility unless TRB expressly provides a paid workflow for that specific right. A mechanical license does not clear samples, remixes, videos, artwork, trademarks, publicity rights, Content ID eligibility, or sync usage.",
             },
             {
                 "title": "AI-Generated and AI-Assisted Music",
                 "body": "You must disclose whether any submitted track was created, assisted, modified, or generated using artificial intelligence tools, including Suno, Udio, Boomy, AIVA, voice cloning tools, AI stem tools, AI lyric tools, or other generative audio platforms. You may only submit AI-generated or AI-assisted music if you have the full legal right to commercially use, distribute, monetize, and license the submitted work. For AI-generated music, the work must have been generated under a plan or license that allowed commercial use at the time the work was created. Commercial use rights from an AI platform do not guarantee copyright registration, publishing ownership, YouTube Content ID eligibility, or acceptance by distributors, DSPs, collection societies, or monetization platforms.",
             },
             {
-                "title": "Content ID Eligibility",
-                "body": "YouTube Content ID is not automatic. To submit a track for Content ID, you must own or control 100% of the required master recording rights and, where applicable, publishing/composition rights. You must not submit tracks containing uncleared samples, loops, beats, melodies, vocals, stems, public domain recordings, Creative Commons material, royalty-free material, leased beats, non-exclusive production elements, covers, remixes, mashups, sound-alike recordings, or AI-generated material without commercial rights. We may approve, reject, remove, suspend, or release claims for any track at our discretion or if required by YouTube, SourceAudio, a distributor, a rights holder, or any applicable platform.",
+                "title": "Content ID, Fingerprinting, and Rights Management",
+                "body": "YouTube Content ID and other fingerprinting tools are not automatic. To submit a track for Content ID, you must own or control 100% of the required master recording rights and, where applicable, publishing/composition rights. You must not submit tracks containing uncleared samples, loops, beats, melodies, vocals, stems, public domain recordings, Creative Commons material, royalty-free material, leased beats, non-exclusive production elements, covers, remixes, mashups, sound-alike recordings, or AI-generated material without commercial rights. TRB may approve, reject, suspend, release, or remove claims. You authorize TRB and its partners to create and store fingerprints, reference files, metadata, and claim records for rights management, fraud prevention, disputes, and monetization. Fingerprints or records may remain after takedown where needed for legal, fraud, accounting, dispute, or platform-compliance reasons.",
             },
             {
                 "title": "Content ID Revenue Share",
@@ -2768,6 +2866,10 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": COPYRIGHT_STRIKE_TERMS_BODY,
             },
             {
+                "title": "Account Security and User Responsibility",
+                "body": "You are responsible for activity through your account, including uploads, metadata, collaborators, store selections, payouts, API keys, team permissions, takedown requests, comments, posts, and billing actions. You must keep login credentials, API keys, tax information, and payment information accurate and secure.",
+            },
+            {
                 "title": "TRB Feed, Comments, and Community Rules",
                 "body": "TRB Feed is a music-focused social feature for artist updates, release posts, fan comments, follows, and likes. Public posts and comments may require moderation approval before publication. You may not post harassment, hate, threats, explicit sexual content, illegal content, scams, spam, impersonation, artificial streaming promotion, unsafe minor-directed behavior, or content that infringes another party's rights. We may reject, hide, remove, lock comments, restrict accounts, or escalate accounts to the Risk Queue or ban flow when content violates these rules.",
             },
@@ -2780,12 +2882,36 @@ LEGAL_PAGE_DEFAULTS = {
                 "body": "A blue badge means The Record Base has reviewed and verified the account or artist identity according to our internal process. It is not an endorsement, ranking, rights guarantee, copyright guarantee, or promise of platform treatment. Verification is generally available to paid plans, and free-plan accounts may apply only if an admin enables eligibility. We may approve, reject, revoke, or re-open verification at any time for impersonation, fraud, policy abuse, copyright or risk violations, account changes, or plan changes.",
             },
             {
-                "title": "Term and Termination",
-                "body": "This Agreement is effective until terminated by either party. You may delete your music at any time; however, metadata may remain in store caches for a period after removal. Upon termination for breach, we will notify all stores to remove your catalog immediately.",
+                "title": "API and Developer Terms",
+                "body": "API keys are confidential and may not be shared, sold, abused, scraped, or used to overload the Service. TRB may rate-limit, rotate, suspend, or revoke API access for security risk, abuse, unpaid fees, policy violations, excessive load, or misuse. API access does not grant ownership of TRB systems, data, delivery rails, partner relationships, or platform infrastructure.",
+            },
+            {
+                "title": "Term, Takedowns, and Termination",
+                "body": "This Agreement remains effective until terminated. You may request takedown, but DSPs may take time to remove releases and may retain metadata, caches, reporting, prior downloads, analytics, or records. Upon breach, TRB may remove releases, restrict access, freeze payouts, or notify DSPs. Sections concerning rights, payments, disputes, records, indemnity, liability, fraud, and legal compliance survive termination.",
+            },
+            {
+                "title": "Indemnification",
+                "body": "You agree to defend, indemnify, and hold harmless JW Systems LLC, The Record Base, officers, employees, contractors, affiliates, vendors, DSPs, delivery partners, payment processors, and service providers from claims, damages, losses, penalties, costs, and attorney fees arising from your content, rights issues, fraud, metadata, account use, payments, collaborators, disputes, breach of this Agreement, or violation of law.",
+            },
+            {
+                "title": "No Warranties",
+                "body": "The Service is provided as available. TRB does not guarantee uninterrupted service, error-free delivery, DSP acceptance, revenue, playlisting, analytics accuracy, release timing, Content ID results, fraud detection, profile mapping, or third-party platform behavior.",
             },
             {
                 "title": "Limitation of Liability",
-                "body": "JW Systems LLC is not liable for any indirect, incidental, or punitive damages. Our total liability to you is limited to the amount paid by you to us in the 12 months prior to the claim.",
+                "body": "JW Systems LLC is not liable for indirect, incidental, consequential, special, exemplary, or punitive damages, lost profits, lost revenue, lost data, loss of goodwill, DSP removals, platform decisions, or third-party claims. TRB's total liability is limited to the amount you paid TRB in the 12 months before the claim.",
+            },
+            {
+                "title": "Notices, Updates, and Legal Requests",
+                "body": "TRB may send notices through email, dashboard alerts, support messages, or account notifications. Copyright notices are handled under the DMCA Policy and may be sent to legal@therecordbase.com. TRB may update this Agreement, and continued use or acceptance of the updated version means you agree to the updated terms.",
+            },
+            {
+                "title": "Governing Law and Venue",
+                "body": "This Agreement is governed by the laws of the State of Utah, without regard to conflict-of-law rules. Any dispute must be brought in the state or federal courts located in Utah, unless applicable law requires a different forum.",
+            },
+            {
+                "title": "Miscellaneous",
+                "body": "If any section is unenforceable, the rest remains effective. TRB may assign this Agreement in connection with a merger, acquisition, restructuring, sale, or transfer of business assets. You may not assign your rights or obligations without written approval. This Agreement, together with referenced policies, is the entire agreement between you and TRB for the Service.",
             },
         ],
     },
@@ -18811,6 +18937,45 @@ def get_plan_compliance_rules(plan: Optional[str]) -> dict:
     }
 
 
+def normalize_delivery_store_selection(plan_rules: dict, delivery_store_mode: Optional[str], selected_delivery_stores: Optional[List[str]]) -> dict:
+    distribution_target = plan_rules.get("distribution_target") or "all_stores"
+    if distribution_target == "limited":
+        return {
+            "delivery_store_mode": "limited",
+            "selected_delivery_stores": LIMITED_DISTRIBUTION_STORES,
+            "limited_distribution_stores": LIMITED_DISTRIBUTION_STORES,
+        }
+
+    requested_mode = (delivery_store_mode or "all_stores").strip().lower()
+    if requested_mode not in {"all_stores", "manual"}:
+        raise HTTPException(status_code=400, detail="Invalid delivery store mode")
+
+    if requested_mode == "all_stores":
+        return {
+            "delivery_store_mode": "all_stores",
+            "selected_delivery_stores": [],
+            "limited_distribution_stores": [],
+        }
+
+    normalized_stores = []
+    seen = set()
+    for raw_store in selected_delivery_stores or []:
+        store_id = str(raw_store or "").strip().lower()
+        if not store_id or store_id in seen:
+            continue
+        if store_id not in SUPPORTED_DELIVERY_STORE_IDS:
+            raise HTTPException(status_code=400, detail=f"Unsupported delivery store: {store_id}")
+        seen.add(store_id)
+        normalized_stores.append(store_id)
+    if not normalized_stores:
+        raise HTTPException(status_code=400, detail="Choose at least one delivery store or use all-store delivery")
+    return {
+        "delivery_store_mode": "manual",
+        "selected_delivery_stores": normalized_stores,
+        "limited_distribution_stores": [],
+    }
+
+
 def get_release_queue_priority_for_user(user: dict) -> str:
     if get_user_plan(user) == "enterprise":
         return "high"
@@ -18922,6 +19087,8 @@ class ReleaseCreate(BaseModel):
     vevo_channel_reference: Optional[str] = None
     vevo_channel_review_status: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
+    delivery_store_mode: Optional[str] = None
+    selected_delivery_stores: Optional[List[str]] = []
     marketing_settings: Optional[MarketingSettings] = None
 
 class ReleaseUpdate(BaseModel):
@@ -18964,6 +19131,8 @@ class ReleaseUpdate(BaseModel):
     vevo_channel_action: Optional[str] = None
     vevo_channel_reference: Optional[str] = None
     video_beta_acknowledged: Optional[bool] = None
+    delivery_store_mode: Optional[str] = None
+    selected_delivery_stores: Optional[List[str]] = None
     marketing_settings: Optional[MarketingSettings] = None
 
 
@@ -25043,6 +25212,11 @@ async def create_release_for_user(
         raise HTTPException(status_code=400, detail="Original release date, original UPC, and original ISRC are required for transfers")
     if not release_data.rights_certified:
         raise HTTPException(status_code=400, detail="You must certify that you own the rights to this audio and artwork")
+    delivery_selection = normalize_delivery_store_selection(
+        plan_rules,
+        release_data.delivery_store_mode,
+        release_data.selected_delivery_stores,
+    )
     
     # Normalize artists - accept both dicts and plain strings for backward compatibility
     primary_artists = []
@@ -25144,7 +25318,9 @@ async def create_release_for_user(
         "video_distribution_currency": None,
         "video_distribution_price_id": None,
         "distribution_target": plan_rules.get("distribution_target") or "all_stores",
-        "limited_distribution_stores": LIMITED_DISTRIBUTION_STORES if plan_rules.get("distribution_target") == "limited" else [],
+        "delivery_store_mode": delivery_selection["delivery_store_mode"],
+        "selected_delivery_stores": delivery_selection["selected_delivery_stores"],
+        "limited_distribution_stores": delivery_selection["limited_distribution_stores"],
         "admin_priority": get_release_queue_priority_for_user(user),
         "admin_internal_notes": None,
         "marketing_settings": normalize_marketing_settings(release_data.marketing_settings.model_dump() if release_data.marketing_settings else None),
@@ -28236,6 +28412,18 @@ async def update_release(
     update_dict["updated_at"] = now
     plan_rules = get_plan_compliance_rules(get_user_plan(user))
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
+    if (
+        plan_rules.get("distribution_target") == "limited"
+        or "delivery_store_mode" in update_dict
+        or "selected_delivery_stores" in update_dict
+    ):
+        delivery_selection = normalize_delivery_store_selection(
+            plan_rules,
+            update_dict.get("delivery_store_mode") or release.get("delivery_store_mode"),
+            update_dict.get("selected_delivery_stores") if "selected_delivery_stores" in update_dict else release.get("selected_delivery_stores"),
+        )
+        update_dict.update(delivery_selection)
+        update_dict["distribution_target"] = plan_rules.get("distribution_target") or release.get("distribution_target") or "all_stores"
     vevo_channel_action = (update_dict.get("vevo_channel_action") or release.get("vevo_channel_action") or "").strip().lower() or None
     vevo_channel_reference = (update_dict.get("vevo_channel_reference") or release.get("vevo_channel_reference") or "").strip() or None
     vevo_channel_review_status = normalize_vevo_channel_review_status(update_dict.get("vevo_channel_review_status") or release.get("vevo_channel_review_status"))

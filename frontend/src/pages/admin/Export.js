@@ -26,6 +26,56 @@ import {
 } from '../../components/ui/dialog';
 import { Checkbox } from '../../components/ui/checkbox';
 
+const deliveryStoreLabels = {
+  spotify: 'Spotify',
+  apple_music: 'Apple Music',
+  youtube: 'YouTube/YouTube Music',
+  amazon_music: 'Amazon Music',
+  deezer: 'Deezer',
+  tidal: 'TIDAL',
+  pandora: 'Pandora',
+  soundcloud: 'SoundCloud',
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  youtube_ugc: 'YouTube',
+  snapchat: 'Snapchat',
+  capcut: 'CapCut',
+  twitch: 'Twitch',
+  shazam: 'Shazam',
+  musixmatch: 'Musixmatch',
+  genius: 'Genius',
+  gracenote: 'Gracenote',
+  jaxsta: 'Jaxsta',
+  lyricfind: 'LyricFind',
+  boomplay: 'Boomplay',
+  audiomack: 'Audiomack',
+  anghami: 'Anghami',
+  jiosaavn: 'JioSaavn',
+  tencent_music: 'Tencent Music',
+  netease: 'NetEase Cloud Music',
+  melon: 'Melon',
+  beatport: 'Beatport',
+  beatsource: 'Beatsource',
+  traxsource: 'Traxsource',
+  qobuz: 'Qobuz',
+  '7digital': '7digital',
+  kkbox: 'KKBOX',
+  napster: 'Napster',
+};
+
+function formatDeliveryStores(release) {
+  const mode = (release?.delivery_store_mode || '').toLowerCase();
+  if (mode === 'limited' || release?.distribution_target === 'limited') {
+    return 'Spotify, Apple Music, YouTube/YouTube Music';
+  }
+  if (mode === 'manual') {
+    const stores = Array.isArray(release?.selected_delivery_stores) ? release.selected_delivery_stores : [];
+    return stores.map((storeId) => deliveryStoreLabels[storeId] || storeId).join(', ') || 'Manual selection - no stores saved';
+  }
+  return 'All eligible stores';
+}
+
 function sanitizeDisplayCode(value) {
   if (!value || String(value).startsWith('TRB')) return 'Not Assigned';
   return value;
@@ -376,6 +426,9 @@ export default function AdminExport() {
       ['Explicit', selectedRelease.is_explicit || selectedRelease.explicit ? 'YES' : 'NO'],
       ['Rights Certified', selectedRelease.rights_certified ? `YES${selectedRelease.rights_certified_at ? ` • ${selectedRelease.rights_certified_at}` : ''}` : 'NO'],
       ['Rights Certification IP', selectedRelease.rights_certified_ip],
+      ['Delivery Target', selectedRelease.distribution_target],
+      ['Delivery Store Mode', selectedRelease.delivery_store_mode],
+      ['Selected Delivery Stores', formatDeliveryStores(selectedRelease)],
       ['Collaborator Splits', buildSplitSummary(selectedRelease)],
       ['Audio URL', buildUploadUrl(selectedRelease, 'audio')],
       ['Artwork URL', buildUploadUrl(selectedRelease, 'artwork')],
@@ -415,6 +468,9 @@ export default function AdminExport() {
           ['Parent Label', selectedRelease.parent_label_name],
           ['Sublabel / Imprint', selectedRelease.sublabel_name],
           ['Assigned Artist', selectedRelease.assigned_artist_name],
+          ['Distribution Target', selectedRelease.distribution_target],
+          ['Delivery Store Mode', selectedRelease.delivery_store_mode],
+          ['Selected Delivery Stores', formatDeliveryStores(selectedRelease)],
           ['Release URLs', releaseUrls.join('\n')],
         ],
       },

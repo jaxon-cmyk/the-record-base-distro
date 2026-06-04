@@ -27,12 +27,12 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
 import {
   Music, ArrowRight, ArrowLeft, Check,
   CalendarIcon, Plus, X, Loader2, Image, FileAudio, Info,
-  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield
+  ExternalLink, Instagram, RefreshCcw, UploadCloud, Video, Building2, Users, FileText, Shield, Lock
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { adminAPI, cmgAPI, paymentsAPI, releasesAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getPlanComplianceRules } from '../lib/entitlements';
+import { hasArtistRosterAccess as hasRosterAccess, hasBrandingAccess, hasEnterprisePortalAccess, hasVideoDistributionAccess, getEffectivePlan, getPlanComplianceRules } from '../lib/entitlements';
 import { format } from 'date-fns';
 import { EnterpriseShell } from '../components/EnterpriseShell';
 import ManualReviewNotice from '../components/ManualReviewNotice';
@@ -119,6 +119,76 @@ const steps = [
   { id: 5, name: 'Tracks', description: 'Tracklist & audio uploads' },
   { id: 6, name: 'Review', description: 'Final details' }
 ];
+
+const limitedDeliveryStoreIds = ['spotify', 'apple_music', 'youtube'];
+
+const deliveryStoreGroups = [
+  {
+    title: 'Major Streaming',
+    stores: [
+      { id: 'spotify', label: 'Spotify' },
+      { id: 'apple_music', label: 'Apple Music' },
+      { id: 'youtube', label: 'YouTube/YouTube Music' },
+      { id: 'amazon_music', label: 'Amazon Music' },
+      { id: 'deezer', label: 'Deezer' },
+      { id: 'tidal', label: 'TIDAL' },
+      { id: 'pandora', label: 'Pandora' },
+      { id: 'soundcloud', label: 'SoundCloud' },
+    ],
+  },
+  {
+    title: 'Social and UGC',
+    stores: [
+      { id: 'tiktok', label: 'TikTok' },
+      { id: 'instagram', label: 'Instagram' },
+      { id: 'facebook', label: 'Facebook' },
+      { id: 'youtube_ugc', label: 'YouTube' },
+      { id: 'snapchat', label: 'Snapchat' },
+      { id: 'capcut', label: 'CapCut' },
+      { id: 'twitch', label: 'Twitch' },
+    ],
+  },
+  {
+    title: 'Discovery and Rights',
+    stores: [
+      { id: 'shazam', label: 'Shazam' },
+      { id: 'musixmatch', label: 'Musixmatch' },
+      { id: 'genius', label: 'Genius' },
+      { id: 'gracenote', label: 'Gracenote' },
+      { id: 'jaxsta', label: 'Jaxsta' },
+      { id: 'lyricfind', label: 'LyricFind' },
+    ],
+  },
+  {
+    title: 'International',
+    stores: [
+      { id: 'boomplay', label: 'Boomplay' },
+      { id: 'audiomack', label: 'Audiomack' },
+      { id: 'anghami', label: 'Anghami' },
+      { id: 'jiosaavn', label: 'JioSaavn' },
+      { id: 'tencent_music', label: 'Tencent Music' },
+      { id: 'netease', label: 'NetEase Cloud Music' },
+      { id: 'melon', label: 'Melon' },
+    ],
+  },
+  {
+    title: 'DJ and Specialty',
+    stores: [
+      { id: 'beatport', label: 'Beatport' },
+      { id: 'beatsource', label: 'Beatsource' },
+      { id: 'traxsource', label: 'Traxsource' },
+      { id: 'qobuz', label: 'Qobuz' },
+      { id: '7digital', label: '7digital' },
+      { id: 'kkbox', label: 'KKBOX' },
+      { id: 'napster', label: 'Napster' },
+    ],
+  },
+];
+
+const allDeliveryStoreIds = deliveryStoreGroups.flatMap((group) => group.stores.map((store) => store.id));
+const deliveryStoreLabels = deliveryStoreGroups
+  .flatMap((group) => group.stores)
+  .reduce((acc, store) => ({ ...acc, [store.id]: store.label }), {});
 
 function CMGUploadShell({ children }) {
   return (
@@ -657,6 +727,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [artistLibrary, setArtistLibrary] = useState([]);
   const canUseReleaseBranding = cmgMode || hasBrandingAccess(user);
   const hasArtistRosterAccess = hasRosterAccess(user);
+  const effectivePlan = getEffectivePlan(user);
+  const hasLimitedDeliveryPlan = effectivePlan === 'artist';
   const planRules = getPlanComplianceRules(user);
   const canCustomizePlines = planRules.customPlines;
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
@@ -678,6 +750,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const [priorityReleaseRequested, setPriorityReleaseRequested] = useState(false);
   const [isCoverSong, setIsCoverSong] = useState(false);
   const [coverSongLicenseRequested, setCoverSongLicenseRequested] = useState(false);
+  const [deliveryStoreMode, setDeliveryStoreMode] = useState('all_stores');
+  const [selectedDeliveryStores, setSelectedDeliveryStores] = useState(allDeliveryStoreIds);
   const currentVevoChannelAction = (
     (existingRelease?.vevo_channel_action || vevoChannelAction || '').trim().toLowerCase()
   );
@@ -827,6 +901,16 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   }, []);
 
   useEffect(() => {
+    if (hasLimitedDeliveryPlan) {
+      setDeliveryStoreMode('limited');
+      setSelectedDeliveryStores(limitedDeliveryStoreIds);
+    } else if (deliveryStoreMode === 'limited') {
+      setDeliveryStoreMode('all_stores');
+      setSelectedDeliveryStores(allDeliveryStoreIds);
+    }
+  }, [deliveryStoreMode, hasLimitedDeliveryPlan]);
+
+  useEffect(() => {
     const loadReleaseForEdit = async () => {
       if (!isEditMode) return;
 
@@ -855,6 +939,14 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         setVevoChannelAction((data.vevo_channel_action || 'existing').toLowerCase());
         setVevoChannelReference(data.vevo_channel_reference || '');
         setVideoBetaAcknowledged(Boolean(data.video_beta_acknowledged));
+        const hydratedDeliveryMode = (data.delivery_store_mode || (data.distribution_target === 'limited' ? 'limited' : 'all_stores')).trim().toLowerCase();
+        const hydratedStores = Array.isArray(data.selected_delivery_stores) && data.selected_delivery_stores.length > 0
+          ? data.selected_delivery_stores
+          : Array.isArray(data.limited_distribution_stores) && data.limited_distribution_stores.length > 0
+            ? data.limited_distribution_stores
+            : allDeliveryStoreIds;
+        setDeliveryStoreMode(hydratedDeliveryMode);
+        setSelectedDeliveryStores(hydratedDeliveryMode === 'limited' ? limitedDeliveryStoreIds : hydratedStores.filter((storeId) => allDeliveryStoreIds.includes(storeId)));
         setVideoFile(null);
         setAgreementFile(null);
         setVideoUploadStatus(
@@ -1636,6 +1728,10 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
       setError('Complete the AI disclosure for every track made with AI before submitting.');
       return false;
     }
+    if (currentStep === 6 && !isVideoDistribution && !hasLimitedDeliveryPlan && deliveryStoreMode === 'manual' && selectedDeliveryStores.length === 0) {
+      setError('Choose at least one delivery store or switch back to all-store delivery.');
+      return false;
+    }
     return true;
   };
 
@@ -1659,6 +1755,130 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
   const handlePublishConfirm = async () => {
     setPublishConfirmOpen(false);
     await handleSubmit();
+  };
+
+  const toggleDeliveryStore = (storeId) => {
+    if (hasLimitedDeliveryPlan) return;
+    setSelectedDeliveryStores((current) => {
+      if (current.includes(storeId)) {
+        return current.filter((item) => item !== storeId);
+      }
+      return [...current, storeId];
+    });
+  };
+
+  const setManualDeliveryMode = () => {
+    if (hasLimitedDeliveryPlan) return;
+    setDeliveryStoreMode('manual');
+    setSelectedDeliveryStores((current) => (current.length > 0 ? current : allDeliveryStoreIds));
+  };
+
+  const selectedDeliveryStoreLabels = (hasLimitedDeliveryPlan
+    ? limitedDeliveryStoreIds
+    : deliveryStoreMode === 'manual'
+      ? selectedDeliveryStores
+      : allDeliveryStoreIds
+  ).map((storeId) => deliveryStoreLabels[storeId]).filter(Boolean);
+
+  const renderStoreDeliveryCard = () => {
+    if (isVideoDistribution) return null;
+
+    return (
+      <div className="rounded-lg border border-white/10 bg-surface-elevated p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-[#66a8ff]">Store delivery</p>
+            <h3 className="mt-2 font-semibold text-white">Where this release will be delivered</h3>
+            <p className="mt-2 text-sm leading-6 text-gray-400">
+              {hasLimitedDeliveryPlan
+                ? 'Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music.'
+                : 'Paid plans default to all eligible stores. Use manual selection only when a release should skip specific destinations.'}
+            </p>
+          </div>
+          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-gray-200">
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Current plan</p>
+            <p className="mt-1 text-white">{hasLimitedDeliveryPlan ? 'Artist - limited delivery' : 'Paid - all-store eligible'}</p>
+          </div>
+        </div>
+
+        {hasLimitedDeliveryPlan ? (
+          <div className="mt-5 rounded-lg border border-amber-400/20 bg-amber-400/10 p-4">
+            <div className="flex items-start gap-3">
+              <Lock className="mt-0.5 h-5 w-5 text-amber-200" />
+              <div>
+                <p className="text-sm font-medium text-amber-100">Locked to the free Artist delivery set</p>
+                <p className="mt-1 text-sm leading-6 text-amber-100/80">
+                  Upgrade to Musician or higher to unlock all-store delivery and manual store selection.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <RadioGroup value={deliveryStoreMode} onValueChange={(value) => (value === 'manual' ? setManualDeliveryMode() : setDeliveryStoreMode('all_stores'))} className="mt-5 grid gap-3 sm:grid-cols-2">
+            <Label className="flex cursor-pointer items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-4">
+              <RadioGroupItem value="all_stores" className="mt-1" />
+              <span>
+                <span className="block text-sm font-medium text-white">All eligible stores</span>
+                <span className="mt-1 block text-sm leading-6 text-gray-400">Recommended. TRB delivers to the supported network during review.</span>
+              </span>
+            </Label>
+            <Label className="flex cursor-pointer items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-4">
+              <RadioGroupItem value="manual" className="mt-1" />
+              <span>
+                <span className="block text-sm font-medium text-white">Manual selection</span>
+                <span className="mt-1 block text-sm leading-6 text-gray-400">Choose only the stores this release should target.</span>
+              </span>
+            </Label>
+          </RadioGroup>
+        )}
+
+        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+          {deliveryStoreGroups.map((group) => (
+            <div key={group.title} className={`rounded-lg border p-4 ${hasLimitedDeliveryPlan && !group.stores.some((store) => limitedDeliveryStoreIds.includes(store.id)) ? 'border-white/5 bg-black/10 opacity-55' : 'border-white/10 bg-surface'}`}>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <p className="text-sm font-semibold text-white">{group.title}</p>
+                {hasLimitedDeliveryPlan && !group.stores.some((store) => limitedDeliveryStoreIds.includes(store.id)) && (
+                  <span className="rounded-full border border-amber-400/20 px-2 py-0.5 text-[11px] text-amber-200">Upgrade</span>
+                )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {group.stores.map((store) => {
+                  const lockedChecked = hasLimitedDeliveryPlan && limitedDeliveryStoreIds.includes(store.id);
+                  const disabled = hasLimitedDeliveryPlan || deliveryStoreMode !== 'manual';
+                  const checked = hasLimitedDeliveryPlan
+                    ? lockedChecked
+                    : deliveryStoreMode === 'manual'
+                      ? selectedDeliveryStores.includes(store.id)
+                      : true;
+                  return (
+                    <label key={store.id} className={`flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm ${checked ? 'border-[#66a8ff]/25 bg-[#0070f3]/10 text-white' : 'border-white/10 bg-black/20 text-gray-400'} ${disabled ? 'cursor-default' : 'cursor-pointer hover:border-[#66a8ff]/40'}`}>
+                      <Checkbox
+                        checked={checked}
+                        disabled={disabled}
+                        onCheckedChange={() => toggleDeliveryStore(store.id)}
+                        className="shrink-0"
+                      />
+                      <span>{store.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-300">
+          <span className="text-gray-500">Submission target:</span>{' '}
+          <span className="text-white">
+            {hasLimitedDeliveryPlan
+              ? 'Spotify, Apple Music, YouTube/YouTube Music'
+              : deliveryStoreMode === 'manual'
+                ? `${selectedDeliveryStoreLabels.length} selected store${selectedDeliveryStoreLabels.length === 1 ? '' : 's'}`
+                : 'All eligible stores'}
+          </span>
+        </div>
+      </div>
+    );
   };
 
   const handleSubmit = async () => {
@@ -1803,6 +2023,12 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
         vevo_channel_action: isVideoDistribution ? vevoChannelAction : null,
         vevo_channel_reference: isVideoDistribution ? (vevoChannelReference.trim() || null) : null,
         video_beta_acknowledged: isVideoDistribution ? videoBetaAcknowledged : null,
+        delivery_store_mode: hasLimitedDeliveryPlan ? 'limited' : (deliveryStoreMode === 'manual' ? 'manual' : 'all_stores'),
+        selected_delivery_stores: hasLimitedDeliveryPlan
+          ? limitedDeliveryStoreIds
+          : deliveryStoreMode === 'manual'
+            ? selectedDeliveryStores
+            : [],
         p_line: canCustomizePlines ? pLine.trim() || null : null,
         c_line: canCustomizePlines ? cLine.trim() || null : null,
       };
@@ -3891,6 +4117,8 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
               </div>
             </div>
 
+            {renderStoreDeliveryCard()}
+
             {isVideoDistribution ? (
               <div className="rounded-lg border border-white/10 bg-surface-elevated p-5 space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -4577,6 +4805,18 @@ export default function Upload({ enterpriseMode = false, cmgMode = false }) {
                   You agree to the <Link to="/terms" target="_blank" rel="noreferrer" className="text-[#66a8ff] hover:text-white underline underline-offset-4">Distribution Terms</Link>.
                 </p>
               </div>
+              {!isVideoDistribution && (
+                <div className="flex items-start gap-3">
+                  <Checkbox checked disabled className="mt-1 opacity-100" />
+                  <p className="text-sm text-gray-200">
+                    Store delivery target: {hasLimitedDeliveryPlan
+                      ? 'Spotify, Apple Music, and YouTube/YouTube Music'
+                      : deliveryStoreMode === 'manual'
+                        ? `${selectedDeliveryStoreLabels.length} selected store${selectedDeliveryStoreLabels.length === 1 ? '' : 's'}`
+                        : 'All eligible stores'}.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
