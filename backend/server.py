@@ -21813,6 +21813,15 @@ class DeveloperApiKeyCreate(BaseModel):
     notes: Optional[str] = None
 
 
+class DeveloperSandboxTestUserCreate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    role: Optional[str] = "artist"
+    plan: Optional[str] = "artist"
+    scopes: Optional[List[str]] = None
+    metadata: Optional[dict] = None
+
+
 class DeveloperApiKeyRevokeRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -25077,14 +25086,10 @@ async def get_my_developer_account(request: Request):
     }
 
 
-@api_router.get("/developer/sandbox/test-users")
-async def get_developer_sandbox_test_users(request: Request):
-    user = await get_current_user(request)
+def build_default_developer_sandbox_test_users(user: dict) -> list[dict]:
     user_id = str(user.get("_id") or "")
-    user_email = (user.get("email") or "").strip().lower()
     base_name = user.get("name") or user.get("artist_name") or "Developer Sandbox"
-    api_portal_access = has_api_portal_access(user)
-    test_users = [
+    return [
         {
             "id": f"sandbox_artist_{user_id[:8] or 'demo'}",
             "email": f"sandbox-artist+{user_id[:8] or 'demo'}@therecordbase.test",
@@ -25104,6 +25109,19 @@ async def get_developer_sandbox_test_users(request: Request):
             "scopes": sorted(DEVELOPER_API_ALLOWED_SCOPES),
         },
     ]
+
+
+@api_router.get("/developer/sandbox/test-users")
+async def get_developer_sandbox_test_users(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    api_portal_access = has_api_portal_access(user)
+    stored_users = await db.developer_sandbox_test_users.find(
+        {"owner_user_id": user_id},
+        {"_id": 0},
+    ).sort("created_at", -1).to_list(100)
+    test_users = stored_users or build_default_developer_sandbox_test_users(user)
     return {
         "status_code": 200,
         "status_text": "OK",
@@ -25116,6 +25134,51 @@ async def get_developer_sandbox_test_users(request: Request):
         "test_users": test_users,
         "items": test_users,
         "message": "Developer sandbox test users loaded",
+    }
+
+
+@api_router.post("/developer/sandbox/test-users")
+async def create_developer_sandbox_test_user(payload: DeveloperSandboxTestUserCreate, request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    user_email = (user.get("email") or "").strip().lower()
+    api_portal_access = has_api_portal_access(user)
+    now = datetime.now(timezone.utc).isoformat()
+    requested_role = (payload.role or "artist").strip().lower()
+    role = requested_role if requested_role in {"artist", "label_owner", "label_manager"} else "artist"
+    requested_plan = (payload.plan or ("label" if role != "artist" else "artist")).strip().lower()
+    plan = requested_plan if requested_plan in {"artist", "musician", "musician_pro", "label", "api_portal", "enterprise"} else "artist"
+    scopes = normalize_developer_api_scopes(payload.scopes or list(DEVELOPER_API_DEFAULT_SCOPES))
+    sandbox_id = f"sandbox_{uuid.uuid4().hex[:16]}"
+    email = (payload.email or f"{sandbox_id}@therecordbase.test").strip().lower()
+    doc = {
+        "id": sandbox_id,
+        "owner_user_id": user_id,
+        "owner_email": user_email,
+        "email": email,
+        "name": (payload.name or f"{user.get('name') or user.get('artist_name') or 'Developer'} Sandbox User").strip(),
+        "role": role,
+        "plan": plan,
+        "mode": "test",
+        "scopes": scopes,
+        "metadata": payload.metadata or {},
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.developer_sandbox_test_users.insert_one(doc)
+    serialized = {key: value for key, value in doc.items() if key != "_id"}
+    return {
+        "status_code": 201,
+        "status_text": "Created",
+        "ok": True,
+        "account": {
+            "user_id": user_id,
+            "email": user_email,
+            "api_portal_access": api_portal_access,
+        },
+        "test_user": serialized,
+        "item": serialized,
+        "message": "Developer sandbox test user created",
     }
 
 
