@@ -53,22 +53,25 @@ export default function SignupVerification() {
     try {
       if (attempt) {
         await authAPI.completeRegisterAgeCheck(attempt);
+        await refreshUser();
+        const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
+        if (!data?.url) throw new Error('Card check did not return a redirect URL.');
+        try {
+          window.sessionStorage.removeItem(SIGNUP_POST_KYC_NEXT_PATH_KEY);
+          window.sessionStorage.removeItem(SIGNUP_KYC_ATTEMPT_KEY);
+        } catch {
+          // Non-critical.
+        }
+        window.location.href = data.url;
+        return;
       }
       await refreshUser();
-      const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
-      if (!data?.url) throw new Error('Card check did not return a redirect URL.');
-      try {
-        window.sessionStorage.removeItem(SIGNUP_POST_KYC_NEXT_PATH_KEY);
-        window.sessionStorage.removeItem(SIGNUP_KYC_ATTEMPT_KEY);
-      } catch {
-        // Non-critical.
-      }
-      window.location.href = data.url;
+      window.location.replace(user?.onboarding_complete ? '/dashboard' : '/onboarding/plan');
     } catch (err) {
       setError(err.response?.data?.detail || err.message || 'Unable to continue right now.');
       setContinuing(false);
     }
-  }, [attempt, nextPath, refreshUser]);
+  }, [attempt, nextPath, refreshUser, user?.onboarding_complete]);
 
   const loadStatus = useCallback(async () => {
     try {
