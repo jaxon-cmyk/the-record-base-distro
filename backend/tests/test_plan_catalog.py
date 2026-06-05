@@ -224,7 +224,14 @@ def test_giveaway_checkout_claims_access_without_stripe(monkeypatch):
     users = FakeUsers()
 
     async def fake_current_user(_request):
-        return {"_id": "user-1", "role": "artist", "email": "artist@example.com", "plan": "artist"}
+        return {
+            "_id": "user-1",
+            "role": "artist",
+            "email": "artist@example.com",
+            "plan": "artist",
+            "signup_card_check_status": "verified",
+            "default_payment_method_id": "pm_test",
+        }
 
     async def fake_active_paid_subscription(_user):
         return None
@@ -259,3 +266,47 @@ def test_giveaway_checkout_claims_access_without_stripe(monkeypatch):
     assert users.updated[0][1]["$set"]["active_paid_plan"] == "musician"
     assert users.updated[0][1]["$set"]["has_paid_subscription"] is True
     assert metrics.updated[0][1]["$inc"]["plans.musician.redemption_count"] == 1
+
+
+def test_giveaway_checkout_requires_card_check_before_claim(monkeypatch):
+    captured = {}
+    transactions = FakeGiveawayPaymentTransactions()
+    users = FakeUsers()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "role": "artist", "email": "artist@example.com", "plan": "artist"}
+
+    async def fake_active_paid_subscription(_user):
+        return None
+
+    async def fake_customer(_user):
+        return "cus_test"
+
+    def fake_create(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(id="cs_card_check", url="https://checkout.stripe.test/card-check")
+
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_active_paid_subscription)
+    monkeypatch.setattr(server, "ensure_stripe_customer_for_user", fake_customer)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        affiliate_pages=FakeAffiliatePages(),
+        giveaway_metrics=FakeGiveawayMetrics(),
+        payment_transactions=transactions,
+        users=users,
+    ))
+
+    result = asyncio.run(server.create_checkout(FakeCheckoutRequest({
+        "origin_url": "https://therecordbase.com",
+        "plan": "musician",
+        "promo_code": "GIVEAWAY",
+    })))
+
+    assert result["requires_card_check"] is True
+    assert result["url"] == "https://checkout.stripe.test/card-check"
+    assert captured["mode"] == "setup"
+    assert captured["success_url"].endswith("next=%2Fgiveaway%3Fcheckout_plan%3Dmusician")
+    assert transactions.inserted[0]["purpose"] == "signup_card_check"
+    assert users.updated[0][1]["$set"]["signup_card_check_status"] == "pending"
