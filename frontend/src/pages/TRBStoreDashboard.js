@@ -220,7 +220,10 @@ export default function TRBStoreDashboard() {
     setErrorMessage('');
     try {
       const { data: response } = await adminAPI.backfillStoreReleases();
-      setSuccessMessage(`${response.synced_count || 0} releases synced into TRB Store.`);
+      const matched = Number(response.matched_releases || 0).toLocaleString();
+      const synced = Number(response.synced_count || 0).toLocaleString();
+      const skipped = Number(response.skipped_count || 0).toLocaleString();
+      setSuccessMessage(`${synced} releases synced into TRB Store. ${matched} delivered/distributed releases matched, ${skipped} skipped.`);
       await loadData();
     } catch (err) {
       console.error('Failed to backfill TRB Store:', err);

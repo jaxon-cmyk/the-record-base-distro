@@ -7338,7 +7338,8 @@ def serialize_artist_profile(artist: dict) -> dict:
 
 
 TRB_STORE_VERIFICATION_LISTENER_THRESHOLD = 10
-TRB_STORE_ACTIVE_RELEASE_STATUSES = {"approved", "pending_distribution", "distributed", "live"}
+TRB_STORE_SYNC_RELEASE_STATUSES = {"pending_distribution", "delivered", "distributed", "live"}
+TRB_STORE_ACTIVE_RELEASE_STATUSES = {"approved", *TRB_STORE_SYNC_RELEASE_STATUSES}
 TRB_STORE_EXCLUDED_RELEASE_STATUSES = {"deleted", "takedown_completed", "store_rejected", "rejected"}
 
 
@@ -7508,9 +7509,10 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
     if not release or not release.get("id"):
         return None
     status = str(release.get("status") or "").strip().lower()
+    has_delivery_marker = bool(release.get("is_exported") or release.get("exported_at") or release.get("distributed_at"))
     if status in TRB_STORE_EXCLUDED_RELEASE_STATUSES:
         return None
-    if status not in TRB_STORE_ACTIVE_RELEASE_STATUSES and not release.get("is_exported"):
+    if status not in TRB_STORE_ACTIVE_RELEASE_STATUSES and not has_delivery_marker:
         return None
 
     release = await reclaim_release_audio_links(release)
@@ -7563,19 +7565,25 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
 
 
 async def backfill_trb_store_releases(source: str = "admin_backfill", actor: Optional[dict] = None, limit: int = 1000) -> dict:
+    sync_statuses = sorted(TRB_STORE_SYNC_RELEASE_STATUSES)
     query = {
         "$and": [
             {"ddex_test_release": {"$ne": True}},
             {"status": {"$nin": sorted(TRB_STORE_EXCLUDED_RELEASE_STATUSES)}},
             {"$or": [
-                {"status": {"$in": sorted(TRB_STORE_ACTIVE_RELEASE_STATUSES)}},
+                {"status": {"$in": sync_statuses}},
+                {"status": {"$in": [status.upper() for status in sync_statuses]}},
+                {"status": {"$in": [status.title() for status in sync_statuses]}},
                 {"is_exported": True},
+                {"exported_at": {"$nin": [None, ""]}},
+                {"distributed_at": {"$nin": [None, ""]}},
             ]},
         ]
     }
     releases = await db.releases.find(query, {"_id": 0}).sort("updated_at", -1).to_list(limit)
     synced = []
     skipped = 0
+    skipped_releases = []
     for release in releases:
         try:
             result = await ensure_release_in_store(release, source=source, actor=actor)
@@ -7583,14 +7591,27 @@ async def backfill_trb_store_releases(source: str = "admin_backfill", actor: Opt
                 synced.append({"release_id": result.get("release_id"), "title": result.get("title")})
             else:
                 skipped += 1
-        except Exception:
+                skipped_releases.append({
+                    "release_id": release.get("id"),
+                    "title": release.get("title"),
+                    "status": release.get("status"),
+                    "reason": "Release was not eligible for TRB Store sync.",
+                })
+        except Exception as exc:
             skipped += 1
             logger.exception("TRB Store backfill failed for release %s", release.get("id"))
+            skipped_releases.append({
+                "release_id": release.get("id"),
+                "title": release.get("title"),
+                "status": release.get("status"),
+                "reason": str(exc)[:240] or "Unexpected sync error.",
+            })
     return {
         "matched_releases": len(releases),
         "synced_count": len(synced),
         "skipped_count": skipped,
         "synced_releases": synced[:100],
+        "skipped_releases": skipped_releases[:100],
     }
 
 
@@ -43272,7 +43293,7 @@ async def admin_store_release_detail(store_release_id: str, request: Request):
 @api_router.post("/admin/store/releases/{release_id}/sync")
 async def admin_store_sync_release(release_id: str, request: Request):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_admin_panel_access(user, "release_manager")
 
     release = await db.releases.find_one({"id": release_id}, {"_id": 0})
     if not release:
@@ -43286,7 +43307,7 @@ async def admin_store_sync_release(release_id: str, request: Request):
 @api_router.post("/admin/store/releases/backfill")
 async def admin_store_backfill_releases(request: Request, limit: int = Query(1000, ge=1, le=5000)):
     user = await get_current_user(request)
-    require_admin_panel_access(user, "export")
+    require_admin_panel_access(user, "release_manager")
 
     result = await backfill_trb_store_releases(source="admin_backfill", actor=user, limit=limit)
     return {
