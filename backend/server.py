@@ -43092,11 +43092,6 @@ async def admin_store_releases(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
 
-    try:
-        await backfill_trb_store_releases(source="admin_store_auto_backfill", actor=user, limit=1000)
-    except Exception:
-        logger.exception("TRB Store admin auto-backfill failed")
-
     releases = await db.store_releases.find({}, {"_id": 0}).sort("synced_at", -1).to_list(2000)
     artist_ids = [item.get("artist_id") for item in releases if item.get("artist_id")]
     artists = {}
@@ -43124,11 +43119,6 @@ async def admin_store_releases(request: Request):
 async def admin_store_artists(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
-
-    try:
-        await backfill_trb_store_releases(source="admin_store_artist_auto_backfill", actor=user, limit=1000)
-    except Exception:
-        logger.exception("TRB Store artist dashboard auto-backfill failed")
 
     releases = await db.store_releases.find({}, {"_id": 0}).sort("synced_at", -1).to_list(5000)
     artist_ids = [release.get("artist_id") for release in releases if release.get("artist_id")]
