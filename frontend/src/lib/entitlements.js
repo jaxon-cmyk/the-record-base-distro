@@ -39,8 +39,18 @@ export function getEffectivePlan(user) {
   return plan;
 }
 
+export function isLabelTeamMember(user) {
+  if (!user || INTERNAL_ROLES.has(user?.role)) return false;
+  return Boolean(user?.team_id);
+}
+
+export function getEntitlementPlan(user) {
+  if (isLabelTeamMember(user)) return 'label';
+  return getEffectivePlan(user);
+}
+
 export function getPlanComplianceRules(user) {
-  const plan = getEffectivePlan(user);
+  const plan = getEntitlementPlan(user);
   const catalog = PLAN_CATALOG[plan] || PLAN_CATALOG.artist;
   return {
     royaltySplit: catalog.royaltySplit,
@@ -55,7 +65,8 @@ export function hasPaidSubscription(user) {
 }
 
 export function hasBrandingAccess(user) {
-  const plan = getEffectivePlan(user);
+  const plan = getEntitlementPlan(user);
+  if (isLabelTeamMember(user)) return true;
   if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
   if (!BRANDING_ENABLED_PLANS.has(plan)) return false;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {
@@ -65,7 +76,7 @@ export function hasBrandingAccess(user) {
 }
 
 export function hasTeamAccess(user) {
-  const plan = getEffectivePlan(user);
+  const plan = getEntitlementPlan(user);
   if (user?.team_id) return true;
   if (['label_owner', 'label_manager'].includes(user?.role)) return true;
   if (user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
@@ -79,8 +90,8 @@ export function hasTeamAccess(user) {
 
 export function hasArtistRosterAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (['label_owner', 'label_manager'].includes(user?.role)) return true;
-  const plan = getEffectivePlan(user);
+  if (isLabelTeamMember(user) || ['label_owner', 'label_manager'].includes(user?.role)) return true;
+  const plan = getEntitlementPlan(user);
   if (!ROSTER_ENABLED_PLANS.has(plan)) return false;
   if (SELF_SERVE_PAID_PLANS.has(plan)) {
     return hasPaidSubscription(user) && user?.active_paid_plan === plan;
@@ -95,8 +106,8 @@ export function hasVideoDistributionAccess(user) {
 
 export function hasEnterprisePortalAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
-  const plan = getEffectivePlan(user);
+  if (isLabelTeamMember(user)) return true;
+  const plan = getEntitlementPlan(user);
   if (plan === 'enterprise') return true;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
     .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
@@ -114,11 +125,11 @@ export function hasApiPortalAccess(user) {
 
 export function hasPrioritySupportAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
+  if (isLabelTeamMember(user)) return true;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
     .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
   if (explicitEnterprise || user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner) return true;
-  const plan = getEffectivePlan(user);
+  const plan = getEntitlementPlan(user);
   if (plan === 'label') return true;
   if (plan === 'api_portal') return Boolean(user?.has_paid_subscription && user?.active_paid_plan === 'api_portal');
   return false;
@@ -126,8 +137,8 @@ export function hasPrioritySupportAccess(user) {
 
 export function hasFreeArtistWebsiteAccess(user) {
   if (INTERNAL_ROLES.has(user?.role)) return true;
-  if (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id) return true;
-  const plan = getEffectivePlan(user);
+  if (isLabelTeamMember(user)) return true;
+  const plan = getEntitlementPlan(user);
   if (plan === 'label' || plan === 'enterprise') return true;
   const explicitEnterprise = ['plan', 'active_paid_plan', 'current_plan', 'subscription_plan', 'plan_type']
     .some((field) => String(user?.[field] || '').trim().toLowerCase() === 'enterprise');
@@ -137,6 +148,6 @@ export function hasFreeArtistWebsiteAccess(user) {
 
 export function hasArtistWebsiteAccess(user) {
   if (hasFreeArtistWebsiteAccess(user)) return true;
-  const plan = getEffectivePlan(user);
+  const plan = getEntitlementPlan(user);
   return plan === 'artist' || user?.role === 'artist';
 }

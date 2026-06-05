@@ -1665,7 +1665,7 @@ def has_team_access(user: dict) -> bool:
 def has_enterprise_portal_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+    if is_label_team_member(user):
         return True
     plan = get_user_plan(user)
     if plan == "enterprise" or any(
@@ -1711,7 +1711,7 @@ def user_has_explicit_enterprise_access(user: Optional[dict]) -> bool:
 def has_artist_site_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+    if is_label_team_member(user):
         return True
     plan = get_user_plan(user)
     if plan in {"label", "enterprise"}:
@@ -1724,7 +1724,7 @@ def has_artist_site_access(user: dict) -> bool:
 def has_free_artist_site_access(user: dict) -> bool:
     if user.get("role") in INTERNAL_ROLES:
         return True
-    if user.get("role") in {"label_owner", "label_manager"} and user.get("team_id"):
+    if is_label_team_member(user):
         return True
     plan = get_user_plan(user)
     if plan in {"label", "enterprise"}:
@@ -3060,8 +3060,9 @@ def get_plan_terms_body() -> str:
         f"{PLAN_CATALOG['label']['display_name']} ({PLAN_CATALOG['label']['price']}): 100% royalties, unlimited artists, custom label name, all-store delivery.",
         f"{PLAN_CATALOG['api_portal']['display_name']} ({PLAN_CATALOG['api_portal']['price']}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.",
         f"{PLAN_CATALOG['enterprise']['display_name']} ({PLAN_CATALOG['enterprise']['price']}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.",
+        "Partner (Legacy): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.",
         "",
-        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, and Enterprise releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
+        "Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.",
         "",
         "Plan prices are the public United States list prices shown on the Pricing page and may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from Net Receipts actually received and cleared by us. No payments are released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.",
     ])
@@ -13923,7 +13924,7 @@ def normalize_ticket_priority(value: Optional[str], category: str, user: Optiona
         priority = "high"
     if category == "payouts" and priority == "normal":
         priority = "high"
-    plan = get_user_plan(user or {})
+    plan = get_user_entitlement_plan(user or {})
     if plan in {"label", "enterprise"} and priority in {"low", "normal"}:
         priority = "high"
     return priority
@@ -14741,6 +14742,20 @@ def get_user_plan(user: dict) -> str:
     return ""
 
 
+def is_label_team_member(user: Optional[dict]) -> bool:
+    if not user:
+        return False
+    if user.get("role") in INTERNAL_ROLES:
+        return False
+    return bool(user.get("team_id"))
+
+
+def get_user_entitlement_plan(user: Optional[dict]) -> str:
+    if is_label_team_member(user):
+        return "label"
+    return get_user_plan(user or {})
+
+
 def has_video_distribution_access(user: Optional[dict]) -> bool:
     normalized_user = user or {}
     if normalized_user.get("role") in INTERNAL_ROLES:
@@ -14751,7 +14766,7 @@ def has_video_distribution_access(user: Optional[dict]) -> bool:
 
 
 def get_admin_plan(user: Optional[dict], release: Optional[dict] = None) -> str:
-    plan = get_user_plan(user or {})
+    plan = get_user_entitlement_plan(user or {})
     if not plan and user and (user.get("role") or "").strip().lower() in {"label_owner", "label_manager"}:
         plan = "label"
     if plan not in ADMIN_PLAN_ORDER:
@@ -17450,6 +17465,8 @@ async def cancel_paid_subscription_at_period_end_for_user(user: dict, reason: Op
 
 def has_branding_access(user: dict) -> bool:
     plan = get_user_plan(user)
+    if is_label_team_member(user):
+        return True
     if user.get("enterprise_portal_enabled") or user.get("enterprise_access_enabled") or user.get("enterprise_partner"):
         return True
     if plan not in BRANDING_ENABLED_PLANS:
@@ -25719,7 +25736,7 @@ async def create_release_for_user(
     else:
         brand_name = sublabel_name if has_branding_access(user) and sublabel_name else parent_label_name
     explicit_value = get_release_explicit_value(release_data)
-    plan_rules = get_plan_compliance_rules(get_user_plan(user))
+    plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
     
     title = normalize_tier_title(release_data.title)
     upc = sanitize_export_code(release_data.upc) or None
@@ -29083,7 +29100,7 @@ async def update_release(
     update_dict = remove_server_owned_release_update_fields(update_dict, user)
     now = datetime.now(timezone.utc).isoformat()
     update_dict["updated_at"] = now
-    plan_rules = get_plan_compliance_rules(get_user_plan(user))
+    plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
     distribution_mode = (update_dict.get("distribution_mode") or release.get("distribution_mode") or "music").strip().lower()
     if (
         plan_rules.get("distribution_target") == "limited"
@@ -30272,7 +30289,7 @@ async def get_dashboard_stats(request: Request, owned_only: bool = Query(True)):
         "estimated_payment": round(estimated_payment, 2),
         "estimated_gross_payment": round(estimated_gross_payment, 2),
         "estimated_platform_fees": round(estimated_platform_fees, 2),
-        "plan_royalty_percent": get_plan_compliance_rules(get_user_plan(user)).get("royalty_split", 90),
+        "plan_royalty_percent": get_plan_compliance_rules(get_user_entitlement_plan(user)).get("royalty_split", 90),
         "estimated_stream_rate": USAGE_ESTIMATED_STREAM_RATE,
         "estimated_streams": estimated_streams,
         "earnings_data": earnings_data,
@@ -38097,10 +38114,11 @@ async def approve_partner(app_id: str, request: Request):
             "enterprise": "Custom",
         }.get(approved_plan, "Included")
         delivery_line = {
-            "partner": "Priority",
+            "partner": "All-store delivery",
             "manager": "Roster-first workflow",
             "enterprise": "White-glove",
         }.get(approved_plan, "Priority")
+        store_mapping_line = "All eligible stores" if approved_plan == "partner" else "Tailored onboarding"
         html = f"""
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #0a0a0a; padding: 32px; border-radius: 12px;">
             <div style="text-align: center; margin-bottom: 24px;">
@@ -38128,7 +38146,7 @@ async def approve_partner(app_id: str, request: Request):
                     </tr>
                     <tr>
                         <td style="color: #6b7280; font-size: 13px; padding: 6px 0;">Store Mapping</td>
-                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">{ "Spotify + Apple" if approved_plan == "partner" else "Tailored onboarding" }</td>
+                        <td style="color: #ffffff; font-size: 13px; padding: 6px 0; text-align: right;">{store_mapping_line}</td>
                     </tr>
                 </table>
             </div>
@@ -41709,7 +41727,7 @@ async def process_royalty_report_file(file: UploadFile) -> dict:
             except Exception:
                 owner_user_cache[release_user_key] = await db.users.find_one({"_id": release_user_id})
         release_owner_user = owner_user_cache.get(release_user_key) or {}
-        plan_rules = get_plan_compliance_rules(get_user_plan(release_owner_user or {}))
+        plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(release_owner_user or {}))
         royalty_percent = float(plan_rules.get("royalty_split", 90) or 90)
         platform_fee_percent = max(0.0, 100.0 - royalty_percent)
         net_amount_pool = round(amount * (royalty_percent / 100.0), 2)
@@ -44247,7 +44265,7 @@ async def _process_song_metadata_import(file: UploadFile, user: dict, *, apply_u
 
     updated_releases = []
     now = datetime.now(timezone.utc).isoformat()
-    plan_rules = get_plan_compliance_rules(get_user_plan(user))
+    plan_rules = get_plan_compliance_rules(get_user_entitlement_plan(user))
 
     for release_id, rows in grouped_rows.items():
         release = release_lookup.get(release_id)
@@ -45191,7 +45209,7 @@ async def seed_help_articles():
             "slug": "release-delivery-timelines",
             "category": "delivery",
             "summary": "How long delivery usually takes by plan and release state.",
-            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, Musician Pro, Label, API Portal, and Enterprise plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
+            "body": "Artist plan: standard review and limited Spotify, Apple Music, and YouTube delivery. Musician, Musician Pro, Label, API Portal, Enterprise, and Partner plans include all-store distribution according to each plan's roster, branding, and portal limits. Final store timing can still vary by platform and release complexity.",
             "audience": "all",
             "published": True,
             "created_by": "system",

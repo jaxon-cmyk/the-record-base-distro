@@ -1941,11 +1941,18 @@ def test_enterprise_portal_access_allows_label_scoped_team_access():
     assert server.has_enterprise_portal_access({"role": "label_manager"}) is False
     assert server.has_enterprise_portal_access({"role": "label_owner", "team_id": "team-1"}) is True
     assert server.has_enterprise_portal_access({"role": "label_manager", "team_id": "team-1"}) is True
+    assert server.has_enterprise_portal_access({"role": "artist", "team_id": "team-1"}) is True
+    assert server.has_enterprise_portal_access({"role": "viewer", "team_id": "team-1"}) is True
     assert server.has_team_access({"role": "label_owner"}) is True
     assert server.has_team_access({"role": "label_manager"}) is True
+    assert server.has_branding_access({"role": "artist", "team_id": "team-1", "plan": "artist"}) is True
+    assert server.has_free_artist_site_access({"role": "artist", "team_id": "team-1", "plan": "artist"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise"}) is True
     assert server.has_enterprise_portal_access({"plan": "enterprise", "active_paid_plan": "manager"}) is True
     assert server.has_artist_site_access({"plan": "artist"}) is True
+    assert server.get_user_entitlement_plan({"role": "artist", "team_id": "team-1", "plan": "artist"}) == "label"
+    assert server.get_plan_compliance_rules(server.get_user_entitlement_plan({"role": "artist", "team_id": "team-1", "plan": "artist"}))["royalty_split"] == 100
+    assert server.normalize_ticket_priority("normal", "general", {"role": "artist", "team_id": "team-1", "plan": "artist"}) == "high"
 
 
 def test_can_access_release_handles_object_id_owner_records():
@@ -1960,6 +1967,17 @@ def test_enterprise_releases_default_to_priority_queue():
     assert server.get_release_queue_priority_for_user({"plan": "enterprise"}) == "high"
     assert server.get_release_queue_priority_for_user({"plan": "label"}) == "normal"
     assert server.get_release_queue_priority_for_user({"role": "label_owner"}) == "normal"
+
+
+def test_partner_plan_uses_all_store_distribution():
+    plan_rules = server.get_plan_compliance_rules("partner")
+
+    assert plan_rules["distribution_target"] == "all_stores"
+    assert server.normalize_delivery_store_selection(plan_rules, "all_stores", []) == {
+        "delivery_store_mode": "all_stores",
+        "selected_delivery_stores": [],
+        "limited_distribution_stores": [],
+    }
 
 def test_build_cors_allow_origins_includes_portal_defaults(monkeypatch):
     monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")

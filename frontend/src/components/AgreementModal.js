@@ -14,6 +14,7 @@ const planSummary = [
   `- ${PLAN_CATALOG.label.label} (${PLAN_CATALOG.label.price}): 100% royalties, unlimited artists, custom label name, all-store delivery.`,
   `- ${PLAN_CATALOG.api_portal.label} (${PLAN_CATALOG.api_portal.price}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.`,
   `- ${PLAN_CATALOG.enterprise.label} (${PLAN_CATALOG.enterprise.price}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.`,
+  `- ${PLAN_CATALOG.partner.label} (${PLAN_CATALOG.partner.price}): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.`,
 ].join('\n');
 
 const agreementSections = [
@@ -27,7 +28,7 @@ const agreementSections = [
   },
   {
     title: '3. TIERS AND COMPENSATION',
-    body: `a. Plans:\n${planSummary}\n\nb. Delivery Targets: Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music. Paid plans are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.\n\nc. Payment Terms: Plan prices may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from net amounts actually received and cleared by us.\n\nd. Holds and Setoff: We may hold, offset, reverse, deduct, or freeze royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, refunds, taxes, unpaid fees, negative balances, DSP clawbacks, advances, takedown costs, legal demands, or breach of this Agreement.\n\ne. Subscriptions and Taxes: Paid subscriptions renew unless canceled or changed through available billing tools. No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.`,
+    body: `a. Plans:\n${planSummary}\n\nb. Delivery Targets: Artist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music. Paid and Partner plans are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.\n\nc. Payment Terms: Plan prices may exclude taxes, payment processor fees, chargebacks, refunds, currency conversion costs, and store or platform deductions. We pay the royalty share described for your active plan from net amounts actually received and cleared by us.\n\nd. Holds and Setoff: We may hold, offset, reverse, deduct, or freeze royalties for fraud, artificial streaming, copyright claims, ownership disputes, chargebacks, refunds, taxes, unpaid fees, negative balances, DSP clawbacks, advances, takedown costs, legal demands, or breach of this Agreement.\n\ne. Subscriptions and Taxes: Paid subscriptions renew unless canceled or changed through available billing tools. No payments will be released until a valid IRS Form W-9 (US) or W-8BEN (International) is uploaded and verified.`,
   },
   {
     title: '4. DSP RULES, STORE SELECTION, AND TAKEDOWNS',

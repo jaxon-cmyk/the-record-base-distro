@@ -9,7 +9,7 @@ import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Building2, Crown, ExternalLink, Globe2, Image, Loader2, Pencil, RefreshCw, Save, Search, ShieldCheck, ToggleLeft, ToggleRight } from 'lucide-react';
-import { getEffectivePlan, hasEnterprisePortalAccess } from '../../lib/entitlements';
+import { getEffectivePlan, hasEnterprisePortalAccess, isLabelTeamMember } from '../../lib/entitlements';
 
 const INTERNAL_ROLES = new Set(['owner', 'admin', 'qc_officer', 'support_agent']);
 
@@ -68,15 +68,16 @@ function accessState(user) {
   const plan = getEffectivePlan(user);
   const explicit = Boolean(user?.enterprise_portal_enabled || user?.enterprise_access_enabled || user?.enterprise_partner);
   const portalAccess = hasEnterprisePortalAccess(user);
+  const labelTeamMember = isLabelTeamMember(user);
   const teamAccess = Boolean(user?.team_access_enabled || user?.team_id || ['label_owner', 'label_manager'].includes(user?.role));
-  const inherited = portalAccess && (plan === 'enterprise' || (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id));
+  const inherited = portalAccess && (plan === 'enterprise' || labelTeamMember);
   return {
     plan,
     explicit,
     portalAccess,
     teamAccess,
     inherited,
-    locked: INTERNAL_ROLES.has(user?.role) || plan === 'enterprise' || (['label_owner', 'label_manager'].includes(user?.role) && user?.team_id),
+    locked: INTERNAL_ROLES.has(user?.role) || plan === 'enterprise' || labelTeamMember,
   };
 }
 
@@ -217,8 +218,7 @@ export default function AdminEnterpriseAccess() {
   const metrics = useMemo(() => {
     const labelScopedAccess = users.filter((user) => (
       hasEnterprisePortalAccess(user)
-      && ['label_owner', 'label_manager'].includes(user?.role)
-      && Boolean(user?.team_id)
+      && isLabelTeamMember(user)
     )).length;
     return {
       total: users.length,

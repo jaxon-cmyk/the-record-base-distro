@@ -11,6 +11,7 @@ const planTermsBody = [
   `${PLAN_CATALOG.label.label} (${PLAN_CATALOG.label.price}): 100% royalties, unlimited artists, custom label name, all-store delivery.`,
   `${PLAN_CATALOG.api_portal.label} (${PLAN_CATALOG.api_portal.price}): 100% royalties, 5 artists, 1 primary label node, API keys, and ingestion rails.`,
   `${PLAN_CATALOG.enterprise.label} (${PLAN_CATALOG.enterprise.price}): 100% royalties, unlimited artists, full white-label matrix, private portal, dedicated queue, and 10 included seats. Additional Enterprise seats may be billed at $2/month per seat unless a separate written order says otherwise.`,
+  `${PLAN_CATALOG.partner.label} (${PLAN_CATALOG.partner.price}): 95% royalties, 1 artist, priority review, and all-store delivery for artists signed to our distribution service.`,
 ].join('\n');
 
 const defaultPage = {
@@ -47,7 +48,7 @@ const defaultPage = {
     },
     {
       title: 'Delivery Targets by Plan',
-      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, and Enterprise releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
+      body: `${planTermsBody}\n\nArtist plan releases are limited to Spotify, Apple Music, and YouTube/YouTube Music delivery. Musician, Musician Pro, Label, API Portal, Enterprise, and Partner releases are eligible for all-store delivery, subject to store rules, content review, plan limits, partner availability, release type, territory, and rights restrictions.`,
     },
     {
       title: 'Store Selection',

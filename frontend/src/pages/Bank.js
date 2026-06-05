@@ -17,7 +17,7 @@ import {
   XCircle, DollarSign, PiggyBank, Users, Upload, Download
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { getEffectivePlan } from '../lib/entitlements';
+import { getEntitlementPlan, isLabelTeamMember } from '../lib/entitlements';
 import ManualReviewNotice from '../components/ManualReviewNotice';
 import { isManualReviewActive } from '../lib/manualReview';
 
@@ -149,7 +149,8 @@ export default function Bank() {
 
   const canAccessBank = user?.role !== 'viewer';
   const manualReviewLocked = isManualReviewActive(user);
-  const canSeePayoutAction = ['manager', 'label', 'enterprise'].includes(getEffectivePlan(user))
+  const canSeePayoutAction = ['manager', 'label', 'enterprise'].includes(getEntitlementPlan(user))
+    || isLabelTeamMember(user)
     || ['label_owner', 'label_manager'].includes(user?.role);
   const complianceStatus = (user?.compliance_status || (user?.w9_verified ? 'VERIFIED' : 'PENDING') || 'PENDING').toUpperCase();
   const canRequestPayout = Boolean(summary?.can_request_payout) && complianceStatus === 'VERIFIED' && canSeePayoutAction && !manualReviewLocked;
