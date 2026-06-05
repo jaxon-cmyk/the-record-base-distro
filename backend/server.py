@@ -14418,6 +14418,13 @@ def create_refresh_token(user_id: str, token_id: str) -> str:
     return create_signed_token(payload, ttl_seconds=REFRESH_TOKEN_TTL_SECONDS)
 
 
+def get_token_subject_object_id(payload: dict) -> ObjectId:
+    subject = str((payload or {}).get("sub") or "").strip()
+    if not ObjectId.is_valid(subject):
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    return ObjectId(subject)
+
+
 def set_auth_cookies(response: Response, access_token: str, refresh_token: Optional[str] = None) -> None:
     access_cookie_kwargs = {
         "httponly": True,
@@ -14568,7 +14575,7 @@ async def get_current_user(request: Request) -> dict:
         payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
-        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+        user = await db.users.find_one({"_id": get_token_subject_object_id(payload)})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         ban_status = get_active_ban_status(user)
@@ -22610,7 +22617,7 @@ async def mobile_refresh_token(payload: MobileRefreshRequest):
         decoded = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if decoded.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
-        user = await db.users.find_one({"_id": ObjectId(decoded["sub"])})
+        user = await db.users.find_one({"_id": get_token_subject_object_id(decoded)})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         if not refresh_token_id_is_valid(decoded, user):
@@ -22911,7 +22918,7 @@ async def refresh_token(request: Request, response: Response):
         payload = jwt.decode(refresh_tok, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
-        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+        user = await db.users.find_one({"_id": get_token_subject_object_id(payload)})
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         if not refresh_token_id_is_valid(payload, user):
