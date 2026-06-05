@@ -10,6 +10,7 @@ import { publicAPI } from "./lib/api";
 // Public Pages
 const Home = lazy(() => import("./pages/Home"));
 const Pricing = lazy(() => import("./pages/Pricing"));
+const Giveaway = lazy(() => import("./pages/Giveaway"));
 import MusicNoteBadge from "./pages/MusicNoteBadge";
 import Compare from "./pages/Compare";
 import Login from "./pages/Login";
@@ -432,6 +433,7 @@ function App() {
           {/* Public Routes */}
           <Route path="/" element={<HomeRoute />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/giveaway" element={<Giveaway />} />
           <Route path="/compare" element={<Compare />} />
           <Route path="/music-note-badge" element={<MusicNoteBadge />} />
           <Route path="/badge-eligibility" element={<MusicNoteBadge />} />

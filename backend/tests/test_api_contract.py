@@ -1979,6 +1979,25 @@ def test_partner_plan_uses_all_store_distribution():
         "limited_distribution_stores": [],
     }
 
+
+def test_giveaway_status_counts_paid_claims_and_pending_checkout_separately():
+    status = server.build_giveaway_status([
+        {"id": "txn-1", "session_id": "sess-1", "plan": "musician", "payment_status": "paid"},
+        {"id": "txn-2", "session_id": "sess-2", "plan": "musician", "payment_status": "pending"},
+        {"id": "txn-3", "session_id": "sess-3", "plan": "musician_pro", "subscription_status": "active"},
+        {"id": "txn-4", "session_id": "sess-4", "plan": "label", "status": "open"},
+        {"id": "txn-5", "session_id": "sess-5", "plan": "api_portal", "payment_status": "paid"},
+    ])
+
+    assert status["code"] == "GIVEAWAY"
+    assert status["total"] == 7
+    assert status["claimed"] == 2
+    assert status["remaining"] == 5
+    assert status["pending"] == 2
+    assert status["plans"]["musician"] == {"limit": 5, "claimed": 1, "remaining": 4, "pending": 1}
+    assert status["plans"]["musician_pro"] == {"limit": 1, "claimed": 1, "remaining": 0, "pending": 0}
+    assert status["plans"]["label"] == {"limit": 1, "claimed": 0, "remaining": 1, "pending": 1}
+
 def test_build_cors_allow_origins_includes_portal_defaults(monkeypatch):
     monkeypatch.setattr(server, "FRONTEND_URL", "https://therecordbase.com")
     monkeypatch.setenv("CORS_ORIGINS", "")

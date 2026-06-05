@@ -213,6 +213,21 @@ PUBLIC_SELF_SERVE_PAID_PLANS = {"musician", "musician_pro", "label", "api_portal
 LEGACY_PAID_PLANS = {"manager", "growth"}
 GRANDFATHERED_PLAN_SLUGS = LEGACY_PAID_PLANS | {"partner"}
 LIMITED_DISTRIBUTION_STORES = ["spotify", "apple_music", "youtube"]
+GIVEAWAY_PROMO_CODE = "GIVEAWAY"
+GIVEAWAY_PLAN_LIMITS = {
+    "musician": 5,
+    "musician_pro": 1,
+    "label": 1,
+}
+GIVEAWAY_EVENT_TYPES = {
+    "page_view",
+    "status_loaded",
+    "claim_click",
+    "signup_redirect",
+    "checkout_start",
+    "checkout_redirect",
+    "checkout_error",
+}
 
 VIDEO_DISTRIBUTION_CONFIG = {
     "price_id": os.environ.get("STRIPE_TRB_VIDEO_PRICE_ID") or os.environ.get("STRIPE_PRICE_ID_TRB_VIDEO") or "price_1TXrmoFsKFZProJ1LhFORJaY",
@@ -337,6 +352,99 @@ def get_plan_catalog_entry(plan: Optional[str]) -> dict:
         },
     }
     return legacy_defaults.get(normalized, PLAN_CATALOG["artist"])
+
+
+def normalize_giveaway_plan(value: Optional[str]) -> Optional[str]:
+    plan = str(value or "").strip().lower()
+    return plan if plan in GIVEAWAY_PLAN_LIMITS else None
+
+
+def normalize_giveaway_event_type(value: Optional[str]) -> str:
+    event_type = str(value or "").strip().lower()
+    return event_type if event_type in GIVEAWAY_EVENT_TYPES else "page_view"
+
+
+def build_giveaway_tracking_summary(metrics: Optional[dict] = None) -> dict:
+    metrics = metrics or {}
+    plans = metrics.get("plans") if isinstance(metrics.get("plans"), dict) else {}
+
+    def int_value(value) -> int:
+        try:
+            return max(int(value or 0), 0)
+        except Exception:
+            return 0
+
+    return {
+        "views": int_value(metrics.get("page_view_count")),
+        "status_loads": int_value(metrics.get("status_loaded_count")),
+        "claim_clicks": int_value(metrics.get("claim_click_count")),
+        "signup_redirects": int_value(metrics.get("signup_redirect_count")),
+        "checkout_starts": int_value(metrics.get("checkout_start_count")),
+        "checkout_redirects": int_value(metrics.get("checkout_redirect_count")),
+        "checkout_errors": int_value(metrics.get("checkout_error_count")),
+        "redemptions": int_value(metrics.get("redemption_count")),
+        "plans": {
+            plan: {
+                "claim_clicks": int_value((plans.get(plan) or {}).get("claim_click_count")),
+                "signup_redirects": int_value((plans.get(plan) or {}).get("signup_redirect_count")),
+                "checkout_starts": int_value((plans.get(plan) or {}).get("checkout_start_count")),
+                "checkout_redirects": int_value((plans.get(plan) or {}).get("checkout_redirect_count")),
+                "checkout_errors": int_value((plans.get(plan) or {}).get("checkout_error_count")),
+                "redemptions": int_value((plans.get(plan) or {}).get("redemption_count")),
+            }
+            for plan in GIVEAWAY_PLAN_LIMITS
+        },
+    }
+
+
+def build_giveaway_status(transactions: Optional[list[dict]] = None, metrics: Optional[dict] = None) -> dict:
+    transactions = transactions or []
+    claimed_by_plan = {plan: 0 for plan in GIVEAWAY_PLAN_LIMITS}
+    pending_by_plan = {plan: 0 for plan in GIVEAWAY_PLAN_LIMITS}
+    seen_paid_sessions = set()
+    seen_pending_sessions = set()
+
+    for transaction in transactions:
+        plan = str(transaction.get("plan") or "").strip().lower()
+        if plan not in GIVEAWAY_PLAN_LIMITS:
+            continue
+
+        status_values = {
+            str(transaction.get("payment_status") or "").strip().lower(),
+            str(transaction.get("subscription_status") or "").strip().lower(),
+            str(transaction.get("status") or "").strip().lower(),
+        }
+        session_key = str(transaction.get("session_id") or transaction.get("id") or uuid.uuid4()).strip()
+        if status_values.intersection({"paid", "active", "trialing", "complete", "completed"}):
+            if session_key not in seen_paid_sessions:
+                claimed_by_plan[plan] += 1
+                seen_paid_sessions.add(session_key)
+            continue
+        if status_values.intersection({"pending", "open"}):
+            if session_key not in seen_pending_sessions:
+                pending_by_plan[plan] += 1
+                seen_pending_sessions.add(session_key)
+
+    total = sum(GIVEAWAY_PLAN_LIMITS.values())
+    claimed = min(sum(claimed_by_plan.values()), total)
+    pending = sum(pending_by_plan.values())
+    return {
+        "code": GIVEAWAY_PROMO_CODE,
+        "total": total,
+        "claimed": claimed,
+        "remaining": max(total - claimed, 0),
+        "pending": pending,
+        "plans": {
+            plan: {
+                "limit": limit,
+                "claimed": min(claimed_by_plan.get(plan, 0), limit),
+                "remaining": max(limit - claimed_by_plan.get(plan, 0), 0),
+                "pending": pending_by_plan.get(plan, 0),
+            }
+            for plan, limit in GIVEAWAY_PLAN_LIMITS.items()
+        },
+        "tracking": build_giveaway_tracking_summary(metrics),
+    }
 
 
 def get_plan_artist_limit(plan: Optional[str]) -> Optional[int]:
@@ -23138,6 +23246,12 @@ async def create_checkout(request: Request):
     elif referral_page and referral_page.get("stripe_promotion_code_id"):
         discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
 
+    normalized_promo_code = (metadata.get("promo_code") or "").strip().upper()
+    if normalized_promo_code == GIVEAWAY_PROMO_CODE:
+        metadata["campaign"] = "giveaway"
+        metadata["giveaway_code"] = GIVEAWAY_PROMO_CODE
+        metadata["giveaway_plan"] = plan
+
     line_items = [build_plan_subscription_checkout_line_item(plan_config)]
     if plan == "enterprise" and enterprise_application:
         enterprise_extra_seats = max(int(metadata.get("enterprise_extra_seats") or 0), 0)
@@ -23206,6 +23320,11 @@ async def create_checkout(request: Request):
         "affiliate_page_id": referral_page.get("id") if referral_page else None,
         "affiliate_name": referral_page.get("name") if referral_page else None,
         "affiliate_promo_code": resolve_affiliate_promo_code(referral_page) if referral_page else None,
+        "promo_code": normalized_promo_code or None,
+        "promo_code_lookup": metadata.get("promo_code_lookup"),
+        "campaign": metadata.get("campaign"),
+        "giveaway_code": metadata.get("giveaway_code"),
+        "giveaway_plan": metadata.get("giveaway_plan"),
         "upgrade_from_plan": metadata.get("upgrade_from_plan"),
         "upgrade_from_transaction_id": metadata.get("upgrade_from_transaction_id"),
         "upgrade_from_session_id": metadata.get("upgrade_from_session_id"),
@@ -24703,6 +24822,7 @@ async def stripe_webhook(request: Request):
             user_id = metadata.get("user_id")
             plan = (metadata.get("plan") or "label").strip().lower()
             purpose = (metadata.get("purpose") or "plan_subscription").strip().lower()
+            now = datetime.now(timezone.utc).isoformat()
             checkout_session = await asyncio.to_thread(
                 stripe.checkout.Session.retrieve,
                 webhook_response.session_id,
@@ -24721,9 +24841,50 @@ async def stripe_webhook(request: Request):
                     "currency": getattr(webhook_response, "currency", None),
                     "payment_intent": payment_intent_id,
                     "subscription_id": subscription_id,
-                    "updated_at": datetime.now(timezone.utc).isoformat()
+                    "promo_code": (metadata.get("promo_code") or "").strip().upper() or None,
+                    "promo_code_lookup": metadata.get("promo_code_lookup"),
+                    "campaign": metadata.get("campaign"),
+                    "giveaway_code": metadata.get("giveaway_code"),
+                    "giveaway_plan": metadata.get("giveaway_plan"),
+                    "updated_at": now
                 }}
             )
+
+            normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
+            giveaway_plan = normalize_giveaway_plan(metadata.get("giveaway_plan") or plan)
+            if purpose == "plan_subscription" and normalized_webhook_promo == GIVEAWAY_PROMO_CODE and giveaway_plan:
+                redeem_result = await db.payment_transactions.update_one(
+                    {
+                        "session_id": webhook_response.session_id,
+                        "$or": [
+                            {"giveaway_redeemed_at": {"$exists": False}},
+                            {"giveaway_redeemed_at": None},
+                        ],
+                    },
+                    {"$set": {
+                        "giveaway_redeemed_at": now,
+                        "giveaway_plan": giveaway_plan,
+                        "campaign": "giveaway",
+                    }},
+                )
+                if getattr(redeem_result, "modified_count", 0):
+                    await db.giveaway_metrics.update_one(
+                        {"code": GIVEAWAY_PROMO_CODE},
+                        {
+                            "$set": {
+                                "code": GIVEAWAY_PROMO_CODE,
+                                "updated_at": now,
+                            },
+                            "$setOnInsert": {
+                                "created_at": now,
+                            },
+                            "$inc": {
+                                "redemption_count": 1,
+                                f"plans.{giveaway_plan}.redemption_count": 1,
+                            },
+                        },
+                        upsert=True,
+                    )
 
             if purpose == "video_distribution":
                 release_id = (metadata.get("release_id") or "").strip()
@@ -32726,6 +32887,86 @@ async def upload_account_manager_image(request: Request, file: UploadFile = File
     user = await get_current_user(request)
     require_admin_panel_access(user, "account_managers")
     return await upload_image_file(file, upload_dir=ACCOUNT_MANAGER_UPLOAD_DIR, url_prefix="/uploads/account-managers")
+
+
+@api_router.get("/public/giveaway/status")
+async def get_public_giveaway_status():
+    giveaway_transactions = await db.payment_transactions.find(
+        {
+            "purpose": "plan_subscription",
+            "plan": {"$in": list(GIVEAWAY_PLAN_LIMITS.keys())},
+            "$or": [
+                {"promo_code": GIVEAWAY_PROMO_CODE},
+                {"promo_code": GIVEAWAY_PROMO_CODE.lower()},
+                {"affiliate_promo_code": GIVEAWAY_PROMO_CODE},
+                {"metadata.promo_code": GIVEAWAY_PROMO_CODE},
+            ],
+        },
+        {
+            "_id": 0,
+            "id": 1,
+            "session_id": 1,
+            "plan": 1,
+            "payment_status": 1,
+            "subscription_status": 1,
+            "status": 1,
+        },
+    ).to_list(100)
+    metrics = await db.giveaway_metrics.find_one({"code": GIVEAWAY_PROMO_CODE}, {"_id": 0})
+    return build_giveaway_status(giveaway_transactions, metrics)
+
+
+@api_router.post("/public/giveaway/track")
+async def track_public_giveaway_event(request: Request):
+    body = await request.json()
+    event_type = normalize_giveaway_event_type(body.get("event_type"))
+    plan = normalize_giveaway_plan(body.get("plan"))
+    now = datetime.now(timezone.utc).isoformat()
+    source = str(body.get("source") or "giveaway_page").strip()[:80] or "giveaway_page"
+    session_ref = str(body.get("session_ref") or "").strip()[:120] or None
+    user_agent = request.headers.get("user-agent", "")
+    referrer = request.headers.get("referer", "")
+    ip_address = request.client.host if request.client else None
+
+    event_doc = {
+        "id": str(uuid.uuid4()),
+        "code": GIVEAWAY_PROMO_CODE,
+        "event_type": event_type,
+        "plan": plan,
+        "source": source,
+        "session_ref": session_ref,
+        "path": str(body.get("path") or "").strip()[:240] or None,
+        "created_at": now,
+        "user_agent": user_agent[:500] if user_agent else None,
+        "referrer": referrer[:500] if referrer else None,
+        "ip_address": ip_address,
+    }
+    await db.giveaway_events.insert_one(event_doc)
+
+    increment_fields = {
+        f"{event_type}_count": 1,
+        "event_count": 1,
+    }
+    if plan:
+        increment_fields[f"plans.{plan}.{event_type}_count"] = 1
+        increment_fields[f"plans.{plan}.event_count"] = 1
+
+    await db.giveaway_metrics.update_one(
+        {"code": GIVEAWAY_PROMO_CODE},
+        {
+            "$set": {
+                "code": GIVEAWAY_PROMO_CODE,
+                "updated_at": now,
+            },
+            "$setOnInsert": {
+                "created_at": now,
+            },
+            "$inc": increment_fields,
+        },
+        upsert=True,
+    )
+
+    return {"tracked": True, "event_type": event_type, "plan": plan}
 
 
 @api_router.get("/public/affiliates/{slug}")
