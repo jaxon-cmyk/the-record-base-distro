@@ -9,7 +9,7 @@ import { Textarea } from '../components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle
 } from '../components/ui/dialog';
-import { Check, Loader2, Building2, Minus, ArrowRight } from 'lucide-react';
+import { Check, Loader2, Building2, Minus, ArrowRight, CalendarDays } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from '../components/ui/sonner';
 import { paymentsAPI, planInquiryAPI, publicAPI } from '../lib/api';
@@ -717,6 +717,18 @@ export default function Pricing() {
             <p className="text-lg text-gray-400 max-w-3xl mx-auto">
               Start free when you just need distribution. Move up when releases need more control. Choose Label or Enterprise when the work starts looking like a real roster operation.
             </p>
+            <div className="mx-auto mt-8 flex max-w-3xl flex-col items-center justify-between gap-4 rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 px-5 py-4 text-left sm:flex-row">
+              <div>
+                <p className="text-sm font-semibold text-white">Looking at the plans and need help choosing?</p>
+                <p className="mt-1 text-sm leading-6 text-[#c7ddff]">Schedule a quick plan call and we will help you choose the right fit.</p>
+              </div>
+              <a href="https://calendar.app.google/Da61rzKqDPgJPr3a6" target="_blank" rel="noreferrer" className="shrink-0">
+                <Button className="bg-white text-black hover:bg-white/90">
+                  <CalendarDays className="mr-2 h-4 w-4" />
+                  Schedule help
+                </Button>
+              </a>
+            </div>
           </motion.div>
         </div>
       </section>

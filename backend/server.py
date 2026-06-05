@@ -25977,7 +25977,6 @@ async def get_admin_toolost_sandbox_exports(request: Request):
     releases = await db.releases.find(
         {
             "toolost_sandbox_test": True,
-            "status": {"$in": ["pending", "approved", "rejected", "store_rejected"]},
         },
         {"_id": 0},
     ).sort([("updated_at", -1), ("created_at", -1)]).to_list(100)
@@ -26007,8 +26006,6 @@ async def export_admin_toolost_sandbox_release(release_id: str, request: Request
     release = await db.releases.find_one({"id": release_id, "toolost_sandbox_test": True}, {"_id": 0})
     if not release:
         raise HTTPException(status_code=404, detail="Sandbox release not found")
-    if (release.get("status") or "").strip().lower() not in {"pending", "approved"}:
-        raise HTTPException(status_code=400, detail="Only pending or approved sandbox releases can be exported to Too Lost")
 
     release = await reclaim_release_audio_links(release)
     payload = build_toolost_sandbox_release_payload(release)
