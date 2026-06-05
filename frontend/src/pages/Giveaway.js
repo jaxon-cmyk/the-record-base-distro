@@ -61,7 +61,7 @@ function clampPercent(value) {
 }
 
 export default function Giveaway() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const requestedCheckoutPlan = (searchParams.get('checkout_plan') || '').trim().toLowerCase();
@@ -164,6 +164,9 @@ export default function Giveaway() {
       }
       const { data } = await paymentsAPI.createCheckout(window.location.origin, planId, '', GIVEAWAY_CODE);
       if (!data?.url) throw new Error('Stripe checkout did not return a redirect URL.');
+      if (data.claimed || data.already_has_access || data.already_claimed) {
+        await refreshUser();
+      }
       trackGiveawayEvent('checkout_redirect', planId);
       window.location.href = data.url;
     } catch (err) {
@@ -174,7 +177,7 @@ export default function Giveaway() {
     } finally {
       setCheckoutPlan('');
     }
-  }, [loadStatus, navigate, trackGiveawayEvent, user]);
+  }, [loadStatus, navigate, refreshUser, trackGiveawayEvent, user]);
 
   useEffect(() => {
     if (autoCheckoutStartedRef.current || !user || !requestedCheckoutPlan) return;

@@ -479,6 +479,118 @@ async def get_current_giveaway_status() -> dict:
     return build_giveaway_status(giveaway_transactions, metrics)
 
 
+async def claim_giveaway_plan_for_user(user: dict, plan: str, origin_url: str) -> dict:
+    giveaway_plan = normalize_giveaway_plan(plan)
+    if not giveaway_plan:
+        raise HTTPException(status_code=400, detail="The giveaway code is only available for Musician, Musician Pro, and Label plans.")
+
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    current_subscription = await get_active_paid_subscription(user)
+    if current_subscription:
+        current_plan = (current_subscription.get("plan") or "").strip().lower()
+        current_rank = get_paid_plan_upgrade_rank(current_plan)
+        target_rank = get_paid_plan_upgrade_rank(giveaway_plan)
+        if current_rank >= target_rank >= 0:
+            return {
+                "url": f"{origin_url}/dashboard?giveaway=already-active&plan={quote_plus(current_plan or giveaway_plan)}",
+                "claimed": False,
+                "already_has_access": True,
+                "plan": current_plan or giveaway_plan,
+                "message": "Your account already has this giveaway access or better.",
+            }
+
+    existing_claim = await db.payment_transactions.find_one({
+        **build_user_id_match_query("user_id", user.get("_id")),
+        "purpose": "plan_subscription",
+        "campaign": "giveaway",
+        "payment_status": "paid",
+    }, {"_id": 0})
+    if existing_claim:
+        existing_plan = normalize_giveaway_plan(existing_claim.get("plan")) or giveaway_plan
+        return {
+            "url": f"{origin_url}/dashboard?giveaway=already-claimed&plan={quote_plus(existing_plan)}",
+            "claimed": False,
+            "already_claimed": True,
+            "plan": existing_plan,
+            "message": "Your account already claimed a giveaway plan.",
+        }
+
+    giveaway_status = await get_current_giveaway_status()
+    plan_status = (giveaway_status.get("plans") or {}).get(giveaway_plan) or {}
+    if int(plan_status.get("remaining") or 0) <= 0:
+        raise HTTPException(status_code=400, detail=f"All {get_plan_display_name(giveaway_plan)} giveaway spots have already been claimed.")
+
+    transaction_id = str(uuid.uuid4())
+    session_id = f"giveaway_{transaction_id}"
+    plan_config = get_paid_plan_config(giveaway_plan)
+    period_end = (now_dt + timedelta(days=PAID_SUBSCRIPTION_DAYS)).isoformat()
+
+    await db.payment_transactions.insert_one({
+        "id": transaction_id,
+        "session_id": session_id,
+        "user_id": user["_id"],
+        "user_email": user["email"],
+        "amount": 0,
+        "amount_total": 0,
+        "currency": "usd",
+        "plan": giveaway_plan,
+        "purpose": "plan_subscription",
+        "price_id": plan_config.get("price_id"),
+        "checkout_amount_cents": plan_config.get("amount_cents"),
+        "checkout_interval": plan_config.get("interval"),
+        "payment_status": "paid",
+        "subscription_status": "active",
+        "subscription_current_period_end": period_end,
+        "promo_code": GIVEAWAY_PROMO_CODE,
+        "campaign": "giveaway",
+        "giveaway_code": GIVEAWAY_PROMO_CODE,
+        "giveaway_plan": giveaway_plan,
+        "giveaway_redeemed_at": now,
+        "created_at": now,
+        "updated_at": now,
+    })
+
+    await db.users.update_one(
+        {"_id": resolve_user_record_id(user["_id"])},
+        {"$set": {
+            **get_paid_subscription_activation_update(giveaway_plan, now, "active"),
+            "subscription_current_period_end": period_end,
+            "subscription_session_id": session_id,
+            "subscription_id": None,
+            "signup_intent_source": "giveaway",
+            "signup_intent_plan": giveaway_plan,
+            "signup_intent_promo_code": GIVEAWAY_PROMO_CODE,
+        }},
+    )
+
+    await db.giveaway_metrics.update_one(
+        {"code": GIVEAWAY_PROMO_CODE},
+        {
+            "$set": {
+                "code": GIVEAWAY_PROMO_CODE,
+                "updated_at": now,
+            },
+            "$setOnInsert": {
+                "created_at": now,
+            },
+            "$inc": {
+                "redemption_count": 1,
+                f"plans.{giveaway_plan}.redemption_count": 1,
+            },
+        },
+        upsert=True,
+    )
+
+    return {
+        "url": f"{origin_url}/dashboard?giveaway=claimed&plan={quote_plus(giveaway_plan)}",
+        "session_id": session_id,
+        "claimed": True,
+        "plan": giveaway_plan,
+        "message": "Giveaway plan claimed.",
+    }
+
+
 def get_plan_artist_limit(plan: Optional[str]) -> Optional[int]:
     return get_plan_catalog_entry(plan).get("artist_limit")
 
@@ -23531,6 +23643,8 @@ async def create_checkout(request: Request):
         raise HTTPException(status_code=400, detail="This plan is no longer available for new checkout")
     if requested_giveaway_checkout and plan not in GIVEAWAY_PLAN_LIMITS:
         raise HTTPException(status_code=400, detail="The giveaway code is only available for Musician, Musician Pro, and Label plans.")
+    if requested_giveaway_checkout:
+        return await claim_giveaway_plan_for_user(user, plan, origin_url)
     plan_config = get_paid_plan_config(plan)
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe not configured")
@@ -41861,6 +41975,46 @@ async def admin_store_review_claim(claim_id: str, payload: StoreClaimReviewUpdat
     return {"message": f"Claim {status}", "claim": serialize_store_claim(updated or {**claim, **update_fields})}
 
 
+@api_router.get("/public/store/releases")
+async def public_store_releases(q: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500)):
+    query: dict = {}
+    search = (q or "").strip()
+    if search:
+        query["$or"] = [
+            {"title": {"$regex": search, "$options": "i"}},
+            {"artist_name": {"$regex": search, "$options": "i"}},
+            {"label_name": {"$regex": search, "$options": "i"}},
+        ]
+    releases = await db.store_releases.find(query, {"_id": 0}).sort("synced_at", -1).to_list(limit)
+    return {
+        "summary": {
+            "total": len(releases),
+            "plays": sum(int(float(item.get("play_count") or 0) or 0) for item in releases),
+            "listeners": sum(int(float(item.get("monthly_listener_count") or 0) or 0) for item in releases),
+        },
+        "releases": [serialize_store_release(item) for item in releases],
+    }
+
+
+@api_router.get("/public/store/releases/{store_release_id}")
+async def public_store_release_detail(store_release_id: str):
+    store_release = await db.store_releases.find_one(
+        {"$or": [{"id": store_release_id}, {"release_id": store_release_id}]},
+        {"_id": 0},
+    )
+    if not store_release:
+        raise HTTPException(status_code=404, detail="Store release not found")
+    tracks = await db.store_tracks.find({"store_release_id": store_release.get("id")}, {"_id": 0}).sort("track_number", 1).to_list(200)
+    artist = None
+    if store_release.get("artist_id"):
+        artist = await db.artist_profiles.find_one({"id": store_release.get("artist_id")}, {"_id": 0})
+    return serialize_store_release({
+        **store_release,
+        "tracks": tracks,
+        "artist": serialize_artist_profile(artist) if artist else None,
+    })
+
+
 @api_router.get("/store/instant-claim/dashboard")
 async def get_instant_claim_dashboard(request: Request):
     user = await get_current_user(request)
@@ -41942,9 +42096,7 @@ async def create_store_claim(payload: StoreClaimCreate, request: Request):
     return {"message": "Claim submitted", "claim": serialize_store_claim(claim_doc)}
 
 
-@api_router.post("/store/tracks/{track_id}/stream-event")
-async def create_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request):
-    user = await get_current_user(request)
+async def record_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request, user: Optional[dict] = None) -> dict:
     track = await db.store_tracks.find_one({"id": track_id}, {"_id": 0})
     if not track:
         raise HTTPException(status_code=404, detail="Store track not found")
@@ -41954,7 +42106,7 @@ async def create_store_stream_event(track_id: str, payload: StoreStreamEventCrea
 
     played_seconds = max(0.0, float(payload.played_seconds or 0))
     counted = bool(payload.completed or played_seconds >= 30)
-    listener_seed = str(user.get("_id") or payload.listener_id or payload.session_id or get_request_client_host(request)).strip()
+    listener_seed = str((user or {}).get("_id") or payload.listener_id or payload.session_id or get_request_client_host(request)).strip()
     listener_key = hashlib.sha256(f"trb-store:{listener_seed}".encode("utf-8")).hexdigest()
     now_dt = datetime.now(timezone.utc)
     now = now_dt.isoformat()
@@ -41975,7 +42127,7 @@ async def create_store_stream_event(track_id: str, payload: StoreStreamEventCrea
         "release_id": track.get("release_id"),
         "artist_id": store_release.get("artist_id"),
         "listener_key": listener_key,
-        "listener_user_id": str(user.get("_id") or ""),
+        "listener_user_id": str((user or {}).get("_id") or ""),
         "played_seconds": played_seconds,
         "completed": bool(payload.completed),
         "counted": counted,
@@ -41994,6 +42146,17 @@ async def create_store_stream_event(track_id: str, payload: StoreStreamEventCrea
             await refresh_trb_artist_verification(store_release.get("artist_id"), actor=user)
     event_doc.pop("_id", None)
     return {"message": "Stream event recorded", "counted": counted, "event": serialize_store_release(event_doc)}
+
+
+@api_router.post("/store/tracks/{track_id}/stream-event")
+async def create_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request):
+    user = await get_current_user(request)
+    return await record_store_stream_event(track_id, payload, request, user=user)
+
+
+@api_router.post("/public/store/tracks/{track_id}/stream-event")
+async def create_public_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request):
+    return await record_store_stream_event(track_id, payload, request, user=None)
 
 
 @api_router.post("/dummy-store/deliveries/{delivery_id}/reviewing")

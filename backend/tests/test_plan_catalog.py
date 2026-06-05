@@ -49,13 +49,32 @@ class FakeGiveawayPaymentTransactions(FakePaymentTransactions):
         super().__init__()
         self.docs = list(docs or [])
 
+    async def find_one(self, *_args, **_kwargs):
+        return None
+
     def find(self, *_args, **_kwargs):
         return FakeCursor(self.docs)
 
 
 class FakeGiveawayMetrics:
+    def __init__(self):
+        self.updated = []
+
     async def find_one(self, *_args, **_kwargs):
         return None
+
+    async def update_one(self, query, update, **kwargs):
+        self.updated.append((query, update, kwargs))
+        return SimpleNamespace(matched_count=1, modified_count=1)
+
+
+class FakeUsers:
+    def __init__(self):
+        self.updated = []
+
+    async def update_one(self, query, update):
+        self.updated.append((query, update))
+        return SimpleNamespace(matched_count=1, modified_count=1)
 
 
 class FakeCheckoutRequest:
@@ -199,9 +218,10 @@ def test_api_portal_checkout_uses_new_price_and_legacy_checkout_is_hidden(monkey
     assert exc_info.value.status_code == 400
 
 
-def test_giveaway_checkout_uses_configured_price_and_requires_active_promo(monkeypatch):
-    captured = {}
+def test_giveaway_checkout_claims_access_without_stripe(monkeypatch):
     transactions = FakeGiveawayPaymentTransactions()
+    metrics = FakeGiveawayMetrics()
+    users = FakeUsers()
 
     async def fake_current_user(_request):
         return {"_id": "user-1", "role": "artist", "email": "artist@example.com", "plan": "artist"}
@@ -209,23 +229,18 @@ def test_giveaway_checkout_uses_configured_price_and_requires_active_promo(monke
     async def fake_active_paid_subscription(_user):
         return None
 
-    async def fake_resolve_promo(code):
-        assert code == "GIVEAWAY"
-        return "promo_giveaway"
-
     def fake_create(**kwargs):
-        captured.update(kwargs)
-        return SimpleNamespace(id="cs_giveaway", url="https://checkout.stripe.test/session")
+        raise AssertionError("Giveaway checkout should not create a Stripe session")
 
-    monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "")
     monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create)
     monkeypatch.setattr(server, "get_current_user", fake_current_user)
     monkeypatch.setattr(server, "get_active_paid_subscription", fake_active_paid_subscription)
-    monkeypatch.setattr(server, "resolve_stripe_promotion_code_id", fake_resolve_promo)
     monkeypatch.setattr(server, "db", SimpleNamespace(
         affiliate_pages=FakeAffiliatePages(),
-        giveaway_metrics=FakeGiveawayMetrics(),
+        giveaway_metrics=metrics,
         payment_transactions=transactions,
+        users=users,
     ))
 
     result = asyncio.run(server.create_checkout(FakeCheckoutRequest({
@@ -234,9 +249,13 @@ def test_giveaway_checkout_uses_configured_price_and_requires_active_promo(monke
         "promo_code": "GIVEAWAY",
     })))
 
-    assert result["session_id"] == "cs_giveaway"
-    assert captured["line_items"][0]["price"] == server.get_paid_plan_config("musician")["price_id"]
-    assert captured["discounts"] == [{"promotion_code": "promo_giveaway"}]
-    assert captured["metadata"]["campaign"] == "giveaway"
-    assert captured["metadata"]["checkout_amount_cents"] == "999"
+    assert result["claimed"] is True
+    assert result["plan"] == "musician"
+    assert result["session_id"].startswith("giveaway_")
+    assert result["url"] == "https://therecordbase.com/dashboard?giveaway=claimed&plan=musician"
     assert transactions.inserted[0]["campaign"] == "giveaway"
+    assert transactions.inserted[0]["payment_status"] == "paid"
+    assert transactions.inserted[0]["amount_total"] == 0
+    assert users.updated[0][1]["$set"]["active_paid_plan"] == "musician"
+    assert users.updated[0][1]["$set"]["has_paid_subscription"] is True
+    assert metrics.updated[0][1]["$inc"]["plans.musician.redemption_count"] == 1

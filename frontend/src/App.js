@@ -46,6 +46,7 @@ import Maintenance from "./pages/Maintenance";
 import ProductSuite from "./pages/ProductSuite";
 import Roadmap from "./pages/Roadmap";
 import Stores from "./pages/Stores";
+import PublicStore from "./pages/PublicStore";
 import ApiDocs from "./pages/ApiDocs";
 import Developer from "./pages/Developer";
 import Mfeb from "./pages/Mafa";
@@ -254,7 +255,7 @@ function HomeRoute() {
   if (isPortalHost) return <Navigate to="/overview" replace />;
   if (isSupportHost) return <Navigate to="/support" replace />;
   if (isStatusHost) return <Navigate to="/status" replace />;
-  if (isStoreHost) return <Navigate to="/stores" replace />;
+  if (isStoreHost) return <Navigate to="/store" replace />;
   return <Home />;
 }
 
@@ -264,11 +265,7 @@ function StoreRoute() {
     window.location.hostname.toLowerCase().startsWith('store.');
 
   if (isStoreHost) {
-    return (
-      <AdminRoute requiredRoles={adminPanelRoles.dummyStore}>
-        <DummyStoreDashboard />
-      </AdminRoute>
-    );
+    return <PublicStore />;
   }
 
   return <Stores />;
@@ -308,7 +305,7 @@ function HostGate({ children }) {
       location.pathname === '/';
 
     if (!allowed) {
-      return <Navigate to="/stores" replace />;
+      return <Navigate to="/store" replace />;
     }
   }
 
@@ -458,7 +455,7 @@ function App() {
           <Route path="/product-suite" element={<ProductSuite />} />
           <Route path="/roadmap" element={<Roadmap />} />
           <Route path="/stores" element={<StoreRoute />} />
-          <Route path="/store" element={<Navigate to="/stores" replace />} />
+          <Route path="/store" element={<PublicStore />} />
           <Route path="/api-docs" element={<ApiDocs />} />
           <Route path="/developer" element={<Developer />} />
           <Route path="/developers" element={<Developer />} />
