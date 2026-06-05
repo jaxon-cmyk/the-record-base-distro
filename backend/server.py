@@ -15313,6 +15313,43 @@ def verify_didit_webhook_signature(payload: dict, raw_body: bytes, headers: dict
     return timing_safe_hex_equals(didit_hmac(simple_message, DIDIT_WEBHOOK_SECRET), signature_simple)
 
 
+def hash_signup_attempt_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def serialize_signup_attempt_kyc_payload(attempt: dict) -> dict:
+    status = (attempt.get("signup_kyc_status") or "pending").strip().lower()
+    return {
+        "required": status != "approved",
+        "status": status,
+        "provider": "didit",
+        "attempt_id": str(attempt.get("_id") or ""),
+        "session_id": attempt.get("signup_kyc_session_id"),
+        "session_url": attempt.get("signup_kyc_session_url"),
+        "verified_at": attempt.get("signup_kyc_verified_at"),
+        "last_checked_at": attempt.get("signup_kyc_last_checked_at"),
+        "min_age": int(attempt.get("signup_kyc_min_age") or DIDIT_SIGNUP_MIN_AGE),
+    }
+
+
+async def load_signup_attempt(attempt_id: str, attempt_token: str) -> dict:
+    if not ObjectId.is_valid(attempt_id):
+        raise HTTPException(status_code=404, detail="Signup verification attempt not found")
+    attempt = await db.signup_kyc_attempts.find_one({"_id": ObjectId(attempt_id)})
+    if not attempt:
+        raise HTTPException(status_code=404, detail="Signup verification attempt not found")
+    if attempt.get("attempt_token_hash") != hash_signup_attempt_token(attempt_token):
+        raise HTTPException(status_code=403, detail="Signup verification token is invalid")
+    expires_at = attempt.get("expires_at")
+    if expires_at:
+        try:
+            if datetime.fromisoformat(expires_at) < utc_now():
+                raise HTTPException(status_code=410, detail="Signup verification attempt expired")
+        except ValueError:
+            pass
+    return attempt
+
+
 async def retrieve_didit_session(session_id: str) -> Optional[dict]:
     if not session_id:
         return None
@@ -15329,6 +15366,93 @@ async def retrieve_didit_session(session_id: str) -> Optional[dict]:
     except Exception as exc:
         logger.warning("Failed to retrieve Didit session %s: %s", session_id, exc)
         return None
+
+
+async def create_didit_signup_attempt_session(attempt: dict) -> dict:
+    attempt_id = str(attempt.get("_id") or "")
+    if not attempt_id:
+        raise HTTPException(status_code=400, detail="Signup attempt id is required")
+    payload = {
+        "workflow_id": DIDIT_SIGNUP_WORKFLOW_ID,
+        "vendor_data": f"signup_attempt:{attempt_id}",
+        "callback": f"{FRONTEND_URL}/signup/verify",
+        "callback_method": "both",
+        "metadata": {
+            "purpose": "signup_age_gate",
+            "source": "therecordbase",
+            "min_age": DIDIT_SIGNUP_MIN_AGE,
+            "signup_attempt_id": attempt_id,
+            "user_email": attempt.get("email"),
+        },
+        "language": "en",
+        "contact_details": {
+            "email": attempt.get("email"),
+            "send_notification_emails": False,
+            "email_lang": "en",
+        },
+    }
+    response = await asyncio.to_thread(
+        requests.post,
+        f"{DIDIT_BASE_URL}/session/",
+        headers=didit_headers(),
+        json=payload,
+        timeout=15,
+    )
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        logger.error("Didit signup attempt session failed: %s %s", response.status_code, response.text[:500])
+        raise HTTPException(status_code=502, detail="Age verification could not be started") from exc
+    return response.json()
+
+
+async def apply_didit_signup_attempt_status(attempt: dict, payload: dict, decision: Optional[dict] = None) -> dict:
+    status = normalize_didit_status((decision or {}).get("status") or payload.get("status"))
+    session_id = payload.get("session_id") or (decision or {}).get("session_id") or attempt.get("signup_kyc_session_id")
+    now = utc_now().isoformat()
+    update = {
+        "signup_kyc_status": status,
+        "signup_kyc_last_checked_at": now,
+        "updated_at": now,
+    }
+    if session_id:
+        update["signup_kyc_session_id"] = session_id
+    if status == "approved":
+        update.update({
+            "signup_kyc_verified": True,
+            "signup_kyc_verified_at": now,
+        })
+    elif status in {"declined", "abandoned", "expired"}:
+        update["signup_kyc_verified"] = False
+
+    await db.signup_kyc_attempts.update_one(
+        {"_id": attempt["_id"]},
+        {
+            "$set": {
+                **update,
+                "last_payload": _json_safe_value(payload),
+                "last_decision": _json_safe_value(decision) if decision else None,
+            }
+        },
+    )
+    await db.kyc_sessions.update_one(
+        {"didit_session_id": session_id},
+        {
+            "$set": {
+                "signup_attempt_id": str(attempt.get("_id") or ""),
+                "provider": "didit",
+                "purpose": "signup_age_gate",
+                "status": status,
+                "workflow_id": payload.get("workflow_id") or (decision or {}).get("workflow_id") or attempt.get("signup_kyc_workflow_id"),
+                "last_payload": _json_safe_value(payload),
+                "last_decision": _json_safe_value(decision) if decision else None,
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    return {**attempt, **update}
 
 
 async def create_didit_signup_session(user: dict) -> Optional[dict]:
@@ -18564,6 +18688,12 @@ class UserRegister(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
+
+class SignupAgeCheckRequest(BaseModel):
+    attempt_id: str
+    attempt_token: str
+
 
 class MobileRefreshRequest(BaseModel):
     refresh_token: Optional[str] = None
@@ -23453,12 +23583,50 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     if DIDIT_SIGNUP_KYC_ACTIVE:
-        user_doc.update({
-            "signup_kyc_required": True,
+        attempt_token = secrets.token_urlsafe(32)
+        now = utc_now().isoformat()
+        attempt_doc = {
+            "email": email,
+            "name": user_data.name,
+            "user_doc": user_doc,
+            "attempt_token_hash": hash_signup_attempt_token(attempt_token),
             "signup_kyc_provider": "didit",
             "signup_kyc_status": "pending",
             "signup_kyc_min_age": DIDIT_SIGNUP_MIN_AGE,
-        })
+            "signup_kyc_required": True,
+            "legal_consent": {
+                "accepted_terms": user_data.agreement_version or CURRENT_AGREEMENT_TERMS_KEY,
+                "guardian_name": guardian_name,
+                "dob": user_data.dob,
+            },
+            "created_at": now,
+            "updated_at": now,
+            "expires_at": (utc_now() + timedelta(hours=24)).isoformat(),
+        }
+        attempt_result = await db.signup_kyc_attempts.insert_one(attempt_doc)
+        attempt_doc["_id"] = attempt_result.inserted_id
+        session = await create_didit_signup_attempt_session(attempt_doc)
+        status = normalize_didit_status(session.get("status") or "not_started")
+        update = {
+            "signup_kyc_status": status,
+            "signup_kyc_workflow_id": session.get("workflow_id") or DIDIT_SIGNUP_WORKFLOW_ID,
+            "signup_kyc_session_id": session.get("session_id"),
+            "signup_kyc_session_url": session.get("url"),
+            "signup_kyc_session_number": session.get("session_number"),
+            "signup_kyc_started_at": now,
+            "signup_kyc_last_checked_at": now,
+            "updated_at": now,
+        }
+        await db.signup_kyc_attempts.update_one({"_id": attempt_result.inserted_id}, {"$set": update})
+        attempt_doc.update(update)
+        return {
+            "signup_kyc_required": True,
+            "signup_kyc_status": status,
+            "signup_kyc_url": session.get("url"),
+            "signup_kyc": serialize_signup_attempt_kyc_payload(attempt_doc),
+            "signup_attempt_id": str(attempt_result.inserted_id),
+            "signup_attempt_token": attempt_token,
+        }
     result = await db.users.insert_one(user_doc)
     user_id = str(result.inserted_id)
     user_doc["_id"] = user_id
@@ -23514,6 +23682,139 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "signup_kyc_required": user_signup_kyc_required(user_doc),
         "signup_kyc_status": user_signup_kyc_status(user_doc),
         "signup_kyc_url": signup_kyc_session.get("url") if signup_kyc_session else None,
+    }
+
+
+@api_router.post("/auth/register/age-check-status")
+async def register_age_check_status(payload: SignupAgeCheckRequest):
+    attempt = await load_signup_attempt(payload.attempt_id, payload.attempt_token)
+    if (
+        attempt.get("signup_kyc_session_id")
+        and (attempt.get("signup_kyc_status") or "pending").strip().lower() not in {"approved", "declined", "abandoned", "expired"}
+    ):
+        decision = await retrieve_didit_session(attempt.get("signup_kyc_session_id"))
+        if decision and decision.get("status"):
+            attempt = await apply_didit_signup_attempt_status(attempt, {
+                "session_id": attempt.get("signup_kyc_session_id"),
+                "status": decision.get("status"),
+                "workflow_id": decision.get("workflow_id") or attempt.get("signup_kyc_workflow_id"),
+                "vendor_data": f"signup_attempt:{payload.attempt_id}",
+            }, decision)
+    return {"signup_kyc": serialize_signup_attempt_kyc_payload(attempt)}
+
+
+@api_router.post("/auth/register/complete-age-check")
+async def complete_register_age_check(payload: SignupAgeCheckRequest, response: Response, request: Request):
+    attempt = await load_signup_attempt(payload.attempt_id, payload.attempt_token)
+    if attempt.get("completed_user_id"):
+        existing_user = await db.users.find_one({"_id": resolve_user_record_id(attempt["completed_user_id"])})
+        if not existing_user:
+            raise HTTPException(status_code=409, detail="Signup attempt was already completed")
+        access_token, refresh_token = await issue_auth_tokens(existing_user["_id"], existing_user["email"])
+        set_auth_cookies(response, access_token, refresh_token)
+        existing_user["_id"] = str(existing_user["_id"])
+        return await serialize_auth_user(existing_user)
+
+    if (
+        attempt.get("signup_kyc_session_id")
+        and (attempt.get("signup_kyc_status") or "pending").strip().lower() != "approved"
+    ):
+        decision = await retrieve_didit_session(attempt.get("signup_kyc_session_id"))
+        if decision and decision.get("status"):
+            attempt = await apply_didit_signup_attempt_status(attempt, {
+                "session_id": attempt.get("signup_kyc_session_id"),
+                "status": decision.get("status"),
+                "workflow_id": decision.get("workflow_id") or attempt.get("signup_kyc_workflow_id"),
+                "vendor_data": f"signup_attempt:{payload.attempt_id}",
+            }, decision)
+
+    if (attempt.get("signup_kyc_status") or "").strip().lower() != "approved":
+        raise HTTPException(status_code=409, detail={
+            "code": "signup_kyc_not_approved",
+            "signup_kyc": serialize_signup_attempt_kyc_payload(attempt),
+        })
+
+    user_doc = dict(attempt.get("user_doc") or {})
+    email = (user_doc.get("email") or attempt.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="Signup attempt is missing an email")
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    now = utc_now().isoformat()
+    user_doc.update({
+        "email": email,
+        "signup_kyc_required": False,
+        "signup_kyc_provider": "didit",
+        "signup_kyc_status": "approved",
+        "signup_kyc_verified": True,
+        "signup_kyc_verified_at": now,
+        "signup_kyc_min_age": DIDIT_SIGNUP_MIN_AGE,
+        "signup_kyc_workflow_id": attempt.get("signup_kyc_workflow_id"),
+        "signup_kyc_session_id": attempt.get("signup_kyc_session_id"),
+        "age_verified": True,
+        "age_verified_method": "didit_signup_workflow",
+        "age_verified_at": now,
+        "created_at": user_doc.get("created_at") or now,
+        "updated_at": now,
+    })
+    result = await db.users.insert_one(user_doc)
+    user_id = str(result.inserted_id)
+    await db.signup_kyc_attempts.update_one(
+        {"_id": attempt["_id"]},
+        {"$set": {"completed_user_id": user_id, "completed_at": now, "updated_at": now}},
+    )
+    if attempt.get("signup_kyc_session_id"):
+        await db.kyc_sessions.update_one(
+            {"didit_session_id": attempt.get("signup_kyc_session_id")},
+            {"$set": {"user_id": user_id, "completed_at": now, "updated_at": now}},
+        )
+
+    access_token, refresh_token = await issue_auth_tokens(user_id, email)
+    set_auth_cookies(response, access_token, refresh_token)
+
+    legal_consent = attempt.get("legal_consent") or {}
+    await log_legal_consent(
+        user_id=user_id,
+        email=email,
+        request=request,
+        accepted_terms=legal_consent.get("accepted_terms") or CURRENT_AGREEMENT_TERMS_KEY,
+        guardian_name=legal_consent.get("guardian_name"),
+        dob=legal_consent.get("dob"),
+    )
+
+    user_doc["_id"] = user_id
+    return {
+        "id": user_id,
+        "email": email,
+        "name": user_doc.get("name"),
+        "role": user_doc.get("role"),
+        "power_level": user_doc.get("power_level"),
+        "seat_title": user_doc.get("seat_title"),
+        "seat_department": user_doc.get("seat_department"),
+        "seat_status": user_doc.get("seat_status"),
+        "onboarding_complete": False,
+        "team_access_enabled": False,
+        "enterprise_portal_enabled": False,
+        "enterprise_access_enabled": False,
+        "enterprise_partner": False,
+        "team_seat_limit": None,
+        "seat_limit": None,
+        "max_team_seats": None,
+        "compliance_status": "PENDING",
+        "agreement_version_accepted": CURRENT_AGREEMENT_VERSION,
+        "w9_uploaded": False,
+        "w9_verified": False,
+        "created_at": user_doc.get("created_at"),
+        "has_paid_subscription": False,
+        "active_paid_plan": None,
+        "signup_intent_source": user_doc.get("signup_intent_source"),
+        "signup_intent_plan": user_doc.get("signup_intent_plan"),
+        "signup_intent_promo_code": user_doc.get("signup_intent_promo_code"),
+        "signup_kyc": serialize_signup_kyc_payload(user_doc),
+        "signup_kyc_required": False,
+        "signup_kyc_status": "approved",
     }
 
 @api_router.post("/auth/login")
@@ -23804,6 +24105,18 @@ async def didit_webhook(request: Request):
 
     session_id = str(payload.get("session_id") or "").strip()
     vendor_data = str(payload.get("vendor_data") or "").strip()
+    if vendor_data.startswith("signup_attempt:"):
+        attempt_id = vendor_data.split(":", 1)[1]
+        attempt = None
+        if ObjectId.is_valid(attempt_id):
+            attempt = await db.signup_kyc_attempts.find_one({"_id": ObjectId(attempt_id)})
+        if attempt:
+            decision = None
+            if payload.get("webhook_type") in {"status.updated", "data.updated"} and session_id:
+                decision = await retrieve_didit_session(session_id)
+            await apply_didit_signup_attempt_status(attempt, payload, decision)
+        return {"ok": True}
+
     user = None
     if vendor_data and ObjectId.is_valid(vendor_data):
         user = await db.users.find_one({"_id": ObjectId(vendor_data)})
@@ -41493,6 +41806,75 @@ async def initiate_user_manual_review(user_id: str, payload: AdminManualReviewRe
     )
 
     return {"message": "Manual review started", "email_sent": email_sent}
+
+
+@api_router.post("/admin/users/{user_id}/force-age-check")
+async def force_user_age_check(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    if not DIDIT_SIGNUP_KYC_ACTIVE:
+        raise HTTPException(status_code=503, detail="Didit signup age verification is not configured")
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    require_owner_for_internal_account_action(admin, target.get("role"), "force age verification for")
+
+    now = utc_now().isoformat()
+    target_for_session = {**target, "_id": str(target["_id"])}
+    session = await create_didit_signup_session(target_for_session)
+    status = normalize_didit_status(session.get("status") or "not_started")
+    update = {
+        "signup_kyc_required": True,
+        "signup_kyc_provider": "didit",
+        "signup_kyc_status": status,
+        "signup_kyc_verified": False,
+        "signup_kyc_min_age": DIDIT_SIGNUP_MIN_AGE,
+        "signup_kyc_workflow_id": session.get("workflow_id") or DIDIT_SIGNUP_WORKFLOW_ID,
+        "signup_kyc_session_id": session.get("session_id"),
+        "signup_kyc_session_url": session.get("url"),
+        "signup_kyc_session_number": session.get("session_number"),
+        "signup_kyc_started_at": now,
+        "signup_kyc_last_checked_at": now,
+        "age_verified": False,
+        "age_verification_forced_at": now,
+        "age_verification_forced_by": str(admin.get("_id") or ""),
+        "updated_at": now,
+    }
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update})
+    await db.kyc_sessions.update_one(
+        {"didit_session_id": session.get("session_id")},
+        {
+            "$set": {
+                "user_id": user_id,
+                "provider": "didit",
+                "purpose": "admin_forced_age_check",
+                "workflow_id": update["signup_kyc_workflow_id"],
+                "status": status,
+                "session_url": session.get("url"),
+                "forced_by": str(admin.get("_id") or ""),
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    await log_audit_event(
+        actor_user=admin,
+        action="age_verification_forced",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note="Forced user to complete Didit age verification",
+        department="Compliance",
+        occurred_at=utc_now(),
+    )
+    return {
+        "message": "Age verification required",
+        "signup_kyc": serialize_signup_kyc_payload({**target_for_session, **update}),
+        "url": session.get("url"),
+    }
 
 
 @api_router.post("/admin/users/{user_id}/manual-review/clear")

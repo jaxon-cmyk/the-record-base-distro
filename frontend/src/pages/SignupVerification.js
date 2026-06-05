@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { Loader2, Music, ShieldCheck, AlertTriangle, ExternalLink } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { useAuth } from '../contexts/AuthContext';
-import { paymentsAPI, signupKycAPI } from '../lib/api';
+import { authAPI, paymentsAPI, signupKycAPI } from '../lib/api';
 
 const SIGNUP_POST_KYC_NEXT_PATH_KEY = 'trb_signup_post_kyc_next_path';
+const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
 
 function readNextPath() {
   try {
@@ -23,8 +24,22 @@ function hasStoredNextPath() {
   }
 }
 
+function readAttempt() {
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(SIGNUP_KYC_ATTEMPT_KEY) || '{}');
+    if (!parsed?.attempt_id || !parsed?.attempt_token) return null;
+    return {
+      attempt_id: parsed.attempt_id,
+      attempt_token: parsed.attempt_token,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function SignupVerification() {
   const { user, refreshUser, logout } = useAuth();
+  const [attempt] = useState(() => readAttempt());
   const [status, setStatus] = useState(user?.signup_kyc?.status || user?.signup_kyc_status || 'pending');
   const [sessionUrl, setSessionUrl] = useState(user?.signup_kyc?.session_url || '');
   const [loading, setLoading] = useState(true);
@@ -36,11 +51,15 @@ export default function SignupVerification() {
     setContinuing(true);
     setError('');
     try {
+      if (attempt) {
+        await authAPI.completeRegisterAgeCheck(attempt);
+      }
       await refreshUser();
       const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
       if (!data?.url) throw new Error('Card check did not return a redirect URL.');
       try {
         window.sessionStorage.removeItem(SIGNUP_POST_KYC_NEXT_PATH_KEY);
+        window.sessionStorage.removeItem(SIGNUP_KYC_ATTEMPT_KEY);
       } catch {
         // Non-critical.
       }
@@ -49,11 +68,13 @@ export default function SignupVerification() {
       setError(err.response?.data?.detail || err.message || 'Unable to continue right now.');
       setContinuing(false);
     }
-  }, [nextPath, refreshUser]);
+  }, [attempt, nextPath, refreshUser]);
 
   const loadStatus = useCallback(async () => {
     try {
-      const { data } = await signupKycAPI.status();
+      const { data } = attempt
+        ? await authAPI.registerAgeCheckStatus(attempt)
+        : await signupKycAPI.status();
       const next = data?.signup_kyc || {};
       setStatus(next.status || 'pending');
       setSessionUrl(next.session_url || '');
@@ -67,7 +88,7 @@ export default function SignupVerification() {
     } finally {
       setLoading(false);
     }
-  }, [continueAfterApproval, user?.onboarding_complete]);
+  }, [attempt, continueAfterApproval, user?.onboarding_complete]);
 
   useEffect(() => {
     loadStatus();
@@ -77,6 +98,14 @@ export default function SignupVerification() {
 
   const startOrContinue = async () => {
     setError('');
+    if (attempt) {
+      if (sessionUrl) {
+        window.location.href = sessionUrl;
+        return;
+      }
+      setError('Verification link is unavailable. Please start signup again.');
+      return;
+    }
     try {
       const { data } = await signupKycAPI.start();
       const url = data?.url || data?.signup_kyc?.session_url || sessionUrl;
@@ -88,6 +117,7 @@ export default function SignupVerification() {
   };
 
   const declined = ['declined', 'expired', 'abandoned'].includes(status);
+  const missingAttempt = !attempt && !user;
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -110,6 +140,12 @@ export default function SignupVerification() {
             The Record Base is available to artists 13 and older. New accounts complete a quick age check before onboarding.
           </p>
 
+          {missingAttempt && (
+            <div className="mt-4 rounded-md border border-yellow-500/40 bg-yellow-500/10 p-3 text-sm text-yellow-100">
+              This browser does not have an active signup verification. Start signup again to create a fresh verification link.
+            </div>
+          )}
+
           <div className="mt-6 rounded-md border border-white/10 bg-black/30 px-4 py-3">
             <p className="text-xs uppercase tracking-wide text-gray-500">Status</p>
             <p className="mt-1 text-sm font-medium capitalize text-white">{String(status || 'pending').replace(/_/g, ' ')}</p>
@@ -128,9 +164,9 @@ export default function SignupVerification() {
                 Continue
               </Button>
             ) : (
-              <Button onClick={startOrContinue} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              <Button onClick={missingAttempt ? () => window.location.assign('/signup') : startOrContinue} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ExternalLink className="mr-2 h-4 w-4" />}
-                {sessionUrl ? 'Continue verification' : 'Start verification'}
+                {missingAttempt ? 'Return to signup' : sessionUrl ? 'Continue verification' : 'Start verification'}
               </Button>
             )}
             <Button type="button" variant="outline" onClick={logout} className="border-white/10 bg-transparent text-white hover:bg-white/5">

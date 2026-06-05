@@ -157,8 +157,10 @@ export function AuthProvider({ children }) {
         ? payloadOrEmail
         : { email: payloadOrEmail, password, name };
       const { data } = await axios.post(`${API}/auth/register`, payload, { withCredentials: true });
-      setUser(data);
-      cacheUser(data);
+      if (!data?.signup_kyc_required || data?.id) {
+        setUser(data);
+        cacheUser(data);
+      }
       return data;
     } catch (e) {
       const msg = formatApiErrorDetail(e.response?.data?.detail);

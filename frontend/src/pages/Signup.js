@@ -18,6 +18,7 @@ const GIVEAWAY_SIGNUP_INTENT_KEY = 'trb_giveaway_signup_intent';
 const GIVEAWAY_CODE = 'GIVEAWAY';
 const GIVEAWAY_INTENT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const SIGNUP_POST_KYC_NEXT_PATH_KEY = 'trb_signup_post_kyc_next_path';
+const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
 
 function readStoredGiveawayIntent() {
   try {
@@ -167,6 +168,10 @@ export default function Signup() {
       if (registeredUser?.signup_kyc_required && signupKycUrl) {
         try {
           window.sessionStorage.setItem(SIGNUP_POST_KYC_NEXT_PATH_KEY, nextPath);
+          window.sessionStorage.setItem(SIGNUP_KYC_ATTEMPT_KEY, JSON.stringify({
+            attempt_id: registeredUser.signup_attempt_id || registeredUser.signup_kyc?.attempt_id,
+            attempt_token: registeredUser.signup_attempt_token,
+          }));
         } catch {
           // The verification page falls back to onboarding.
         }

@@ -141,6 +141,8 @@ export default api;
 export const authAPI = {
   login: (data) => api.post('/auth/login', data),
   register: (data) => api.post('/auth/register', data),
+  registerAgeCheckStatus: (data) => api.post('/auth/register/age-check-status', data),
+  completeRegisterAgeCheck: (data) => api.post('/auth/register/complete-age-check', data),
   logout: () => api.post('/auth/logout'),
   me: () => api.get('/auth/me'),
   updateProfile: (data) => api.patch('/auth/profile', data),
@@ -963,6 +965,7 @@ export const adminAPI = {
   banUser: (id, data) => api.post(`/admin/users/${id}/ban`, data),
   initiateManualReview: (id, data) => api.post(`/admin/users/${id}/manual-review`, data),
   clearManualReview: (id) => api.post(`/admin/users/${id}/manual-review/clear`),
+  forceAgeCheck: (id) => api.post(`/admin/users/${id}/force-age-check`),
   unbanUser: (id) => api.post(`/admin/users/${id}/unban`),
   deleteUser: (id, data = {}) => api.delete(`/admin/users/${id}`, { data }),
   getLyrics: (status) => api.get('/admin/lyrics', { params: { status } }),

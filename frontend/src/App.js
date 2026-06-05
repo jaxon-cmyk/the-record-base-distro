@@ -441,11 +441,7 @@ function App() {
           <Route path="/metadata-health-check" element={<MusicNoteBadge />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
-          <Route path="/signup/verify" element={
-            <ProtectedRoute>
-              <SignupVerification />
-            </ProtectedRoute>
-          } />
+          <Route path="/signup/verify" element={<SignupVerification />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/account-ban-status" element={<AccountBanStatus />} />

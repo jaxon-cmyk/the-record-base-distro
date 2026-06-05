@@ -187,6 +187,8 @@ export default function AdminUsers() {
   const [tosUserRecord, setTosUserRecord] = useState(null);
   const [tosSigning, setTosSigning] = useState(null);
   const [tosLoading, setTosLoading] = useState(false);
+  const [ageCheckSavingId, setAgeCheckSavingId] = useState(null);
+  const [ageCheckResult, setAgeCheckResult] = useState(null);
 
   useEffect(() => {
     loadUsers();
@@ -362,6 +364,30 @@ export default function AdminUsers() {
     }
   };
 
+  const handleForceAgeCheck = async (user) => {
+    if (!user?.id) return;
+    if (!window.confirm(`Force ${user.name || user.email} to complete age verification before using the portal?`)) return;
+    setAgeCheckSavingId(user.id);
+    setAgeCheckResult(null);
+    try {
+      const { data } = await adminAPI.forceAgeCheck(user.id);
+      setAgeCheckResult({
+        user_id: user.id,
+        message: data?.message || 'Age verification required.',
+        url: data?.url || data?.signup_kyc?.session_url,
+      });
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to force age check:', err);
+      setAgeCheckResult({
+        user_id: user.id,
+        error: err.response?.data?.detail || 'Failed to force age verification.',
+      });
+    } finally {
+      setAgeCheckSavingId(null);
+    }
+  };
+
   const openDeleteDialog = (user) => {
     setDeleteUserRecord(user);
     setDeleteReason('');
@@ -452,6 +478,12 @@ export default function AdminUsers() {
     return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-400/20">Manual Review</span>;
   };
 
+  const ageCheckBadge = (user) => {
+    if (!user?.signup_kyc_required) return null;
+    const status = String(user.signup_kyc_status || 'pending').replace(/_/g, ' ');
+    return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-sky-500/15 text-sky-200 border border-sky-400/20">Age Check: {status}</span>;
+  };
+
   const roleBadge = (role) => {
     const internal = ['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(role);
     return (
@@ -507,6 +539,15 @@ export default function AdminUsers() {
             </SelectContent>
           </Select>
         </div>
+
+        {ageCheckResult && (
+          <div className={`mb-6 rounded-lg border p-4 text-sm ${ageCheckResult.error ? 'border-red-500/30 bg-red-500/10 text-red-200' : 'border-sky-500/30 bg-sky-500/10 text-sky-100'}`}>
+            <p>{ageCheckResult.error || ageCheckResult.message}</p>
+            {ageCheckResult.url && (
+              <p className="mt-2 break-all text-xs text-sky-200/80">Verification URL: {ageCheckResult.url}</p>
+            )}
+          </div>
+        )}
 
         {/* Stats Bar */}
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-6">
@@ -575,6 +616,7 @@ export default function AdminUsers() {
                           {partnerBadge(u)}
                           {accountPriorityBadge(u.account_priority_level)}
                           {manualReviewBadge(u)}
+                          {ageCheckBadge(u)}
                         </div>
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">{roleBadge(u.role)}</td>
@@ -626,6 +668,16 @@ export default function AdminUsers() {
                             className="whitespace-nowrap text-amber-200 hover:bg-amber-500/10"
                           >
                             Initiate Manual Review
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleForceAgeCheck(u)}
+                            disabled={ageCheckSavingId === u.id}
+                            className="whitespace-nowrap text-sky-200 hover:bg-sky-500/10"
+                          >
+                            {ageCheckSavingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldAlert className="w-4 h-4" />}
+                            <span className="sr-only sm:not-sr-only sm:ml-1">Force Age Check</span>
                           </Button>
                           <Button
                             size="sm"
