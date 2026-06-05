@@ -7506,8 +7506,13 @@ async def ensure_store_claim_for_artist(artist: Optional[dict], release: dict, s
 
 
 async def ensure_release_in_store(release: dict, source: str = "release_status", actor: Optional[dict] = None) -> Optional[dict]:
-    if not release or not release.get("id"):
+    if not release:
         return None
+    release_id = str(release.get("id") or release.get("_id") or "").strip()
+    if not release_id:
+        return None
+    if not release.get("id"):
+        release = {**release, "id": release_id}
     status = str(release.get("status") or "").strip().lower()
     has_delivery_marker = bool(release.get("is_exported") or release.get("exported_at") or release.get("distributed_at"))
     if status in TRB_STORE_EXCLUDED_RELEASE_STATUSES:
@@ -7517,7 +7522,6 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
 
     release = await reclaim_release_audio_links(release)
     now = datetime.now(timezone.utc).isoformat()
-    release_id = str(release.get("id"))
     store_release_id = release_id
     artist = await find_or_create_store_artist_profile(release, now)
     tracks = normalize_store_release_tracks(release)
@@ -7580,7 +7584,7 @@ async def backfill_trb_store_releases(source: str = "admin_backfill", actor: Opt
             ]},
         ]
     }
-    releases = await db.releases.find(query, {"_id": 0}).sort("updated_at", -1).to_list(limit)
+    releases = await db.releases.find(query).sort("updated_at", -1).to_list(limit)
     synced = []
     skipped = 0
     skipped_releases = []

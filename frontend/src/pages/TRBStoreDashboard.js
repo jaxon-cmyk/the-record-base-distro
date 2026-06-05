@@ -148,6 +148,7 @@ export default function TRBStoreDashboard() {
   const [actionLoading, setActionLoading] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [syncSkippedReleases, setSyncSkippedReleases] = useState([]);
   const [artistData, setArtistData] = useState({ summary: {}, artists: [], unclaimed_releases: [] });
   const [storeData, setStoreData] = useState({ summary: {}, releases: [] });
   const [claimData, setClaimData] = useState({ claims: [] });
@@ -218,15 +219,18 @@ export default function TRBStoreDashboard() {
     setActionLoading('backfill-store');
     setSuccessMessage('');
     setErrorMessage('');
+    setSyncSkippedReleases([]);
     try {
       const { data: response } = await adminAPI.backfillStoreReleases();
       const matched = Number(response.matched_releases || 0).toLocaleString();
       const synced = Number(response.synced_count || 0).toLocaleString();
       const skipped = Number(response.skipped_count || 0).toLocaleString();
+      setSyncSkippedReleases(Array.isArray(response.skipped_releases) ? response.skipped_releases.slice(0, 8) : []);
       setSuccessMessage(`${synced} releases synced into TRB Store. ${matched} delivered/distributed releases matched, ${skipped} skipped.`);
       await loadData();
     } catch (err) {
       console.error('Failed to backfill TRB Store:', err);
+      setSyncSkippedReleases([]);
       setErrorMessage(err.response?.data?.detail || err.message || 'Failed to backfill TRB Store.');
     } finally {
       setActionLoading('');
@@ -334,7 +338,19 @@ export default function TRBStoreDashboard() {
       <main className="mx-auto max-w-7xl px-5 py-8">
         {(errorMessage || successMessage) && (
           <div className={`mb-6 rounded-xl border px-4 py-3 text-sm ${errorMessage ? 'border-red-500/30 bg-red-500/10 text-red-200' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'}`}>
-            {errorMessage || successMessage}
+            <p>{errorMessage || successMessage}</p>
+            {syncSkippedReleases.length > 0 && (
+              <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/70">
+                <p className="font-semibold text-white">First skipped releases</p>
+                <div className="mt-2 space-y-1.5">
+                  {syncSkippedReleases.map((release) => (
+                    <p key={release.release_id || release.title}>
+                      {(release.title || release.release_id || 'Untitled release')} - {release.status || 'unknown status'} - {release.reason || 'No reason returned'}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
