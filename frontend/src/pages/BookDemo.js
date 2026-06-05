@@ -1,15 +1,9 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Building2, CalendarRange, Check, Loader2, MonitorPlay, Users2 } from 'lucide-react';
+import { ArrowRight, Building2, CalendarRange, Check, MonitorPlay, Users2 } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
-import { Textarea } from '../components/ui/textarea';
 import { PublicPageShell } from '../components/PublicPageShell';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import { createBreadcrumbSchema } from '../lib/seo';
-import { planInquiryAPI } from '../lib/api';
-import { toast } from '../components/ui/sonner';
 import { publicTestimonials } from '../lib/publicProof';
 
 const navLinks = [
@@ -25,22 +19,9 @@ const demoTopics = [
   'Whether Enterprise is the right fit or if Label is enough',
 ];
 
-export default function BookDemo() {
-  const [form, setForm] = useState({
-    contactName: '',
-    contactEmail: '',
-    contactPhone: '',
-    contactRole: '',
-    companyName: '',
-    website: '',
-    teamSize: '',
-    rosterSize: '',
-    description: '',
-  });
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const [error, setError] = useState('');
+const DEMO_CALENDAR_URL = 'https://calendar.app.google/L2bxHiBui3KP6jm26';
 
+export default function BookDemo() {
   useDocumentMeta({
     title: 'Book a Demo | The Record Base',
     description: 'Book an enterprise demo to review release setup, migration support, branding, and roster management in The Record Base.',
@@ -50,46 +31,6 @@ export default function BookDemo() {
       { name: 'Enterprise Demo', path: '/book-demo' },
     ]),
   });
-
-  const updateField = (field, value) => {
-    setForm((current) => ({ ...current, [field]: value }));
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    if (!form.contactName.trim() || !form.contactEmail.trim() || !form.companyName.trim() || !form.description.trim()) {
-      setError('Please add your name, email, company name, and a short note about what you need.');
-      return;
-    }
-
-    setLoading(true);
-    setError('');
-    try {
-      await planInquiryAPI.create({
-        plan_type: 'enterprise',
-        intake_type: 'demo',
-        contact_name: form.contactName || null,
-        contact_email: form.contactEmail || null,
-        contact_phone: form.contactPhone || null,
-        contact_role: form.contactRole || null,
-        admin_1_name: form.contactName || null,
-        admin_1_email: form.contactEmail || null,
-        company_name: form.companyName || null,
-        website: form.website || null,
-        team_size: form.teamSize ? parseInt(form.teamSize, 10) : null,
-        roster_size: form.rosterSize ? parseInt(form.rosterSize, 10) : null,
-        description: `Book a demo request: ${form.description}`,
-      });
-      setSuccess(true);
-      toast.success('Demo request sent. We will follow up soon.');
-    } catch (err) {
-      const detail = err.response?.data?.detail || 'Failed to send demo request. Please try again.';
-      setError(detail);
-      toast.error(detail);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <PublicPageShell
@@ -153,10 +94,10 @@ export default function BookDemo() {
             </p>
             <div className="mt-5 flex flex-col gap-3">
               <a
-                href="tel:+13852043402"
+                href="tel:+18016094418"
                 className="inline-flex items-center rounded-2xl border border-[#0070f3]/25 bg-[#0070f3]/10 px-4 py-3 text-lg font-semibold text-white transition-colors hover:bg-[#0070f3]/20"
               >
-                (385) 204-3402
+                (801) 609-4418
               </a>
               <a
                 href="mailto:corporate@therecordbase.com"
@@ -174,94 +115,34 @@ export default function BookDemo() {
               <CalendarRange className="h-6 w-6 text-[#66a8ff]" />
             </div>
             <div>
-              <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Request demo</p>
-              <h2 className="font-unbounded text-2xl text-white">Tell us about your team.</h2>
+              <p className="text-xs uppercase tracking-[0.24em] text-[#66a8ff]">Book demo</p>
+              <h2 className="font-unbounded text-2xl text-white">Pick a time on the calendar.</h2>
             </div>
           </div>
 
-          {success ? (
-            <div className="mt-8 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5">
-              <p className="text-sm font-semibold text-white">Enterprise demo request sent.</p>
-              <p className="mt-2 text-sm leading-7 text-emerald-100">
-                We&apos;ll follow up to schedule a walkthrough and review your migration, branding, or roster workflow needs.
+          <div className="mt-8 space-y-6">
+            <div className="rounded-2xl border border-white/10 bg-surface-elevated p-5">
+              <p className="text-sm leading-7 text-gray-300">
+                Schedule directly through Google Calendar. You&apos;ll choose a time that works, and the invite will handle the details.
               </p>
-              <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                <Link to="/case-studies">
-                  <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]">Read Case Studies</Button>
-                </Link>
-                <Link to="/why-switch">
-                  <Button variant="outline" className="border-white/10 bg-white/5 text-white hover:bg-white/10">See Why Teams Switch</Button>
-                </Link>
-              </div>
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="mt-8 space-y-5">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div>
-                  <Label className="text-gray-300">Your name</Label>
-                  <Input value={form.contactName} onChange={(e) => updateField('contactName', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="Jake Mennenga" />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Work email</Label>
-                  <Input type="email" value={form.contactEmail} onChange={(e) => updateField('contactEmail', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="you@company.com" />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Phone</Label>
-                  <Input value={form.contactPhone} onChange={(e) => updateField('contactPhone', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="(385) 204-3402" />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Role</Label>
-                  <Input value={form.contactRole} onChange={(e) => updateField('contactRole', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="Founder, label manager, operations..." />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Company or label name</Label>
-                  <Input value={form.companyName} onChange={(e) => updateField('companyName', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="Mennenga Records" />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Website</Label>
-                  <Input value={form.website} onChange={(e) => updateField('website', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="https://..." />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Team size</Label>
-                  <Input value={form.teamSize} onChange={(e) => updateField('teamSize', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="5" />
-                </div>
-                <div>
-                  <Label className="text-gray-300">Roster size</Label>
-                  <Input value={form.rosterSize} onChange={(e) => updateField('rosterSize', e.target.value)} className="mt-2 border-white/10 bg-surface-elevated text-white" placeholder="18" />
-                </div>
-              </div>
 
-              <div>
-                <Label className="text-gray-300">What do you want to see?</Label>
-                <Textarea
-                  value={form.description}
-                  onChange={(e) => updateField('description', e.target.value)}
-                  className="mt-2 min-h-36 border-white/10 bg-surface-elevated text-white"
-                  placeholder="Tell us about your current distributor, migration goals, branding needs, or roster setup."
-                />
-              </div>
+            <Button asChild className="w-full bg-[#0070f3] py-6 text-white hover:bg-[#328bf6]">
+              <a href={DEMO_CALENDAR_URL} target="_blank" rel="noreferrer">
+                Book a Demo
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </a>
+            </Button>
 
-              {error ? (
-                <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-                  {error}
-                </div>
-              ) : null}
-
-              <Button type="submit" className="w-full bg-[#0070f3] py-6 text-white hover:bg-[#328bf6]" disabled={loading}>
-                {loading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Sending request
-                  </>
-                ) : (
-                  <>
-                    Book Enterprise Demo
-                    <ArrowRight className="ml-2 h-4 w-4" />
-                  </>
-                )}
-              </Button>
-            </form>
-          )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Link to="/case-studies">
+                <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">Read Case Studies</Button>
+              </Link>
+              <Link to="/why-switch">
+                <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">See Why Teams Switch</Button>
+              </Link>
+            </div>
+          </div>
         </div>
       </section>
     </PublicPageShell>

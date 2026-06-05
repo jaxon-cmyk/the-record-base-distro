@@ -39778,7 +39778,7 @@ async def approve_partner(app_id: str, request: Request):
                         <p style="color: #ffffff; font-size: 14px; margin: 0;">We will reach out by email or phone to confirm timing, talk through your team, and line up the demo.</p>
                     </div>
                     <p style="color: #9ca3af; text-align: center; font-size: 13px;">
-                        If you need anything sooner, reply to this email or contact corporate@therecordbase.com or (385) 204-3402.
+                        If you need anything sooner, reply to this email or contact corporate@therecordbase.com or (801) 609-4418.
                     </p>
                     <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
                         The Record Base
