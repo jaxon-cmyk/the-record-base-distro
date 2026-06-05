@@ -120,6 +120,7 @@ export default function SignupVerification() {
   };
 
   const declined = ['declined', 'expired', 'abandoned'].includes(status);
+  const inReview = ['in_review', 'review', 'pending_review', 'manual_review'].includes(status);
   const missingAttempt = !attempt && !user;
 
   return (
@@ -137,10 +138,12 @@ export default function SignupVerification() {
             {declined ? <AlertTriangle className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
           </div>
           <h1 className="font-unbounded text-2xl font-bold">
-            {declined ? 'Verification needs attention' : 'Verify your age'}
+            {declined ? 'Verification needs attention' : inReview ? 'Verification under review' : 'Verify your age'}
           </h1>
           <p className="mt-3 text-sm leading-6 text-gray-400">
-            The Record Base is available to artists 13 and older. New accounts complete a quick age check before onboarding.
+            {inReview
+              ? 'Your age check is being reviewed. You cannot access the portal until the review is approved.'
+              : 'The Record Base is available to artists 13 and older. New accounts complete a quick age check before onboarding.'}
           </p>
 
           {missingAttempt && (
@@ -165,6 +168,10 @@ export default function SignupVerification() {
               <Button onClick={continueAfterApproval} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
                 {continuing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Continue
+              </Button>
+            ) : inReview ? (
+              <Button disabled className="bg-white/10 text-gray-300 hover:bg-white/10">
+                Under review
               </Button>
             ) : (
               <Button onClick={missingAttempt ? () => window.location.assign('/signup') : startOrContinue} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">

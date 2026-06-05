@@ -14270,6 +14270,94 @@ async def send_manual_review_email_for_user(user: dict, *, reason: str) -> Optio
     return await send_notification_email(recipient_email, subject, html)
 
 
+def get_age_verification_email_status(status: str) -> Optional[str]:
+    normalized = normalize_didit_status(status)
+    if normalized == "approved":
+        return "approved"
+    if normalized in {"in_review", "review", "pending_review", "manual_review"}:
+        return "in_review"
+    if normalized in {"declined", "rejected", "denied", "abandoned", "expired"}:
+        return "denied"
+    return None
+
+
+def render_age_verification_status_email_html(*, recipient_name: str, status_key: str, verification_url: Optional[str]) -> str:
+    safe_name = escape((recipient_name or "there").strip())
+    support_email = escape(os.environ.get("SUPPORT_EMAIL", "support@therecordbase.zohodesk.com").strip() or "support@therecordbase.zohodesk.com")
+    account_url = escape(verification_url or f"{FRONTEND_URL}/signup/verify")
+
+    content = {
+        "approved": {
+            "eyebrow": "Age verification approved",
+            "title": "Your age verification was approved",
+            "body": "You can continue using The Record Base. Thanks for completing the age check.",
+            "button": "Continue to The Record Base",
+            "color": "#10b981",
+        },
+        "in_review": {
+            "eyebrow": "Age verification under review",
+            "title": "Your age verification is under review",
+            "body": "Didit is reviewing your age check. You cannot access the portal until the review is approved. You do not need to create another account.",
+            "button": "View Verification Status",
+            "color": "#60a5fa",
+        },
+        "denied": {
+            "eyebrow": "Age verification update",
+            "title": "Your age verification was not approved",
+            "body": f"Your age check was not approved. If you believe this was a mistake, contact {support_email} and our team can review the situation.",
+            "button": "View Verification Status",
+            "color": "#ef4444",
+        },
+    }.get(status_key)
+    if not content:
+        return ""
+
+    return f"""
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0a0a0a;padding:32px;">
+        <div style="max-width:640px;margin:0 auto;background:#111111;border:1px solid #2a2a2a;border-radius:16px;padding:32px;">
+            <p style="margin:0 0 10px 0;font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:{content['color']};">{content['eyebrow']}</p>
+            <h1 style="color:#ffffff;margin:0 0 16px 0;font-size:28px;line-height:1.2;">{content['title']}</h1>
+            <p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0 0 16px 0;">Hi {safe_name},</p>
+            <p style="color:#d1d5db;font-size:15px;line-height:1.7;margin:0 0 24px 0;">{content['body']}</p>
+            <p style="text-align:center;margin:0;">
+                <a href="{account_url}" style="display:inline-block;background:#0070f3;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">
+                    {content['button']}
+                </a>
+            </p>
+            <p style="color:#6b7280;font-size:12px;line-height:1.6;margin:24px 0 0 0;">
+                The Record Base is available to artists 13 and older. Age checks help us keep the platform compliant.
+            </p>
+        </div>
+    </div>
+    """
+
+
+async def send_age_verification_status_email(
+    *,
+    to_email: Optional[str],
+    recipient_name: Optional[str],
+    status_key: str,
+    verification_url: Optional[str] = None,
+) -> Optional[dict]:
+    recipient_email = (to_email or "").strip().lower()
+    if not recipient_email:
+        return None
+    subjects = {
+        "approved": "Your The Record Base age verification was approved",
+        "in_review": "Your The Record Base age verification is under review",
+        "denied": "Your The Record Base age verification was not approved",
+    }
+    subject = subjects.get(status_key)
+    if not subject:
+        return None
+    html = render_age_verification_status_email_html(
+        recipient_name=recipient_name or "there",
+        status_key=status_key,
+        verification_url=verification_url,
+    )
+    return await send_notification_email(recipient_email, subject, html)
+
+
 async def send_invite_email(email: str, label_name: str, invite_link: str):
     subject = f"You're invited to join {label_name} on The Record Base"
     html = (
@@ -15435,6 +15523,36 @@ async def apply_didit_signup_attempt_status(attempt: dict, payload: dict, decisi
             }
         },
     )
+    email_status_key = get_age_verification_email_status(status)
+    sent_email_statuses = set(attempt.get("signup_kyc_email_statuses") or [])
+    if email_status_key and email_status_key not in sent_email_statuses:
+        email_sent = False
+        email_error = None
+        try:
+            email_result = await send_age_verification_status_email(
+                to_email=attempt.get("email"),
+                recipient_name=attempt.get("name"),
+                status_key=email_status_key,
+                verification_url=attempt.get("signup_kyc_session_url") or f"{FRONTEND_URL}/signup/verify",
+            )
+            email_sent = bool(email_result)
+            if not email_result:
+                email_error = "Email delivery not configured or failed"
+        except Exception as exc:
+            email_error = str(exc)
+            logger.exception("Failed to send signup age verification %s email for attempt %s", email_status_key, attempt.get("_id"))
+        await db.signup_kyc_attempts.update_one(
+            {"_id": attempt["_id"]},
+            {
+                "$addToSet": {"signup_kyc_email_statuses": email_status_key},
+                "$set": {
+                    f"signup_kyc_{email_status_key}_email_status": "sent" if email_sent else "failed",
+                    f"signup_kyc_{email_status_key}_email_sent_at": utc_now().isoformat() if email_sent else None,
+                    f"signup_kyc_{email_status_key}_email_error": email_error,
+                    "updated_at": utc_now().isoformat(),
+                },
+            },
+        )
     await db.kyc_sessions.update_one(
         {"didit_session_id": session_id},
         {
@@ -15587,6 +15705,61 @@ async def apply_didit_signup_status(user: dict, payload: dict, decision: Optiona
         },
         upsert=True,
     )
+    email_status_key = get_age_verification_email_status(status)
+    sent_email_statuses = set(user.get("signup_kyc_email_statuses") or [])
+    if email_status_key and email_status_key not in sent_email_statuses:
+        email_sent = False
+        email_error = None
+        try:
+            email_result = await send_age_verification_status_email(
+                to_email=user.get("email"),
+                recipient_name=user.get("name") or user.get("artist_name"),
+                status_key=email_status_key,
+                verification_url=user.get("signup_kyc_session_url") or f"{FRONTEND_URL}/signup/verify",
+            )
+            email_sent = bool(email_result)
+            if not email_result:
+                email_error = "Email delivery not configured or failed"
+        except Exception as exc:
+            email_error = str(exc)
+            logger.exception("Failed to send user age verification %s email for user %s", email_status_key, user.get("_id") or user.get("id"))
+
+        notification_title = {
+            "approved": "Age verification approved",
+            "in_review": "Age verification under review",
+            "denied": "Age verification was not approved",
+        }.get(email_status_key)
+        notification_body = {
+            "approved": "Your age verification was approved.",
+            "in_review": "Your age verification is under review. Portal access remains locked until approval.",
+            "denied": "Your age verification was not approved. Contact support if you believe this was a mistake.",
+        }.get(email_status_key)
+        if notification_title and notification_body:
+            try:
+                await create_user_notification(
+                    user_id=str(user.get("_id") or user.get("id") or ""),
+                    user_email=user.get("email"),
+                    title=notification_title,
+                    body=notification_body,
+                    notification_type="age_verification",
+                    link="/signup/verify",
+                    metadata={"status": email_status_key, "provider": "didit", "session_id": session_id},
+                )
+            except Exception:
+                logger.exception("Failed to create age verification notification for user %s", user.get("_id") or user.get("id"))
+
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(user.get("_id") or user.get("id"))},
+            {
+                "$addToSet": {"signup_kyc_email_statuses": email_status_key},
+                "$set": {
+                    f"signup_kyc_{email_status_key}_email_status": "sent" if email_sent else "failed",
+                    f"signup_kyc_{email_status_key}_email_sent_at": utc_now().isoformat() if email_sent else None,
+                    f"signup_kyc_{email_status_key}_email_error": email_error,
+                    "updated_at": utc_now().isoformat(),
+                },
+            },
+        )
     return {**user, **update}
 
 
@@ -39925,6 +40098,60 @@ async def get_user_tos_signing(user_id: str, request: Request):
         },
         "latest_consent": latest_consent,
         "consents": consent_records,
+    }
+
+
+@api_router.patch("/admin/users/{user_id}/tos-signing")
+async def update_user_tos_signing(user_id: str, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    body = await request.json()
+    dob = (body.get("dob") or "").strip()
+    parsed_dob = parse_iso_date(dob)
+    if not parsed_dob:
+        raise HTTPException(status_code=400, detail="Date of birth must use YYYY-MM-DD")
+    birth_date = parsed_dob.date()
+    if birth_date > utc_now().date():
+        raise HTTPException(status_code=400, detail="Date of birth cannot be in the future")
+    if birth_date.year < 1900:
+        raise HTTPException(status_code=400, detail="Date of birth is too old")
+    age = calculate_age(dob)
+    if age is None or age < 13:
+        raise HTTPException(status_code=400, detail="The Record Base accounts must be at least 13 years old")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)}, {"password_hash": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    require_owner_for_internal_account_action(admin, target.get("role"), "edit TOS signing details for")
+
+    now = utc_now().isoformat()
+    old_dob = target.get("dob")
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "dob": dob,
+            "tos_dob_updated_at": now,
+            "tos_dob_updated_by": str(admin.get("_id") or ""),
+            "updated_at": now,
+        }},
+    )
+    await log_audit_event(
+        actor_user=admin,
+        action="tos_dob_updated",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note=f"Updated TOS date of birth from {old_dob or 'not recorded'} to {dob}",
+        department="Compliance",
+        occurred_at=utc_now(),
+    )
+    return {
+        "message": "TOS signing date of birth updated",
+        "dob": dob,
+        "age": age,
+        "updated_at": now,
     }
 
 

@@ -187,6 +187,9 @@ export default function AdminUsers() {
   const [tosUserRecord, setTosUserRecord] = useState(null);
   const [tosSigning, setTosSigning] = useState(null);
   const [tosLoading, setTosLoading] = useState(false);
+  const [tosDob, setTosDob] = useState('');
+  const [tosSaving, setTosSaving] = useState(false);
+  const [tosSaveResult, setTosSaveResult] = useState(null);
   const [ageCheckSavingId, setAgeCheckSavingId] = useState(null);
   const [ageCheckResult, setAgeCheckResult] = useState(null);
 
@@ -282,10 +285,13 @@ export default function AdminUsers() {
   const openTosDialog = async (user) => {
     setTosUserRecord(user);
     setTosSigning(null);
+    setTosDob('');
+    setTosSaveResult(null);
     setTosLoading(true);
     try {
       const { data } = await adminAPI.getUserTosSigning(user.id);
       setTosSigning(data);
+      setTosDob(data?.user?.dob || '');
     } catch (err) {
       console.error('Failed to load TOS signing:', err);
       setTosSigning({
@@ -293,6 +299,27 @@ export default function AdminUsers() {
       });
     } finally {
       setTosLoading(false);
+    }
+  };
+
+  const handleSaveTosDob = async () => {
+    if (!tosUserRecord) return;
+    setTosSaving(true);
+    setTosSaveResult(null);
+    try {
+      await adminAPI.updateUserTosSigning(tosUserRecord.id, { dob: tosDob });
+      const { data } = await adminAPI.getUserTosSigning(tosUserRecord.id);
+      setTosSigning(data);
+      setTosDob(data?.user?.dob || '');
+      setTosSaveResult({ message: 'Date of birth updated.' });
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to update TOS DOB:', err);
+      setTosSaveResult({
+        error: err.response?.data?.detail || 'Failed to update date of birth.',
+      });
+    } finally {
+      setTosSaving(false);
     }
   };
 
@@ -983,6 +1010,39 @@ export default function AdminUsers() {
                   </div>
                 ) : (
                   <>
+                    <div className="rounded-lg border border-[#0070f3]/25 bg-[#0070f3]/10 p-4">
+                      <p className="text-sm font-medium text-white">Edit Age Source</p>
+                      <p className="mt-1 text-xs text-gray-300">
+                        Age is calculated from date of birth. Updating this changes the account DOB used for age and TOS review.
+                      </p>
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                        <Input
+                          type="date"
+                          value={tosDob}
+                          onChange={(e) => setTosDob(e.target.value)}
+                          className="bg-surface-elevated border-white/10 text-white"
+                        />
+                        <Button
+                          type="button"
+                          onClick={handleSaveTosDob}
+                          disabled={tosSaving || !tosDob}
+                          className="bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                        >
+                          {tosSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save DOB'}
+                        </Button>
+                      </div>
+                      {tosSaveResult?.error && (
+                        <div className="mt-3 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+                          {tosSaveResult.error}
+                        </div>
+                      )}
+                      {tosSaveResult?.message && (
+                        <div className="mt-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+                          {tosSaveResult.message}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="grid gap-3 sm:grid-cols-2">
                       {[
                         ['Agreement Version', tosSigning?.user?.agreement_version_accepted],
