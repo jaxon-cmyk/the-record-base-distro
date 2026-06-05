@@ -192,6 +192,11 @@ export default function AdminUsers() {
   const [tosSaveResult, setTosSaveResult] = useState(null);
   const [ageCheckSavingId, setAgeCheckSavingId] = useState(null);
   const [ageCheckResult, setAgeCheckResult] = useState(null);
+  const [ageStatusUserRecord, setAgeStatusUserRecord] = useState(null);
+  const [ageStatusValue, setAgeStatusValue] = useState('approved');
+  const [ageStatusReason, setAgeStatusReason] = useState('');
+  const [ageStatusSaving, setAgeStatusSaving] = useState(false);
+  const [ageStatusResult, setAgeStatusResult] = useState(null);
 
   useEffect(() => {
     loadUsers();
@@ -412,6 +417,35 @@ export default function AdminUsers() {
       });
     } finally {
       setAgeCheckSavingId(null);
+    }
+  };
+
+  const openAgeStatusDialog = (user) => {
+    setAgeStatusUserRecord(user);
+    const current = String(user?.signup_kyc_status || '').toLowerCase();
+    setAgeStatusValue(current === 'approved' ? 'approved' : current === 'in_review' ? 'in_review' : current === 'declined' ? 'denied' : 'approved');
+    setAgeStatusReason('');
+    setAgeStatusResult(null);
+  };
+
+  const handleUpdateAgeStatus = async () => {
+    if (!ageStatusUserRecord) return;
+    setAgeStatusSaving(true);
+    setAgeStatusResult(null);
+    try {
+      const { data } = await adminAPI.updateAgeVerificationStatus(ageStatusUserRecord.id, {
+        status: ageStatusValue,
+        reason: ageStatusReason || undefined,
+      });
+      setAgeStatusResult(data || { message: 'Age verification status updated.' });
+      await loadUsers();
+    } catch (err) {
+      console.error('Failed to update age verification status:', err);
+      setAgeStatusResult({
+        error: err.response?.data?.detail || 'Failed to update age verification status.',
+      });
+    } finally {
+      setAgeStatusSaving(false);
     }
   };
 
@@ -705,6 +739,14 @@ export default function AdminUsers() {
                           >
                             {ageCheckSavingId === u.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldAlert className="w-4 h-4" />}
                             <span className="sr-only sm:not-sr-only sm:ml-1">Force Age Check</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openAgeStatusDialog(u)}
+                            className="whitespace-nowrap text-emerald-200 hover:bg-emerald-500/10"
+                          >
+                            Set Age Status
                           </Button>
                           <Button
                             size="sm"
@@ -1097,6 +1139,68 @@ export default function AdminUsers() {
                     )}
                   </>
                 )}
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!ageStatusUserRecord} onOpenChange={(open) => !open && setAgeStatusUserRecord(null)}>
+          <DialogContent className="bg-surface border-white/10 max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="text-white font-unbounded">Set Age Verification Status</DialogTitle>
+            </DialogHeader>
+            {ageStatusUserRecord && (
+              <div className="space-y-5 mt-2">
+                <div className="rounded-2xl border border-sky-400/20 bg-sky-500/10 p-4">
+                  <p className="text-white font-medium">{ageStatusUserRecord.name || ageStatusUserRecord.email}</p>
+                  <p className="text-gray-400 text-sm">{ageStatusUserRecord.email}</p>
+                  <p className="mt-2 text-xs leading-5 text-sky-50/80">
+                    Approved unlocks the portal. Under review and denied keep the account blocked from portal access.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Status</label>
+                  <Select value={ageStatusValue} onValueChange={setAgeStatusValue}>
+                    <SelectTrigger className="bg-surface-elevated border-white/10 text-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-surface border-white/10">
+                      <SelectItem value="approved" className="text-white">Approved</SelectItem>
+                      <SelectItem value="in_review" className="text-white">Under Review</SelectItem>
+                      <SelectItem value="denied" className="text-white">Denied</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="text-gray-400 text-sm block mb-1">Reason / Note</label>
+                  <Input
+                    value={ageStatusReason}
+                    onChange={(e) => setAgeStatusReason(e.target.value)}
+                    placeholder="Optional note for audit and notification"
+                    className="bg-surface-elevated border-white/10 text-white"
+                  />
+                </div>
+
+                {ageStatusResult?.error && (
+                  <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-200">
+                    {ageStatusResult.error}
+                  </div>
+                )}
+                {ageStatusResult && !ageStatusResult.error && (
+                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-100">
+                    {ageStatusResult.message || 'Age verification status updated.'}
+                  </div>
+                )}
+
+                <Button
+                  onClick={handleUpdateAgeStatus}
+                  disabled={ageStatusSaving}
+                  className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white"
+                >
+                  {ageStatusSaving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : 'Save Age Status'}
+                </Button>
               </div>
             )}
           </DialogContent>

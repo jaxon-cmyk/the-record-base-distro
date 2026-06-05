@@ -10,6 +10,17 @@ import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { getAdminLandingPath, hasAdminHostAccess } from '../components/ProtectedRoute';
 import { hasEnterprisePortalAccess } from '../lib/entitlements';
 
+const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
+
+function hasPendingSignupAgeCheck() {
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(SIGNUP_KYC_ATTEMPT_KEY) || '{}');
+    return Boolean(parsed?.attempt_id && parsed?.attempt_token);
+  } catch {
+    return false;
+  }
+}
+
 export default function Login() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -20,6 +31,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [pendingSignupAgeCheck] = useState(() => hasPendingSignupAgeCheck());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { login, logout } = useAuth();
@@ -38,7 +50,9 @@ export default function Login() {
         setError('Admin access required. Please sign in with an admin account.');
         return;
       }
-      if (inviteId) {
+      if (user.signup_kyc_required) {
+        navigate('/signup/verify');
+      } else if (inviteId) {
         navigate(`/invite/${inviteId}`);
       } else if (location.state?.enterpriseAccess) {
         navigate(hasEnterprisePortalAccess(user) ? '/overview' : '/enterprise/access-denied');
@@ -184,6 +198,11 @@ export default function Login() {
               <Link to="/forgot-password" className="text-sm text-gray-500 hover:text-[#0070f3] transition-colors" data-testid="forgot-password-link">
                 Forgot password?
               </Link>
+              {pendingSignupAgeCheck && !isAdminHost && (
+                <Link to="/signup/verify" className="text-sm text-[#66a8ff] hover:text-white transition-colors">
+                  Continue age verification
+                </Link>
+              )}
             </div>
 
             {!isAdminHost && (

@@ -164,18 +164,18 @@ export default function Signup() {
       } else {
         nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       }
-      const signupKycUrl = registeredUser?.signup_kyc_url || registeredUser?.signup_kyc?.session_url;
-      if (registeredUser?.signup_kyc_required && signupKycUrl) {
+      if (registeredUser?.signup_kyc_required) {
         try {
           window.sessionStorage.setItem(SIGNUP_POST_KYC_NEXT_PATH_KEY, nextPath);
           window.sessionStorage.setItem(SIGNUP_KYC_ATTEMPT_KEY, JSON.stringify({
             attempt_id: registeredUser.signup_attempt_id || registeredUser.signup_kyc?.attempt_id,
             attempt_token: registeredUser.signup_attempt_token,
+            session_url: registeredUser.signup_kyc_url || registeredUser.signup_kyc?.session_url,
           }));
         } catch {
           // The verification page falls back to onboarding.
         }
-        window.location.href = signupKycUrl;
+        window.location.href = '/signup/verify';
         return;
       }
       const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);

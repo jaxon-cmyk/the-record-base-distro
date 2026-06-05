@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, Music, ShieldCheck, AlertTriangle, ExternalLink } from 'lucide-react';
+import { Loader2, Music, ShieldCheck, AlertTriangle, ExternalLink, Mail } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { useAuth } from '../contexts/AuthContext';
 import { authAPI, paymentsAPI, signupKycAPI } from '../lib/api';
 
 const SIGNUP_POST_KYC_NEXT_PATH_KEY = 'trb_signup_post_kyc_next_path';
 const SIGNUP_KYC_ATTEMPT_KEY = 'trb_signup_kyc_attempt';
+const SUPPORT_EMAIL = 'support@therecordbase.zohodesk.com';
 
 function readNextPath() {
   try {
@@ -31,6 +32,7 @@ function readAttempt() {
     return {
       attempt_id: parsed.attempt_id,
       attempt_token: parsed.attempt_token,
+      session_url: parsed.session_url || '',
     };
   } catch {
     return null;
@@ -41,7 +43,7 @@ export default function SignupVerification() {
   const { user, refreshUser, logout } = useAuth();
   const [attempt] = useState(() => readAttempt());
   const [status, setStatus] = useState(user?.signup_kyc?.status || user?.signup_kyc_status || 'pending');
-  const [sessionUrl, setSessionUrl] = useState(user?.signup_kyc?.session_url || '');
+  const [sessionUrl, setSessionUrl] = useState(attempt?.session_url || user?.signup_kyc?.session_url || '');
   const [loading, setLoading] = useState(true);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState('');
@@ -122,6 +124,9 @@ export default function SignupVerification() {
   const declined = ['declined', 'expired', 'abandoned'].includes(status);
   const inReview = ['in_review', 'review', 'pending_review', 'manual_review'].includes(status);
   const missingAttempt = !attempt && !user;
+  const supportSubject = encodeURIComponent('Age verification help');
+  const supportBody = encodeURIComponent('Hi The Record Base Support,\n\nI need help with age verification for my account/signup.\n\nEmail used for signup:\n\nWhat happened:\n');
+  const supportHref = `mailto:${SUPPORT_EMAIL}?subject=${supportSubject}&body=${supportBody}`;
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
@@ -138,17 +143,23 @@ export default function SignupVerification() {
             {declined ? <AlertTriangle className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
           </div>
           <h1 className="font-unbounded text-2xl font-bold">
-            {declined ? 'Verification needs attention' : inReview ? 'Verification under review' : 'Verify your age'}
+            {declined ? 'Verification needs attention' : inReview ? 'Verification under review' : 'Complete age verification'}
           </h1>
           <p className="mt-3 text-sm leading-6 text-gray-400">
             {inReview
               ? 'Your age check is being reviewed. You cannot access the portal until the review is approved.'
-              : 'The Record Base is available to artists 13 and older. New accounts complete a quick age check before onboarding.'}
+              : 'The Record Base is available to artists 13 and older. Complete this quick check to finish creating your account.'}
           </p>
 
           {missingAttempt && (
             <div className="mt-4 rounded-md border border-yellow-500/40 bg-yellow-500/10 p-3 text-sm text-yellow-100">
-              This browser does not have an active signup verification. Start signup again to create a fresh verification link.
+              This browser does not have an active signup verification. Start signup again to create a fresh verification link, or contact support if you need a manual path.
+            </div>
+          )}
+
+          {!missingAttempt && (
+            <div className="mt-4 rounded-md border border-white/10 bg-black/20 p-3 text-sm text-gray-300">
+              If you cannot complete the age check, contact support. The team can review your case and help with an alternate path.
             </div>
           )}
 
@@ -181,6 +192,12 @@ export default function SignupVerification() {
             )}
             <Button type="button" variant="outline" onClick={logout} className="border-white/10 bg-transparent text-white hover:bg-white/5">
               Use another account
+            </Button>
+            <Button type="button" variant="outline" asChild className="border-white/10 bg-transparent text-white hover:bg-white/5">
+              <a href={supportHref}>
+                <Mail className="mr-2 h-4 w-4" />
+                Contact support
+              </a>
             </Button>
           </div>
         </div>

@@ -21030,6 +21030,11 @@ class AdminManualReviewRequest(BaseModel):
     reason: Optional[str] = None
 
 
+class AdminAgeVerificationStatusUpdate(BaseModel):
+    status: str
+    reason: Optional[str] = None
+
+
 class AdminDeleteUserRequest(BaseModel):
     reason: Optional[str] = None
 
@@ -42101,6 +42106,105 @@ async def force_user_age_check(user_id: str, request: Request):
         "message": "Age verification required",
         "signup_kyc": serialize_signup_kyc_payload({**target_for_session, **update}),
         "url": session.get("url"),
+    }
+
+
+@api_router.post("/admin/users/{user_id}/age-verification-status")
+async def update_user_age_verification_status(user_id: str, payload: AdminAgeVerificationStatusUpdate, request: Request):
+    admin = await get_current_user(request)
+    require_admin_panel_access(admin, "users_admin")
+
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    require_owner_for_internal_account_action(admin, target.get("role"), "update age verification for")
+
+    requested_status = (payload.status or "").strip().lower().replace(" ", "_")
+    status_map = {
+        "approved": "approved",
+        "approve": "approved",
+        "verified": "approved",
+        "in_review": "in_review",
+        "review": "in_review",
+        "under_review": "in_review",
+        "pending_review": "in_review",
+        "denied": "declined",
+        "declined": "declined",
+        "rejected": "declined",
+        "not_approved": "declined",
+    }
+    status = status_map.get(requested_status)
+    if not status:
+        raise HTTPException(status_code=400, detail="Status must be approved, in_review, or denied")
+
+    now = utc_now().isoformat()
+    reason = (payload.reason or "").strip() or None
+    approved = status == "approved"
+    update = {
+        "signup_kyc_required": not approved,
+        "signup_kyc_provider": target.get("signup_kyc_provider") or "manual_admin",
+        "signup_kyc_status": status,
+        "signup_kyc_last_checked_at": now,
+        "signup_kyc_manual_status_at": now,
+        "signup_kyc_manual_status_by": str(admin.get("_id") or ""),
+        "signup_kyc_manual_status_reason": reason,
+        "signup_kyc_verified": approved,
+        "age_verified": approved,
+        "age_verified_method": "manual_admin" if approved else None,
+        "updated_at": now,
+    }
+    if approved:
+        update["signup_kyc_verified_at"] = now
+        update["age_verified_at"] = now
+
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update})
+    updated_user = {**target, "_id": user_id, **update}
+    email_status_key = get_age_verification_email_status(status)
+    if email_status_key:
+        try:
+            await send_age_verification_status_email(
+                to_email=target.get("email"),
+                recipient_name=target.get("name") or target.get("artist_name"),
+                status_key=email_status_key,
+                verification_url=f"{FRONTEND_URL}/signup/verify",
+            )
+        except Exception:
+            logger.exception("Failed to send manual age verification status email for user %s", user_id)
+        try:
+            await create_user_notification(
+                user_id=user_id,
+                user_email=target.get("email"),
+                title={
+                    "approved": "Age verification approved",
+                    "in_review": "Age verification under review",
+                    "denied": "Age verification was not approved",
+                }.get(email_status_key, "Age verification updated"),
+                body=reason or {
+                    "approved": "Your age verification was approved.",
+                    "in_review": "Your age verification is under review.",
+                    "denied": "Your age verification was not approved.",
+                }.get(email_status_key, "Your age verification status was updated."),
+                notification_type="age_verification",
+                link="/signup/verify",
+                metadata={"status": email_status_key, "source": "manual_admin"},
+            )
+        except Exception:
+            logger.exception("Failed to create manual age verification notification for user %s", user_id)
+
+    await log_audit_event(
+        actor_user=admin,
+        action="age_verification_status_updated",
+        subject=f"User {target.get('name') or target.get('email')}",
+        note=f"Set age verification status to {status}{f': {reason}' if reason else ''}",
+        department="Compliance",
+        occurred_at=utc_now(),
+    )
+    return {
+        "message": "Age verification status updated",
+        "signup_kyc": serialize_signup_kyc_payload(updated_user),
     }
 
 

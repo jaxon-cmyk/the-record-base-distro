@@ -967,6 +967,7 @@ export const adminAPI = {
   initiateManualReview: (id, data) => api.post(`/admin/users/${id}/manual-review`, data),
   clearManualReview: (id) => api.post(`/admin/users/${id}/manual-review/clear`),
   forceAgeCheck: (id) => api.post(`/admin/users/${id}/force-age-check`),
+  updateAgeVerificationStatus: (id, data) => api.post(`/admin/users/${id}/age-verification-status`, data),
   unbanUser: (id) => api.post(`/admin/users/${id}/unban`),
   deleteUser: (id, data = {}) => api.delete(`/admin/users/${id}`, { data }),
   getLyrics: (status) => api.get('/admin/lyrics', { params: { status } }),
