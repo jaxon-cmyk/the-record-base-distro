@@ -56,9 +56,14 @@ export function ProtectedRoute({ children, requiredRoles, requiredAccess }) {
     return <Navigate to="/demo" replace />;
   }
 
+  if (user.signup_kyc_required && location.pathname !== '/signup/verify') {
+    return <Navigate to="/signup/verify" replace />;
+  }
+
   // Check if user has completed onboarding
   if (!user.onboarding_complete && 
       !location.pathname.startsWith('/onboarding') && 
+      location.pathname !== '/signup/verify' &&
       !location.pathname.startsWith('/cmgadmin') &&
       !['owner', 'coo', 'cao', 'aceo', 'acoo', 'cmo', 'cto', 'cfo', 'cro', 'cco', 'admin', 'qc_officer', 'support_agent'].includes(user.role)) {
     return <Navigate to="/onboarding/plan" replace />;

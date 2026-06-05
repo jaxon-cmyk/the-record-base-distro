@@ -15,6 +15,7 @@ import MusicNoteBadge from "./pages/MusicNoteBadge";
 import Compare from "./pages/Compare";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
+import SignupVerification from "./pages/SignupVerification";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import AccountBanStatus from "./pages/AccountBanStatus";
@@ -159,6 +160,7 @@ import AdminSocial from "./pages/admin/Social";
 const NOINDEX_EXACT_PATHS = new Set([
   '/login',
   '/signup',
+  '/signup/verify',
   '/forgot-password',
   '/reset-password',
   '/account-ban-status',
@@ -439,6 +441,11 @@ function App() {
           <Route path="/metadata-health-check" element={<MusicNoteBadge />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
+          <Route path="/signup/verify" element={
+            <ProtectedRoute>
+              <SignupVerification />
+            </ProtectedRoute>
+          } />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/account-ban-status" element={<AccountBanStatus />} />

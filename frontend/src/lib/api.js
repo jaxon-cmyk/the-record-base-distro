@@ -203,6 +203,11 @@ export const verificationAPI = {
   apply: (data) => api.post('/verification/apply', data),
 };
 
+export const signupKycAPI = {
+  start: () => api.post('/kyc/signup/start'),
+  status: () => api.get('/kyc/signup/status'),
+};
+
 export const complianceAPI = {
   upload: (file) => {
     const formData = new FormData();

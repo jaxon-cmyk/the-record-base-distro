@@ -17,6 +17,7 @@ import { PUBLIC_PAID_PLANS } from '../lib/entitlements';
 const GIVEAWAY_SIGNUP_INTENT_KEY = 'trb_giveaway_signup_intent';
 const GIVEAWAY_CODE = 'GIVEAWAY';
 const GIVEAWAY_INTENT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const SIGNUP_POST_KYC_NEXT_PATH_KEY = 'trb_signup_post_kyc_next_path';
 
 function readStoredGiveawayIntent() {
   try {
@@ -134,7 +135,7 @@ export default function Signup() {
     setLoading(true);
 
     try {
-      await register({
+      const registeredUser = await register({
         email,
         password,
         name,
@@ -161,6 +162,16 @@ export default function Signup() {
         nextPath = `/pricing?${paidPlanParams.toString()}`;
       } else {
         nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
+      }
+      const signupKycUrl = registeredUser?.signup_kyc_url || registeredUser?.signup_kyc?.session_url;
+      if (registeredUser?.signup_kyc_required && signupKycUrl) {
+        try {
+          window.sessionStorage.setItem(SIGNUP_POST_KYC_NEXT_PATH_KEY, nextPath);
+        } catch {
+          // The verification page falls back to onboarding.
+        }
+        window.location.href = signupKycUrl;
+        return;
       }
       const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
       if (!data?.url) {
@@ -393,7 +404,7 @@ export default function Signup() {
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Starting card check...
+                    Creating account...
                   </>
                 ) : (
                   'Accept & Create Account'

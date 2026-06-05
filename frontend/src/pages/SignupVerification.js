@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Loader2, Music, ShieldCheck, AlertTriangle, ExternalLink } from 'lucide-react';
+import { Button } from '../components/ui/button';
+import { useAuth } from '../contexts/AuthContext';
+import { paymentsAPI, signupKycAPI } from '../lib/api';
+
+const SIGNUP_POST_KYC_NEXT_PATH_KEY = 'trb_signup_post_kyc_next_path';
+
+function readNextPath() {
+  try {
+    return window.sessionStorage.getItem(SIGNUP_POST_KYC_NEXT_PATH_KEY) || '/onboarding/plan';
+  } catch {
+    return '/onboarding/plan';
+  }
+}
+
+function hasStoredNextPath() {
+  try {
+    return Boolean(window.sessionStorage.getItem(SIGNUP_POST_KYC_NEXT_PATH_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export default function SignupVerification() {
+  const { user, refreshUser, logout } = useAuth();
+  const [status, setStatus] = useState(user?.signup_kyc?.status || user?.signup_kyc_status || 'pending');
+  const [sessionUrl, setSessionUrl] = useState(user?.signup_kyc?.session_url || '');
+  const [loading, setLoading] = useState(true);
+  const [continuing, setContinuing] = useState(false);
+  const [error, setError] = useState('');
+  const nextPath = useMemo(() => readNextPath(), []);
+
+  const continueAfterApproval = useCallback(async () => {
+    setContinuing(true);
+    setError('');
+    try {
+      await refreshUser();
+      const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
+      if (!data?.url) throw new Error('Card check did not return a redirect URL.');
+      try {
+        window.sessionStorage.removeItem(SIGNUP_POST_KYC_NEXT_PATH_KEY);
+      } catch {
+        // Non-critical.
+      }
+      window.location.href = data.url;
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Unable to continue right now.');
+      setContinuing(false);
+    }
+  }, [nextPath, refreshUser]);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const { data } = await signupKycAPI.status();
+      const next = data?.signup_kyc || {};
+      setStatus(next.status || 'pending');
+      setSessionUrl(next.session_url || '');
+      if (next.status === 'approved') {
+        await continueAfterApproval();
+      } else if (!next.required && !hasStoredNextPath()) {
+        window.location.replace(user?.onboarding_complete ? '/dashboard' : '/onboarding/plan');
+      }
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Verification status is unavailable right now.');
+    } finally {
+      setLoading(false);
+    }
+  }, [continueAfterApproval, user?.onboarding_complete]);
+
+  useEffect(() => {
+    loadStatus();
+    const timer = window.setInterval(loadStatus, 5000);
+    return () => window.clearInterval(timer);
+  }, [loadStatus]);
+
+  const startOrContinue = async () => {
+    setError('');
+    try {
+      const { data } = await signupKycAPI.start();
+      const url = data?.url || data?.signup_kyc?.session_url || sessionUrl;
+      if (!url) throw new Error('Verification link is unavailable.');
+      window.location.href = url;
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || 'Unable to open verification.');
+    }
+  };
+
+  const declined = ['declined', 'expired', 'abandoned'].includes(status);
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] text-white">
+      <div className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-6 py-10">
+        <Link to="/" className="mb-8 flex items-center gap-2">
+          <div className="flex h-10 w-10 items-center justify-center rounded bg-[#0070f3]">
+            <Music className="h-6 w-6 text-white" />
+          </div>
+          <span className="font-unbounded text-xl font-bold">The Record Base</span>
+        </Link>
+
+        <div className="rounded-lg border border-white/10 bg-[#111] p-6 shadow-2xl">
+          <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-md bg-[#0070f3]/15 text-[#66a8ff]">
+            {declined ? <AlertTriangle className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
+          </div>
+          <h1 className="font-unbounded text-2xl font-bold">
+            {declined ? 'Verification needs attention' : 'Verify your age'}
+          </h1>
+          <p className="mt-3 text-sm leading-6 text-gray-400">
+            The Record Base is available to artists 13 and older. New accounts complete a quick age check before onboarding.
+          </p>
+
+          <div className="mt-6 rounded-md border border-white/10 bg-black/30 px-4 py-3">
+            <p className="text-xs uppercase tracking-wide text-gray-500">Status</p>
+            <p className="mt-1 text-sm font-medium capitalize text-white">{String(status || 'pending').replace(/_/g, ' ')}</p>
+          </div>
+
+          {error && (
+            <div className="mt-4 rounded-md border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+              {error}
+            </div>
+          )}
+
+          <div className="mt-6 flex flex-col gap-3">
+            {status === 'approved' ? (
+              <Button onClick={continueAfterApproval} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                {continuing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Continue
+              </Button>
+            ) : (
+              <Button onClick={startOrContinue} disabled={continuing} className="bg-[#0070f3] text-white hover:bg-[#328bf6]">
+                {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ExternalLink className="mr-2 h-4 w-4" />}
+                {sessionUrl ? 'Continue verification' : 'Start verification'}
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={logout} className="border-white/10 bg-transparent text-white hover:bg-white/5">
+              Use another account
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
