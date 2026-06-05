@@ -14,12 +14,51 @@ import { format } from 'date-fns';
 import { paymentsAPI } from '../lib/api';
 import { PUBLIC_PAID_PLANS } from '../lib/entitlements';
 
+const GIVEAWAY_SIGNUP_INTENT_KEY = 'trb_giveaway_signup_intent';
+const GIVEAWAY_CODE = 'GIVEAWAY';
+const GIVEAWAY_INTENT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+function readStoredGiveawayIntent() {
+  try {
+    const raw = window.sessionStorage.getItem(GIVEAWAY_SIGNUP_INTENT_KEY);
+    if (!raw) return null;
+    const intent = JSON.parse(raw);
+    const createdAt = intent?.created_at ? new Date(intent.created_at).getTime() : 0;
+    if (!createdAt || Date.now() - createdAt > GIVEAWAY_INTENT_MAX_AGE_MS) {
+      window.sessionStorage.removeItem(GIVEAWAY_SIGNUP_INTENT_KEY);
+      return null;
+    }
+    return intent;
+  } catch {
+    return null;
+  }
+}
+
 export default function Signup() {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const inviteId = searchParams.get('invite');
   const referralSlug = (searchParams.get('ref') || '').trim().toLowerCase();
-  const initialPlan = location.state?.plan || '';
+  const storedGiveawayIntent = readStoredGiveawayIntent();
+  const queryCheckoutPlan = (searchParams.get('checkout_plan') || '').trim().toLowerCase();
+  const queryPromoCode = (searchParams.get('promo_code') || '').trim().toUpperCase();
+  const querySource = (searchParams.get('source') || '').trim().toLowerCase();
+  const statePromoCode = (location.state?.promoCode || '').trim().toUpperCase();
+  const stateSignupSource = (location.state?.signupSource || '').trim().toLowerCase();
+  const isGiveawaySignup = (
+    querySource === 'giveaway' ||
+    queryPromoCode === GIVEAWAY_CODE ||
+    stateSignupSource === 'giveaway' ||
+    statePromoCode === GIVEAWAY_CODE ||
+    storedGiveawayIntent?.source === 'giveaway' ||
+    (storedGiveawayIntent?.promo_code || '').toUpperCase() === GIVEAWAY_CODE
+  );
+  const giveawayPlan = (
+    isGiveawaySignup
+      ? (queryCheckoutPlan || location.state?.plan || storedGiveawayIntent?.plan || '')
+      : ''
+  ).trim().toLowerCase();
+  const initialPlan = (location.state?.plan || queryCheckoutPlan || storedGiveawayIntent?.plan || '').trim().toLowerCase();
   const redirectFrom = location.state?.from;
   const redirectPath = redirectFrom?.pathname;
   const paidPlans = new Set(PUBLIC_PAID_PLANS);
@@ -103,10 +142,15 @@ export default function Signup() {
         guardian_name: needsGuardian ? guardianName.trim() : null,
         guardian_agreement: needsGuardian ? guardianAgreement : false,
         agreement_version: 'master_agreement_v6',
+        signup_intent_source: isGiveawaySignup ? 'giveaway' : undefined,
+        signup_intent_plan: isGiveawaySignup ? giveawayPlan : undefined,
+        signup_intent_promo_code: isGiveawaySignup ? GIVEAWAY_CODE : undefined,
       });
       let nextPath = `/onboarding/plan${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       if (inviteId) {
         nextPath = `/invite/${encodeURIComponent(inviteId)}`;
+      } else if (isGiveawaySignup && paidPlans.has(giveawayPlan)) {
+        nextPath = `/giveaway?checkout_plan=${encodeURIComponent(giveawayPlan)}`;
       } else if (initialPlan === 'enterprise') {
         nextPath = `/onboarding/enterprise${referralSlug ? `?ref=${encodeURIComponent(referralSlug)}` : ''}`;
       } else if (redirectPath) {
@@ -121,6 +165,19 @@ export default function Signup() {
       const { data } = await paymentsAPI.createSignupCardCheckCheckout(window.location.origin, nextPath);
       if (!data?.url) {
         throw new Error('Stripe checkout did not return a redirect URL.');
+      }
+      if (isGiveawaySignup) {
+        try {
+          window.sessionStorage.setItem(GIVEAWAY_SIGNUP_INTENT_KEY, JSON.stringify({
+            plan: giveawayPlan,
+            promo_code: GIVEAWAY_CODE,
+            source: 'giveaway',
+            path: nextPath,
+            created_at: storedGiveawayIntent?.created_at || new Date().toISOString(),
+          }));
+        } catch {
+          // The next URL still carries checkout_plan.
+        }
       }
       window.location.href = data.url;
     } catch (err) {

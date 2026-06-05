@@ -36,6 +36,28 @@ class FakePaymentTransactions:
         return SimpleNamespace(inserted_id=doc["id"])
 
 
+class FakeCursor:
+    def __init__(self, docs):
+        self.docs = list(docs)
+
+    async def to_list(self, _limit):
+        return list(self.docs)
+
+
+class FakeGiveawayPaymentTransactions(FakePaymentTransactions):
+    def __init__(self, docs=None):
+        super().__init__()
+        self.docs = list(docs or [])
+
+    def find(self, *_args, **_kwargs):
+        return FakeCursor(self.docs)
+
+
+class FakeGiveawayMetrics:
+    async def find_one(self, *_args, **_kwargs):
+        return None
+
+
 class FakeCheckoutRequest:
     def __init__(self, payload):
         self.payload = payload
@@ -164,9 +186,7 @@ def test_api_portal_checkout_uses_new_price_and_legacy_checkout_is_hidden(monkey
 
     assert result["session_id"] == "cs_test"
     assert captured["mode"] == "subscription"
-    assert captured["line_items"][0]["price_data"]["unit_amount"] == 3099
-    assert captured["line_items"][0]["price_data"]["recurring"]["interval"] == "month"
-    assert captured["line_items"][0]["price_data"]["product_data"]["name"] == "API Portal Plan"
+    assert captured["line_items"][0]["price"] == "price_1TbpDQFsKFZProJ1dXnYX74K"
     assert transactions.inserted[0]["plan"] == "api_portal"
     assert transactions.inserted[0]["price_id"] == "price_1TbpDQFsKFZProJ1dXnYX74K"
     assert transactions.inserted[0]["checkout_amount_cents"] == 3099
@@ -177,3 +197,46 @@ def test_api_portal_checkout_uses_new_price_and_legacy_checkout_is_hidden(monkey
             "plan": "manager",
         })))
     assert exc_info.value.status_code == 400
+
+
+def test_giveaway_checkout_uses_configured_price_and_requires_active_promo(monkeypatch):
+    captured = {}
+    transactions = FakeGiveawayPaymentTransactions()
+
+    async def fake_current_user(_request):
+        return {"_id": "user-1", "role": "artist", "email": "artist@example.com", "plan": "artist"}
+
+    async def fake_active_paid_subscription(_user):
+        return None
+
+    async def fake_resolve_promo(code):
+        assert code == "GIVEAWAY"
+        return "promo_giveaway"
+
+    def fake_create(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(id="cs_giveaway", url="https://checkout.stripe.test/session")
+
+    monkeypatch.setattr(server, "STRIPE_API_KEY", "sk_test")
+    monkeypatch.setattr(server.stripe.checkout.Session, "create", fake_create)
+    monkeypatch.setattr(server, "get_current_user", fake_current_user)
+    monkeypatch.setattr(server, "get_active_paid_subscription", fake_active_paid_subscription)
+    monkeypatch.setattr(server, "resolve_stripe_promotion_code_id", fake_resolve_promo)
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        affiliate_pages=FakeAffiliatePages(),
+        giveaway_metrics=FakeGiveawayMetrics(),
+        payment_transactions=transactions,
+    ))
+
+    result = asyncio.run(server.create_checkout(FakeCheckoutRequest({
+        "origin_url": "https://therecordbase.com",
+        "plan": "musician",
+        "promo_code": "GIVEAWAY",
+    })))
+
+    assert result["session_id"] == "cs_giveaway"
+    assert captured["line_items"][0]["price"] == server.get_paid_plan_config("musician")["price_id"]
+    assert captured["discounts"] == [{"promotion_code": "promo_giveaway"}]
+    assert captured["metadata"]["campaign"] == "giveaway"
+    assert captured["metadata"]["checkout_amount_cents"] == "999"
+    assert transactions.inserted[0]["campaign"] == "giveaway"

@@ -12,6 +12,7 @@ import { PLAN_CATALOG } from '../lib/entitlements';
 import { toast } from '../components/ui/sonner';
 
 const GIVEAWAY_CODE = 'GIVEAWAY';
+const GIVEAWAY_SIGNUP_INTENT_KEY = 'trb_giveaway_signup_intent';
 const giveawayPlans = [
   {
     id: 'musician',
@@ -126,10 +127,24 @@ export default function Giveaway() {
     if (!planId) return;
     trackGiveawayEvent('claim_click', planId);
     if (!user) {
+      const intent = {
+        plan: planId,
+        promo_code: GIVEAWAY_CODE,
+        source: 'giveaway',
+        path: `/giveaway?checkout_plan=${encodeURIComponent(planId)}`,
+        created_at: new Date().toISOString(),
+      };
+      try {
+        window.sessionStorage.setItem(GIVEAWAY_SIGNUP_INTENT_KEY, JSON.stringify(intent));
+      } catch {
+        // Session storage is best-effort; URL/state still carry the intent.
+      }
       trackGiveawayEvent('signup_redirect', planId);
-      navigate('/signup', {
+      navigate(`/signup?checkout_plan=${encodeURIComponent(planId)}&promo_code=${encodeURIComponent(GIVEAWAY_CODE)}&source=giveaway`, {
         state: {
           plan: planId,
+          promoCode: GIVEAWAY_CODE,
+          signupSource: 'giveaway',
           from: {
             pathname: '/giveaway',
             search: `?checkout_plan=${encodeURIComponent(planId)}`,
@@ -142,6 +157,11 @@ export default function Giveaway() {
     setCheckoutPlan(planId);
     try {
       trackGiveawayEvent('checkout_start', planId);
+      try {
+        window.sessionStorage.removeItem(GIVEAWAY_SIGNUP_INTENT_KEY);
+      } catch {
+        // No-op if storage is unavailable.
+      }
       const { data } = await paymentsAPI.createCheckout(window.location.origin, planId, '', GIVEAWAY_CODE);
       if (!data?.url) throw new Error('Stripe checkout did not return a redirect URL.');
       trackGiveawayEvent('checkout_redirect', planId);

@@ -120,6 +120,11 @@ export default function PublicArtistProfilePage() {
                   <div className="mb-4 flex flex-wrap items-center gap-3">
                     <h1 className="font-unbounded text-4xl sm:text-5xl">{artist.name}</h1>
                     {artist.verified && <VerifiedBadge className="mt-1" />}
+                    {artist.claimed_artist && (
+                      <span className="mt-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-200">
+                        Claimed Artist
+                      </span>
+                    )}
                   </div>
                   <p className="text-xl text-gray-200 max-w-2xl mb-4">
                     {artist.headline || artist.notes || 'Independent artist profile powered by The Record Base.'}
@@ -174,6 +179,16 @@ export default function PublicArtistProfilePage() {
                       <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                         <p className="text-xs text-gray-500 mb-2">Profile Status</p>
                         <p className="text-lg capitalize text-[#66a8ff]">{(artist.status || 'active').replace(/_/g, ' ')}</p>
+                      </div>
+                    </div>
+                    <div className="mt-4 grid grid-cols-2 gap-4">
+                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                        <p className="text-xs text-gray-500 mb-2">Claim Status</p>
+                        <p className="text-lg capitalize text-emerald-200">{artist.claimed_artist ? 'Claimed Artist' : 'Unclaimed'}</p>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                        <p className="text-xs text-gray-500 mb-2">TRB Store Listeners</p>
+                        <p className="font-unbounded text-2xl">{Number(artist.monthly_listener_count || 0).toLocaleString()}</p>
                       </div>
                     </div>
                     <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">

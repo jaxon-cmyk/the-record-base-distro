@@ -9,9 +9,11 @@ import {
   Music2,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   Store,
   XCircle,
 } from 'lucide-react';
@@ -20,6 +22,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
+import VerifiedBadge from '../components/VerifiedBadge';
 import {
   Dialog,
   DialogContent,
@@ -77,7 +80,7 @@ function SnapshotBlock({ title, children }) {
 }
 
 function getReleaseSnapshot(delivery) {
-  return delivery?.release_snapshot || {};
+  return delivery?.release_snapshot || delivery || {};
 }
 
 function getArtworkUrl(delivery) {
@@ -87,6 +90,7 @@ function getArtworkUrl(delivery) {
 
 function getResources(delivery) {
   const release = getReleaseSnapshot(delivery);
+  if (Array.isArray(delivery?.tracks)) return delivery.tracks;
   return Array.isArray(release.resources) ? release.resources : [];
 }
 
@@ -155,6 +159,8 @@ function StoreReleaseDialog({ delivery, playingTrackKey, onToggleTrack, onClose 
   const release = getReleaseSnapshot(delivery);
   const artworkUrl = getArtworkUrl(delivery);
   const resources = getResources(delivery);
+  const title = delivery?.release_title || delivery?.title || release?.title || 'Untitled release';
+  const artistName = delivery?.artist_name || release?.artist_name || 'Unknown artist';
 
   return (
     <Dialog open={Boolean(delivery)} onOpenChange={(open) => !open && onClose()}>
@@ -162,9 +168,9 @@ function StoreReleaseDialog({ delivery, playingTrackKey, onToggleTrack, onClose 
         {delivery && (
           <>
             <DialogHeader>
-              <DialogTitle className="font-unbounded text-2xl">{delivery.release_title}</DialogTitle>
+              <DialogTitle className="font-unbounded text-2xl">{title}</DialogTitle>
               <DialogDescription className="text-white/50">
-                {delivery.artist_name} • {release.label_name || 'The Record Base'} • Private dummy store playback
+                {artistName} • {release.label_name || 'The Record Base'} • Private dummy store playback
               </DialogDescription>
             </DialogHeader>
 
@@ -172,7 +178,7 @@ function StoreReleaseDialog({ delivery, playingTrackKey, onToggleTrack, onClose 
               <div>
                 <div className="aspect-square overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04]">
                   {artworkUrl ? (
-                    <img src={artworkUrl} alt={`${delivery.release_title} artwork`} className="h-full w-full object-cover" />
+                    <img src={artworkUrl} alt={`${title} artwork`} className="h-full w-full object-cover" />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center">
                       <Music2 className="h-20 w-20 text-white/20" />
@@ -181,8 +187,8 @@ function StoreReleaseDialog({ delivery, playingTrackKey, onToggleTrack, onClose 
                 </div>
                 <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/60">
                   <p>UPC: <span className="text-white">{delivery.upc || 'Not Assigned'}</span></p>
-                  <p className="mt-2">Release date: <span className="text-white">{release.release_date || 'Not set'}</span></p>
-                  <p className="mt-2">DDEX profile: <span className="text-white">{delivery.ddex_profile}</span></p>
+                      <p className="mt-2">Release date: <span className="text-white">{release.release_date || 'Not set'}</span></p>
+                      <p className="mt-2">DDEX profile: <span className="text-white">{delivery.ddex_profile}</span></p>
                 </div>
               </div>
 
@@ -203,7 +209,7 @@ function StoreReleaseDialog({ delivery, playingTrackKey, onToggleTrack, onClose 
                         </button>
                         <div>
                           <p className="font-medium text-white">{index + 1}. {resource.title || 'Untitled track'}</p>
-                          <p className="mt-1 text-xs text-white/45">{resource.isrc || 'No ISRC'} • {(resource.artists || []).join(', ') || delivery.artist_name}</p>
+                          <p className="mt-1 text-xs text-white/45">{resource.isrc || 'No ISRC'} - {(resource.artists || []).join(', ') || artistName}</p>
                           {isPlaying && resource.audio_url && (
                             <audio className="mt-3 w-full" src={resource.audio_url} controls autoPlay />
                           )}
@@ -241,6 +247,9 @@ export default function DummyStoreDashboard() {
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [data, setData] = useState({ summary: {}, deliveries: [] });
+  const [storeData, setStoreData] = useState({ summary: {}, releases: [] });
+  const [claimData, setClaimData] = useState({ claims: [] });
+  const [claimDashboard, setClaimDashboard] = useState({ summary: {}, artists: [], releases: [], claims: [] });
   const [selectedDelivery, setSelectedDelivery] = useState(null);
   const [selectedStoreRelease, setSelectedStoreRelease] = useState(null);
   const [playingTrackKey, setPlayingTrackKey] = useState('');
@@ -279,6 +288,50 @@ export default function DummyStoreDashboard() {
     } catch (err) {
       console.error('Failed to open dummy store delivery:', err);
       setErrorMessage(err.response?.data?.detail || err.message || 'Failed to open dummy store delivery.');
+    } finally {
+      setActionLoading('');
+    }
+  };
+
+  const openStoreRelease = async (release) => {
+    setActionLoading(`store-${release.id}`);
+    try {
+      const { data: response } = await adminAPI.getStoreRelease(release.id || release.release_id);
+      setSelectedStoreRelease(response);
+      setErrorMessage('');
+    } catch (err) {
+      console.error('Failed to open TRB Store release:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to open TRB Store release.');
+    } finally {
+      setActionLoading('');
+    }
+  };
+
+  const backfillStore = async () => {
+    setActionLoading('backfill-store');
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      const { data: response } = await adminAPI.backfillStoreReleases();
+      setSuccessMessage(`${response.synced_count || 0} releases synced into TRB Store.`);
+      await loadData();
+    } catch (err) {
+      console.error('Failed to backfill TRB Store:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to backfill TRB Store.');
+    } finally {
+      setActionLoading('');
+    }
+  };
+
+  const reviewClaim = async (claim, status) => {
+    setActionLoading(`claim-${claim.id}-${status}`);
+    try {
+      await adminAPI.reviewStoreClaim(claim.id, { status, note: status === 'approved' ? 'Approved from TRB Store dashboard.' : 'Updated from TRB Store dashboard.' });
+      await loadData();
+      setSuccessMessage(`Claim ${status}.`);
+    } catch (err) {
+      console.error('Failed to review TRB Store claim:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to review claim.');
     } finally {
       setActionLoading('');
     }
@@ -336,7 +389,7 @@ export default function DummyStoreDashboard() {
     ].filter(Boolean).some((value) => String(value).toLowerCase().includes(query)));
   }, [acceptedDeliveries, catalogSearch]);
 
-  const toggleTrack = (delivery, resource) => {
+  const toggleTrack = async (delivery, resource) => {
     const audioUrl = resource?.audio_url;
     if (!audioUrl) {
       setErrorMessage('This test track does not have a streamable audio URL in the DDEX package.');
@@ -429,13 +482,13 @@ export default function DummyStoreDashboard() {
                 <p className="mt-1 text-sm text-white/50">Only accepted dummy store deliveries are playable here.</p>
               </div>
               <div className="relative w-full md:w-80">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
-                <input
-                  value={catalogSearch}
-                  onChange={(event) => setCatalogSearch(event.target.value)}
-                  placeholder="Search releases..."
-                  className="h-11 w-full rounded-full border border-white/10 bg-white/[0.04] pl-10 pr-4 text-sm text-white outline-none transition focus:border-emerald-400/40"
-                />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+                  <input
+                    value={catalogSearch}
+                    onChange={(event) => setCatalogSearch(event.target.value)}
+                    placeholder="Search releases..."
+                    className="h-11 w-full rounded-full border border-white/10 bg-white/[0.04] pl-10 pr-4 text-sm text-white outline-none transition focus:border-emerald-400/40"
+                  />
               </div>
             </div>
 
@@ -491,7 +544,9 @@ export default function DummyStoreDashboard() {
                         </span>
                       </div>
                       <div className="p-4">
-                        <p className="truncate text-base font-semibold text-white">{delivery.release_title}</p>
+                        <div className="flex items-center gap-1">
+                          <p className="truncate text-base font-semibold text-white">{delivery.release_title}</p>
+                        </div>
                         <p className="mt-1 truncate text-sm text-white/55">{delivery.artist_name}</p>
                         <p className="mt-3 text-xs text-white/35">{resources.length || delivery.track_count || 0} tracks • {release.label_name || 'The Record Base'}</p>
                       </div>
@@ -500,6 +555,77 @@ export default function DummyStoreDashboard() {
                 })}
               </div>
             )}
+          </>
+        ) : activeView === 'claims' ? (
+          <>
+            <div className="mb-8">
+              <Badge className="border-emerald-400/30 bg-emerald-400/10 text-emerald-200">Instant Claim</Badge>
+              <h1 className="mt-4 font-unbounded text-3xl font-bold">Artist Claims</h1>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-white/60">Known release owners are auto-claimed. Imported or ambiguous releases can be reviewed here.</p>
+            </div>
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
+              <table className="w-full min-w-[900px] text-left">
+                <thead className="border-b border-white/10 text-xs uppercase tracking-[0.18em] text-white/40">
+                  <tr>
+                    <th className="px-5 py-4 font-medium">Artist</th>
+                    <th className="px-5 py-4 font-medium">Release</th>
+                    <th className="px-5 py-4 font-medium">Claimant</th>
+                    <th className="px-5 py-4 font-medium">Status</th>
+                    <th className="px-5 py-4 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {(claimData.claims || []).map((claim) => (
+                    <tr key={claim.id}>
+                      <td className="px-5 py-4 text-white">{claim.artist_name}</td>
+                      <td className="px-5 py-4 text-white/70">{claim.release_title || claim.release_id || 'Artist profile claim'}</td>
+                      <td className="px-5 py-4 text-white/60">{claim.claimant_email || claim.claimant_user_id || 'Auto claim'}</td>
+                      <td className="px-5 py-4"><StatusBadge status={claim.status || 'pending'} /></td>
+                      <td className="px-5 py-4 text-right">
+                        <div className="flex justify-end gap-2">
+                          <Button size="sm" onClick={() => reviewClaim(claim, 'approved')} disabled={claim.status === 'approved' || actionLoading === `claim-${claim.id}-approved`} className="bg-emerald-600 text-white hover:bg-emerald-500">Approve</Button>
+                          <Button size="sm" onClick={() => reviewClaim(claim, 'rejected')} disabled={claim.status === 'rejected' || actionLoading === `claim-${claim.id}-rejected`} variant="outline" className="border-red-500/30 text-red-200 hover:bg-red-500/10">Reject</Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {(!claimData.claims || claimData.claims.length === 0) && (
+                    <tr><td colSpan={5} className="px-5 py-12 text-center text-white/50">No store claims yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : activeView === 'guide' ? (
+          <>
+            <div className="mb-8">
+              <Badge className="border-blue-400/30 bg-blue-400/10 text-blue-200">Verified by The Record Base</Badge>
+              <h1 className="mt-4 font-unbounded text-3xl font-bold">Badge Progress</h1>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-white/60">Claimed artists earn the TRB badge after reaching 10 unique monthly TRB Store listeners.</p>
+            </div>
+            <div className="grid gap-5 lg:grid-cols-3">
+              <StatCard label="Status" value={claimDashboard.summary?.status || 'Not claimed'} icon={CheckCircle2} tone="text-emerald-300" />
+              <StatCard label="Monthly listeners" value={Number(claimDashboard.summary?.monthly_listener_count || 0).toLocaleString()} icon={Radio} tone="text-blue-200" />
+              <StatCard label="Remaining" value={Number(claimDashboard.summary?.remaining_listeners || 10).toLocaleString()} icon={Sparkles} tone="text-amber-200" />
+            </div>
+            <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+              <div className="h-3 overflow-hidden rounded-full bg-white/10">
+                <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, (Number(claimDashboard.summary?.monthly_listener_count || 0) / 10) * 100)}%` }} />
+              </div>
+              <div className="mt-6 grid gap-4 md:grid-cols-4">
+                {['Not claimed', 'Claimed', 'Eligible', 'Verified'].map((step) => (
+                  <div key={step} className="rounded-xl border border-white/10 bg-black/20 p-4">
+                    <p className="font-semibold text-white">{step}</p>
+                    <p className="mt-2 text-xs leading-5 text-white/50">
+                      {step === 'Not claimed' && 'Submit or receive an auto-claim for an artist profile.'}
+                      {step === 'Claimed' && 'Your artist profile is attached to a TRB account.'}
+                      {step === 'Eligible' && 'Reach 10 unique monthly listeners in the TRB Store.'}
+                      {step === 'Verified' && 'The Verified by The Record Base badge appears on the profile.'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
           </>
         ) : (
           <>

@@ -105,6 +105,35 @@ def test_extract_odesli_platform_links_normalizes_platform_names():
     }
 
 
+def test_acrcloud_spotify_presave_extractor_requires_album_link():
+    album_payload = {
+        "title": "Blue Room",
+        "external_metadata": {
+            "spotify": {
+                "album": {"id": "spotify-album-1"},
+                "track": {"id": "spotify-track-1"},
+            }
+        },
+    }
+    track_only_payload = {
+        "title": "Blue Room",
+        "external_metadata": {
+            "spotify": {
+                "track": {"id": "spotify-track-1"},
+            }
+        },
+    }
+
+    assert server.extract_spotify_url_from_acrcloud_payload(album_payload)["url"] == "https://open.spotify.com/album/spotify-album-1"
+    assert server.extract_spotify_url_from_acrcloud_payload(track_only_payload) is None
+
+
+def test_spotify_presave_album_url_validator_rejects_tracks():
+    assert server.is_spotify_album_url("https://open.spotify.com/album/spotify-album-1") is True
+    assert server.is_spotify_album_url("https://open.spotify.com/track/spotify-track-1") is False
+    assert server.is_spotify_album_url("https://example.com/album/spotify-album-1") is False
+
+
 def test_refresh_release_smart_links_merges_odesli_results(monkeypatch):
     release = {
         "id": "rel-1",

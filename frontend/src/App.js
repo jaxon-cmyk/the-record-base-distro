@@ -97,6 +97,7 @@ import Account from "./pages/Account";
 import AccountStanding from "./pages/AccountStanding";
 import Awards from "./pages/Awards";
 import Fans from "./pages/Fans";
+import InstantClaim from "./pages/InstantClaim";
 const BulkUpload = lazy(() => import("./pages/BulkUpload"));
 const ReleaseCommandCenter = lazy(() => import("./pages/ReleaseCommandCenter"));
 const EnterpriseDashboard = lazy(() => import("./pages/EnterpriseDashboard"));
@@ -107,6 +108,7 @@ import ArtistSolutions from "./pages/solutions/Artist";
 import LabelSolutions from "./pages/solutions/Label";
 import ManagerSolutions from "./pages/solutions/Manager";
 import DummyStoreDashboard from "./pages/DummyStoreDashboard";
+import TRBStoreDashboard from "./pages/TRBStoreDashboard";
 
 // Admin Pages
 const AdminQueue = lazy(() => import("./pages/admin/Queue"));
@@ -563,6 +565,11 @@ function App() {
               <Music />
             </ProtectedRoute>
           } />
+          <Route path="/instant-claim" element={
+            <ProtectedRoute>
+              <InstantClaim />
+            </ProtectedRoute>
+          } />
           <Route path="/podcasts" element={<Navigate to="/music" replace />} />
           <Route path="/videos" element={
             <ProtectedRoute requiredAccess="video_distribution">
@@ -768,6 +775,11 @@ function App() {
           <Route path="/admin/releases" element={
             <AdminRoute requiredRoles={adminPanelRoles.releaseManager}>
               <AdminReleases />
+            </AdminRoute>
+          } />
+          <Route path="/admin/store" element={
+            <AdminRoute requiredRoles={adminPanelRoles.releaseManager}>
+              <TRBStoreDashboard />
             </AdminRoute>
           } />
           <Route path="/admin/bank" element={

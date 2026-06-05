@@ -447,6 +447,38 @@ def build_giveaway_status(transactions: Optional[list[dict]] = None, metrics: Op
     }
 
 
+async def get_giveaway_transactions_for_status(limit: int = 100) -> list[dict]:
+    return await db.payment_transactions.find(
+        {
+            "purpose": "plan_subscription",
+            "plan": {"$in": list(GIVEAWAY_PLAN_LIMITS.keys())},
+            "$or": [
+                {"promo_code": GIVEAWAY_PROMO_CODE},
+                {"promo_code": GIVEAWAY_PROMO_CODE.lower()},
+                {"affiliate_promo_code": GIVEAWAY_PROMO_CODE},
+                {"giveaway_code": GIVEAWAY_PROMO_CODE},
+                {"campaign": "giveaway"},
+                {"metadata.promo_code": GIVEAWAY_PROMO_CODE},
+            ],
+        },
+        {
+            "_id": 0,
+            "id": 1,
+            "session_id": 1,
+            "plan": 1,
+            "payment_status": 1,
+            "subscription_status": 1,
+            "status": 1,
+        },
+    ).to_list(limit)
+
+
+async def get_current_giveaway_status() -> dict:
+    giveaway_transactions = await get_giveaway_transactions_for_status()
+    metrics = await db.giveaway_metrics.find_one({"code": GIVEAWAY_PROMO_CODE}, {"_id": 0})
+    return build_giveaway_status(giveaway_transactions, metrics)
+
+
 def get_plan_artist_limit(plan: Optional[str]) -> Optional[int]:
     return get_plan_catalog_entry(plan).get("artist_limit")
 
@@ -482,6 +514,11 @@ def build_one_time_checkout_line_item(config: dict) -> dict:
 
 
 def build_plan_subscription_checkout_line_item(config: dict) -> dict:
+    if config.get("price_id"):
+        return {
+            "price": config["price_id"],
+            "quantity": 1,
+        }
     amount_cents = config.get("amount_cents")
     interval = (config.get("interval") or "").strip().lower()
     if amount_cents and interval in {"month", "year"}:
@@ -496,11 +533,6 @@ def build_plan_subscription_checkout_line_item(config: dict) -> dict:
                     "interval": interval,
                 },
             },
-            "quantity": 1,
-        }
-    if config.get("price_id"):
-        return {
-            "price": config["price_id"],
             "quantity": 1,
         }
     raise HTTPException(status_code=500, detail="Stripe checkout price is not configured for this plan")
@@ -1493,6 +1525,16 @@ def is_supported_external_url(value: Optional[str]) -> bool:
         return False
     parsed = urlparse(trimmed)
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def is_spotify_album_url(value: Optional[str]) -> bool:
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return False
+    parsed = urlparse(trimmed)
+    host = (parsed.netloc or "").lower()
+    path_segments = [segment for segment in (parsed.path or "").split("/") if segment]
+    return parsed.scheme in {"http", "https"} and host.endswith("open.spotify.com") and len(path_segments) >= 2 and path_segments[0] == "album"
 
 
 def extract_apple_artist_id(value: Optional[str]) -> Optional[str]:
@@ -4141,10 +4183,6 @@ def extract_spotify_url_from_acrcloud_external_metadata(metadata: Optional[dict]
     if album_id:
         return f"https://open.spotify.com/album/{album_id}"
 
-    track_id = (((spotify.get("track") or {}) if isinstance(spotify.get("track"), dict) else {}).get("id") or "").strip()
-    if track_id:
-        return f"https://open.spotify.com/track/{track_id}"
-
     return None
 
 
@@ -4198,6 +4236,9 @@ async def save_release_spotify_link_from_acrcloud(
     release_id = release.get("id")
     spotify_url = (match or {}).get("url")
     if not release_id or not spotify_url:
+        return release
+    if not is_spotify_album_url(spotify_url):
+        logger.info("Skipped non-album Spotify pre-save link for release %s: %s", release_id, spotify_url)
         return release
 
     now = datetime.now(timezone.utc).isoformat()
@@ -7057,7 +7098,281 @@ def serialize_artist_profile(artist: dict) -> dict:
     serialized = dict(artist)
     serialized.pop("_id", None)
     serialized.pop("owner_user_id", None)
+    listener_count = int(float(serialized.get("monthly_listener_count") or 0) or 0)
+    claimed = (serialized.get("claimed_status") or "").strip().lower() == "claimed"
+    verified = bool(serialized.get("verified_by_trb")) or (serialized.get("verification_status") or "").strip().lower() == "verified"
+    serialized["monthly_listener_count"] = listener_count
+    serialized["claimed_artist"] = claimed
+    serialized["verified"] = verified
+    serialized["verification_progress"] = {
+        "threshold": TRB_STORE_VERIFICATION_LISTENER_THRESHOLD,
+        "current": listener_count,
+        "remaining": max(0, TRB_STORE_VERIFICATION_LISTENER_THRESHOLD - listener_count),
+        "eligible": claimed and listener_count >= TRB_STORE_VERIFICATION_LISTENER_THRESHOLD,
+        "verified": verified,
+    }
     return serialized
+
+
+TRB_STORE_VERIFICATION_LISTENER_THRESHOLD = 10
+TRB_STORE_ACTIVE_RELEASE_STATUSES = {"pending_distribution", "distributed", "live"}
+TRB_STORE_EXCLUDED_RELEASE_STATUSES = {"deleted", "takedown_completed", "store_rejected", "rejected"}
+
+
+def serialize_store_release(item: dict) -> dict:
+    serialized = dict(item or {})
+    serialized.pop("_id", None)
+    return _json_safe_value(serialized)
+
+
+def serialize_store_claim(item: dict) -> dict:
+    serialized = dict(item or {})
+    serialized.pop("_id", None)
+    return _json_safe_value(serialized)
+
+
+def build_store_month_key(now: Optional[datetime] = None) -> str:
+    value = now or datetime.now(timezone.utc)
+    return value.strftime("%Y-%m")
+
+
+def get_store_release_artist_name(release: dict) -> str:
+    assigned = str(release.get("assigned_artist_name") or "").strip()
+    if assigned:
+        return assigned
+    artists = extract_artist_names(release)
+    return artists[0] if artists else "Unknown Artist"
+
+
+def get_store_release_owner_id(release: dict):
+    return release.get("user_id") or release.get("owner_user_id")
+
+
+def build_store_track_doc(release: dict, track: dict, index: int, store_release_id: str, now: str) -> dict:
+    release_id = str(release.get("id") or "")
+    track_number = int(track.get("track_number") or index or 1)
+    audio_url = (
+        track.get("audio_url")
+        or build_track_audio_url(release_id, track_number)
+        or (build_release_audio_url(release_id) if track_number == 1 else None)
+    )
+    return {
+        "id": f"{release_id}:{track_number}",
+        "store_release_id": store_release_id,
+        "release_id": release_id,
+        "track_number": track_number,
+        "title": track.get("title") or release.get("title") or f"Track {track_number}",
+        "isrc": sanitize_export_code(track.get("isrc")),
+        "artists": track.get("artists") or release.get("primary_artists") or [],
+        "explicit": bool(track.get("explicit") or track.get("is_explicit") or release.get("is_explicit")),
+        "audio_url": audio_url,
+        "play_count": int(float(track.get("store_play_count") or 0) or 0),
+        "updated_at": now,
+    }
+
+
+async def find_or_create_store_artist_profile(release: dict, now: str) -> Optional[dict]:
+    artist_name = get_store_release_artist_name(release)
+    key = normalize_artist_library_key(artist_name)
+    if not key:
+        return None
+
+    owner_id = get_store_release_owner_id(release)
+    clauses = [{"key": key}]
+    if owner_id:
+        resolved_owner_id = resolve_user_record_id(owner_id)
+        owner_candidates = [owner_id, resolved_owner_id, str(resolved_owner_id or "").strip()]
+        owner_candidates = [candidate for candidate in owner_candidates if candidate not in (None, "")]
+        clauses = [{"key": key, "owner_user_id": {"$in": owner_candidates}}]
+        if release.get("team_id"):
+            clauses.append({"key": key, "team_id": release.get("team_id")})
+
+    artist = await db.artist_profiles.find_one({"$or": clauses}, {"_id": 0})
+    if artist:
+        update_fields = {
+            "claimed_status": artist.get("claimed_status") or ("claimed" if owner_id else "unclaimed"),
+            "updated_at": now,
+        }
+        if owner_id and not artist.get("claimed_by_user_id"):
+            update_fields.update({
+                "claimed_by_user_id": str(owner_id),
+                "claimed_at": artist.get("claimed_at") or now,
+            })
+        await db.artist_profiles.update_one({"id": artist["id"]}, {"$set": update_fields})
+        return {**artist, **update_fields}
+
+    public_slug = await ensure_unique_artist_slug(build_artist_profile_slug(artist_name, key))
+    artist_doc = {
+        "id": str(uuid.uuid4()),
+        "owner_user_id": resolve_user_record_id(owner_id) if owner_id else None,
+        "team_id": release.get("team_id"),
+        "key": key,
+        "public_slug": public_slug,
+        "name": artist_name,
+        "spotify_uri": None,
+        "apple_id": None,
+        "instagram": None,
+        "tiktok": None,
+        "youtube": None,
+        "website": None,
+        "notes": None,
+        "status": "active" if owner_id else "needs_claim",
+        "tags": [],
+        "is_new_artist": False,
+        "claimed_status": "claimed" if owner_id else "unclaimed",
+        "claimed_by_user_id": str(owner_id) if owner_id else None,
+        "claimed_at": now if owner_id else None,
+        "monthly_listener_count": 0,
+        "verified_by_trb": False,
+        "verification_source": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.artist_profiles.insert_one(artist_doc)
+    artist_doc.pop("_id", None)
+    return artist_doc
+
+
+async def ensure_store_claim_for_artist(artist: Optional[dict], release: dict, store_release_id: str, source: str, actor: Optional[dict], now: str) -> Optional[dict]:
+    if not artist:
+        return None
+    owner_id = get_store_release_owner_id(release)
+    existing = await db.store_claims.find_one(
+        {"artist_id": artist.get("id"), "store_release_id": store_release_id},
+        {"_id": 0},
+    )
+    if existing:
+        return existing
+
+    status = "approved" if owner_id else "unclaimed"
+    claim_doc = {
+        "id": str(uuid.uuid4()),
+        "artist_id": artist.get("id"),
+        "artist_name": artist.get("name"),
+        "store_release_id": store_release_id,
+        "release_id": release.get("id"),
+        "release_title": release.get("title"),
+        "claimant_user_id": str(owner_id) if owner_id else None,
+        "claimant_email": None,
+        "status": status,
+        "source": source,
+        "message": "Auto-claimed from release owner." if owner_id else "Release needs an artist owner claim.",
+        "reviewed_by": str(actor.get("_id") or "") if actor and owner_id else None,
+        "reviewed_at": now if owner_id else None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.store_claims.insert_one(claim_doc)
+    claim_doc.pop("_id", None)
+    return claim_doc
+
+
+async def ensure_release_in_store(release: dict, source: str = "release_status", actor: Optional[dict] = None) -> Optional[dict]:
+    if not release or not release.get("id"):
+        return None
+    status = str(release.get("status") or "").strip().lower()
+    if status in TRB_STORE_EXCLUDED_RELEASE_STATUSES:
+        return None
+    if status not in TRB_STORE_ACTIVE_RELEASE_STATUSES and not release.get("is_exported"):
+        return None
+
+    release = await reclaim_release_audio_links(release)
+    now = datetime.now(timezone.utc).isoformat()
+    release_id = str(release.get("id"))
+    store_release_id = release_id
+    artist = await find_or_create_store_artist_profile(release, now)
+    tracks = release.get("tracks") or [{"track_number": 1, "title": release.get("title"), "isrc": release.get("isrc")}]
+    track_docs = [build_store_track_doc(release, track, index + 1, store_release_id, now) for index, track in enumerate(tracks)]
+    existing = await db.store_releases.find_one({"release_id": release_id}, {"_id": 0}) or {}
+    store_doc = {
+        "id": store_release_id,
+        "release_id": release_id,
+        "artist_id": artist.get("id") if artist else None,
+        "artist_name": artist.get("name") if artist else get_store_release_artist_name(release),
+        "owner_user_id": str(get_store_release_owner_id(release) or "") or None,
+        "team_id": release.get("team_id"),
+        "title": release.get("title") or "Untitled Release",
+        "status": "live" if status in {"distributed", "live"} else "pending_distribution",
+        "release_status": release.get("status"),
+        "release_date": release.get("release_date"),
+        "label_name": release.get("label_name"),
+        "upc": sanitize_export_code(release.get("upc")),
+        "isrc": sanitize_export_code(release.get("isrc")),
+        "artwork_url": build_public_upload_url(release.get("artwork_path")) or release.get("artwork_url") or release.get("artwork_external_url"),
+        "track_count": len(track_docs),
+        "play_count": int(float(existing.get("play_count") or 0) or 0),
+        "monthly_listener_count": int(float((artist or {}).get("monthly_listener_count") or 0) or 0),
+        "claimed_status": (artist or {}).get("claimed_status") or ("claimed" if get_store_release_owner_id(release) else "unclaimed"),
+        "verified_by_trb": bool((artist or {}).get("verified_by_trb")),
+        "sync_source": source,
+        "synced_at": now,
+        "updated_at": now,
+    }
+    if not existing:
+        store_doc["created_at"] = now
+    await db.store_releases.update_one(
+        {"release_id": release_id},
+        {"$set": store_doc, "$setOnInsert": {"id": store_release_id, "created_at": now}},
+        upsert=True,
+    )
+    for track_doc in track_docs:
+        await db.store_tracks.update_one(
+            {"id": track_doc["id"]},
+            {"$set": track_doc, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+    await ensure_store_claim_for_artist(artist, release, store_release_id, source, actor, now)
+    return serialize_store_release({**existing, **store_doc, "tracks": track_docs, "artist": artist})
+
+
+async def refresh_trb_artist_verification(artist_id: str, actor: Optional[dict] = None) -> Optional[dict]:
+    artist = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
+    if not artist:
+        return None
+    month_key = build_store_month_key()
+    listener_keys = await db.store_stream_events.distinct(
+        "listener_key",
+        {"artist_id": artist_id, "month_key": month_key, "counted": True},
+    )
+    listener_count = len([key for key in listener_keys if key])
+    claimed = (artist.get("claimed_status") or "").strip().lower() == "claimed"
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "monthly_listener_count": listener_count,
+        "monthly_listener_month": month_key,
+        "updated_at": now,
+    }
+    should_verify = claimed and listener_count >= TRB_STORE_VERIFICATION_LISTENER_THRESHOLD
+    if should_verify:
+        update_fields.update({
+            "verification_status": "verified",
+            "verified_by_trb": True,
+            "verified_by_trb_at": artist.get("verified_by_trb_at") or now,
+            "verification_source": "trb_store_monthly_listeners",
+        })
+        owner_id = artist.get("claimed_by_user_id") or artist.get("owner_user_id")
+        if owner_id:
+            await db.users.update_one(
+                {"_id": resolve_user_record_id(owner_id)},
+                {"$set": {
+                    "verification_status": "verified",
+                    "verification_reason": "Reached 10 unique monthly TRB store listeners on a claimed artist profile.",
+                    "verification_decided_by": str((actor or {}).get("_id") or "trb_store_auto"),
+                    "verification_decided_at": now,
+                    "updated_at": now,
+                }},
+            )
+    await db.artist_profiles.update_one({"id": artist_id}, {"$set": update_fields})
+    await db.store_releases.update_many(
+        {"artist_id": artist_id},
+        {"$set": {
+            "monthly_listener_count": listener_count,
+            "verified_by_trb": bool(update_fields.get("verified_by_trb") or artist.get("verified_by_trb")),
+            "claimed_status": artist.get("claimed_status") or "unclaimed",
+            "updated_at": now,
+        }},
+    )
+    return {**artist, **update_fields}
 
 
 def _json_safe_value(value):
@@ -14655,6 +14970,9 @@ async def serialize_auth_user(user: dict) -> dict:
         "seat_limit": user.get("seat_limit"),
         "max_team_seats": user.get("max_team_seats"),
         "compliance_status": get_compliance_status(user),
+        "signup_intent_source": user.get("signup_intent_source"),
+        "signup_intent_plan": user.get("signup_intent_plan"),
+        "signup_intent_promo_code": user.get("signup_intent_promo_code"),
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
         "w9_verified": is_w9_verified(user),
@@ -17699,6 +18017,9 @@ class UserRegister(BaseModel):
     guardian_name: Optional[str] = None
     guardian_agreement: Optional[bool] = False
     agreement_version: Optional[str] = None
+    signup_intent_source: Optional[str] = None
+    signup_intent_plan: Optional[str] = None
+    signup_intent_promo_code: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -22211,6 +22532,24 @@ class ArtistProfileSignupCreate(BaseModel):
     source: Optional[str] = "public_profile"
 
 
+class StoreStreamEventCreate(BaseModel):
+    played_seconds: Optional[float] = 0
+    completed: bool = False
+    listener_id: Optional[str] = None
+    session_id: Optional[str] = None
+
+
+class StoreClaimCreate(BaseModel):
+    artist_id: Optional[str] = None
+    store_release_id: Optional[str] = None
+    message: Optional[str] = None
+
+
+class StoreClaimReviewUpdate(BaseModel):
+    status: str
+    note: Optional[str] = None
+
+
 class ArtistProfileCreate(BaseModel):
     name: str
     spotify_uri: Optional[str] = None
@@ -22522,6 +22861,19 @@ async def register(user_data: UserRegister, response: Response, request: Request
             raise HTTPException(status_code=400, detail="Parent or guardian name is required for artists under 18")
         if not user_data.guardian_agreement:
             raise HTTPException(status_code=400, detail="Parent or guardian agreement is required for artists under 18")
+    signup_intent_source = (user_data.signup_intent_source or "").strip().lower()
+    signup_intent_plan = (user_data.signup_intent_plan or "").strip().lower()
+    signup_intent_promo_code = (user_data.signup_intent_promo_code or "").strip().upper()
+    is_giveaway_signup_intent = (
+        signup_intent_source == "giveaway"
+        or signup_intent_promo_code == GIVEAWAY_PROMO_CODE
+    )
+    if is_giveaway_signup_intent and signup_intent_plan not in GIVEAWAY_PLAN_LIMITS:
+        signup_intent_plan = None
+    if not is_giveaway_signup_intent:
+        signup_intent_source = None
+        signup_intent_plan = None
+        signup_intent_promo_code = None
 
     hashed = hash_password(user_data.password)
     user_doc = {
@@ -22555,6 +22907,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "w9_verified": False,
         "bank_balance": 0.0,
         "wallet_balance": 0.0,
+        "signup_intent_source": "giveaway" if is_giveaway_signup_intent else None,
+        "signup_intent_plan": signup_intent_plan,
+        "signup_intent_promo_code": GIVEAWAY_PROMO_CODE if is_giveaway_signup_intent else None,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     result = await db.users.insert_one(user_doc)
@@ -22597,6 +22952,9 @@ async def register(user_data: UserRegister, response: Response, request: Request
         "created_at": user_doc["created_at"],
         "has_paid_subscription": False,
         "active_paid_plan": None,
+        "signup_intent_source": user_doc.get("signup_intent_source"),
+        "signup_intent_plan": user_doc.get("signup_intent_plan"),
+        "signup_intent_promo_code": user_doc.get("signup_intent_promo_code"),
     }
 
 @api_router.post("/auth/login")
@@ -22668,6 +23026,9 @@ async def login(credentials: UserLogin, response: Response, request: Request):
         "seat_limit": user.get("seat_limit"),
         "max_team_seats": user.get("max_team_seats"),
         "compliance_status": get_compliance_status(user),
+        "signup_intent_source": user.get("signup_intent_source"),
+        "signup_intent_plan": user.get("signup_intent_plan"),
+        "signup_intent_promo_code": user.get("signup_intent_promo_code"),
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
         "w9_verified": is_w9_verified(user),
@@ -22965,6 +23326,9 @@ async def get_me(request: Request):
         "seat_limit": user.get("seat_limit"),
         "max_team_seats": user.get("max_team_seats"),
         "compliance_status": get_compliance_status(user),
+        "signup_intent_source": user.get("signup_intent_source"),
+        "signup_intent_plan": user.get("signup_intent_plan"),
+        "signup_intent_promo_code": user.get("signup_intent_promo_code"),
         "agreement_version_accepted": get_agreement_version_accepted(user),
         "w9_uploaded": has_uploaded_w9(user),
         "w9_verified": is_w9_verified(user),
@@ -23157,13 +23521,16 @@ async def create_checkout(request: Request):
     require_not_manual_review(user, "start checkout")
     body = await request.json()
     origin_url = resolve_checkout_origin(body.get("origin_url", ""))
-    plan = body.get("plan", "label")
+    plan = (body.get("plan") or "label").strip().lower()
     referral_slug = (body.get("referral_slug") or "").strip().lower()
     promo_code_input = (body.get("promo_code") or "").strip()
     application_id = (body.get("application_id") or "").strip()
+    requested_giveaway_checkout = promo_code_input.strip().upper() == GIVEAWAY_PROMO_CODE
     
     if plan not in PUBLIC_SELF_SERVE_PAID_PLANS and plan != "enterprise":
         raise HTTPException(status_code=400, detail="This plan is no longer available for new checkout")
+    if requested_giveaway_checkout and plan not in GIVEAWAY_PLAN_LIMITS:
+        raise HTTPException(status_code=400, detail="The giveaway code is only available for Musician, Musician Pro, and Label plans.")
     plan_config = get_paid_plan_config(plan)
     if not STRIPE_API_KEY:
         raise HTTPException(status_code=500, detail="Stripe not configured")
@@ -23180,14 +23547,14 @@ async def create_checkout(request: Request):
     cancel_url = f"{origin_url}/pricing"
     referral_page = None
     discounts = None
-    metadata = {
+    metadata = build_stripe_metadata({
         "user_id": str(user["_id"]),
         "user_email": user["email"],
         "plan": plan,
         "price_id": plan_config.get("price_id") or "",
         "checkout_amount_cents": plan_config.get("amount_cents") or "",
         "checkout_interval": plan_config.get("interval") or "",
-    }
+    })
     if enterprise_application:
         metadata["enterprise_application_id"] = enterprise_application.get("id")
         enterprise_seat_contacts = enterprise_application.get("seat_contacts") or []
@@ -23243,11 +23610,17 @@ async def create_checkout(request: Request):
         else:
             metadata["promo_code"] = promo_code_input
             metadata["promo_code_lookup"] = "not_found"
+            if requested_giveaway_checkout:
+                raise HTTPException(status_code=400, detail="The giveaway promo code is not active in Stripe. Please contact support to claim this giveaway.")
     elif referral_page and referral_page.get("stripe_promotion_code_id"):
         discounts = [{"promotion_code": referral_page["stripe_promotion_code_id"]}]
 
     normalized_promo_code = (metadata.get("promo_code") or "").strip().upper()
     if normalized_promo_code == GIVEAWAY_PROMO_CODE:
+        giveaway_status = await get_current_giveaway_status()
+        plan_status = (giveaway_status.get("plans") or {}).get(plan) or {}
+        if int(plan_status.get("remaining") or 0) <= 0:
+            raise HTTPException(status_code=400, detail=f"All {get_plan_display_name(plan)} giveaway spots have already been claimed.")
         metadata["campaign"] = "giveaway"
         metadata["giveaway_code"] = GIVEAWAY_PROMO_CODE
         metadata["giveaway_plan"] = plan
@@ -24816,9 +25189,12 @@ async def stripe_webhook(request: Request):
         webhook_url = f"{host_url}api/webhook/stripe"
         stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
         webhook_response = await stripe_checkout.handle_webhook(body, signature)
+        metadata = webhook_response.metadata or {}
+        normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
+        giveaway_plan = normalize_giveaway_plan(metadata.get("giveaway_plan") or metadata.get("plan"))
+        is_giveaway_completion = normalized_webhook_promo == GIVEAWAY_PROMO_CODE and bool(giveaway_plan)
 
-        if webhook_response.payment_status == "paid":
-            metadata = webhook_response.metadata or {}
+        if webhook_response.payment_status == "paid" or is_giveaway_completion:
             user_id = metadata.get("user_id")
             plan = (metadata.get("plan") or "label").strip().lower()
             purpose = (metadata.get("purpose") or "plan_subscription").strip().lower()
@@ -24850,8 +25226,7 @@ async def stripe_webhook(request: Request):
                 }}
             )
 
-            normalized_webhook_promo = (metadata.get("promo_code") or metadata.get("giveaway_code") or "").strip().upper()
-            giveaway_plan = normalize_giveaway_plan(metadata.get("giveaway_plan") or plan)
+            giveaway_plan = normalize_giveaway_plan(giveaway_plan or plan)
             if purpose == "plan_subscription" and normalized_webhook_promo == GIVEAWAY_PROMO_CODE and giveaway_plan:
                 redeem_result = await db.payment_transactions.update_one(
                     {
@@ -27454,6 +27829,7 @@ async def get_public_artist_profile(artist_ref: str):
     owner_id = artist.get("owner_user_id")
     if owner_id:
         owner = await db.users.find_one({"_id": resolve_user_record_id(owner_id)}, {"password_hash": 0})
+    serialized_artist = serialize_artist_profile(artist)
     social_posts = await db.social_posts.find(
         {"artist_id": artist.get("id"), "review_status": "approved", "visibility": "public"},
         {"_id": 0},
@@ -27462,8 +27838,15 @@ async def get_public_artist_profile(artist_ref: str):
     return {
         "id": artist.get("id"),
         "name": artist.get("name"),
-        "verified": user_is_verified(owner),
-        "verification_status": (owner or {}).get("verification_status") or "unverified",
+        "verified": user_is_verified(owner) or bool(serialized_artist.get("verified")),
+        "verification_status": (owner or {}).get("verification_status") or artist.get("verification_status") or "unverified",
+        "verified_by_trb": bool(artist.get("verified_by_trb")),
+        "claimed_status": artist.get("claimed_status") or "unclaimed",
+        "claimed_artist": bool(serialized_artist.get("claimed_artist")),
+        "claimed_at": artist.get("claimed_at"),
+        "monthly_listener_count": serialized_artist.get("monthly_listener_count", 0),
+        "verification_progress": serialized_artist.get("verification_progress"),
+        "verification_source": artist.get("verification_source"),
         "public_slug": artist.get("public_slug") or build_artist_profile_slug(artist.get("name"), artist.get("key")),
         "spotify_uri": artist.get("spotify_uri"),
         "apple_id": artist.get("apple_id"),
@@ -32891,29 +33274,7 @@ async def upload_account_manager_image(request: Request, file: UploadFile = File
 
 @api_router.get("/public/giveaway/status")
 async def get_public_giveaway_status():
-    giveaway_transactions = await db.payment_transactions.find(
-        {
-            "purpose": "plan_subscription",
-            "plan": {"$in": list(GIVEAWAY_PLAN_LIMITS.keys())},
-            "$or": [
-                {"promo_code": GIVEAWAY_PROMO_CODE},
-                {"promo_code": GIVEAWAY_PROMO_CODE.lower()},
-                {"affiliate_promo_code": GIVEAWAY_PROMO_CODE},
-                {"metadata.promo_code": GIVEAWAY_PROMO_CODE},
-            ],
-        },
-        {
-            "_id": 0,
-            "id": 1,
-            "session_id": 1,
-            "plan": 1,
-            "payment_status": 1,
-            "subscription_status": 1,
-            "status": 1,
-        },
-    ).to_list(100)
-    metrics = await db.giveaway_metrics.find_one({"code": GIVEAWAY_PROMO_CODE}, {"_id": 0})
-    return build_giveaway_status(giveaway_transactions, metrics)
+    return await get_current_giveaway_status()
 
 
 @api_router.post("/public/giveaway/track")
@@ -36710,30 +37071,33 @@ async def auto_find_admin_presave_spotify_links(payload: AdminPreSaveSpotifyAuto
             acrcloud_match = extract_spotify_url_from_acrcloud_payload(content_id_acrcloud_matches_by_release.get(release_id))
         if acrcloud_match and acrcloud_match.get("url"):
             spotify_url = acrcloud_match["url"]
-            await db.releases.update_one(
-                {"id": release_id},
-                {"$set": {
+            if not is_spotify_album_url(spotify_url):
+                acrcloud_match = None
+            else:
+                await db.releases.update_one(
+                    {"id": release_id},
+                    {"$set": {
+                        "spotify_release_url": spotify_url,
+                        "updated_at": now,
+                        "presave_links_updated_at": now,
+                        "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
+                        "presave_spotify_auto_found_at": now,
+                        "presave_spotify_auto_found_by": str(user.get("_id") or user.get("email") or ""),
+                        "presave_spotify_auto_found_source": "acrcloud",
+                        "presave_spotify_auto_found_match": _json_safe_value(acrcloud_match),
+                    }},
+                )
+                found_count += 1
+                results.append({
+                    **base_result,
+                    "status": "found",
+                    "message": "ACRCloud Spotify album link saved",
+                    "source": "acrcloud",
                     "spotify_release_url": spotify_url,
-                    "updated_at": now,
-                    "presave_links_updated_at": now,
-                    "presave_links_updated_by": str(user.get("_id") or user.get("email") or ""),
-                    "presave_spotify_auto_found_at": now,
-                    "presave_spotify_auto_found_by": str(user.get("_id") or user.get("email") or ""),
-                    "presave_spotify_auto_found_source": "acrcloud",
-                    "presave_spotify_auto_found_match": _json_safe_value(acrcloud_match),
-                }},
-            )
-            found_count += 1
-            results.append({
-                **base_result,
-                "status": "found",
-                "message": "ACRCloud Spotify link saved",
-                "source": "acrcloud",
-                "spotify_release_url": spotify_url,
-                "spotify_album_name": acrcloud_match.get("release_title"),
-                "spotify_artist_text": acrcloud_match.get("artist_text"),
-            })
-            continue
+                    "spotify_album_name": acrcloud_match.get("release_title"),
+                    "spotify_artist_text": acrcloud_match.get("artist_text"),
+                })
+                continue
 
         if not normalized_upc:
             no_upc_count += 1
@@ -36808,6 +37172,8 @@ async def update_admin_presave_links(release_id: str, payload: AdminPreSaveLinkU
     spotify_url = (payload.spotify_release_url or "").strip()
     if spotify_url and not is_supported_external_url(spotify_url):
         raise HTTPException(status_code=422, detail="Spotify release link must be a valid URL")
+    if spotify_url and not is_spotify_album_url(spotify_url):
+        raise HTTPException(status_code=422, detail="Spotify pre-save link must be a Spotify album URL")
 
     now = datetime.now(timezone.utc).isoformat()
     await db.releases.update_one(
@@ -41356,6 +41722,280 @@ async def dummy_store_delivery_detail(delivery_id: str, request: Request):
     return serialize_dummy_store_delivery(delivery, include_snapshots=True)
 
 
+@api_router.get("/admin/store/releases")
+async def admin_store_releases(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    releases = await db.store_releases.find({}, {"_id": 0}).sort("synced_at", -1).to_list(2000)
+    artist_ids = [item.get("artist_id") for item in releases if item.get("artist_id")]
+    artists = {}
+    if artist_ids:
+        artist_docs = await db.artist_profiles.find({"id": {"$in": list(dict.fromkeys(artist_ids))}}, {"_id": 0}).to_list(len(artist_ids))
+        artists = {artist.get("id"): serialize_artist_profile(artist) for artist in artist_docs}
+    items = []
+    for item in releases:
+        serialized = serialize_store_release(item)
+        serialized["artist"] = artists.get(item.get("artist_id"))
+        items.append(serialized)
+    return {
+        "summary": {
+            "total": len(items),
+            "claimed": sum(1 for item in items if item.get("claimed_status") == "claimed"),
+            "verified": sum(1 for item in items if item.get("verified_by_trb")),
+            "plays": sum(int(float(item.get("play_count") or 0) or 0) for item in items),
+            "listeners": sum(int(float(item.get("monthly_listener_count") or 0) or 0) for item in items),
+        },
+        "releases": items,
+    }
+
+
+@api_router.get("/admin/store/releases/{store_release_id}")
+async def admin_store_release_detail(store_release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    store_release = await db.store_releases.find_one(
+        {"$or": [{"id": store_release_id}, {"release_id": store_release_id}]},
+        {"_id": 0},
+    )
+    if not store_release:
+        raise HTTPException(status_code=404, detail="Store release not found")
+    tracks = await db.store_tracks.find({"store_release_id": store_release.get("id")}, {"_id": 0}).sort("track_number", 1).to_list(200)
+    artist = None
+    if store_release.get("artist_id"):
+        artist = await db.artist_profiles.find_one({"id": store_release.get("artist_id")}, {"_id": 0})
+    return serialize_store_release({
+        **store_release,
+        "tracks": tracks,
+        "artist": serialize_artist_profile(artist) if artist else None,
+    })
+
+
+@api_router.post("/admin/store/releases/{release_id}/sync")
+async def admin_store_sync_release(release_id: str, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    if not release:
+        raise HTTPException(status_code=404, detail="Release not found")
+    synced = await ensure_release_in_store(release, source="admin_manual_sync", actor=user)
+    if not synced:
+        raise HTTPException(status_code=400, detail="Release is not eligible for the TRB Store")
+    return {"message": "Release synced to TRB Store", "release": synced}
+
+
+@api_router.post("/admin/store/releases/backfill")
+async def admin_store_backfill_releases(request: Request, limit: int = Query(1000, ge=1, le=5000)):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "export")
+
+    query = {
+        "$and": [
+            {"ddex_test_release": {"$ne": True}},
+            {"status": {"$nin": sorted(TRB_STORE_EXCLUDED_RELEASE_STATUSES)}},
+            {"$or": [
+                {"status": {"$in": sorted(TRB_STORE_ACTIVE_RELEASE_STATUSES)}},
+                {"is_exported": True},
+            ]},
+        ]
+    }
+    releases = await db.releases.find(query, {"_id": 0}).sort("updated_at", -1).to_list(limit)
+    synced = []
+    skipped = 0
+    for release in releases:
+        result = await ensure_release_in_store(release, source="admin_backfill", actor=user)
+        if result:
+            synced.append({"release_id": result.get("release_id"), "title": result.get("title")})
+        else:
+            skipped += 1
+    return {
+        "message": "TRB Store backfill completed",
+        "matched_releases": len(releases),
+        "synced_count": len(synced),
+        "skipped_count": skipped,
+        "synced_releases": synced[:100],
+    }
+
+
+@api_router.get("/admin/store/claims")
+async def admin_store_claims(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    claims = await db.store_claims.find({}, {"_id": 0}).sort("updated_at", -1).to_list(1000)
+    return {"claims": [serialize_store_claim(claim) for claim in claims]}
+
+
+@api_router.patch("/admin/store/claims/{claim_id}")
+async def admin_store_review_claim(claim_id: str, payload: StoreClaimReviewUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    status = (payload.status or "").strip().lower()
+    if status not in {"approved", "rejected", "pending"}:
+        raise HTTPException(status_code=400, detail="Invalid claim status")
+    claim = await db.store_claims.find_one({"id": claim_id}, {"_id": 0})
+    if not claim:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    now = datetime.now(timezone.utc).isoformat()
+    update_fields = {
+        "status": status,
+        "review_note": (payload.note or "").strip() or None,
+        "reviewed_by": str(user.get("_id") or ""),
+        "reviewed_at": now,
+        "updated_at": now,
+    }
+    await db.store_claims.update_one({"id": claim_id}, {"$set": update_fields})
+    if status == "approved" and claim.get("artist_id"):
+        artist_update = {
+            "claimed_status": "claimed",
+            "claimed_by_user_id": claim.get("claimant_user_id"),
+            "claimed_at": now,
+            "updated_at": now,
+        }
+        await db.artist_profiles.update_one({"id": claim["artist_id"]}, {"$set": artist_update})
+        await refresh_trb_artist_verification(claim["artist_id"], actor=user)
+    updated = await db.store_claims.find_one({"id": claim_id}, {"_id": 0})
+    return {"message": f"Claim {status}", "claim": serialize_store_claim(updated or {**claim, **update_fields})}
+
+
+@api_router.get("/store/instant-claim/dashboard")
+async def get_instant_claim_dashboard(request: Request):
+    user = await get_current_user(request)
+    user_id = str(user.get("_id") or "")
+    artists = await db.artist_profiles.find(
+        {"$or": [
+            {"claimed_by_user_id": user_id},
+            {"owner_user_id": resolve_user_record_id(user_id)},
+            {"owner_user_id": user_id},
+        ]},
+        {"_id": 0},
+    ).sort("updated_at", -1).to_list(200)
+    artist_ids = [artist.get("id") for artist in artists if artist.get("id")]
+    releases = []
+    if artist_ids:
+        releases = await db.store_releases.find({"artist_id": {"$in": artist_ids}}, {"_id": 0}).sort("synced_at", -1).to_list(500)
+    claims = await db.store_claims.find({"claimant_user_id": user_id}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    serialized_artists = [serialize_artist_profile(artist) for artist in artists]
+    listener_count = sum(int(float(artist.get("monthly_listener_count") or 0) or 0) for artist in serialized_artists)
+    verified = any(bool(artist.get("verified")) for artist in serialized_artists)
+    claimed = any(bool(artist.get("claimed_artist")) for artist in serialized_artists)
+    status = "Verified" if verified else ("Eligible" if claimed and listener_count >= TRB_STORE_VERIFICATION_LISTENER_THRESHOLD else ("Claimed" if claimed else "Not claimed"))
+    return {
+        "summary": {
+            "status": status,
+            "claimed_artist_count": sum(1 for artist in serialized_artists if artist.get("claimed_artist")),
+            "monthly_listener_count": listener_count,
+            "verification_threshold": TRB_STORE_VERIFICATION_LISTENER_THRESHOLD,
+            "remaining_listeners": max(0, TRB_STORE_VERIFICATION_LISTENER_THRESHOLD - listener_count),
+            "verified": verified,
+        },
+        "artists": serialized_artists,
+        "releases": [serialize_store_release(release) for release in releases],
+        "claims": [serialize_store_claim(claim) for claim in claims],
+    }
+
+
+@api_router.post("/store/claims")
+async def create_store_claim(payload: StoreClaimCreate, request: Request):
+    user = await get_current_user(request)
+    artist = None
+    store_release = None
+    if payload.artist_id:
+        artist = await db.artist_profiles.find_one({"id": payload.artist_id}, {"_id": 0})
+    if payload.store_release_id:
+        store_release = await db.store_releases.find_one(
+            {"$or": [{"id": payload.store_release_id}, {"release_id": payload.store_release_id}]},
+            {"_id": 0},
+        )
+    if not artist and store_release and store_release.get("artist_id"):
+        artist = await db.artist_profiles.find_one({"id": store_release.get("artist_id")}, {"_id": 0})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist profile not found")
+    now = datetime.now(timezone.utc).isoformat()
+    existing = await db.store_claims.find_one({
+        "artist_id": artist.get("id"),
+        "claimant_user_id": str(user.get("_id") or ""),
+        "status": {"$in": ["pending", "approved"]},
+    }, {"_id": 0})
+    if existing:
+        return {"message": "Claim already exists", "claim": serialize_store_claim(existing)}
+    claim_doc = {
+        "id": str(uuid.uuid4()),
+        "artist_id": artist.get("id"),
+        "artist_name": artist.get("name"),
+        "store_release_id": (store_release or {}).get("id"),
+        "release_id": (store_release or {}).get("release_id"),
+        "release_title": (store_release or {}).get("title"),
+        "claimant_user_id": str(user.get("_id") or ""),
+        "claimant_email": user.get("email"),
+        "status": "pending",
+        "source": "instant_claim_dashboard",
+        "message": (payload.message or "").strip() or None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.store_claims.insert_one(claim_doc)
+    claim_doc.pop("_id", None)
+    return {"message": "Claim submitted", "claim": serialize_store_claim(claim_doc)}
+
+
+@api_router.post("/store/tracks/{track_id}/stream-event")
+async def create_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request):
+    user = await get_current_user(request)
+    track = await db.store_tracks.find_one({"id": track_id}, {"_id": 0})
+    if not track:
+        raise HTTPException(status_code=404, detail="Store track not found")
+    store_release = await db.store_releases.find_one({"id": track.get("store_release_id")}, {"_id": 0})
+    if not store_release:
+        raise HTTPException(status_code=404, detail="Store release not found")
+
+    played_seconds = max(0.0, float(payload.played_seconds or 0))
+    counted = bool(payload.completed or played_seconds >= 30)
+    listener_seed = str(user.get("_id") or payload.listener_id or payload.session_id or get_request_client_host(request)).strip()
+    listener_key = hashlib.sha256(f"trb-store:{listener_seed}".encode("utf-8")).hexdigest()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    cooldown_at = (now_dt - timedelta(minutes=5)).isoformat()
+    duplicate = await db.store_stream_events.find_one({
+        "store_track_id": track_id,
+        "listener_key": listener_key,
+        "counted": True,
+        "created_at": {"$gte": cooldown_at},
+    }, {"_id": 0})
+    if duplicate:
+        counted = False
+
+    event_doc = {
+        "id": str(uuid.uuid4()),
+        "store_track_id": track_id,
+        "store_release_id": track.get("store_release_id"),
+        "release_id": track.get("release_id"),
+        "artist_id": store_release.get("artist_id"),
+        "listener_key": listener_key,
+        "listener_user_id": str(user.get("_id") or ""),
+        "played_seconds": played_seconds,
+        "completed": bool(payload.completed),
+        "counted": counted,
+        "month_key": build_store_month_key(now_dt),
+        "client_host": get_request_client_host(request),
+        "user_agent_hash": hashlib.sha256((request.headers.get("User-Agent") or "").encode("utf-8")).hexdigest(),
+        "created_at": now,
+    }
+    await db.store_stream_events.insert_one(event_doc)
+    if counted:
+        await db.store_tracks.update_one({"id": track_id}, {"$inc": {"play_count": 1}, "$set": {"updated_at": now}})
+        await db.store_releases.update_one({"id": track.get("store_release_id")}, {"$inc": {"play_count": 1}, "$set": {"updated_at": now}})
+        if track.get("release_id"):
+            await db.releases.update_one({"id": track.get("release_id")}, {"$inc": {"streams": 1}, "$set": {"updated_at": now}})
+        if store_release.get("artist_id"):
+            await refresh_trb_artist_verification(store_release.get("artist_id"), actor=user)
+    event_doc.pop("_id", None)
+    return {"message": "Stream event recorded", "counted": counted, "event": serialize_store_release(event_doc)}
+
+
 @api_router.post("/dummy-store/deliveries/{delivery_id}/reviewing")
 async def dummy_store_mark_delivery_reviewing(delivery_id: str, request: Request):
     user = await get_current_user(request)
@@ -41522,6 +42162,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
+    store_sync = await ensure_release_in_store(updated_release, source="release_manager_sent_to_distribution", actor=user)
     await log_activity_event(
         action="release_sent_to_distribution",
         message=f'Sent "{release.get("title", "Untitled Release")}" to distribution.',
@@ -41549,6 +42190,7 @@ async def mark_release_distributed(release_id: str, payload: MarkDistributedRequ
         "message": "Release sent to distribution",
         "exported_at": distributed_at,
         "override_used": override_used,
+        "store_sync": store_sync,
         "first_release_award": first_release_award,
     }
 
@@ -41665,6 +42307,7 @@ async def mark_release_store_accepted(release_id: str, request: Request):
 
     await db.releases.update_one({"id": release_id}, {"$set": update_fields})
     updated_release = {**release, **update_fields}
+    store_sync = await ensure_release_in_store(updated_release, source="release_manager_store_accepted", actor=user)
     await log_activity_event(
         action="release_marked_store_accepted",
         message=f'Restored "{release.get("title", "Untitled Release")}" to distributed after store acceptance.',
@@ -41679,7 +42322,7 @@ async def mark_release_store_accepted(release_id: str, request: Request):
         source="release_manager_store_accepted",
         send_automatic_emails=True,
     )
-    return {"message": "Release marked as accepted by stores", "accepted_at": accepted_at, "first_release_award": first_release_award}
+    return {"message": "Release marked as accepted by stores", "accepted_at": accepted_at, "store_sync": store_sync, "first_release_award": first_release_award}
 
 
 @api_router.get("/admin/releases/{release_id}/assets.zip")
@@ -42462,6 +43105,10 @@ async def export_csv(request: Request):
         )
         for release in releases:
             updated_release = {**release, "status": "pending_distribution", "is_exported": True, "exported_at": exported_at, "updated_at": exported_at}
+            try:
+                await ensure_release_in_store(updated_release, source="export_csv_sent_to_distribution", actor=user)
+            except Exception as exc:
+                logger.warning("Failed TRB Store sync during CSV export for %s: %s", updated_release.get("id"), exc)
             owner = await get_release_owner(updated_release)
             award = await evaluate_first_release_award_for_release(
                 updated_release,
@@ -43719,6 +44366,10 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
                 release=updated_release,
                 metadata={"status": "distributed", "match_reason": match.get("reason"), "sync_source": "live_catalog_csv"},
             )
+            try:
+                await ensure_release_in_store(updated_release, source="live_catalog_distribution_confirmed", actor=actor_user)
+            except Exception as exc:
+                logger.warning("Failed TRB Store sync for live catalog release %s: %s", release_id, exc)
             if str(release.get("status") or "").strip().lower() != "distributed":
                 try:
                     await attempt_spotify_presaves_for_release(updated_release)
@@ -43776,6 +44427,10 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
             release=updated_release,
             metadata={"status": "pending_distribution", "sync_source": "live_catalog_csv"},
         )
+        try:
+            await ensure_release_in_store(updated_release, source="live_catalog_pending_distribution", actor=actor_user)
+        except Exception as exc:
+            logger.warning("Failed TRB Store sync for pending catalog release %s: %s", release_id, exc)
         try:
             owner = await get_release_owner(updated_release)
             award = await evaluate_first_release_award_for_release(
@@ -45017,6 +45672,9 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
     if status not in {"approved", "dummy_store_accepted", "pending_distribution", "distributed", "live"}:
         await _delete_internal_approved_catalog_entries(release_id)
         await _delete_chromaprint_catalog_entries(release_id)
+    store_sync = None
+    if status in {"pending_distribution", "distributed", "live"}:
+        store_sync = await ensure_release_in_store(updated_release, source="admin_release_status_updated", actor=user)
     await log_activity_event(
         action="admin_release_status_updated",
         message=f'Changed "{updated_release.get("title", "Untitled Release")}" status to {status.replace("_", " ")}.',
@@ -45024,7 +45682,7 @@ async def update_admin_release_status(release_id: str, payload: AdminReleaseStat
         release=updated_release,
         metadata={"previous_status": release.get("status"), "status": status},
     )
-    return {"message": "Release status updated", "release": serialize_release(updated_release)}
+    return {"message": "Release status updated", "release": serialize_release(updated_release), "store_sync": store_sync}
 
 
 @api_router.patch("/admin/releases/{release_id}/codes")
