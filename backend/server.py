@@ -21167,6 +21167,11 @@ class VerificationStatusUpdate(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=1500)
 
 
+class AdminStoreArtistBadgeUpdate(BaseModel):
+    verified: bool
+    reason: Optional[str] = Field(default=None, max_length=1500)
+
+
 class AdminRightsAppealUpdate(BaseModel):
     status: str
     admin_notes: Optional[str] = None
@@ -43087,6 +43092,11 @@ async def admin_store_releases(request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
 
+    try:
+        await backfill_trb_store_releases(source="admin_store_auto_backfill", actor=user, limit=1000)
+    except Exception:
+        logger.exception("TRB Store admin auto-backfill failed")
+
     releases = await db.store_releases.find({}, {"_id": 0}).sort("synced_at", -1).to_list(2000)
     artist_ids = [item.get("artist_id") for item in releases if item.get("artist_id")]
     artists = {}
@@ -43108,6 +43118,143 @@ async def admin_store_releases(request: Request):
         },
         "releases": items,
     }
+
+
+@api_router.get("/admin/store/artists")
+async def admin_store_artists(request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    try:
+        await backfill_trb_store_releases(source="admin_store_artist_auto_backfill", actor=user, limit=1000)
+    except Exception:
+        logger.exception("TRB Store artist dashboard auto-backfill failed")
+
+    releases = await db.store_releases.find({}, {"_id": 0}).sort("synced_at", -1).to_list(5000)
+    artist_ids = [release.get("artist_id") for release in releases if release.get("artist_id")]
+    artists = []
+    if artist_ids:
+        artists = await db.artist_profiles.find(
+            {"id": {"$in": list(dict.fromkeys(artist_ids))}},
+            {"_id": 0},
+        ).sort("updated_at", -1).to_list(len(set(artist_ids)))
+
+    releases_by_artist: dict[str, list[dict]] = {}
+    for release in releases:
+        artist_id = release.get("artist_id")
+        if artist_id:
+            releases_by_artist.setdefault(artist_id, []).append(release)
+
+    owner_ids = []
+    for artist in artists:
+        for key in ("claimed_by_user_id", "owner_user_id"):
+            owner_id = artist.get(key)
+            if owner_id:
+                owner_ids.append(str(owner_id))
+    owners = {}
+    resolved_owner_ids = [resolve_user_record_id(owner_id) for owner_id in owner_ids if owner_id]
+    resolved_owner_ids = [owner_id for owner_id in resolved_owner_ids if owner_id]
+    if resolved_owner_ids:
+        owner_docs = await db.users.find(
+            {"_id": {"$in": list(dict.fromkeys(resolved_owner_ids))}},
+            {"password_hash": 0},
+        ).to_list(len(resolved_owner_ids))
+        for owner in owner_docs:
+            owner_key = str(owner.get("_id") or "")
+            owners[owner_key] = {
+                "id": owner_key,
+                "name": owner.get("name"),
+                "email": owner.get("email"),
+                "plan": owner.get("subscription_plan") or owner.get("plan"),
+                "verification_status": owner.get("verification_status") or "unverified",
+            }
+
+    items = []
+    for artist in artists:
+        artist_releases = releases_by_artist.get(artist.get("id"), [])
+        serialized_artist = serialize_artist_profile(artist)
+        owner_id = str(artist.get("claimed_by_user_id") or artist.get("owner_user_id") or "")
+        owner = owners.get(str(resolve_user_record_id(owner_id) or ""))
+        play_count = sum(int(float(release.get("play_count") or 0) or 0) for release in artist_releases)
+        listener_count = int(float(serialized_artist.get("monthly_listener_count") or 0) or 0)
+        items.append({
+            **serialized_artist,
+            "owner": owner,
+            "release_count": len(artist_releases),
+            "stream_count": play_count,
+            "monthly_listener_count": listener_count,
+            "latest_release": serialize_store_release(artist_releases[0]) if artist_releases else None,
+            "releases": [serialize_store_release(release) for release in artist_releases[:8]],
+        })
+
+    unclaimed_releases = [release for release in releases if not release.get("artist_id")]
+    return {
+        "summary": {
+            "artists": len(items),
+            "claimed": sum(1 for item in items if item.get("claimed_artist")),
+            "verified": sum(1 for item in items if item.get("verified")),
+            "releases": len(releases),
+            "streams": sum(int(float(release.get("play_count") or 0) or 0) for release in releases),
+            "listeners": sum(int(float(item.get("monthly_listener_count") or 0) or 0) for item in items),
+            "unclaimed_releases": len(unclaimed_releases),
+        },
+        "artists": items,
+        "unclaimed_releases": [serialize_store_release(release) for release in unclaimed_releases[:100]],
+    }
+
+
+@api_router.patch("/admin/store/artists/{artist_id}/badge")
+async def admin_store_update_artist_badge(artist_id: str, payload: AdminStoreArtistBadgeUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    artist = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist profile not found")
+    now = datetime.now(timezone.utc).isoformat()
+    reason = (payload.reason or "").strip() or None
+    verified = bool(payload.verified)
+    update_fields = {
+        "verified_by_trb": verified,
+        "verification_status": "verified" if verified else "unverified",
+        "verification_source": "admin_store_manual",
+        "verification_reason": reason,
+        "verification_decided_by": str(user.get("_id") or ""),
+        "verification_decided_at": now,
+        "updated_at": now,
+    }
+    if verified:
+        update_fields["verified_by_trb_at"] = artist.get("verified_by_trb_at") or now
+    else:
+        update_fields["verified_by_trb_at"] = None
+    await db.artist_profiles.update_one({"id": artist_id}, {"$set": update_fields})
+    await db.store_releases.update_many(
+        {"artist_id": artist_id},
+        {"$set": {
+            "verified_by_trb": verified,
+            "updated_at": now,
+        }},
+    )
+    owner_id = artist.get("claimed_by_user_id") or artist.get("owner_user_id")
+    if owner_id:
+        await db.users.update_one(
+            {"_id": resolve_user_record_id(owner_id)},
+            {"$set": {
+                "verification_status": "verified" if verified else "unverified",
+                "verification_reason": reason,
+                "verification_decided_by": str(user.get("_id") or ""),
+                "verification_decided_at": now,
+                "updated_at": now,
+            }},
+        )
+    await log_audit_event(
+        actor_user=user,
+        action="trb_store_artist_badge_granted" if verified else "trb_store_artist_badge_removed",
+        subject=artist_id,
+        note=reason,
+    )
+    updated = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
+    return {"message": "Badge updated", "artist": serialize_artist_profile(updated or {**artist, **update_fields})}
 
 
 @api_router.get("/admin/store/releases/{store_release_id}")
