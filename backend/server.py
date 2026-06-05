@@ -7351,6 +7351,20 @@ def get_store_release_owner_id(release: dict):
     return release.get("user_id") or release.get("owner_user_id")
 
 
+def normalize_store_release_tracks(release: dict) -> list:
+    raw_tracks = release.get("tracks")
+    if isinstance(raw_tracks, list) and raw_tracks:
+        normalized = []
+        for index, track in enumerate(raw_tracks, start=1):
+            if isinstance(track, dict):
+                normalized.append(track)
+            elif isinstance(track, str) and track.strip():
+                normalized.append({"track_number": index, "title": track.strip()})
+        if normalized:
+            return normalized
+    return [{"track_number": 1, "title": release.get("title"), "isrc": release.get("isrc")}]
+
+
 def build_store_track_doc(release: dict, track: dict, index: int, store_release_id: str, now: str) -> dict:
     release_id = str(release.get("id") or "")
     track_number = int(track.get("track_number") or index or 1)
@@ -7484,7 +7498,7 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
     release_id = str(release.get("id"))
     store_release_id = release_id
     artist = await find_or_create_store_artist_profile(release, now)
-    tracks = release.get("tracks") or [{"track_number": 1, "title": release.get("title"), "isrc": release.get("isrc")}]
+    tracks = normalize_store_release_tracks(release)
     track_docs = [build_store_track_doc(release, track, index + 1, store_release_id, now) for index, track in enumerate(tracks)]
     existing = await db.store_releases.find_one({"release_id": release_id}, {"_id": 0}) or {}
     store_doc = {
@@ -7543,11 +7557,15 @@ async def backfill_trb_store_releases(source: str = "admin_backfill", actor: Opt
     synced = []
     skipped = 0
     for release in releases:
-        result = await ensure_release_in_store(release, source=source, actor=actor)
-        if result:
-            synced.append({"release_id": result.get("release_id"), "title": result.get("title")})
-        else:
+        try:
+            result = await ensure_release_in_store(release, source=source, actor=actor)
+            if result:
+                synced.append({"release_id": result.get("release_id"), "title": result.get("title")})
+            else:
+                skipped += 1
+        except Exception:
             skipped += 1
+            logger.exception("TRB Store backfill failed for release %s", release.get("id"))
     return {
         "matched_releases": len(releases),
         "synced_count": len(synced),
@@ -42076,7 +42094,10 @@ async def admin_store_review_claim(claim_id: str, payload: StoreClaimReviewUpdat
 
 @api_router.get("/public/store/releases")
 async def public_store_releases(q: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500)):
-    await backfill_trb_store_releases(source="public_store_auto_backfill", actor=None, limit=1000)
+    try:
+        await backfill_trb_store_releases(source="public_store_auto_backfill", actor=None, limit=1000)
+    except Exception:
+        logger.exception("TRB Store public auto-backfill failed")
     query: dict = {}
     search = (q or "").strip()
     if search:
