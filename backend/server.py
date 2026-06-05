@@ -260,18 +260,34 @@ RSS_COM_DEFAULT_CATEGORY_ID = max(1, int((os.environ.get("RSS_COM_DEFAULT_CATEGO
 ODESLI_API_BASE_URL = (os.environ.get("ODESLI_API_BASE_URL") or "https://api.song.link/v1-alpha.1").rstrip("/")
 ODESLI_USER_COUNTRY = (os.environ.get("ODESLI_USER_COUNTRY") or "US").strip().upper() or "US"
 ODESLI_API_KEY = (os.environ.get("ODESLI_API_KEY") or "").strip()
+
+
+def normalize_toolost_oauth_url(value: str, fallback: str, oauth_path: str) -> str:
+    url = (value or fallback).strip() or fallback
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return fallback
+    path = (parsed.path or "").rstrip("/")
+    normalized_path = oauth_path.rstrip("/")
+    if path == normalized_path:
+        return url
+    if path == f"/{normalized_path.rsplit('/', 1)[-1]}":
+        return f"{parsed.scheme}://{parsed.netloc}{normalized_path}"
+    return url
+
+
 TOOLOST_SANDBOX_CLIENT_ID = (os.environ.get("TOOLOST_SANDBOX_CLIENT_ID") or "a1f09ea4-70a2-4625-9ee7-6660aad07385").strip()
 TOOLOST_SANDBOX_CLIENT_SECRET = (os.environ.get("TOOLOST_SANDBOX_CLIENT_SECRET") or "").strip()
 TOOLOST_SANDBOX_REDIRECT_URI = (os.environ.get("TOOLOST_SANDBOX_REDIRECT_URI") or "https://therecordbase.com/api").strip()
 TOOLOST_SANDBOX_API_BASE_URL = (os.environ.get("TOOLOST_SANDBOX_API_BASE_URL") or "https://api-sandbox.toolost.com/v1").strip().rstrip("/")
-TOOLOST_SANDBOX_AUTHORIZE_URL = (os.environ.get("TOOLOST_SANDBOX_AUTHORIZE_URL") or "https://sandbox.toolost.com/oauth/authorize").strip()
-TOOLOST_SANDBOX_REGISTER_URL = (os.environ.get("TOOLOST_SANDBOX_REGISTER_URL") or "https://sandbox.toolost.com/oauth/register").strip()
-TOOLOST_SANDBOX_TOKEN_URL = (os.environ.get("TOOLOST_SANDBOX_TOKEN_URL") or "https://sandbox.toolost.com/oauth/token").strip()
+TOOLOST_SANDBOX_AUTHORIZE_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_SANDBOX_AUTHORIZE_URL"), "https://sandbox.toolost.com/oauth/authorize", "/oauth/authorize")
+TOOLOST_SANDBOX_REGISTER_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_SANDBOX_REGISTER_URL"), "https://sandbox.toolost.com/oauth/register", "/oauth/register")
+TOOLOST_SANDBOX_TOKEN_URL = normalize_toolost_oauth_url(os.environ.get("TOOLOST_SANDBOX_TOKEN_URL"), "https://sandbox.toolost.com/oauth/token", "/oauth/token")
 TOOLOST_SANDBOX_SCOPES = [
     scope.strip()
     for scope in (
         os.environ.get("TOOLOST_SANDBOX_SCOPES")
-        or "read:profile read:releases write:releases read:preferences write:preferences read:catalog read:analytics"
+        or "read:profile read:catalog read:analytics write:releases"
     ).replace(",", " ").split()
     if scope.strip()
 ]
