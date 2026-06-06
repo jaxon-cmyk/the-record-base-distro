@@ -48,6 +48,10 @@ function getArtistKey(name) {
   return String(name || 'Unknown Artist').trim().toLowerCase();
 }
 
+function getArtistRef(group) {
+  return group.artistRef || encodeURIComponent(group.name || group.key || 'unknown-artist');
+}
+
 function getTrackArtists(track, fallback) {
   if (Array.isArray(track?.artists) && track.artists.length) {
     return track.artists.join(', ');
@@ -248,6 +252,7 @@ export default function PublicStore() {
         groups.set(key, {
           key,
           name: artistName,
+          artistRef: release.artist_public_slug || release.artist?.public_slug || release.artist_id || '',
           releases: [],
           plays: 0,
           listeners: 0,
@@ -257,6 +262,7 @@ export default function PublicStore() {
         });
       }
       const group = groups.get(key);
+      group.artistRef = group.artistRef || release.artist_public_slug || release.artist?.public_slug || release.artist_id || '';
       group.releases.push(release);
       group.plays += Number(release.play_count || 0);
       group.listeners = Math.max(group.listeners, Number(release.monthly_listener_count || 0));
@@ -376,10 +382,9 @@ export default function PublicStore() {
 
           <div className="mt-2 space-y-1">
             {artistGroups.map((group) => (
-              <button
+              <Link
                 key={group.key}
-                type="button"
-                onClick={() => setSelectedArtistKey(group.key)}
+                to={`/artist/${getArtistRef(group)}`}
                 className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition ${selectedArtistKey === group.key ? 'bg-white/[0.09] text-white' : 'text-white/60 hover:bg-white/[0.06] hover:text-white'}`}
               >
                 <ReleaseArtwork release={{ artwork_url: group.artwork, title: group.name }} className="h-11 w-11 shrink-0 rounded-md" />
@@ -390,7 +395,7 @@ export default function PublicStore() {
                   </span>
                   <span className="block text-xs text-white/40">{group.releases.length} releases</span>
                 </span>
-              </button>
+              </Link>
             ))}
           </div>
         </aside>
@@ -463,7 +468,13 @@ export default function PublicStore() {
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-2">
-                          <h2 className="truncate font-unbounded text-xl font-semibold">{group.name}</h2>
+                          {group.artistRef ? (
+                            <Link to={`/artist/${getArtistRef(group)}`} className="truncate font-unbounded text-xl font-semibold hover:text-[#9db8ff]">
+                              {group.name}
+                            </Link>
+                          ) : (
+                            <h2 className="truncate font-unbounded text-xl font-semibold">{group.name}</h2>
+                          )}
                           {group.claimed && <Badge className="border-[#2f6df6]/30 bg-[#2f6df6]/15 text-[#9db8ff]">Claimed Artist</Badge>}
                           {group.verified && <VerifiedBadge />}
                         </div>
@@ -511,10 +522,13 @@ export default function PublicStore() {
                   <UserRound className="h-4 w-4 text-white/55" />
                   About the artist
                 </div>
-                <p className="text-sm leading-6 text-white/55">
+                <Link
+                  to={`/artist/${featuredReleases[0].artist_public_slug || featuredReleases[0].artist?.public_slug || featuredReleases[0].artist_id || featuredReleases[0].artist_name}`}
+                  className="text-sm leading-6 text-white/70 hover:text-[#9db8ff]"
+                >
                   {featuredReleases[0].artist_name || 'Unknown Artist'}
                   {featuredReleases[0].claimed_status === 'claimed' ? ' is a claimed artist on The Record Base Store.' : ' releases are available on The Record Base Store.'}
-                </p>
+                </Link>
               </div>
               <div className="mt-4 rounded-lg border border-white/10 bg-black/25 p-4">
                 <p className="text-xs uppercase text-white/35">Monthly listeners</p>

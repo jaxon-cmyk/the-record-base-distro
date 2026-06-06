@@ -197,6 +197,30 @@ export default function TRBStoreDashboard() {
     }
   };
 
+  const updateAccountVerification = async (artist, status) => {
+    const owner = artist.owner;
+    if (!owner?.id) {
+      setErrorMessage('This artist does not have a linked owner account.');
+      return;
+    }
+    setActionLoading(`account-verification-${owner.id}-${status}`);
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      await adminAPI.updateStoreAccountVerification(owner.id, {
+        status,
+        reason: badgeReason || `Account verification set to ${status} from TRB Store dashboard.`,
+      });
+      await loadData();
+      setSuccessMessage(`${owner.email || owner.name || 'Account'} verification set to ${status}.`);
+    } catch (err) {
+      console.error('Failed to update TRB Store account verification:', err);
+      setErrorMessage(err.response?.data?.detail || err.message || 'Failed to update account verification.');
+    } finally {
+      setActionLoading('');
+    }
+  };
+
   useEffect(() => {
     loadData();
   }, []);
@@ -440,6 +464,31 @@ export default function TRBStoreDashboard() {
                             <td className="px-5 py-4">
                               <p className="text-sm text-white/80">{artist.owner?.name || artist.owner?.email || 'No owner linked'}</p>
                               {artist.owner?.email && <p className="mt-1 text-xs text-white/40">{artist.owner.email}</p>}
+                              {artist.owner?.id && (
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  <Badge className={`${artist.owner.verified ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/10 bg-white/[0.04] text-white/55'} capitalize`}>
+                                    {artist.owner.verification_status || 'unverified'}
+                                  </Badge>
+                                  <Button
+                                    size="sm"
+                                    onClick={() => updateAccountVerification(artist, 'verified')}
+                                    disabled={artist.owner.verified || actionLoading === `account-verification-${artist.owner.id}-verified`}
+                                    className="h-7 bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-500"
+                                  >
+                                    {actionLoading === `account-verification-${artist.owner.id}-verified` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <BadgeCheck className="mr-1 h-3 w-3" />}
+                                    Verify Account
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    onClick={() => updateAccountVerification(artist, 'revoked')}
+                                    disabled={!artist.owner.verified || actionLoading === `account-verification-${artist.owner.id}-revoked`}
+                                    variant="outline"
+                                    className="h-7 border-red-500/30 px-2 text-xs text-red-200 hover:bg-red-500/10"
+                                  >
+                                    Revoke
+                                  </Button>
+                                </div>
+                              )}
                             </td>
                             <td className="px-5 py-4">
                               <p className="text-sm font-semibold text-white">{Number(artist.release_count || 0).toLocaleString()}</p>

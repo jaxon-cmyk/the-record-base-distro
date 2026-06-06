@@ -9,9 +9,23 @@ import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import {
-  ExternalLink, Globe, Loader2, Mail, MapPin, Music, Radio, Send, Sparkles,
+  ExternalLink, Globe, Loader2, Mail, MapPin, Music, Pause, Play, Radio, Send, Sparkles,
 } from 'lucide-react';
 import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
+
+const ARTIST_PROFILE_LISTENER_STORAGE_KEY = 'trb-store-listener-id';
+
+function getArtistProfileListenerId() {
+  try {
+    const existing = window.localStorage.getItem(ARTIST_PROFILE_LISTENER_STORAGE_KEY);
+    if (existing) return existing;
+    const created = `listener-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    window.localStorage.setItem(ARTIST_PROFILE_LISTENER_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return `listener-${Date.now()}`;
+  }
+}
 
 export default function PublicArtistProfilePage() {
   const { artistRef } = useParams();
@@ -22,6 +36,7 @@ export default function PublicArtistProfilePage() {
   const [signupLoading, setSignupLoading] = useState(false);
   const [signupMessage, setSignupMessage] = useState('');
   const [signupError, setSignupError] = useState('');
+  const [playingTrackKey, setPlayingTrackKey] = useState('');
 
   useEffect(() => {
     const load = async () => {
@@ -90,6 +105,24 @@ export default function PublicArtistProfilePage() {
       setSignupError(err.response?.data?.detail || 'Unable to join the mailing list.');
     } finally {
       setSignupLoading(false);
+    }
+  };
+
+  const toggleTrack = async (release, track, index) => {
+    if (!track?.audio_url) return;
+    const key = `${release.id}:${track.id || track.track_number || index}`;
+    const shouldPlay = playingTrackKey !== key;
+    setPlayingTrackKey(shouldPlay ? key : '');
+    if (shouldPlay && track.id) {
+      try {
+        await publicAPI.recordStoreStreamEvent(track.id, {
+          played_seconds: 30,
+          completed: false,
+          listener_id: getArtistProfileListenerId(),
+        });
+      } catch (err) {
+        console.error('Failed to record artist profile stream:', err);
+      }
     }
   };
 
@@ -190,6 +223,10 @@ export default function PublicArtistProfilePage() {
                         <p className="text-xs text-gray-500 mb-2">TRB Store Listeners</p>
                         <p className="font-unbounded text-2xl">{Number(artist.monthly_listener_count || 0).toLocaleString()}</p>
                       </div>
+                    </div>
+                    <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
+                      <p className="text-xs text-gray-500 mb-2">TRB Store Streams</p>
+                      <p className="font-unbounded text-2xl">{Number(artist.store_stream_count || 0).toLocaleString()}</p>
                     </div>
                     <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
                       Share this page to route fans, managers, and press to one place with music, links, and contact capture.
@@ -299,8 +336,36 @@ export default function PublicArtistProfilePage() {
                   <p className="text-sm text-gray-400 mb-1">{release.release_date || 'Release date TBA'}</p>
                   {release.label_name && <p className="text-xs text-gray-500 mb-4">Released via {release.label_name}</p>}
                   {release.tracks?.length > 0 && (
-                    <div className="mb-4">
-                      <TrackList tracks={release.tracks} title="Songs on this release" />
+                    <div className="mb-4 space-y-2">
+                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Songs</p>
+                      {release.tracks.map((track, index) => {
+                        const key = `${release.id}:${track.id || track.track_number || index}`;
+                        const isPlaying = playingTrackKey === key;
+                        return (
+                          <div key={key} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleTrack(release, track, index)}
+                                disabled={!track.audio_url}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:bg-white/10 disabled:text-white/30"
+                              >
+                                {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                              </button>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-medium text-white">{track.title || `Track ${track.track_number || index + 1}`}</p>
+                                <p className="text-xs text-gray-500">
+                                  {track.audio_url ? 'Playable on TRB Store' : 'Audio unavailable'}
+                                  {track.play_count ? ` | ${Number(track.play_count).toLocaleString()} streams` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {isPlaying && track.audio_url && (
+                              <audio className="mt-3 w-full" src={track.audio_url} controls autoPlay />
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                   <div className="flex flex-wrap gap-3">

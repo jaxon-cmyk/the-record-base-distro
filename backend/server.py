@@ -29046,6 +29046,48 @@ async def get_public_artist_profile(artist_ref: str):
             "tracks": serialized.get("tracks") or [],
         })
 
+    store_releases = await db.store_releases.find(
+        {"artist_id": artist.get("id")},
+        {"_id": 0},
+    ).sort("synced_at", -1).to_list(500)
+    store_release_ids = [item.get("id") for item in store_releases if item.get("id")]
+    store_tracks_by_release: dict = {}
+    if store_release_ids:
+        store_tracks = await db.store_tracks.find(
+            {"store_release_id": {"$in": store_release_ids}},
+            {"_id": 0},
+        ).sort("track_number", 1).to_list(max(len(store_release_ids) * 12, 100))
+        for track in store_tracks:
+            store_tracks_by_release.setdefault(track.get("store_release_id"), []).append(serialize_store_track(track))
+
+    releases_by_id = {release.get("id"): release for release in releases if release.get("id")}
+    for store_release in store_releases:
+        serialized_store_release = serialize_store_release(store_release)
+        store_release_id = serialized_store_release.get("release_id") or serialized_store_release.get("id")
+        store_payload = {
+            "id": serialized_store_release.get("id"),
+            "release_id": serialized_store_release.get("release_id"),
+            "title": serialized_store_release.get("title"),
+            "release_date": serialized_store_release.get("release_date"),
+            "status": serialized_store_release.get("status"),
+            "artwork_url": serialized_store_release.get("artwork_url"),
+            "label_name": serialized_store_release.get("label_name"),
+            "play_count": serialized_store_release.get("play_count") or 0,
+            "monthly_listener_count": serialized_store_release.get("monthly_listener_count") or 0,
+            "tracks": store_tracks_by_release.get(serialized_store_release.get("id"), []),
+            "store_release": True,
+        }
+        if store_release_id in releases_by_id:
+            releases_by_id[store_release_id].update({
+                "play_count": store_payload["play_count"],
+                "monthly_listener_count": store_payload["monthly_listener_count"],
+                "tracks": store_payload["tracks"] or releases_by_id[store_release_id].get("tracks") or [],
+                "store_release": True,
+            })
+        else:
+            releases.append(store_payload)
+
+    releases.sort(key=lambda item: item.get("release_date") or "", reverse=True)
     signup_count = await db.artist_profile_signups.count_documents({"artist_id": artist.get("id")})
     featured_release = releases[0] if releases else None
     owner = None
@@ -29081,6 +29123,8 @@ async def get_public_artist_profile(artist_ref: str):
         "tags": artist.get("tags") or [],
         "status": artist.get("status"),
         "releases": releases,
+        "store_release_count": len(store_releases),
+        "store_stream_count": sum(int(float(item.get("play_count") or 0) or 0) for item in store_releases),
         "hometown": artist.get("hometown"),
         "headline": artist.get("headline"),
         "press_kit_url": artist.get("press_kit_url"),
@@ -43238,6 +43282,7 @@ async def admin_store_artists(request: Request):
                 "email": owner.get("email"),
                 "plan": owner.get("subscription_plan") or owner.get("plan"),
                 "verification_status": owner.get("verification_status") or "unverified",
+                "verified": (owner.get("verification_status") or "").strip().lower() == "verified",
             }
 
     items = []
@@ -43326,6 +43371,39 @@ async def admin_store_update_artist_badge(artist_id: str, payload: AdminStoreArt
     )
     updated = await db.artist_profiles.find_one({"id": artist_id}, {"_id": 0})
     return {"message": "Badge updated", "artist": serialize_artist_profile(updated or {**artist, **update_fields})}
+
+
+@api_router.patch("/admin/store/accounts/{user_id}/verification")
+async def admin_store_update_account_verification(user_id: str, payload: VerificationStatusUpdate, request: Request):
+    user = await get_current_user(request)
+    require_admin_panel_access(user, "release_manager")
+
+    status = (payload.status or "").strip().lower()
+    if status not in {"verified", "unverified", "revoked", "rejected"}:
+        raise HTTPException(status_code=400, detail="Invalid verification status")
+    reason = (payload.reason or "").strip() or None
+    if status in {"revoked", "rejected"}:
+        reason = note_required_for_action(payload.reason, f"set store account verification {status}")
+    now = datetime.now(timezone.utc).isoformat()
+    result = await db.users.update_one(
+        {"_id": resolve_user_record_id(user_id)},
+        {"$set": {
+            "verification_status": status,
+            "verification_reason": reason,
+            "verification_decided_by": str(user.get("_id") or ""),
+            "verification_decided_at": now,
+            "updated_at": now,
+        }},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Account not found")
+    await log_audit_event(
+        actor_user=user,
+        action=f"trb_store_account_verification_{status}",
+        subject=user_id,
+        note=reason,
+    )
+    return {"message": "Account verification updated", "verification_status": status}
 
 
 @api_router.get("/admin/store/releases/{store_release_id}")
@@ -43433,6 +43511,14 @@ async def public_store_releases(q: Optional[str] = Query(None), limit: int = Que
         ]
     releases = await db.store_releases.find(query, {"_id": 0}).sort("synced_at", -1).to_list(limit)
     release_ids = [item.get("id") for item in releases if item.get("id")]
+    artist_ids = [item.get("artist_id") for item in releases if item.get("artist_id")]
+    artists = {}
+    if artist_ids:
+        artist_docs = await db.artist_profiles.find(
+            {"id": {"$in": list(dict.fromkeys(artist_ids))}},
+            {"_id": 0, "id": 1, "public_slug": 1, "name": 1},
+        ).to_list(len(set(artist_ids)))
+        artists = {artist.get("id"): serialize_artist_profile(artist) for artist in artist_docs}
     tracks_by_release: dict = {}
     if release_ids:
         tracks = await db.store_tracks.find(
@@ -43447,6 +43533,15 @@ async def public_store_releases(q: Optional[str] = Query(None), limit: int = Que
     items = []
     for item in releases:
         serialized = serialize_store_release(item)
+        artist = artists.get(item.get("artist_id"))
+        if artist:
+            serialized["artist"] = {
+                "id": artist.get("id"),
+                "name": artist.get("name"),
+                "public_slug": artist.get("public_slug"),
+                "verified": artist.get("verified"),
+            }
+            serialized["artist_public_slug"] = artist.get("public_slug")
         serialized["tracks_preview"] = [serialize_store_track(track) for track in tracks_by_release.get(item.get("id"), [])]
         items.append(serialized)
     return {
@@ -43475,6 +43570,7 @@ async def public_store_release_detail(store_release_id: str):
         **store_release,
         "tracks": [serialize_store_track(track) for track in tracks],
         "artist": serialize_artist_profile(artist) if artist else None,
+        "artist_public_slug": (artist or {}).get("public_slug") if artist else None,
     })
 
 

@@ -789,6 +789,7 @@ export const adminAPI = {
   sendDdexToDummyStore: (id) => api.post(`/admin/ddex/releases/${id}/send-dummy-store`),
   getStoreArtists: () => api.get('/admin/store/artists'),
   updateStoreArtistBadge: (id, data) => api.patch(`/admin/store/artists/${id}/badge`, data),
+  updateStoreAccountVerification: (id, data) => api.patch(`/admin/store/accounts/${id}/verification`, data),
   getStoreReleases: () => api.get('/admin/store/releases'),
   getStoreRelease: (id) => api.get(`/admin/store/releases/${id}`),
   syncStoreRelease: (id) => api.post(`/admin/store/releases/${id}/sync`),
