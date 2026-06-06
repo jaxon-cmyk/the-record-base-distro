@@ -205,6 +205,20 @@ export const verificationAPI = {
   apply: (data) => api.post('/verification/apply', data),
 };
 
+export const artistProfileAPI = {
+  getMine: () => api.get('/artist-profile/me'),
+  updateMine: (data) => api.patch('/artist-profile/me', data),
+  requestVerification: (data) => api.post('/artist-profile/me/request-verification', data),
+  uploadImage: (kind, file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/artist-profile/me/upload-image', formData, {
+      params: { kind },
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+};
+
 export const signupKycAPI = {
   start: () => api.post('/kyc/signup/start'),
   status: () => api.get('/kyc/signup/status'),

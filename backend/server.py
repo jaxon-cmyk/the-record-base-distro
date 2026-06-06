@@ -7018,31 +7018,66 @@ def extract_artist_names(release: dict) -> List[str]:
     return [name for name in release.get("primary_artists", []) if name]
 
 
+def _artist_credit_names(value) -> List[str]:
+    names: List[str] = []
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                name = str(item.get("name") or item.get("artist_name") or "").strip()
+            else:
+                name = str(item or "").strip()
+            if name:
+                names.append(name)
+    elif isinstance(value, str) and value.strip():
+        names.append(value.strip())
+    return names
+
+
+def _artist_credit_matches(value, artist_key: str) -> bool:
+    return any(normalize_artist_library_key(name) == artist_key for name in _artist_credit_names(value))
+
+
+def _release_has_artist_as_primary(release: dict, artist: dict) -> bool:
+    artist_name = (artist.get("name") or "").strip()
+    artist_key = normalize_artist_library_key(artist.get("key") or artist_name)
+    if not artist_key:
+        return False
+    assigned_artist_key = normalize_artist_library_key(release.get("assigned_artist_key"))
+    assigned_artist_name = normalize_artist_library_key(release.get("assigned_artist_name"))
+    return (
+        (assigned_artist_key and assigned_artist_key == artist_key)
+        or (assigned_artist_name and assigned_artist_name == artist_key)
+        or _artist_credit_matches(release.get("primary_artists"), artist_key)
+        or _artist_credit_matches(release.get("primary_artists_full"), artist_key)
+    )
+
+
+def _track_mentions_artist(track: dict, artist: dict) -> bool:
+    artist_name = (artist.get("name") or "").strip()
+    artist_key = normalize_artist_library_key(artist.get("key") or artist_name)
+    if not artist_key:
+        return False
+    return any(
+        _artist_credit_matches(track.get(field_name), artist_key)
+        for field_name in ("artists", "artists_full", "primary_artists", "primary_artists_full", "featured_artists", "featured_artists_full")
+    )
+
+
 def _release_mentions_artist(release: dict, artist: dict) -> bool:
     artist_name = (artist.get("name") or "").strip()
     artist_key = normalize_artist_library_key(artist.get("key") or artist_name)
     if not artist_key:
         return False
 
-    assigned_artist_key = normalize_artist_library_key(release.get("assigned_artist_key"))
-    if assigned_artist_key and assigned_artist_key == artist_key:
+    if _release_has_artist_as_primary(release, artist):
         return True
 
-    assigned_artist_name = normalize_artist_library_key(release.get("assigned_artist_name"))
-    if assigned_artist_name and assigned_artist_name == artist_key:
+    if _artist_credit_matches(release.get("featured_artists"), artist_key) or _artist_credit_matches(release.get("featured_artists_full"), artist_key):
         return True
 
-    for field_name in ("primary_artists", "featured_artists"):
-        for name in release.get(field_name) or []:
-            if normalize_artist_library_key(name) == artist_key:
-                return True
-
-    for field_name in ("primary_artists_full", "featured_artists_full"):
-        for credit in release.get(field_name) or []:
-            if not isinstance(credit, dict):
-                continue
-            if normalize_artist_library_key(credit.get("name")) == artist_key:
-                return True
+    for track in release.get("tracks") or []:
+        if isinstance(track, dict) and _track_mentions_artist(track, artist):
+            return True
 
     return False
 
@@ -7425,6 +7460,43 @@ def normalize_store_release_tracks(release: dict) -> list:
     return [{"track_number": 1, "title": release.get("title"), "isrc": release.get("isrc")}]
 
 
+def _store_artist_names_from_entries(value) -> list[str]:
+    names = []
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                name = str(item.get("name") or item.get("artist_name") or "").strip()
+            else:
+                name = str(item or "").strip()
+            if name and name not in names:
+                names.append(name)
+    elif isinstance(value, str):
+        name = value.strip()
+        if name:
+            names.append(name)
+    return names
+
+
+def get_store_track_artist_names(release: dict, track: dict) -> list[str]:
+    primary_artists = (
+        _store_artist_names_from_entries(track.get("primary_artists"))
+        or _store_artist_names_from_entries(track.get("primary_artists_full"))
+        or _store_artist_names_from_entries(track.get("artists"))
+        or _store_artist_names_from_entries(track.get("artists_full"))
+        or _store_artist_names_from_entries(release.get("primary_artists"))
+        or _store_artist_names_from_entries(release.get("primary_artists_full"))
+    )
+    featured_artists = (
+        _store_artist_names_from_entries(track.get("featured_artists"))
+        or _store_artist_names_from_entries(track.get("featured_artists_full"))
+    )
+    names = []
+    for name in [*primary_artists, *featured_artists]:
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def build_store_track_doc(release: dict, track: dict, index: int, store_release_id: str, now: str) -> dict:
     release_id = str(release.get("id") or "")
     track_number = int(track.get("track_number") or index or 1)
@@ -7435,6 +7507,7 @@ def build_store_track_doc(release: dict, track: dict, index: int, store_release_
     existing_audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
     external_audio_url = existing_audio_url if existing_audio_url.startswith(("http://", "https://")) else None
     audio_url = build_store_track_audio_url(track_id) if resolved_track_audio_path else external_audio_url
+    track_artists = get_store_track_artist_names(release, track)
     return {
         "id": track_id,
         "store_release_id": store_release_id,
@@ -7442,7 +7515,19 @@ def build_store_track_doc(release: dict, track: dict, index: int, store_release_
         "track_number": track_number,
         "title": track.get("title") or release.get("title") or f"Track {track_number}",
         "isrc": sanitize_export_code(track.get("isrc")),
-        "artists": track.get("artists") or release.get("primary_artists") or [],
+        "artists": track_artists,
+        "primary_artists": (
+            _store_artist_names_from_entries(track.get("primary_artists"))
+            or _store_artist_names_from_entries(track.get("primary_artists_full"))
+            or _store_artist_names_from_entries(track.get("artists"))
+            or _store_artist_names_from_entries(track.get("artists_full"))
+            or _store_artist_names_from_entries(release.get("primary_artists"))
+            or _store_artist_names_from_entries(release.get("primary_artists_full"))
+        ),
+        "featured_artists": (
+            _store_artist_names_from_entries(track.get("featured_artists"))
+            or _store_artist_names_from_entries(track.get("featured_artists_full"))
+        ),
         "explicit": bool(track.get("explicit") or track.get("is_explicit") or release.get("is_explicit")),
         "audio_path": resolved_track_audio_path,
         "audio_url": audio_url,
@@ -21219,6 +21304,24 @@ class SocialProfileUpdate(BaseModel):
     youtube: Optional[str] = Field(default=None, max_length=1000)
 
 
+class ArtistProfileSelfUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=160)
+    headline: Optional[str] = Field(default=None, max_length=220)
+    bio: Optional[str] = Field(default=None, max_length=2500)
+    hometown: Optional[str] = Field(default=None, max_length=160)
+    profile_image_url: Optional[str] = Field(default=None, max_length=1000)
+    banner_image_url: Optional[str] = Field(default=None, max_length=1000)
+    website: Optional[str] = Field(default=None, max_length=1000)
+    instagram: Optional[str] = Field(default=None, max_length=1000)
+    tiktok: Optional[str] = Field(default=None, max_length=1000)
+    youtube: Optional[str] = Field(default=None, max_length=1000)
+
+
+class ArtistProfileVerificationRequest(BaseModel):
+    evidence_url: Optional[str] = Field(default=None, max_length=1000)
+    evidence_summary: str = Field(min_length=10, max_length=2500)
+
+
 class SocialUserRestrictionUpdate(BaseModel):
     action: str = Field(max_length=40)
     duration_days: Optional[int] = None
@@ -29030,11 +29133,20 @@ async def get_public_artist_profile(artist_ref: str):
     ).sort("release_date", -1).to_list(1000)
 
     releases = []
+    featured_on = []
     for release in release_candidates:
         if not _release_mentions_artist(release, artist):
             continue
         serialized = serialize_release(release)
-        releases.append({
+        serialized_tracks = serialized.get("tracks") or []
+        artist_is_release_primary = _release_has_artist_as_primary(release, artist)
+        profile_tracks = serialized_tracks if artist_is_release_primary else [
+            track for track in serialized_tracks
+            if isinstance(track, dict) and _track_mentions_artist(track, artist)
+        ]
+        if serialized_tracks and not profile_tracks:
+            continue
+        release_payload = {
             "id": serialized.get("id"),
             "title": serialized.get("title"),
             "release_date": serialized.get("release_date"),
@@ -29043,8 +29155,12 @@ async def get_public_artist_profile(artist_ref: str):
             "smart_link_url": serialized.get("smart_link_url"),
             "pre_save_url": serialized.get("pre_save_url"),
             "label_name": serialized.get("label_name"),
-            "tracks": serialized.get("tracks") or [],
-        })
+            "tracks": profile_tracks,
+        }
+        if artist_is_release_primary:
+            releases.append(release_payload)
+        else:
+            featured_on.append({**release_payload, "featured_on": True})
 
     store_releases = await db.store_releases.find(
         {"artist_id": artist.get("id")},
@@ -29088,6 +29204,7 @@ async def get_public_artist_profile(artist_ref: str):
             releases.append(store_payload)
 
     releases.sort(key=lambda item: item.get("release_date") or "", reverse=True)
+    featured_on.sort(key=lambda item: item.get("release_date") or "", reverse=True)
     signup_count = await db.artist_profile_signups.count_documents({"artist_id": artist.get("id")})
     featured_release = releases[0] if releases else None
     owner = None
@@ -29130,6 +29247,7 @@ async def get_public_artist_profile(artist_ref: str):
         "tags": artist.get("tags") or [],
         "status": artist.get("status"),
         "releases": releases,
+        "featured_on": featured_on,
         "store_release_count": len(store_releases),
         "store_stream_count": sum(int(float(item.get("play_count") or 0) or 0) for item in store_releases),
         "hometown": artist.get("hometown"),
@@ -29469,6 +29587,205 @@ async def get_release_for_social_attachment(user: dict, release_id: Optional[str
     if not can_access_release(user, release):
         raise HTTPException(status_code=403, detail="Access denied to release")
     return release
+
+
+async def get_or_create_my_artist_profile(user: dict) -> dict:
+    user_id = str(user.get("_id") or user.get("id") or "")
+    resolved_user_id = resolve_user_record_id(user.get("_id") or user.get("id"))
+    owner_candidates = [candidate for candidate in {user_id, str(resolved_user_id or "")} if candidate]
+    artist = await db.artist_profiles.find_one(
+        {"$or": [
+            {"owner_user_id": {"$in": owner_candidates}},
+            {"claimed_by_user_id": {"$in": owner_candidates}},
+        ]},
+        {"_id": 0},
+    )
+    if artist:
+        return artist
+
+    release = await db.releases.find_one(
+        {"$or": [
+            {"user_id": {"$in": owner_candidates}},
+            {"owner_user_id": {"$in": owner_candidates}},
+        ]},
+        {"_id": 0},
+        sort=[("updated_at", -1)],
+    )
+    artist_name = (
+        (release and get_store_release_artist_name(release))
+        or user.get("artist_name")
+        or user.get("name")
+        or (user.get("email") or "").split("@")[0]
+        or "Artist"
+    )
+    key = normalize_artist_library_key(artist_name)
+    public_slug = await ensure_unique_artist_slug(build_artist_profile_slug(artist_name, key))
+    now = datetime.now(timezone.utc).isoformat()
+    artist_doc = {
+        "id": str(uuid.uuid4()),
+        "owner_user_id": resolved_user_id,
+        "claimed_by_user_id": user_id,
+        "claimed_at": now,
+        "team_id": user.get("team_id") or (release or {}).get("team_id"),
+        "key": key,
+        "public_slug": public_slug,
+        "name": artist_name,
+        "headline": None,
+        "bio": None,
+        "notes": None,
+        "hometown": None,
+        "profile_image_url": user.get("social_profile_image_url"),
+        "banner_image_url": user.get("social_banner_image_url"),
+        "website": user.get("social_website"),
+        "instagram": user.get("social_instagram"),
+        "tiktok": user.get("social_tiktok"),
+        "youtube": user.get("social_youtube"),
+        "status": "active",
+        "tags": [],
+        "is_new_artist": False,
+        "claimed_status": "claimed",
+        "monthly_listener_count": 0,
+        "verified_by_trb": user_is_verified(user),
+        "verification_status": user.get("verification_status") or ("verified" if user_is_verified(user) else "unverified"),
+        "verification_source": "account" if user_is_verified(user) else None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.artist_profiles.insert_one(artist_doc)
+    artist_doc.pop("_id", None)
+    return artist_doc
+
+
+async def serialize_my_artist_profile(artist: dict, user: dict) -> dict:
+    latest_application = await db.verification_applications.find_one(
+        {"artist_id": artist.get("id"), "user_id": str(user.get("_id") or "")},
+        {"_id": 0},
+        sort=[("created_at", -1)],
+    )
+    return _json_safe_value({
+        **serialize_artist_profile(artist),
+        "bio": artist.get("bio") or artist.get("biography") or artist.get("about") or artist.get("notes") or "",
+        "headline": artist.get("headline") or "",
+        "hometown": artist.get("hometown") or "",
+        "profile_image_url": artist.get("profile_image_url") or artist.get("image_url") or artist.get("photo_url") or "",
+        "banner_image_url": artist.get("banner_image_url") or artist.get("cover_image_url") or "",
+        "verification": {
+            "verified": bool(artist.get("verified_by_trb")) or (artist.get("verification_status") or "").lower() == "verified" or user_is_verified(user),
+            "status": artist.get("verification_status") or user.get("verification_status") or "unverified",
+            "eligible": user_has_paid_verification_eligibility(user),
+            "latest_application": latest_application,
+        },
+    })
+
+
+@api_router.get("/artist-profile/me")
+async def get_my_artist_profile(request: Request):
+    user = await get_current_user(request)
+    artist = await get_or_create_my_artist_profile(user)
+    return await serialize_my_artist_profile(artist, user)
+
+
+@api_router.patch("/artist-profile/me")
+async def update_my_artist_profile(payload: ArtistProfileSelfUpdate, request: Request):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot edit artist profiles")
+    artist = await get_or_create_my_artist_profile(user)
+    update_data = {}
+    field_map = {
+        "name": "name",
+        "headline": "headline",
+        "bio": "bio",
+        "hometown": "hometown",
+        "profile_image_url": "profile_image_url",
+        "banner_image_url": "banner_image_url",
+        "website": "website",
+        "instagram": "instagram",
+        "tiktok": "tiktok",
+        "youtube": "youtube",
+    }
+    for payload_key, artist_key in field_map.items():
+        value = getattr(payload, payload_key)
+        if value is not None:
+            update_data[artist_key] = value.strip() or None
+    if "bio" in update_data:
+        update_data["notes"] = update_data["bio"]
+    if "name" in update_data and update_data["name"]:
+        update_data["key"] = normalize_artist_library_key(update_data["name"])
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No artist profile fields provided")
+    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.artist_profiles.update_one({"id": artist["id"]}, {"$set": update_data})
+    updated_artist = await db.artist_profiles.find_one({"id": artist["id"]}, {"_id": 0})
+    return await serialize_my_artist_profile(updated_artist or {**artist, **update_data}, user)
+
+
+@api_router.post("/artist-profile/me/upload-image")
+async def upload_my_artist_profile_image(
+    request: Request,
+    kind: str = Query("profile", pattern="^(profile|banner)$"),
+    file: UploadFile = File(...),
+):
+    user = await get_current_user(request)
+    require_non_viewer(user, "Viewer accounts cannot edit artist profiles")
+    artist = await get_or_create_my_artist_profile(user)
+    upload = await upload_image_file(
+        file,
+        upload_dir=ARTIST_SITE_UPLOAD_DIR,
+        url_prefix="/uploads/artist-sites",
+        label="Artist profile image" if kind == "profile" else "Artist banner image",
+    )
+    field = "profile_image_url" if kind == "profile" else "banner_image_url"
+    now = datetime.now(timezone.utc).isoformat()
+    await db.artist_profiles.update_one(
+        {"id": artist["id"]},
+        {"$set": {field: upload["image_url"], "updated_at": now}},
+    )
+    updated_artist = await db.artist_profiles.find_one({"id": artist["id"]}, {"_id": 0})
+    return {
+        **upload,
+        "kind": kind,
+        "profile": await serialize_my_artist_profile(updated_artist or {**artist, field: upload["image_url"]}, user),
+    }
+
+
+@api_router.post("/artist-profile/me/request-verification")
+async def request_my_artist_profile_verification(payload: ArtistProfileVerificationRequest, request: Request):
+    user = await get_current_user(request)
+    artist = await get_or_create_my_artist_profile(user)
+    if not user_has_paid_verification_eligibility(user):
+        raise HTTPException(status_code=403, detail="Verification requests are available to paid plans unless an admin enables eligibility.")
+    if (artist.get("verification_status") or "").lower() == "verified" or bool(artist.get("verified_by_trb")):
+        return {"message": "Artist profile is already verified.", "profile": await serialize_my_artist_profile(artist, user)}
+    existing = await db.verification_applications.find_one({
+        "artist_id": artist.get("id"),
+        "user_id": str(user.get("_id") or ""),
+        "status": {"$in": ["pending"]},
+    }, {"_id": 0})
+    if existing:
+        return {"message": "Verification request is already under review.", "application": existing, "profile": await serialize_my_artist_profile(artist, user)}
+
+    now = datetime.now(timezone.utc).isoformat()
+    application = {
+        "id": str(uuid.uuid4()),
+        "user_id": str(user.get("_id") or ""),
+        "user_email": user.get("email"),
+        "display_name": artist.get("name"),
+        "artist_id": artist.get("id"),
+        "artist_name": artist.get("name"),
+        "evidence_url": (payload.evidence_url or "").strip() or None,
+        "evidence_summary": payload.evidence_summary.strip()[:2500],
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.verification_applications.insert_one(application)
+    await db.artist_profiles.update_one(
+        {"id": artist["id"]},
+        {"$set": {"verification_status": "pending", "verification_requested_at": now, "updated_at": now}},
+    )
+    application.pop("_id", None)
+    updated_artist = await db.artist_profiles.find_one({"id": artist["id"]}, {"_id": 0})
+    return {"message": "Verification request submitted.", "application": application, "profile": await serialize_my_artist_profile(updated_artist or artist, user)}
 
 
 @api_router.get("/social/feed")
@@ -43576,7 +43893,12 @@ async def public_store_release_detail(store_release_id: str):
     return serialize_store_release({
         **store_release,
         "tracks": [serialize_store_track(track) for track in tracks],
-        "artist": serialize_artist_profile(artist) if artist else None,
+        "artist": ({
+            **serialize_artist_profile(artist),
+            "bio": artist.get("bio") or artist.get("biography") or artist.get("about") or artist.get("notes") or "",
+            "profile_image_url": artist.get("profile_image_url") or artist.get("image_url") or artist.get("photo_url") or "",
+            "banner_image_url": artist.get("banner_image_url") or artist.get("cover_image_url") or "",
+        } if artist else None),
         "artist_public_slug": (artist or {}).get("public_slug") if artist else None,
     })
 

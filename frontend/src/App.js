@@ -25,6 +25,7 @@ import TakedownPage from "./pages/Takedown";
 import SmartLinkPage from "./pages/SmartLink";
 import PreSavePage from "./pages/PreSave";
 import PublicArtistProfilePage from "./pages/PublicArtistProfile";
+import PublicAlbumPage from "./pages/PublicAlbumPage";
 import SocialFeed from "./pages/SocialFeed";
 import SocialPost from "./pages/SocialPost";
 import AwardDisplay from "./pages/AwardDisplay";
@@ -100,6 +101,7 @@ import AccountStanding from "./pages/AccountStanding";
 import Awards from "./pages/Awards";
 import Fans from "./pages/Fans";
 import InstantClaim from "./pages/InstantClaim";
+const ArtistProfileSettings = lazy(() => import("./pages/ArtistProfileSettings"));
 const BulkUpload = lazy(() => import("./pages/BulkUpload"));
 const ReleaseCommandCenter = lazy(() => import("./pages/ReleaseCommandCenter"));
 const EnterpriseDashboard = lazy(() => import("./pages/EnterpriseDashboard"));
@@ -517,6 +519,8 @@ function App() {
           <Route path="/feed" element={<Navigate to="/social" replace />} />
           <Route path="/social/posts/:postId" element={<SocialPost />} />
           <Route path="/artist/:artistRef" element={<PublicArtistProfilePage />} />
+          <Route path="/album/:releaseId" element={<PublicAlbumPage />} />
+          <Route path="/release/:releaseId" element={<PublicAlbumPage />} />
           <Route path="/award/:awardId" element={<AwardDisplay />} />
           <Route path="/awards/wall" element={<AwardWall />} />
           <Route path="/award-wall" element={<Navigate to="/awards/wall" replace />} />
@@ -543,6 +547,11 @@ function App() {
           <Route path="/dashboard" element={
             <ProtectedRoute>
               <Dashboard />
+            </ProtectedRoute>
+          } />
+          <Route path="/artist-profile" element={
+            <ProtectedRoute>
+              <ArtistProfileSettings />
             </ProtectedRoute>
           } />
           <Route path="/api-portal" element={

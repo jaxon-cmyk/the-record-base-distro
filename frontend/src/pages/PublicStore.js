@@ -56,8 +56,24 @@ function getReleaseArtistRef(release) {
   return release?.artist_public_slug || release?.artist?.public_slug || release?.artist_id || release?.artist_name || '';
 }
 
-function releaseHasArtistBadge(release) {
-  return Boolean(release?.verified_by_trb || release?.artist?.verified);
+function getAlbumPath(release) {
+  return `/album/${encodeURIComponent(release?.id || release?.release_id || '')}`;
+}
+
+function normalizeArtistCredit(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function artistCreditMatchesReleaseArtist(release, artistName = '') {
+  const creditedArtist = normalizeArtistCredit(artistName);
+  const releaseArtist = normalizeArtistCredit(release?.artist_name || release?.artist?.name);
+  if (!creditedArtist || !releaseArtist) return false;
+  return creditedArtist.split(',').map((name) => name.trim()).includes(releaseArtist);
+}
+
+function releaseHasArtistBadge(release, artistName = '') {
+  if (!release?.verified_by_trb && !release?.artist?.verified) return false;
+  return artistCreditMatchesReleaseArtist(release, artistName);
 }
 
 function getTrackArtists(track, fallback) {
@@ -73,11 +89,11 @@ function ArtistProfileLabel({ release, track, className = '', linked = true }) {
   const content = (
     <>
       <span className="truncate">{artistName}</span>
-      {releaseHasArtistBadge(release) && <VerifiedBadge />}
+      {releaseHasArtistBadge(release, artistName) && <VerifiedBadge />}
     </>
   );
 
-  if (linked && artistRef) {
+  if (linked && artistRef && artistCreditMatchesReleaseArtist(release, artistName)) {
     return (
       <Link to={`/artist/${encodeURIComponent(artistRef)}`} className={`inline-flex min-w-0 items-center gap-1 hover:text-[#9db8ff] ${className}`}>
         {content}
@@ -187,20 +203,16 @@ function TrackRow({ release, track, index, playingTrackKey, onToggleTrack }) {
   const key = `${release.id}:${track.id || track.track_number || track.title}`;
   const isPlaying = playingTrackKey === key;
   return (
-    <button
-      type="button"
-      onClick={() => onToggleTrack(release, track)}
-      className="grid w-full grid-cols-[28px_1fr_auto] items-center gap-3 rounded-md px-2 py-2 text-left transition hover:bg-white/[0.06]"
-    >
-      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.06] text-white">
+    <div className="grid w-full grid-cols-[28px_1fr_auto] items-center gap-3 rounded-md px-2 py-2 text-left transition hover:bg-white/[0.06]">
+      <button type="button" onClick={() => onToggleTrack(release, track)} className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.06] text-white" aria-label={isPlaying ? 'Pause song' : 'Play song'}>
         {isPlaying ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-      </span>
-      <span className="min-w-0">
+      </button>
+      <Link to={getAlbumPath(release)} className="min-w-0 hover:text-[#9db8ff]">
         <span className="block truncate text-sm font-medium text-white">{track.title || `Song ${index + 1}`}</span>
         <ArtistProfileLabel release={release} track={track} linked={false} className="max-w-full text-xs text-white/40" />
-      </span>
+      </Link>
       <span className="text-xs text-white/30">#{track.track_number || index + 1}</span>
-    </button>
+    </div>
   );
 }
 
@@ -208,7 +220,7 @@ function ReleaseCard({ release, playingTrackKey, onOpen, onToggleTrack }) {
   const tracks = Array.isArray(release.tracks_preview) ? release.tracks_preview : [];
   return (
     <article className="overflow-hidden rounded-lg border border-white/10 bg-[#151515] transition hover:border-white/20 hover:bg-[#1b1b1b]">
-      <button type="button" onClick={() => onOpen(release)} className="block w-full text-left">
+      <Link to={getAlbumPath(release)} className="block w-full text-left">
         <ReleaseArtwork release={release} className="aspect-square w-full" />
         <div className="p-4">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -217,7 +229,7 @@ function ReleaseCard({ release, playingTrackKey, onOpen, onToggleTrack }) {
           </div>
           <ArtistProfileLabel release={release} linked={false} className="mt-1 max-w-full text-sm text-white/50" />
         </div>
-      </button>
+      </Link>
       <div className="border-t border-white/5 px-2 pb-2">
         {tracks.slice(0, 3).map((track, index) => (
           <TrackRow
@@ -383,7 +395,7 @@ export default function PublicStore() {
             )}
           </div>
 
-          <Link to="/login" className="shrink-0">
+          <Link to="/artist-profile" className="shrink-0">
             <Button variant="outline" className="h-10 border-white/10 px-4 text-white hover:bg-white/5">Artist Login</Button>
           </Link>
         </div>

@@ -39,6 +39,10 @@ function getReleaseYear(releaseDate) {
   return String(releaseDate).slice(0, 4);
 }
 
+function getAlbumPath(release) {
+  return `/album/${encodeURIComponent(release?.id || release?.release_id || '')}`;
+}
+
 function ArtistBadgeName({ artist, className = '' }) {
   return (
     <span className={`inline-flex min-w-0 items-center gap-1 ${className}`}>
@@ -83,10 +87,12 @@ export default function PublicArtistProfilePage() {
   ].filter(([, value]) => value)), [artist]);
 
   const releases = useMemo(() => (Array.isArray(artist?.releases) ? artist.releases : []), [artist]);
+  const featuredOn = useMemo(() => (Array.isArray(artist?.featured_on) ? artist.featured_on : []), [artist]);
+  const musicReleases = useMemo(() => [...releases, ...featuredOn], [releases, featuredOn]);
   const artistImage = artist?.profile_image_url || artist?.image_url || artist?.photo_url || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
   const heroImage = artist?.banner_image_url || artistImage || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
   const artistBio = artist?.bio || artist?.biography || artist?.about || artist?.notes || artist?.headline || `${artist?.name || 'This artist'} on The Record Base.`;
-  const popularTracks = useMemo(() => releases.flatMap((release) => (
+  const popularTracks = useMemo(() => musicReleases.flatMap((release) => (
     Array.isArray(release.tracks) ? release.tracks.map((track, index) => ({
       ...track,
       release,
@@ -99,17 +105,17 @@ export default function PublicArtistProfilePage() {
   ))
     .filter((track) => track.title)
     .sort((a, b) => b.sort_count - a.sort_count)
-    .slice(0, 8), [releases]);
+    .slice(0, 8), [musicReleases]);
 
   const currentTrack = useMemo(() => popularTracks.find((track) => track.key === playingTrackKey)
-    || releases.flatMap((release) => (release.tracks || []).map((track, index) => ({
+    || musicReleases.flatMap((release) => (release.tracks || []).map((track, index) => ({
       ...track,
       release,
       index,
       key: getTrackKey(release, track, index),
       artwork_url: release.artwork_url,
       release_title: release.title,
-    }))).find((track) => track.key === playingTrackKey), [playingTrackKey, popularTracks, releases]);
+    }))).find((track) => track.key === playingTrackKey), [playingTrackKey, popularTracks, musicReleases]);
 
   useDocumentMeta({
     title: artist?.name ? `${artist.name} | Artist Profile | The Record Base` : 'Artist Profile | The Record Base',
@@ -300,14 +306,13 @@ export default function PublicArtistProfilePage() {
                           {popularTracks.map((track, index) => {
                             const isPlaying = playingTrackKey === track.key;
                             return (
-                              <button
+                              <div
                                 key={track.key}
-                                type="button"
-                                onClick={() => toggleTrack(track.release, track, track.index)}
-                                disabled={!track.audio_url}
                                 className="grid w-full grid-cols-[28px_44px_minmax(0,1fr)_86px_34px] items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-white/10 disabled:cursor-default disabled:opacity-70 sm:grid-cols-[34px_48px_minmax(0,1fr)_120px_40px]"
                               >
-                                <span className="text-center text-sm text-gray-400">{isPlaying ? <Pause className="mx-auto h-4 w-4 fill-current text-[#1ed760]" /> : index + 1}</span>
+                                <button type="button" onClick={() => toggleTrack(track.release, track, track.index)} disabled={!track.audio_url} className="text-center text-sm text-gray-400 disabled:text-gray-600" aria-label={isPlaying ? 'Pause song' : 'Play song'}>
+                                  {isPlaying ? <Pause className="mx-auto h-4 w-4 fill-current text-[#1ed760]" /> : index + 1}
+                                </button>
                                 {track.artwork_url ? (
                                   <img src={track.artwork_url} alt="" className="h-11 w-11 rounded object-cover" />
                                 ) : (
@@ -315,15 +320,15 @@ export default function PublicArtistProfilePage() {
                                     <Music className="h-4 w-4 text-gray-500" />
                                   </div>
                                 )}
-                                <span className="min-w-0">
+                                <Link to={getAlbumPath(track.release)} className="min-w-0 hover:text-[#9db8ff]">
                                   <span className="block truncate font-medium text-white">{track.title}</span>
                                   <ArtistBadgeName artist={artist} className="text-sm text-gray-400" />
-                                </span>
+                                </Link>
                                 <span className="hidden text-right text-sm text-gray-400 sm:block">{formatNumber(track.play_count)} streams</span>
-                                <span className="flex justify-end text-gray-400">
+                                <button type="button" onClick={() => toggleTrack(track.release, track, track.index)} disabled={!track.audio_url} className="flex justify-end text-gray-400 disabled:text-gray-600" aria-label={isPlaying ? 'Pause song' : 'Play song'}>
                                   {track.audio_url ? <Play className="h-4 w-4 fill-current" /> : <Clock className="h-4 w-4" />}
-                                </span>
-                              </button>
+                                </button>
+                              </div>
                             );
                           })}
                         </div>
@@ -340,15 +345,17 @@ export default function PublicArtistProfilePage() {
                         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                           {releases.map((release) => (
                             <div id={`release-${release.id || release.title}`} key={release.id || release.title} className="rounded-md bg-[#181818] p-4 hover:bg-[#282828]">
-                              {release.artwork_url ? (
-                                <img src={release.artwork_url} alt={release.title} className="mb-4 aspect-square w-full rounded object-cover shadow-lg" />
-                              ) : (
-                                <div className="mb-4 flex aspect-square w-full items-center justify-center rounded bg-white/10">
-                                  <Music className="h-10 w-10 text-gray-500" />
-                                </div>
-                              )}
-                              <h3 className="truncate font-semibold text-white">{release.title}</h3>
-                              <p className="mt-1 truncate text-sm text-gray-400">{getReleaseYear(release.release_date)} • {release.tracks?.length || 0} songs</p>
+                              <Link to={getAlbumPath(release)} className="block">
+                                {release.artwork_url ? (
+                                  <img src={release.artwork_url} alt={release.title} className="mb-4 aspect-square w-full rounded object-cover shadow-lg" />
+                                ) : (
+                                  <div className="mb-4 flex aspect-square w-full items-center justify-center rounded bg-white/10">
+                                    <Music className="h-10 w-10 text-gray-500" />
+                                  </div>
+                                )}
+                                <h3 className="truncate font-semibold text-white hover:text-[#9db8ff]">{release.title}</h3>
+                                <p className="mt-1 truncate text-sm text-gray-400">{getReleaseYear(release.release_date)} • {release.tracks?.length || 0} songs</p>
+                              </Link>
                               <div className="mt-4 flex flex-wrap gap-2">
                                 {release.smart_link_url && (
                                   <a href={release.smart_link_url} target="_blank" rel="noreferrer" className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black hover:bg-gray-200">
@@ -370,6 +377,32 @@ export default function PublicArtistProfilePage() {
                         </div>
                       )}
                     </section>
+
+                    {featuredOn.length > 0 && (
+                      <section>
+                        <h2 className="mb-4 font-unbounded text-2xl">Featured on</h2>
+                        <div className="space-y-2">
+                          {featuredOn.map((release) => (
+                            <Link key={release.id || release.title} to={getAlbumPath(release)} className="block rounded-md bg-[#181818] p-3 hover:bg-[#282828]">
+                              <div className="flex items-center gap-3">
+                                {release.artwork_url ? (
+                                  <img src={release.artwork_url} alt="" className="h-14 w-14 rounded object-cover" />
+                                ) : (
+                                  <div className="flex h-14 w-14 items-center justify-center rounded bg-white/10">
+                                    <Music className="h-5 w-5 text-gray-500" />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-semibold text-white">{release.title}</p>
+                                  <p className="truncate text-sm text-gray-400">{(release.tracks || []).map((track) => track.title).filter(Boolean).join(', ') || 'Featured track'}</p>
+                                </div>
+                                <span className="hidden text-sm text-gray-500 sm:block">{getReleaseYear(release.release_date)}</span>
+                              </div>
+                            </Link>
+                          ))}
+                        </div>
+                      </section>
+                    )}
 
                     {artist.social_posts?.length > 0 && (
                       <section>
