@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Clock, Disc3, ExternalLink, Home, Library, Loader2, MoreHorizontal, Music2, Pause, Play, Search, X } from 'lucide-react';
+import { Clock, Disc3, Home, Library, Loader2, MoreHorizontal, Music2, Pause, Play, Search } from 'lucide-react';
 import { publicAPI } from '../lib/api';
 import { Button } from '../components/ui/button';
 import VerifiedBadge from '../components/VerifiedBadge';
@@ -42,10 +42,80 @@ function getTrackKey(release, track, index) {
   return `${release?.id || release?.release_id}:${track?.id || track?.track_number || index}`;
 }
 
-function CreditsDialog({ track, release, onClose }) {
-  const primary = Array.isArray(track?.primary_artists) && track.primary_artists.length ? track.primary_artists : getTrackArtists(track, release?.artist_name).split(',').map((name) => name.trim()).filter(Boolean);
+function normalizeList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => String(item || '').trim()).filter(Boolean);
+}
+
+function roleMatches(role, patterns) {
+  const normalized = String(role || '').trim().toLowerCase();
+  return patterns.some((pattern) => normalized.includes(pattern));
+}
+
+function groupCredits(track, release) {
+  const credits = Array.isArray(track?.credits) ? track.credits : [];
+  const producers = normalizeList(track?.producers);
+  const songwriters = normalizeList(track?.songwriter_names);
+  const primary = Array.isArray(track?.primary_artists) && track.primary_artists.length
+    ? track.primary_artists
+    : getTrackArtists(track, release?.artist_name).split(',').map((name) => name.trim()).filter(Boolean);
   const featured = Array.isArray(track?.featured_artists) ? track.featured_artists : [];
-  const allPerformers = [...primary, ...featured].filter(Boolean);
+  const groups = {
+    performers: [],
+    composition: [],
+    production: [],
+    other: [],
+  };
+
+  const add = (group, name, role) => {
+    const cleanedName = String(name || '').trim();
+    const cleanedRole = String(role || '').trim();
+    if (!cleanedName) return;
+    const exists = groups[group].some((item) => item.name === cleanedName && item.role === cleanedRole);
+    if (!exists) groups[group].push({ name: cleanedName, role: cleanedRole });
+  };
+
+  primary.forEach((name) => add('performers', name, 'Primary Artist'));
+  featured.forEach((name) => add('performers', name, 'Featured Artist'));
+  songwriters.forEach((name) => add('composition', name, 'Songwriter'));
+  producers.forEach((name) => add('production', name, 'Producer'));
+
+  credits.forEach((credit) => {
+    const name = credit?.name;
+    const role = credit?.role || 'Credit';
+    if (roleMatches(role, ['composer', 'lyricist', 'writer', 'songwriter'])) {
+      add('composition', name, role);
+    } else if (roleMatches(role, ['producer', 'mixer', 'master', 'engineer', 'recording', 'arranger'])) {
+      add('production', name, role);
+    } else if (roleMatches(role, ['vocal', 'instrument', 'perform', 'artist'])) {
+      add('performers', name, role);
+    } else {
+      add('other', name, role);
+    }
+  });
+
+  return groups;
+}
+
+function CreditSection({ title, items }) {
+  if (!items.length) return null;
+  return (
+    <section>
+      <h3 className="mb-4 font-unbounded text-xl">{title}</h3>
+      <div className="space-y-4">
+        {items.map((item) => (
+          <div key={`${title}-${item.name}-${item.role}`}>
+            <p className="text-lg text-white">{item.name}</p>
+            <p className="text-gray-400">{item.role}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CreditsDialog({ track, release, onClose }) {
+  const groups = groupCredits(track, release);
 
   return (
     <Dialog open={Boolean(track)} onOpenChange={(open) => !open && onClose()}>
@@ -57,17 +127,10 @@ function CreditsDialog({ track, release, onClose }) {
               <p className="text-lg font-semibold text-white">{track.title || release?.title}</p>
             </DialogHeader>
             <div className="space-y-8 border-t border-white/10 pt-6">
-              <section>
-                <h3 className="mb-4 font-unbounded text-xl">Performers</h3>
-                <div className="space-y-4">
-                  {allPerformers.map((name) => (
-                    <div key={name}>
-                      <p className="text-lg text-white">{name}</p>
-                      <p className="text-gray-400">{featured.includes(name) ? 'Featured Artist' : 'Primary Artist'}</p>
-                    </div>
-                  ))}
-                </div>
-              </section>
+              <CreditSection title="Performers" items={groups.performers} />
+              <CreditSection title="Composition & Lyrics" items={groups.composition} />
+              <CreditSection title="Production & Engineering" items={groups.production} />
+              <CreditSection title="Additional Credits" items={groups.other} />
               <section>
                 <h3 className="mb-4 font-unbounded text-xl">Recording</h3>
                 <div>

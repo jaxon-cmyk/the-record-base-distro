@@ -4,6 +4,12 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
+import {
+  STORE_LIBRARY_EVENT,
+  isArtistFollowed,
+  readStoreLibrary,
+  toggleArtistFollowed,
+} from '../lib/storeLibrary';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { useDocumentMeta } from '../components/useDocumentMeta';
@@ -62,6 +68,17 @@ export default function PublicArtistProfilePage() {
   const [signupMessage, setSignupMessage] = useState('');
   const [signupError, setSignupError] = useState('');
   const [playingTrackKey, setPlayingTrackKey] = useState('');
+  const [library, setLibrary] = useState(() => readStoreLibrary());
+
+  useEffect(() => {
+    const syncLibrary = () => setLibrary(readStoreLibrary());
+    window.addEventListener(STORE_LIBRARY_EVENT, syncLibrary);
+    window.addEventListener('storage', syncLibrary);
+    return () => {
+      window.removeEventListener(STORE_LIBRARY_EVENT, syncLibrary);
+      window.removeEventListener('storage', syncLibrary);
+    };
+  }, []);
 
   useEffect(() => {
     const load = async () => {
@@ -92,6 +109,7 @@ export default function PublicArtistProfilePage() {
   const artistImage = artist?.profile_image_url || artist?.image_url || artist?.photo_url || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
   const heroImage = artist?.banner_image_url || artistImage || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
   const artistBio = artist?.bio || artist?.biography || artist?.about || artist?.notes || artist?.headline || `${artist?.name || 'This artist'} on The Record Base.`;
+  const followingArtist = isArtistFollowed(library, artist || {});
   const popularTracks = useMemo(() => musicReleases.flatMap((release) => (
     Array.isArray(release.tracks) ? release.tracks.map((track, index) => ({
       ...track,
@@ -288,9 +306,14 @@ export default function PublicArtistProfilePage() {
                   >
                     <Play className="ml-1 h-7 w-7 fill-current" />
                   </button>
-                  <Button variant="outline" className="rounded-full border-white/30 bg-transparent text-white hover:bg-white/10">
-                    <UserPlus className="mr-2 h-4 w-4" />
-                    Follow
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setLibrary(toggleArtistFollowed(artist))}
+                    className={`rounded-full border-white/30 text-white hover:bg-white/10 ${followingArtist ? 'bg-white/10' : 'bg-transparent'}`}
+                  >
+                    {followingArtist ? <Heart className="mr-2 h-4 w-4 fill-current text-[#1ed760]" /> : <UserPlus className="mr-2 h-4 w-4" />}
+                    {followingArtist ? 'Following' : 'Follow'}
                   </Button>
                   <Button size="icon" variant="ghost" className="rounded-full text-gray-300 hover:bg-white/10">
                     <MoreHorizontal className="h-6 w-6" />

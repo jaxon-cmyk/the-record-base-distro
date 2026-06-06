@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Check,
   ChevronRight,
   Disc3,
   Headphones,
+  Heart,
   Library,
   Loader2,
   Music2,
@@ -11,10 +13,20 @@ import {
   Play,
   Search,
   Store,
+  UserPlus,
   UserRound,
   X,
 } from 'lucide-react';
 import { publicAPI } from '../lib/api';
+import {
+  STORE_LIBRARY_EVENT,
+  getReleaseLibraryId,
+  isArtistFollowed,
+  isReleaseSaved,
+  readStoreLibrary,
+  toggleArtistFollowed,
+  toggleReleaseSaved,
+} from '../lib/storeLibrary';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -216,10 +228,18 @@ function TrackRow({ release, track, index, playingTrackKey, onToggleTrack }) {
   );
 }
 
-function ReleaseCard({ release, playingTrackKey, onOpen, onToggleTrack }) {
+function ReleaseCard({ release, playingTrackKey, onOpen, onToggleTrack, saved, onToggleSave }) {
   const tracks = Array.isArray(release.tracks_preview) ? release.tracks_preview : [];
   return (
-    <article className="overflow-hidden rounded-lg border border-white/10 bg-[#151515] transition hover:border-white/20 hover:bg-[#1b1b1b]">
+    <article className="relative overflow-hidden rounded-lg border border-white/10 bg-[#151515] transition hover:border-white/20 hover:bg-[#1b1b1b]">
+      <button
+        type="button"
+        onClick={() => onToggleSave(release)}
+        className={`absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border shadow-lg backdrop-blur transition ${saved ? 'border-[#1ed760]/40 bg-[#1ed760] text-black' : 'border-white/10 bg-black/65 text-white hover:bg-white hover:text-black'}`}
+        aria-label={saved ? 'Remove from your library' : 'Add to your library'}
+      >
+        {saved ? <Check className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
+      </button>
       <Link to={getAlbumPath(release)} className="block w-full text-left">
         <ReleaseArtwork release={release} className="aspect-square w-full" />
         <div className="p-4">
@@ -261,6 +281,17 @@ export default function PublicStore() {
   const [selectedArtistKey, setSelectedArtistKey] = useState('all');
   const [playingTrackKey, setPlayingTrackKey] = useState('');
   const [nowPlaying, setNowPlaying] = useState(null);
+  const [library, setLibrary] = useState(() => readStoreLibrary());
+
+  useEffect(() => {
+    const syncLibrary = () => setLibrary(readStoreLibrary());
+    window.addEventListener(STORE_LIBRARY_EVENT, syncLibrary);
+    window.addEventListener('storage', syncLibrary);
+    return () => {
+      window.removeEventListener(STORE_LIBRARY_EVENT, syncLibrary);
+      window.removeEventListener('storage', syncLibrary);
+    };
+  }, []);
 
   useEffect(() => {
     const load = async () => {
@@ -323,6 +354,18 @@ export default function PublicStore() {
     return artistGroups.filter((group) => group.key === selectedArtistKey);
   }, [artistGroups, selectedArtistKey]);
 
+  const savedReleases = useMemo(() => (
+    (data.releases || []).filter((release) => isReleaseSaved(library, release))
+  ), [data.releases, library]);
+
+  const followedArtistGroups = useMemo(() => (
+    artistGroups.filter((group) => isArtistFollowed(library, {
+      id: group.artistRef || group.key,
+      public_slug: group.artistRef,
+      name: group.name,
+    }))
+  ), [artistGroups, library]);
+
   const featuredReleases = useMemo(() => {
     return visibleGroups.flatMap((group) => group.releases).slice(0, 8);
   }, [visibleGroups]);
@@ -366,6 +409,14 @@ export default function PublicStore() {
     }
   };
 
+  const toggleReleaseInLibrary = (release) => {
+    setLibrary(toggleReleaseSaved(release));
+  };
+
+  const toggleArtistInLibrary = (artistOrRelease) => {
+    setLibrary(toggleArtistFollowed(artistOrRelease));
+  };
+
   return (
     <div className="min-h-screen bg-black text-white">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-black/95 backdrop-blur">
@@ -406,42 +457,47 @@ export default function PublicStore() {
           <div className="flex items-center justify-between px-2 py-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <Library className="h-4 w-4 text-white/60" />
-              Artists
+              Your Library
             </div>
-            <Badge className="border-white/10 bg-white/[0.06] text-white/50">{artistGroups.length}</Badge>
+            <Badge className="border-white/10 bg-white/[0.06] text-white/50">{savedReleases.length + followedArtistGroups.length}</Badge>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSelectedArtistKey('all')}
-            className={`mt-2 flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition ${selectedArtistKey === 'all' ? 'bg-white/[0.09] text-white' : 'text-white/60 hover:bg-white/[0.06] hover:text-white'}`}
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-md bg-[#2f6df6]">
-              <Headphones className="h-5 w-5" />
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">All Artists</span>
-              <span className="block text-xs text-white/40">{data.summary?.total || 0} releases</span>
-            </span>
-          </button>
-
           <div className="mt-2 space-y-1">
-            {artistGroups.map((group) => (
+            {savedReleases.map((release) => (
               <Link
-                key={group.key}
-                to={`/artist/${getArtistRef(group)}`}
-                className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition ${selectedArtistKey === group.key ? 'bg-white/[0.09] text-white' : 'text-white/60 hover:bg-white/[0.06] hover:text-white'}`}
+                key={`release-${getReleaseLibraryId(release)}`}
+                to={getAlbumPath(release)}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white"
               >
-                <ReleaseArtwork release={{ artwork_url: group.artwork, title: group.name }} className="h-11 w-11 shrink-0 rounded-md" />
+                <ReleaseArtwork release={release} className="h-11 w-11 shrink-0 rounded-md" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{release.title}</span>
+                  <span className="block truncate text-xs text-white/40">{release.artist_name || 'Unknown Artist'} | Saved release</span>
+                </span>
+              </Link>
+            ))}
+            {followedArtistGroups.map((group) => (
+              <Link
+                key={`artist-${group.key}`}
+                to={`/artist/${getArtistRef(group)}`}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white"
+              >
+                <ReleaseArtwork release={{ artwork_url: group.artwork, title: group.name }} className="h-11 w-11 shrink-0 rounded-full" />
                 <span className="min-w-0">
                   <span className="flex min-w-0 items-center gap-1">
                     <span className="truncate text-sm font-medium">{group.name}</span>
                     {group.verified && <VerifiedBadge />}
                   </span>
-                  <span className="block text-xs text-white/40">{group.releases.length} releases</span>
+                  <span className="block text-xs text-white/40">Followed artist</span>
                 </span>
               </Link>
             ))}
+            {!savedReleases.length && !followedArtistGroups.length && (
+              <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.03] px-3 py-8 text-center text-sm text-white/40">
+                <Headphones className="mx-auto mb-3 h-8 w-8 text-white/20" />
+                Save releases or follow artists to build your library.
+              </div>
+            )}
           </div>
         </aside>
 
@@ -502,6 +558,8 @@ export default function PublicStore() {
                       playingTrackKey={playingTrackKey}
                       onOpen={openRelease}
                       onToggleTrack={toggleTrack}
+                      saved={isReleaseSaved(library, release)}
+                      onToggleSave={toggleReleaseInLibrary}
                     />
                   ))}
                 </div>
@@ -525,6 +583,15 @@ export default function PublicStore() {
                         </div>
                         <p className="mt-1 text-sm text-white/45">{group.releases.length} releases | {Number(group.plays || 0).toLocaleString()} streams</p>
                       </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className={`shrink-0 rounded-full border-white/15 text-white hover:bg-white/10 ${isArtistFollowed(library, { id: group.artistRef || group.key, public_slug: group.artistRef, name: group.name }) ? 'bg-white text-black hover:bg-white/90' : 'bg-transparent'}`}
+                        onClick={() => toggleArtistInLibrary({ id: group.artistRef || group.key, public_slug: group.artistRef, name: group.name })}
+                      >
+                        {isArtistFollowed(library, { id: group.artistRef || group.key, public_slug: group.artistRef, name: group.name }) ? <Check className="mr-2 h-4 w-4" /> : <UserPlus className="mr-2 h-4 w-4" />}
+                        {isArtistFollowed(library, { id: group.artistRef || group.key, public_slug: group.artistRef, name: group.name }) ? 'Following' : 'Follow'}
+                      </Button>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {group.releases.map((release) => (
@@ -534,6 +601,8 @@ export default function PublicStore() {
                           playingTrackKey={playingTrackKey}
                           onOpen={openRelease}
                           onToggleTrack={toggleTrack}
+                          saved={isReleaseSaved(library, release)}
+                          onToggleSave={toggleReleaseInLibrary}
                         />
                       ))}
                     </div>
@@ -555,11 +624,11 @@ export default function PublicStore() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => openRelease(featuredReleases[0])}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-white/80"
-                  aria-label="Open release"
+                  onClick={() => toggleReleaseInLibrary(featuredReleases[0])}
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${isReleaseSaved(library, featuredReleases[0]) ? 'bg-[#1ed760] text-black' : 'bg-white text-black hover:bg-white/80'}`}
+                  aria-label={isReleaseSaved(library, featuredReleases[0]) ? 'Remove from your library' : 'Add to your library'}
                 >
-                  <ChevronRight className="h-5 w-5" />
+                  {isReleaseSaved(library, featuredReleases[0]) ? <Check className="h-5 w-5" /> : <Heart className="h-5 w-5" />}
                 </button>
               </div>
               <div className="mt-5 rounded-lg border border-white/10 bg-black/25 p-4">

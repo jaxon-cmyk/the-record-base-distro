@@ -7379,6 +7379,8 @@ def serialize_artist_profile(artist: dict) -> dict:
 TRB_STORE_VERIFICATION_LISTENER_THRESHOLD = 10
 TRB_STORE_SYNC_RELEASE_STATUSES = {"pending_distribution", "delivered", "distributed", "live"}
 TRB_STORE_ACTIVE_RELEASE_STATUSES = {"approved", *TRB_STORE_SYNC_RELEASE_STATUSES}
+TRB_STORE_PUBLIC_RELEASE_STATUSES = {"live"}
+TRB_STORE_PUBLIC_SOURCE_RELEASE_STATUSES = {"distributed", "live"}
 TRB_STORE_EXCLUDED_RELEASE_STATUSES = {"deleted", "takedown_completed", "store_rejected", "rejected"}
 TRB_STORE_RELEASE_SYNC_PROJECTION = {
     "_id": 1,
@@ -7414,6 +7416,41 @@ def serialize_store_release(item: dict) -> dict:
     serialized = dict(item or {})
     serialized.pop("_id", None)
     return _json_safe_value(serialized)
+
+
+def normalize_store_status(value: Optional[str]) -> str:
+    return str(value or "").strip().lower()
+
+
+def store_release_is_public(item: Optional[dict]) -> bool:
+    if not item:
+        return False
+    status = normalize_store_status(item.get("status"))
+    source_status = normalize_store_status(item.get("release_status"))
+    status_is_live = (
+        status in TRB_STORE_PUBLIC_RELEASE_STATUSES
+        or source_status in TRB_STORE_PUBLIC_SOURCE_RELEASE_STATUSES
+    )
+    return status_is_live and is_release_live_by_date(item.get("release_date"))
+
+
+def build_public_store_release_query(query: Optional[dict] = None) -> dict:
+    public_status_clause = {
+        "$or": [
+            {"status": {"$in": list(TRB_STORE_PUBLIC_RELEASE_STATUSES)}},
+            {"release_status": {"$in": list(TRB_STORE_PUBLIC_SOURCE_RELEASE_STATUSES)}},
+        ]
+    }
+    if not query:
+        return public_status_clause
+    return {"$and": [query, public_status_clause]}
+
+
+def public_release_is_available(release: Optional[dict]) -> bool:
+    if not release:
+        return False
+    status = normalize_store_status(release.get("status"))
+    return status in TRB_STORE_PUBLIC_SOURCE_RELEASE_STATUSES and is_release_live_by_date(release.get("release_date"))
 
 
 def serialize_store_claim(item: dict) -> dict:
@@ -7528,6 +7565,9 @@ def build_store_track_doc(release: dict, track: dict, index: int, store_release_
             _store_artist_names_from_entries(track.get("featured_artists"))
             or _store_artist_names_from_entries(track.get("featured_artists_full"))
         ),
+        "producers": _store_artist_names_from_entries(track.get("producers")) or _store_artist_names_from_entries(release.get("producers")),
+        "credits": normalize_credit_entries(track.get("credits") or release.get("credits") or []),
+        "songwriter_names": _store_artist_names_from_entries(track.get("songwriter_names")) or _store_artist_names_from_entries(release.get("songwriter_names")),
         "explicit": bool(track.get("explicit") or track.get("is_explicit") or release.get("is_explicit")),
         "audio_path": resolved_track_audio_path,
         "audio_url": audio_url,
@@ -7535,6 +7575,28 @@ def build_store_track_doc(release: dict, track: dict, index: int, store_release_
         "play_count": int(float(track.get("store_play_count") or 0) or 0),
         "updated_at": now,
     }
+
+
+def merge_store_track_credit_metadata(store_track: dict, release: Optional[dict]) -> dict:
+    if not release:
+        return store_track
+    tracks = normalize_store_release_tracks(release)
+    track_number = int(float(store_track.get("track_number") or 0) or 0)
+    source_track = next(
+        (
+            track for index, track in enumerate(tracks, start=1)
+            if int(float((track or {}).get("track_number") or index) or index) == track_number
+        ),
+        None,
+    ) or {}
+    merged = dict(store_track)
+    if not merged.get("producers"):
+        merged["producers"] = _store_artist_names_from_entries(source_track.get("producers")) or _store_artist_names_from_entries(release.get("producers"))
+    if not merged.get("credits"):
+        merged["credits"] = normalize_credit_entries(source_track.get("credits") or release.get("credits") or [])
+    if not merged.get("songwriter_names"):
+        merged["songwriter_names"] = _store_artist_names_from_entries(source_track.get("songwriter_names")) or _store_artist_names_from_entries(release.get("songwriter_names"))
+    return merged
 
 
 async def find_or_create_store_artist_profile(release: dict, now: str) -> Optional[dict]:
@@ -28505,7 +28567,7 @@ async def get_public_release_link(release_ref: str):
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
 
-    if release.get("status") not in {"approved", "pending_distribution", "distributed", "takedown_requested"}:
+    if not public_release_is_available(release):
         raise HTTPException(status_code=404, detail="Release not available")
     return serialize_public_release(release)
 
@@ -29128,13 +29190,15 @@ async def get_public_artist_profile(artist_ref: str):
         raise HTTPException(status_code=404, detail="Artist profile not found")
 
     release_candidates = await db.releases.find(
-        add_release_catalog_visibility_filter({"status": {"$in": ["approved", "distributed", "takedown_requested"]}}),
+        add_release_catalog_visibility_filter({"status": {"$in": list(TRB_STORE_PUBLIC_SOURCE_RELEASE_STATUSES)}}),
         {"_id": 0}
     ).sort("release_date", -1).to_list(1000)
 
     releases = []
     featured_on = []
     for release in release_candidates:
+        if not public_release_is_available(release):
+            continue
         if not _release_mentions_artist(release, artist):
             continue
         serialized = serialize_release(release)
@@ -29162,10 +29226,11 @@ async def get_public_artist_profile(artist_ref: str):
         else:
             featured_on.append({**release_payload, "featured_on": True})
 
-    store_releases = await db.store_releases.find(
-        {"artist_id": artist.get("id")},
+    store_release_candidates = await db.store_releases.find(
+        build_public_store_release_query({"artist_id": artist.get("id")}),
         {"_id": 0},
     ).sort("synced_at", -1).to_list(500)
+    store_releases = [item for item in store_release_candidates if store_release_is_public(item)]
     store_release_ids = [item.get("id") for item in store_releases if item.get("id")]
     store_tracks_by_release: dict = {}
     if store_release_ids:
@@ -43833,7 +43898,8 @@ async def public_store_releases(q: Optional[str] = Query(None), limit: int = Que
             {"artist_name": {"$regex": search, "$options": "i"}},
             {"label_name": {"$regex": search, "$options": "i"}},
         ]
-    releases = await db.store_releases.find(query, {"_id": 0}).sort("synced_at", -1).to_list(limit)
+    release_candidates = await db.store_releases.find(build_public_store_release_query(query), {"_id": 0}).sort("synced_at", -1).to_list(limit * 3)
+    releases = [item for item in release_candidates if store_release_is_public(item)][:limit]
     release_ids = [item.get("id") for item in releases if item.get("id")]
     artist_ids = [item.get("artist_id") for item in releases if item.get("artist_id")]
     artists = {}
@@ -43886,13 +43952,23 @@ async def public_store_release_detail(store_release_id: str):
     )
     if not store_release:
         raise HTTPException(status_code=404, detail="Store release not found")
+    if not store_release_is_public(store_release):
+        raise HTTPException(status_code=404, detail="Store release not found")
     tracks = await db.store_tracks.find({"store_release_id": store_release.get("id")}, {"_id": 0}).sort("track_number", 1).to_list(200)
+    source_release = await db.releases.find_one(
+        {"$or": [{"id": store_release.get("release_id")}, {"id": store_release.get("id")}]},
+        {"_id": 0},
+    )
     artist = None
     if store_release.get("artist_id"):
         artist = await db.artist_profiles.find_one({"id": store_release.get("artist_id")}, {"_id": 0})
+    serialized_tracks = [
+        serialize_store_track(merge_store_track_credit_metadata(track, source_release))
+        for track in tracks
+    ]
     return serialize_store_release({
         **store_release,
-        "tracks": [serialize_store_track(track) for track in tracks],
+        "tracks": serialized_tracks,
         "artist": ({
             **serialize_artist_profile(artist),
             "bio": artist.get("bio") or artist.get("biography") or artist.get("about") or artist.get("notes") or "",
@@ -43907,6 +43983,9 @@ async def public_store_release_detail(store_release_id: str):
 async def public_store_track_audio(track_id: str):
     track = await db.store_tracks.find_one({"id": track_id}, {"_id": 0})
     if not track:
+        raise HTTPException(status_code=404, detail="Store track not found")
+    store_release = await db.store_releases.find_one({"id": track.get("store_release_id")}, {"_id": 0})
+    if not store_release_is_public(store_release):
         raise HTTPException(status_code=404, detail="Store track not found")
 
     audio_path = str(track.get("audio_path") or "").strip()
@@ -44008,13 +44087,21 @@ async def create_store_claim(payload: StoreClaimCreate, request: Request):
     return {"message": "Claim submitted", "claim": serialize_store_claim(claim_doc)}
 
 
-async def record_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request, user: Optional[dict] = None) -> dict:
+async def record_store_stream_event(
+    track_id: str,
+    payload: StoreStreamEventCreate,
+    request: Request,
+    user: Optional[dict] = None,
+    require_public_release: bool = False,
+) -> dict:
     track = await db.store_tracks.find_one({"id": track_id}, {"_id": 0})
     if not track:
         raise HTTPException(status_code=404, detail="Store track not found")
     store_release = await db.store_releases.find_one({"id": track.get("store_release_id")}, {"_id": 0})
     if not store_release:
         raise HTTPException(status_code=404, detail="Store release not found")
+    if require_public_release and not store_release_is_public(store_release):
+        raise HTTPException(status_code=404, detail="Store track not found")
 
     played_seconds = max(0.0, float(payload.played_seconds or 0))
     counted = bool(payload.completed or played_seconds >= 30)
@@ -44068,7 +44155,7 @@ async def create_store_stream_event(track_id: str, payload: StoreStreamEventCrea
 
 @api_router.post("/public/store/tracks/{track_id}/stream-event")
 async def create_public_store_stream_event(track_id: str, payload: StoreStreamEventCreate, request: Request):
-    return await record_store_stream_event(track_id, payload, request, user=None)
+    return await record_store_stream_event(track_id, payload, request, user=None, require_public_release=True)
 
 
 @api_router.post("/dummy-store/deliveries/{delivery_id}/reviewing")
