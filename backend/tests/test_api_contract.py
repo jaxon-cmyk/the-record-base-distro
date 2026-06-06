@@ -5559,7 +5559,7 @@ def test_create_enterprise_demo_inquiry_uses_contact_identity(monkeypatch):
         company_name="Mennenga Records",
         contact_name="Jake Mennenga",
         contact_email="jake@example.com",
-        contact_phone="801-609-4418",
+        contact_phone="801-477-0159",
         contact_role="Founder",
         description="Need to book a demo for migration.",
     )
@@ -5570,7 +5570,7 @@ def test_create_enterprise_demo_inquiry_uses_contact_identity(monkeypatch):
     assert result["user_email"] == "jake@example.com"
     assert result["user_name"] == "Jake Mennenga"
     assert fake_partner_applications.inserted_docs[0]["intake_type"] == "demo"
-    assert fake_partner_applications.inserted_docs[0]["contact_phone"] == "801-609-4418"
+    assert fake_partner_applications.inserted_docs[0]["contact_phone"] == "801-477-0159"
 
 
 def test_serialize_partner_application_converts_object_ids():

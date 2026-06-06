@@ -94,10 +94,10 @@ export default function BookDemo() {
             </p>
             <div className="mt-5 flex flex-col gap-3">
               <a
-                href="tel:+18016094418"
+                href="tel:+18014770159"
                 className="inline-flex items-center rounded-2xl border border-[#0070f3]/25 bg-[#0070f3]/10 px-4 py-3 text-lg font-semibold text-white transition-colors hover:bg-[#0070f3]/20"
               >
-                (801) 609-4418
+                (801) 477-0159
               </a>
               <a
                 href="mailto:corporate@therecordbase.com"

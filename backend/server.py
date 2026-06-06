@@ -4727,6 +4727,10 @@ def build_track_audio_url(release_id: Optional[str], track_number: Optional[int]
     return f"/api/releases/{release_id}/tracks/{track_number}/audio" if release_id and track_number else None
 
 
+def build_store_track_audio_url(track_id: Optional[str]) -> Optional[str]:
+    return f"/api/public/store/tracks/{track_id}/audio" if track_id else None
+
+
 def build_track_atmos_url(release_id: Optional[str], track_number: Optional[int]) -> Optional[str]:
     return f"/api/releases/{release_id}/tracks/{track_number}/atmos" if release_id and track_number else None
 
@@ -7341,6 +7345,34 @@ TRB_STORE_VERIFICATION_LISTENER_THRESHOLD = 10
 TRB_STORE_SYNC_RELEASE_STATUSES = {"pending_distribution", "delivered", "distributed", "live"}
 TRB_STORE_ACTIVE_RELEASE_STATUSES = {"approved", *TRB_STORE_SYNC_RELEASE_STATUSES}
 TRB_STORE_EXCLUDED_RELEASE_STATUSES = {"deleted", "takedown_completed", "store_rejected", "rejected"}
+TRB_STORE_RELEASE_SYNC_PROJECTION = {
+    "_id": 1,
+    "id": 1,
+    "user_id": 1,
+    "owner_user_id": 1,
+    "team_id": 1,
+    "assigned_artist_name": 1,
+    "assigned_artist_key": 1,
+    "primary_artists": 1,
+    "primary_artists_full": 1,
+    "title": 1,
+    "status": 1,
+    "release_date": 1,
+    "label_name": 1,
+    "upc": 1,
+    "isrc": 1,
+    "artwork_path": 1,
+    "artwork_url": 1,
+    "artwork_external_url": 1,
+    "tracks": 1,
+    "audio_path": 1,
+    "audio_url": 1,
+    "is_explicit": 1,
+    "is_exported": 1,
+    "exported_at": 1,
+    "distributed_at": 1,
+    "updated_at": 1,
+}
 
 
 def serialize_store_release(item: dict) -> dict:
@@ -7352,6 +7384,13 @@ def serialize_store_release(item: dict) -> dict:
 def serialize_store_claim(item: dict) -> dict:
     serialized = dict(item or {})
     serialized.pop("_id", None)
+    return _json_safe_value(serialized)
+
+
+def serialize_store_track(item: dict) -> dict:
+    serialized = dict(item or {})
+    serialized.pop("_id", None)
+    serialized.pop("audio_path", None)
     return _json_safe_value(serialized)
 
 
@@ -7389,13 +7428,15 @@ def normalize_store_release_tracks(release: dict) -> list:
 def build_store_track_doc(release: dict, track: dict, index: int, store_release_id: str, now: str) -> dict:
     release_id = str(release.get("id") or "")
     track_number = int(track.get("track_number") or index or 1)
-    audio_url = (
-        track.get("audio_url")
-        or build_track_audio_url(release_id, track_number)
-        or (build_release_audio_url(release_id) if track_number == 1 else None)
-    )
+    track_id = f"{release_id}:{track_number}"
+    resolved_track_audio_path = resolve_track_audio_path(release_id, track)
+    if not resolved_track_audio_path and track_number == 1:
+        resolved_track_audio_path = resolve_release_audio_path(release)
+    existing_audio_url = str(track.get("audio_url") or track.get("download_audio_url") or "").strip()
+    external_audio_url = existing_audio_url if existing_audio_url.startswith(("http://", "https://")) else None
+    audio_url = build_store_track_audio_url(track_id) if resolved_track_audio_path else external_audio_url
     return {
-        "id": f"{release_id}:{track_number}",
+        "id": track_id,
         "store_release_id": store_release_id,
         "release_id": release_id,
         "track_number": track_number,
@@ -7403,7 +7444,9 @@ def build_store_track_doc(release: dict, track: dict, index: int, store_release_
         "isrc": sanitize_export_code(track.get("isrc")),
         "artists": track.get("artists") or release.get("primary_artists") or [],
         "explicit": bool(track.get("explicit") or track.get("is_explicit") or release.get("is_explicit")),
+        "audio_path": resolved_track_audio_path,
         "audio_url": audio_url,
+        "audio_uploaded": bool(resolved_track_audio_path or external_audio_url),
         "play_count": int(float(track.get("store_play_count") or 0) or 0),
         "updated_at": now,
     }
@@ -7520,7 +7563,6 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
     if status not in TRB_STORE_ACTIVE_RELEASE_STATUSES and not has_delivery_marker:
         return None
 
-    release = await reclaim_release_audio_links(release)
     now = datetime.now(timezone.utc).isoformat()
     store_release_id = release_id
     artist = await find_or_create_store_artist_profile(release, now)
@@ -7584,7 +7626,7 @@ async def backfill_trb_store_releases(source: str = "admin_backfill", actor: Opt
             ]},
         ]
     }
-    releases = await db.releases.find(query).sort("updated_at", -1).to_list(limit)
+    releases = await db.releases.find(query, TRB_STORE_RELEASE_SYNC_PROJECTION).sort("updated_at", -1).to_list(limit)
     synced = []
     skipped = 0
     skipped_releases = []
@@ -39808,7 +39850,7 @@ async def approve_partner(app_id: str, request: Request):
                         <p style="color: #ffffff; font-size: 14px; margin: 0;">We will reach out by email or phone to confirm timing, talk through your team, and line up the demo.</p>
                     </div>
                     <p style="color: #9ca3af; text-align: center; font-size: 13px;">
-                        If you need anything sooner, reply to this email or contact corporate@therecordbase.com or (801) 609-4418.
+                        If you need anything sooner, reply to this email or contact corporate@therecordbase.com or (801) 477-0159.
                     </p>
                     <p style="color: #6b7280; text-align: center; font-size: 12px; margin-top: 16px;">
                         The Record Base
@@ -43289,7 +43331,7 @@ async def admin_store_release_detail(store_release_id: str, request: Request):
         artist = await db.artist_profiles.find_one({"id": store_release.get("artist_id")}, {"_id": 0})
     return serialize_store_release({
         **store_release,
-        "tracks": tracks,
+        "tracks": [serialize_store_track(track) for track in tracks],
         "artist": serialize_artist_profile(artist) if artist else None,
     })
 
@@ -43299,7 +43341,10 @@ async def admin_store_sync_release(release_id: str, request: Request):
     user = await get_current_user(request)
     require_admin_panel_access(user, "release_manager")
 
-    release = await db.releases.find_one({"id": release_id}, {"_id": 0})
+    release_query = {"id": release_id}
+    if ObjectId.is_valid(release_id):
+        release_query = {"$or": [{"id": release_id}, {"_id": ObjectId(release_id)}]}
+    release = await db.releases.find_one(release_query, TRB_STORE_RELEASE_SYNC_PROJECTION)
     if not release:
         raise HTTPException(status_code=404, detail="Release not found")
     synced = await ensure_release_in_store(release, source="admin_manual_sync", actor=user)
@@ -43364,10 +43409,6 @@ async def admin_store_review_claim(claim_id: str, payload: StoreClaimReviewUpdat
 
 @api_router.get("/public/store/releases")
 async def public_store_releases(q: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500)):
-    try:
-        await backfill_trb_store_releases(source="public_store_auto_backfill", actor=None, limit=1000)
-    except Exception:
-        logger.exception("TRB Store public auto-backfill failed")
     query: dict = {}
     search = (q or "").strip()
     if search:
@@ -43392,7 +43433,7 @@ async def public_store_releases(q: Optional[str] = Query(None), limit: int = Que
     items = []
     for item in releases:
         serialized = serialize_store_release(item)
-        serialized["tracks_preview"] = [serialize_store_release(track) for track in tracks_by_release.get(item.get("id"), [])]
+        serialized["tracks_preview"] = [serialize_store_track(track) for track in tracks_by_release.get(item.get("id"), [])]
         items.append(serialized)
     return {
         "summary": {
@@ -43418,9 +43459,33 @@ async def public_store_release_detail(store_release_id: str):
         artist = await db.artist_profiles.find_one({"id": store_release.get("artist_id")}, {"_id": 0})
     return serialize_store_release({
         **store_release,
-        "tracks": tracks,
+        "tracks": [serialize_store_track(track) for track in tracks],
         "artist": serialize_artist_profile(artist) if artist else None,
     })
+
+
+@api_router.get("/public/store/tracks/{track_id}/audio")
+async def public_store_track_audio(track_id: str):
+    track = await db.store_tracks.find_one({"id": track_id}, {"_id": 0})
+    if not track:
+        raise HTTPException(status_code=404, detail="Store track not found")
+
+    audio_path = str(track.get("audio_path") or "").strip()
+    if audio_path:
+        path = Path(audio_path)
+        if path.exists() and path.is_file():
+            return FileResponse(
+                path,
+                media_type=media_type_for_upload_path(path),
+                filename=track.get("audio_original_filename") or path.name,
+                headers={"X-Content-Type-Options": "nosniff"},
+            )
+
+    audio_url = str(track.get("audio_url") or "").strip()
+    if audio_url.startswith(("http://", "https://")):
+        return RedirectResponse(audio_url)
+
+    raise HTTPException(status_code=404, detail="Store track audio file not found")
 
 
 @api_router.get("/store/instant-claim/dashboard")
