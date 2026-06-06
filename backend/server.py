@@ -7597,7 +7597,7 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
         store_doc["created_at"] = now
     await db.store_releases.update_one(
         {"release_id": release_id},
-        {"$set": store_doc, "$setOnInsert": {"id": store_release_id, "created_at": now}},
+        {"$set": store_doc, "$setOnInsert": {"created_at": now}},
         upsert=True,
     )
     for track_doc in track_docs:
