@@ -95,8 +95,25 @@ function getTrackArtists(track, fallback) {
   return fallback || 'Unknown Artist';
 }
 
+function getReleaseTracks(release) {
+  return Array.isArray(release?.tracks_preview) && release.tracks_preview.length
+    ? release.tracks_preview
+    : (Array.isArray(release?.tracks) ? release.tracks : []);
+}
+
+function getReleaseDisplayArtistName(release) {
+  const trackArtistNames = getReleaseTracks(release)
+    .map((track) => getTrackArtists(track, '').trim())
+    .filter(Boolean);
+  const uniqueTrackArtists = Array.from(new Set(trackArtistNames.map((name) => normalizeArtistCredit(name))))
+    .map((normalized) => trackArtistNames.find((name) => normalizeArtistCredit(name) === normalized))
+    .filter(Boolean);
+  if (uniqueTrackArtists.length === 1) return uniqueTrackArtists[0];
+  return release?.artist_name || 'Unknown Artist';
+}
+
 function ArtistProfileLabel({ release, track, className = '', linked = true }) {
-  const artistName = getTrackArtists(track, release?.artist_name);
+  const artistName = track ? getTrackArtists(track, release?.artist_name) : getReleaseDisplayArtistName(release);
   const artistRef = getReleaseArtistRef(release);
   const content = (
     <>
@@ -314,7 +331,7 @@ export default function PublicStore() {
     const query = search.trim().toLowerCase();
     const groups = new Map();
     (data.releases || []).forEach((release) => {
-      const artistName = release.artist_name || 'Unknown Artist';
+      const artistName = getReleaseDisplayArtistName(release);
       const tracks = Array.isArray(release.tracks_preview) ? release.tracks_preview : [];
       const haystack = [
         release.title,
@@ -472,7 +489,7 @@ export default function PublicStore() {
                 <ReleaseArtwork release={release} className="h-11 w-11 shrink-0 rounded-md" />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{release.title}</span>
-                  <span className="block truncate text-xs text-white/40">{release.artist_name || 'Unknown Artist'} | Saved release</span>
+                  <span className="block truncate text-xs text-white/40">{getReleaseDisplayArtistName(release)} | Saved release</span>
                 </span>
               </Link>
             ))}
@@ -640,7 +657,7 @@ export default function PublicStore() {
                   to={`/artist/${featuredReleases[0].artist_public_slug || featuredReleases[0].artist?.public_slug || featuredReleases[0].artist_id || featuredReleases[0].artist_name}`}
                   className="text-sm leading-6 text-white/70 hover:text-[#9db8ff]"
                 >
-                  {featuredReleases[0].artist_name || 'Unknown Artist'}
+                  {getReleaseDisplayArtistName(featuredReleases[0])}
                   {featuredReleases[0].claimed_status === 'claimed' ? ' is a claimed artist on The Record Base Store.' : ' releases are available on The Record Base Store.'}
                 </Link>
               </div>

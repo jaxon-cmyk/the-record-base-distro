@@ -2809,7 +2809,7 @@ def serialize_public_release(release: dict) -> dict:
         "id": release["id"],
         "title": release.get("title", "Untitled Release"),
         "primary_artists": release.get("primary_artists", []),
-        "artwork_url": build_public_upload_url(release.get("artwork_path")),
+        "artwork_url": get_release_public_artwork_url(release),
         "audio_url": f"{PUBLIC_API_BASE_URL}/api/public/releases/{release['id']}/stream" if can_stream else None,
         "can_stream": can_stream,
         "spotify_uri": release.get("spotify_uri"),
@@ -4717,6 +4717,16 @@ def build_public_upload_url(file_path: Optional[str]) -> str:
         if normalized.startswith("uploads/"):
             normalized = normalized[len("uploads/"):]
     return f"{PUBLIC_API_BASE_URL}/uploads/{normalized}"
+
+
+def get_release_public_artwork_url(release: Optional[dict]) -> str:
+    if not release:
+        return ""
+    return (
+        build_public_upload_url(release.get("artwork_path"))
+        or str(release.get("artwork_url") or "").strip()
+        or str(release.get("artwork_external_url") or "").strip()
+    )
 
 
 def build_release_audio_url(release_id: Optional[str]) -> Optional[str]:
@@ -7453,6 +7463,15 @@ def public_release_is_available(release: Optional[dict]) -> bool:
     return status in TRB_STORE_PUBLIC_SOURCE_RELEASE_STATUSES and is_release_live_by_date(release.get("release_date"))
 
 
+def merge_store_release_source_metadata(store_release: dict, source_release: Optional[dict]) -> dict:
+    if not source_release:
+        return store_release
+    merged = dict(store_release or {})
+    if not merged.get("artwork_url"):
+        merged["artwork_url"] = get_release_public_artwork_url(source_release)
+    return merged
+
+
 def serialize_store_claim(item: dict) -> dict:
     serialized = dict(item or {})
     serialized.pop("_id", None)
@@ -7472,11 +7491,20 @@ def build_store_month_key(now: Optional[datetime] = None) -> str:
 
 
 def get_store_release_artist_name(release: dict) -> str:
-    assigned = str(release.get("assigned_artist_name") or "").strip()
-    if assigned:
-        return assigned
     artists = extract_artist_names(release)
-    return artists[0] if artists else "Unknown Artist"
+    if artists:
+        return artists[0]
+    for track in normalize_store_release_tracks(release):
+        track_artists = (
+            _store_artist_names_from_entries(track.get("primary_artists"))
+            or _store_artist_names_from_entries(track.get("primary_artists_full"))
+            or _store_artist_names_from_entries(track.get("artists"))
+            or _store_artist_names_from_entries(track.get("artists_full"))
+        )
+        if track_artists:
+            return track_artists[0]
+    assigned = str(release.get("assigned_artist_name") or "").strip()
+    return assigned or "Unknown Artist"
 
 
 def get_store_release_owner_id(release: dict):
@@ -7730,7 +7758,7 @@ async def ensure_release_in_store(release: dict, source: str = "release_status",
         "label_name": release.get("label_name"),
         "upc": sanitize_export_code(release.get("upc")),
         "isrc": sanitize_export_code(release.get("isrc")),
-        "artwork_url": build_public_upload_url(release.get("artwork_path")) or release.get("artwork_url") or release.get("artwork_external_url"),
+        "artwork_url": get_release_public_artwork_url(release),
         "track_count": len(track_docs),
         "play_count": int(float(existing.get("play_count") or 0) or 0),
         "monthly_listener_count": int(float((artist or {}).get("monthly_listener_count") or 0) or 0),
@@ -29215,7 +29243,7 @@ async def get_public_artist_profile(artist_ref: str):
             "title": serialized.get("title"),
             "release_date": serialized.get("release_date"),
             "status": serialized.get("status"),
-            "artwork_url": build_public_upload_url(release.get("artwork_path")),
+            "artwork_url": get_release_public_artwork_url(release),
             "smart_link_url": serialized.get("smart_link_url"),
             "pre_save_url": serialized.get("pre_save_url"),
             "label_name": serialized.get("label_name"),
@@ -29245,13 +29273,15 @@ async def get_public_artist_profile(artist_ref: str):
     for store_release in store_releases:
         serialized_store_release = serialize_store_release(store_release)
         store_release_id = serialized_store_release.get("release_id") or serialized_store_release.get("id")
+        source_release_payload = releases_by_id.get(store_release_id) or {}
+        artwork_url = serialized_store_release.get("artwork_url") or source_release_payload.get("artwork_url")
         store_payload = {
             "id": serialized_store_release.get("id"),
             "release_id": serialized_store_release.get("release_id"),
             "title": serialized_store_release.get("title"),
             "release_date": serialized_store_release.get("release_date"),
             "status": serialized_store_release.get("status"),
-            "artwork_url": serialized_store_release.get("artwork_url"),
+            "artwork_url": artwork_url,
             "label_name": serialized_store_release.get("label_name"),
             "play_count": serialized_store_release.get("play_count") or 0,
             "monthly_listener_count": serialized_store_release.get("monthly_listener_count") or 0,
@@ -29263,6 +29293,7 @@ async def get_public_artist_profile(artist_ref: str):
                 "play_count": store_payload["play_count"],
                 "monthly_listener_count": store_payload["monthly_listener_count"],
                 "tracks": store_payload["tracks"] or releases_by_id[store_release_id].get("tracks") or [],
+                "artwork_url": artwork_url or releases_by_id[store_release_id].get("artwork_url"),
                 "store_release": True,
             })
         else:
@@ -29623,7 +29654,7 @@ async def serialize_social_post(post: dict, viewer: Optional[dict] = None, *, in
             "id": release.get("id"),
             "title": release.get("title"),
             "primary_artists": extract_artist_names(release),
-            "artwork_url": build_public_upload_url(release.get("artwork_path")),
+            "artwork_url": get_release_public_artwork_url(release),
             "smart_link_url": build_release_urls(release).get("smart_link_url"),
         } if release else None,
         "like_count": int(like_count or 0),
@@ -43901,8 +43932,16 @@ async def public_store_releases(q: Optional[str] = Query(None), limit: int = Que
     release_candidates = await db.store_releases.find(build_public_store_release_query(query), {"_id": 0}).sort("synced_at", -1).to_list(limit * 3)
     releases = [item for item in release_candidates if store_release_is_public(item)][:limit]
     release_ids = [item.get("id") for item in releases if item.get("id")]
+    source_release_ids = [item.get("release_id") or item.get("id") for item in releases if item.get("release_id") or item.get("id")]
     artist_ids = [item.get("artist_id") for item in releases if item.get("artist_id")]
     artists = {}
+    source_releases_by_id = {}
+    if source_release_ids:
+        source_releases = await db.releases.find(
+            {"id": {"$in": list(dict.fromkeys(source_release_ids))}},
+            {"_id": 0, "id": 1, "artwork_path": 1, "artwork_url": 1, "artwork_external_url": 1},
+        ).to_list(len(set(source_release_ids)))
+        source_releases_by_id = {release.get("id"): release for release in source_releases}
     if artist_ids:
         artist_docs = await db.artist_profiles.find(
             {"id": {"$in": list(dict.fromkeys(artist_ids))}},
@@ -43922,7 +43961,8 @@ async def public_store_releases(q: Optional[str] = Query(None), limit: int = Que
                 tracks_by_release[release_key].append(track)
     items = []
     for item in releases:
-        serialized = serialize_store_release(item)
+        source_release = source_releases_by_id.get(item.get("release_id") or item.get("id"))
+        serialized = serialize_store_release(merge_store_release_source_metadata(item, source_release))
         artist = artists.get(item.get("artist_id"))
         if artist:
             serialized["artist"] = {
@@ -43966,8 +44006,9 @@ async def public_store_release_detail(store_release_id: str):
         serialize_store_track(merge_store_track_credit_metadata(track, source_release))
         for track in tracks
     ]
+    enriched_store_release = merge_store_release_source_metadata(store_release, source_release)
     return serialize_store_release({
-        **store_release,
+        **enriched_store_release,
         "tracks": serialized_tracks,
         "artist": ({
             **serialize_artist_profile(artist),
@@ -46454,6 +46495,9 @@ async def sync_live_catalog_distribution_statuses(decoded_csv: str, actor_user: 
             "distributed_at": 1,
             "release_link": 1,
             "smart_link_url": 1,
+            "artwork_path": 1,
+            "artwork_url": 1,
+            "artwork_external_url": 1,
         },
     ).to_list(10000)
     existing_index = build_live_catalog_existing_release_index(existing_releases)

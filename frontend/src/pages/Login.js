@@ -34,7 +34,7 @@ export default function Login() {
   const [pendingSignupAgeCheck] = useState(() => hasPendingSignupAgeCheck());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const { login, logout } = useAuth();
+  const { user: currentUser, login, logout } = useAuth();
   const navigate = useNavigate();
   const isAdminHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().startsWith('admin.');
 
@@ -132,6 +132,28 @@ export default function Login() {
             <p className="text-gray-400 mb-8">
               {isAdminHost ? 'Sign in with an admin account to access the boardroom.' : 'Sign in to your account to continue'}
             </p>
+
+            {currentUser && currentUser !== false && !isAdminHost && (
+              <div className="mb-6 rounded border border-[#0070f3]/30 bg-[#0070f3]/10 p-4" data-testid="already-signed-in-panel">
+                <p className="text-sm font-medium text-white">You are already signed in.</p>
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                  <Link to="/dashboard" className="flex-1">
+                    <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]" data-testid="login-dashboard-link">
+                      Open Dashboard
+                    </Button>
+                  </Link>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={logout}
+                    className="flex-1 border-white/10 bg-white/5 text-white hover:bg-white/10"
+                    data-testid="login-switch-account"
+                  >
+                    Switch Account
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-6">
               {error && (

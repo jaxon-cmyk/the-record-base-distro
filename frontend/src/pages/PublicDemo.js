@@ -147,6 +147,9 @@ export default function PublicDemo() {
             {user && user !== false ? (
               <>
                 <span className="max-w-[180px] truncate text-sm text-gray-300">{isCredentialDemo ? 'Demo account' : user.email}</span>
+                <Link to="/dashboard">
+                  <Button variant="ghost" className="text-gray-300 hover:text-white">Dashboard</Button>
+                </Link>
                 <Button variant="ghost" onClick={logout} className="text-gray-300 hover:text-white">Logout</Button>
               </>
             ) : (
@@ -163,12 +166,23 @@ export default function PublicDemo() {
         )}
         mobileFooter={(
           <div className="grid gap-3">
-            <Link to="/signup" state={{ plan: 'artist' }}>
-              <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">Start Free</Button>
-            </Link>
-            <Link to="/book-demo">
-              <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">Book Demo</Button>
-            </Link>
+            {user && user !== false ? (
+              <>
+                <Link to="/dashboard">
+                  <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">Dashboard</Button>
+                </Link>
+                <Button variant="outline" onClick={logout} className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">Logout</Button>
+              </>
+            ) : (
+              <>
+                <Link to="/signup" state={{ plan: 'artist' }}>
+                  <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">Start Free</Button>
+                </Link>
+                <Link to="/book-demo">
+                  <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">Book Demo</Button>
+                </Link>
+              </>
+            )}
           </div>
         )}
       />

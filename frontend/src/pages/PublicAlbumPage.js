@@ -38,6 +38,30 @@ function getTrackArtists(track, fallback) {
   return fallback || 'Unknown Artist';
 }
 
+function normalizeArtistName(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function getReleaseDisplayArtistName(release, tracks) {
+  const trackArtistNames = (tracks || [])
+    .map((track) => getTrackArtists(track, '').trim())
+    .filter(Boolean);
+  const uniqueTrackArtists = Array.from(new Set(trackArtistNames.map((name) => normalizeArtistName(name))))
+    .map((normalized) => trackArtistNames.find((name) => normalizeArtistName(name) === normalized))
+    .filter(Boolean);
+  if (uniqueTrackArtists.length === 1) return uniqueTrackArtists[0];
+  return release?.artist_name || 'Unknown Artist';
+}
+
+function releaseProfileMatchesArtist(release, artistName) {
+  const display = normalizeArtistName(artistName);
+  if (!display) return false;
+  return [release?.artist_name, release?.artist?.name]
+    .map(normalizeArtistName)
+    .filter(Boolean)
+    .includes(display);
+}
+
 function getTrackKey(release, track, index) {
   return `${release?.id || release?.release_id}:${track?.id || track?.track_number || index}`;
 }
@@ -183,8 +207,10 @@ export default function PublicAlbumPage() {
 
   const tracks = useMemo(() => (Array.isArray(release?.tracks) ? release.tracks : []), [release]);
   const currentTrack = useMemo(() => tracks.map((track, index) => ({ ...track, key: getTrackKey(release, track, index) })).find((track) => track.key === playingTrackKey), [playingTrackKey, release, tracks]);
-  const artistSlug = release?.artist_public_slug || release?.artist?.public_slug || release?.artist_id || release?.artist_name;
-  const artistImage = release?.artist?.profile_image_url || release?.artist?.image_url || release?.artwork_url || '';
+  const displayArtistName = useMemo(() => getReleaseDisplayArtistName(release, tracks), [release, tracks]);
+  const releaseProfileMatchesDisplay = releaseProfileMatchesArtist(release, displayArtistName);
+  const artistSlug = releaseProfileMatchesDisplay ? (release?.artist_public_slug || release?.artist?.public_slug || release?.artist_id || release?.artist_name) : '';
+  const artistImage = releaseProfileMatchesDisplay ? (release?.artist?.profile_image_url || release?.artist?.image_url || release?.artwork_url || '') : (release?.artwork_url || '');
   const releaseType = tracks.length > 1 ? 'Album' : 'Single';
 
   const toggleTrack = async (track, index) => {
@@ -235,7 +261,7 @@ export default function PublicAlbumPage() {
                       <span className="w-5 text-center text-sm text-gray-500">{index + 1}</span>
                       <span className="min-w-0">
                         <span className="block truncate text-sm text-white">{track.title || `Track ${index + 1}`}</span>
-                        <span className="block truncate text-xs text-gray-500">{getTrackArtists(track, release.artist_name)}</span>
+                        <span className="block truncate text-xs text-gray-500">{getTrackArtists(track, displayArtistName)}</span>
                       </span>
                     </button>
                   ))}
@@ -269,12 +295,12 @@ export default function PublicAlbumPage() {
                     <div className="mt-5 flex flex-wrap items-center gap-2 text-sm text-gray-100">
                       {artistSlug ? (
                         <Link to={`/artist/${encodeURIComponent(artistSlug)}`} className="font-semibold hover:underline">
-                          {release.artist_name || 'Unknown Artist'}
+                          {displayArtistName}
                         </Link>
                       ) : (
-                        <span className="font-semibold">{release.artist_name || 'Unknown Artist'}</span>
+                        <span className="font-semibold">{displayArtistName}</span>
                       )}
-                      {release.verified_by_trb && <VerifiedBadge />}
+                      {releaseProfileMatchesDisplay && release.verified_by_trb && <VerifiedBadge />}
                       <span>•</span>
                       <span>{releaseYear(release.release_date)}</span>
                       <span>•</span>
@@ -320,7 +346,7 @@ export default function PublicAlbumPage() {
                         </button>
                         <button type="button" onClick={() => setSelectedCreditsTrack(track)} className="min-w-0 text-left">
                           <span className="block truncate font-medium text-white">{track.title || `Track ${index + 1}`}</span>
-                          <span className="block truncate text-sm text-gray-400">{getTrackArtists(track, release.artist_name)}</span>
+                          <span className="block truncate text-sm text-gray-400">{getTrackArtists(track, displayArtistName)}</span>
                         </button>
                         <span className="text-right text-sm text-gray-400">{formatNumber(track.play_count)} streams</span>
                         <button type="button" onClick={() => setSelectedCreditsTrack(track)} className="ml-auto flex h-8 w-8 items-center justify-center rounded-full text-gray-400 hover:bg-white/10 hover:text-white" aria-label="View credits">
@@ -349,11 +375,13 @@ export default function PublicAlbumPage() {
                 </div>
               )}
               <h3 className="font-unbounded text-2xl">{currentTrack?.title || release.title}</h3>
-              <p className="mt-1 text-gray-400">{currentTrack ? getTrackArtists(currentTrack, release.artist_name) : release.artist_name}</p>
+              <p className="mt-1 text-gray-400">{currentTrack ? getTrackArtists(currentTrack, displayArtistName) : displayArtistName}</p>
               <div className="mt-6 rounded-lg bg-[#1f1f1f] p-4">
                 <h4 className="mb-3 font-semibold">About the artist</h4>
                 {artistImage && <img src={artistImage} alt="" className="mb-3 h-20 w-20 rounded-full object-cover" />}
-                <p className="text-sm leading-6 text-gray-300">{release.artist?.bio || `${release.artist_name || 'This artist'} on The Record Base.`}</p>
+                <p className="text-sm leading-6 text-gray-300">
+                  {releaseProfileMatchesDisplay && release.artist?.bio ? release.artist.bio : `${displayArtistName || 'This artist'} on The Record Base.`}
+                </p>
               </div>
               <div className="mt-4 rounded-lg bg-[#1f1f1f] p-4 text-sm text-gray-300">
                 <div className="flex justify-between gap-4"><span>Streams</span><span className="text-white">{formatNumber(release.play_count)}</span></div>
@@ -369,7 +397,7 @@ export default function PublicAlbumPage() {
                   {release.artwork_url ? <img src={release.artwork_url} alt="" className="h-14 w-14 rounded object-cover" /> : <div className="h-14 w-14 rounded bg-white/10" />}
                   <div className="min-w-0">
                     <p className="truncate font-medium">{currentTrack.title}</p>
-                    <p className="truncate text-sm text-gray-400">{getTrackArtists(currentTrack, release.artist_name)}</p>
+                    <p className="truncate text-sm text-gray-400">{getTrackArtists(currentTrack, displayArtistName)}</p>
                   </div>
                 </div>
                 <audio className="w-full" src={currentTrack.audio_url} controls autoPlay />

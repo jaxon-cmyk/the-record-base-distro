@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, Menu, Music, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { productSuites } from '../lib/productSuites';
+import { useAuth } from '../contexts/AuthContext';
 
 export function ProductSuiteMenu() {
   const [open, setOpen] = useState(false);
@@ -124,7 +125,84 @@ export function PublicSiteNav({
   trailing,
   mobileFooter,
 }) {
+  const { user, loading, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isSignedIn = Boolean(user && user !== false);
+
+  const defaultTrailing = loading && !isSignedIn ? null : (
+    <div className="hidden items-center gap-2 md:flex">
+      {isSignedIn ? (
+        <>
+          <Link to="/dashboard">
+            <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-dashboard">
+              Dashboard
+            </Button>
+          </Link>
+          <Button
+            variant="ghost"
+            className="text-gray-300 hover:text-white"
+            onClick={logout}
+            data-testid="nav-logout"
+          >
+            Logout
+          </Button>
+        </>
+      ) : (
+        <>
+          <Link to="/login">
+            <Button variant="ghost" className="text-gray-300 hover:text-white" data-testid="nav-login">
+              Login
+            </Button>
+          </Link>
+          <Link to="/signup" state={{ plan: 'artist' }}>
+            <Button className="bg-[#0070f3] text-white hover:bg-[#328bf6]" data-testid="nav-signup">
+              Start Free
+            </Button>
+          </Link>
+        </>
+      )}
+    </div>
+  );
+
+  const defaultMobileFooter = loading && !isSignedIn ? null : (
+    <div className="grid gap-3">
+      {isSignedIn ? (
+        <>
+          <Link to="/dashboard" onClick={() => setMobileOpen(false)}>
+            <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">
+              Dashboard
+            </Button>
+          </Link>
+          <Button
+            variant="outline"
+            className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10"
+            onClick={() => {
+              setMobileOpen(false);
+              logout();
+            }}
+          >
+            Logout
+          </Button>
+        </>
+      ) : (
+        <>
+          <Link to="/login" onClick={() => setMobileOpen(false)}>
+            <Button variant="outline" className="w-full border-white/10 bg-white/5 text-white hover:bg-white/10">
+              Login
+            </Button>
+          </Link>
+          <Link to="/signup" state={{ plan: 'artist' }} onClick={() => setMobileOpen(false)}>
+            <Button className="w-full bg-[#0070f3] text-white hover:bg-[#328bf6]">
+              Start Free
+            </Button>
+          </Link>
+        </>
+      )}
+    </div>
+  );
+
+  const renderedTrailing = trailing === undefined ? defaultTrailing : trailing;
+  const renderedMobileFooter = mobileFooter === undefined ? defaultMobileFooter : mobileFooter;
 
   useEffect(() => {
     if (!mobileOpen) return undefined;
@@ -165,7 +243,7 @@ export function PublicSiteNav({
                 </Link>
               ))}
             </div>
-            {trailing}
+            {renderedTrailing}
             <Button
               type="button"
               variant="ghost"
@@ -217,9 +295,9 @@ export function PublicSiteNav({
               ))}
             </div>
 
-            {mobileFooter && (
+            {renderedMobileFooter && (
               <div className="mt-5 rounded-[28px] border border-white/10 bg-white/[0.03] p-4">
-                {mobileFooter}
+                {renderedMobileFooter}
               </div>
             )}
           </div>

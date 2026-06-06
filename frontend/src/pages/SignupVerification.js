@@ -163,6 +163,12 @@ export default function SignupVerification() {
             </div>
           )}
 
+          {!missingAttempt && !inReview && !declined && (
+            <div className="mt-4 rounded-md border border-[#66a8ff]/30 bg-[#0070f3]/10 p-3 text-sm leading-6 text-blue-100">
+              If you are a teenager, or a younger person helping a parent or guardian confirm eligibility, please talk with a parent or legal guardian before participating in the age check. A parent or legal guardian may complete the check with you or for you where appropriate. Users under 13 may not create an account.
+            </div>
+          )}
+
           <div className="mt-6 rounded-md border border-white/10 bg-black/30 px-4 py-3">
             <p className="text-xs uppercase tracking-wide text-gray-500">Status</p>
             <p className="mt-1 text-sm font-medium capitalize text-white">{String(status || 'pending').replace(/_/g, ' ')}</p>

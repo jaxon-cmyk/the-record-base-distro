@@ -78,34 +78,6 @@ export default function Home() {
           { to: '/pricing', label: 'Pricing', testId: 'nav-pricing' },
           { to: '/news', label: 'News', testId: 'nav-news' },
         ]}
-        trailing={(
-          <div className="hidden items-center gap-2 md:flex">
-            <Link to="/login">
-              <Button variant="ghost" className="text-muted-foreground hover:text-foreground" data-testid="nav-login">
-                Login
-              </Button>
-            </Link>
-            <Link to="/signup" state={{ plan: 'artist' }}>
-              <Button className="bg-primary text-primary-foreground hover:bg-electric-hover" data-testid="nav-signup">
-                Start Free
-              </Button>
-            </Link>
-          </div>
-        )}
-        mobileFooter={(
-          <div className="grid gap-3">
-            <Link to="/login">
-              <Button variant="outline" className="w-full border-border bg-secondary text-secondary-foreground hover:bg-muted">
-                Login
-              </Button>
-            </Link>
-            <Link to="/signup" state={{ plan: 'artist' }}>
-              <Button className="w-full bg-primary text-primary-foreground hover:bg-electric-hover">
-                Start Free
-              </Button>
-            </Link>
-          </div>
-        )}
       />
 
       <AnnouncementBanner />
