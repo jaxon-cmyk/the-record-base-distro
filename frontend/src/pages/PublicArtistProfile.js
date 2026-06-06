@@ -85,6 +85,7 @@ export default function PublicArtistProfilePage() {
   const releases = useMemo(() => (Array.isArray(artist?.releases) ? artist.releases : []), [artist]);
   const artistImage = artist?.profile_image_url || artist?.image_url || artist?.photo_url || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
   const heroImage = artist?.banner_image_url || artistImage || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
+  const artistBio = artist?.bio || artist?.biography || artist?.about || artist?.notes || artist?.headline || `${artist?.name || 'This artist'} on The Record Base.`;
   const popularTracks = useMemo(() => releases.flatMap((release) => (
     Array.isArray(release.tracks) ? release.tracks.map((track, index) => ({
       ...track,
@@ -396,7 +397,7 @@ export default function PublicArtistProfilePage() {
                         </div>
                       )}
                       <p className="text-sm leading-6 text-gray-300">
-                        {artist.notes || artist.headline || `${artist.name} on The Record Base.`}
+                        {artistBio}
                       </p>
                       <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
                         <div className="rounded bg-black/30 p-3">
@@ -446,23 +447,52 @@ export default function PublicArtistProfilePage() {
               </section>
             </main>
 
-            <aside className="hidden overflow-hidden rounded-lg bg-[#121212] p-5 xl:block">
-              <h2 className="mb-4 font-unbounded text-lg">{artist.featured_release?.title || releases[0]?.title || artist.name}</h2>
-              {(artist.featured_release?.artwork_url || releases[0]?.artwork_url) ? (
-                <img src={artist.featured_release?.artwork_url || releases[0]?.artwork_url} alt="" className="mb-5 aspect-square w-full rounded-md object-cover" />
+            <aside className="hidden min-h-[calc(100vh-16px)] overflow-y-auto rounded-lg bg-[#121212] p-5 xl:block">
+              <h2 className="mb-4 font-unbounded text-lg">About the artist</h2>
+              {artistImage ? (
+                <img src={artistImage} alt={artist.name} className="mb-5 aspect-square w-full rounded-md object-cover" />
               ) : (
                 <div className="mb-5 flex aspect-square w-full items-center justify-center rounded-md bg-white/10">
                   <Music className="h-10 w-10 text-gray-500" />
                 </div>
               )}
-              <h3 className="font-unbounded text-2xl">{artist.featured_release?.title || releases[0]?.title || artist.name}</h3>
-              <p className="mt-1 text-gray-400">{artist.name}</p>
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="truncate font-unbounded text-2xl">{artist.name}</h3>
+                {artist.verified && <VerifiedBadge />}
+              </div>
+              <p className="mt-4 text-sm leading-6 text-gray-300">{artistBio}</p>
+              {artist.hometown && (
+                <p className="mt-4 inline-flex items-center gap-2 text-sm text-gray-400">
+                  <MapPin className="h-4 w-4 text-[#1ed760]" />
+                  {artist.hometown}
+                </p>
+              )}
               <div className="mt-6 rounded-lg bg-[#1f1f1f] p-4">
                 <h4 className="mb-3 font-semibold">Artist stats</h4>
                 <div className="space-y-3 text-sm text-gray-300">
                   <div className="flex justify-between gap-4"><span>Monthly listeners</span><span className="text-white">{formatNumber(artist.monthly_listener_count)}</span></div>
                   <div className="flex justify-between gap-4"><span>Streams</span><span className="text-white">{formatNumber(artist.store_stream_count)}</span></div>
                   <div className="flex justify-between gap-4"><span>Fans listed</span><span className="text-white">{formatNumber(artist.signup_count)}</span></div>
+                </div>
+              </div>
+              <div className="mt-4 rounded-lg bg-[#1f1f1f] p-4">
+                <h4 className="mb-3 font-semibold">Links</h4>
+                <div className="flex flex-wrap gap-2">
+                  {socialLinks.map(([label, href, Icon]) => (
+                    <a key={label} href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10">
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </a>
+                  ))}
+                  {artist.press_kit_url && (
+                    <a href={artist.press_kit_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Press Kit
+                    </a>
+                  )}
+                  {!socialLinks.length && !artist.press_kit_url && (
+                    <p className="text-sm text-gray-500">No public links yet.</p>
+                  )}
                 </div>
               </div>
             </aside>
