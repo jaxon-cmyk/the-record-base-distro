@@ -52,11 +52,44 @@ function getArtistRef(group) {
   return group.artistRef || encodeURIComponent(group.name || group.key || 'unknown-artist');
 }
 
+function getReleaseArtistRef(release) {
+  return release?.artist_public_slug || release?.artist?.public_slug || release?.artist_id || release?.artist_name || '';
+}
+
+function releaseHasArtistBadge(release) {
+  return Boolean(release?.verified_by_trb || release?.artist?.verified);
+}
+
 function getTrackArtists(track, fallback) {
   if (Array.isArray(track?.artists) && track.artists.length) {
     return track.artists.join(', ');
   }
   return fallback || 'Unknown Artist';
+}
+
+function ArtistProfileLabel({ release, track, className = '', linked = true }) {
+  const artistName = getTrackArtists(track, release?.artist_name);
+  const artistRef = getReleaseArtistRef(release);
+  const content = (
+    <>
+      <span className="truncate">{artistName}</span>
+      {releaseHasArtistBadge(release) && <VerifiedBadge />}
+    </>
+  );
+
+  if (linked && artistRef) {
+    return (
+      <Link to={`/artist/${encodeURIComponent(artistRef)}`} className={`inline-flex min-w-0 items-center gap-1 hover:text-[#9db8ff] ${className}`}>
+        {content}
+      </Link>
+    );
+  }
+
+  return (
+    <span className={`inline-flex min-w-0 items-center gap-1 ${className}`}>
+      {content}
+    </span>
+  );
 }
 
 function StoreReleaseDialog({ release, playingTrackKey, onToggleTrack, onClose }) {
@@ -114,7 +147,7 @@ function StoreReleaseDialog({ release, playingTrackKey, onToggleTrack, onClose }
                         </button>
                         <div className="min-w-0">
                           <p className="truncate font-medium text-white">{index + 1}. {track.title || 'Untitled song'}</p>
-                          <p className="mt-1 truncate text-xs text-white/45">{getTrackArtists(track, release.artist_name)}</p>
+                          <ArtistProfileLabel release={release} track={track} className="mt-1 max-w-full text-xs text-white/45" />
                         </div>
                         <Badge className="w-fit border-white/10 bg-white/[0.04] text-white/60">
                           {track.explicit ? 'Explicit' : 'Clean'}
@@ -164,7 +197,7 @@ function TrackRow({ release, track, index, playingTrackKey, onToggleTrack }) {
       </span>
       <span className="min-w-0">
         <span className="block truncate text-sm font-medium text-white">{track.title || `Song ${index + 1}`}</span>
-        <span className="block truncate text-xs text-white/40">{getTrackArtists(track, release.artist_name)}</span>
+        <ArtistProfileLabel release={release} track={track} linked={false} className="max-w-full text-xs text-white/40" />
       </span>
       <span className="text-xs text-white/30">#{track.track_number || index + 1}</span>
     </button>
@@ -182,7 +215,7 @@ function ReleaseCard({ release, playingTrackKey, onOpen, onToggleTrack }) {
             <p className="truncate font-semibold text-white">{release.title || 'Untitled release'}</p>
             {release.verified_by_trb && <VerifiedBadge />}
           </div>
-          <p className="mt-1 truncate text-sm text-white/50">{release.artist_name || 'Unknown Artist'}</p>
+          <ArtistProfileLabel release={release} linked={false} className="mt-1 max-w-full text-sm text-white/50" />
         </div>
       </button>
       <div className="border-t border-white/5 px-2 pb-2">
@@ -506,7 +539,7 @@ export default function PublicStore() {
               <div className="mt-4 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate font-unbounded text-xl font-semibold">{featuredReleases[0].title}</p>
-                  <p className="mt-1 truncate text-white/55">{featuredReleases[0].artist_name}</p>
+                  <ArtistProfileLabel release={featuredReleases[0]} className="mt-1 max-w-full text-white/55" />
                 </div>
                 <button
                   type="button"
@@ -553,7 +586,7 @@ export default function PublicStore() {
               <ReleaseArtwork release={nowPlaying.release} className="h-12 w-12 shrink-0 rounded-md" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{nowPlaying.track.title || 'Untitled song'}</p>
-                <p className="truncate text-xs text-white/45">{getTrackArtists(nowPlaying.track, nowPlaying.release.artist_name)}</p>
+                <ArtistProfileLabel release={nowPlaying.release} track={nowPlaying.track} className="max-w-full text-xs text-white/45" />
               </div>
             </div>
             <audio key={nowPlaying.key} className="w-full" src={nowPlaying.track.audio_url} controls autoPlay />

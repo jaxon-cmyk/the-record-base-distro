@@ -4,12 +4,11 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { publicAPI } from '../lib/api';
 import { normalizeExternalUrl } from '../lib/utils';
-import TrackList from '../components/TrackList';
 import SocialPostCard from '../components/SocialPostCard';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { useDocumentMeta } from '../components/useDocumentMeta';
 import {
-  ExternalLink, Globe, Loader2, Mail, MapPin, Music, Pause, Play, Radio, Send, Sparkles,
+  Clock, ExternalLink, Globe, Heart, Loader2, Mail, MapPin, MoreHorizontal, Music, Pause, Play, Radio, Search, Send, Sparkles, UserPlus,
 } from 'lucide-react';
 import { createBreadcrumbSchema, createProfileSchema } from '../lib/seo';
 
@@ -25,6 +24,28 @@ function getArtistProfileListenerId() {
   } catch {
     return `listener-${Date.now()}`;
   }
+}
+
+function formatNumber(value) {
+  return Number(value || 0).toLocaleString();
+}
+
+function getTrackKey(release, track, index) {
+  return `${release?.id || release?.release_id || 'release'}:${track?.id || track?.track_number || index}`;
+}
+
+function getReleaseYear(releaseDate) {
+  if (!releaseDate) return 'TBA';
+  return String(releaseDate).slice(0, 4);
+}
+
+function ArtistBadgeName({ artist, className = '' }) {
+  return (
+    <span className={`inline-flex min-w-0 items-center gap-1 ${className}`}>
+      <span className="truncate">{artist?.name || 'Unknown Artist'}</span>
+      {artist?.verified && <VerifiedBadge />}
+    </span>
+  );
 }
 
 export default function PublicArtistProfilePage() {
@@ -61,12 +82,40 @@ export default function PublicArtistProfilePage() {
     ['YouTube', normalizeExternalUrl('youtube', artist?.youtube), ExternalLink],
   ].filter(([, value]) => value)), [artist]);
 
+  const releases = useMemo(() => (Array.isArray(artist?.releases) ? artist.releases : []), [artist]);
+  const artistImage = artist?.profile_image_url || artist?.image_url || artist?.photo_url || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
+  const heroImage = artist?.banner_image_url || artistImage || artist?.featured_release?.artwork_url || releases[0]?.artwork_url || '';
+  const popularTracks = useMemo(() => releases.flatMap((release) => (
+    Array.isArray(release.tracks) ? release.tracks.map((track, index) => ({
+      ...track,
+      release,
+      index,
+      key: getTrackKey(release, track, index),
+      artwork_url: release.artwork_url,
+      release_title: release.title,
+      sort_count: Number(track.play_count || 0),
+    })) : []
+  ))
+    .filter((track) => track.title)
+    .sort((a, b) => b.sort_count - a.sort_count)
+    .slice(0, 8), [releases]);
+
+  const currentTrack = useMemo(() => popularTracks.find((track) => track.key === playingTrackKey)
+    || releases.flatMap((release) => (release.tracks || []).map((track, index) => ({
+      ...track,
+      release,
+      index,
+      key: getTrackKey(release, track, index),
+      artwork_url: release.artwork_url,
+      release_title: release.title,
+    }))).find((track) => track.key === playingTrackKey), [playingTrackKey, popularTracks, releases]);
+
   useDocumentMeta({
     title: artist?.name ? `${artist.name} | Artist Profile | The Record Base` : 'Artist Profile | The Record Base',
     description: artist?.headline || artist?.notes || 'Independent artist profile powered by The Record Base.',
     canonicalPath: artist?.public_slug ? `/artist/${artist.public_slug}` : `/artist/${artistRef}`,
     noindex: !loading && !artist,
-    image: artist?.featured_release?.artwork_url || undefined,
+    image: heroImage || undefined,
     structuredData: artist ? [
       createBreadcrumbSchema([
         { name: 'Home', path: '/' },
@@ -76,7 +125,7 @@ export default function PublicArtistProfilePage() {
         name: artist.name,
         description: artist.headline || artist.notes,
         path: `/artist/${artist.public_slug || artistRef}`,
-        image: artist.featured_release?.artwork_url || undefined,
+        image: heroImage || undefined,
         sameAs: socialLinks.map(([, href]) => href),
       }),
     ] : undefined,
@@ -127,268 +176,321 @@ export default function PublicArtistProfilePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-white">
-      <section className="relative overflow-hidden border-b border-white/10 bg-[radial-gradient(circle_at_top_left,_rgba(0,112,243,0.24),_transparent_34%),linear-gradient(180deg,_#0f172a_0%,_#0a0a0a_48%,_#050505_100%)]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
-          {loading ? (
-            <div className="flex items-center justify-center py-24">
-              <Loader2 className="w-8 h-8 animate-spin text-[#66a8ff]" />
-            </div>
-          ) : !artist ? (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-red-300">
-              Artist profile not found.
-            </div>
-          ) : (
-            <>
-              <Link to="/" className="inline-flex items-center gap-2 mb-8">
-                <div className="w-8 h-8 rounded bg-[#0070f3] flex items-center justify-center">
-                  <Music className="w-5 h-5 text-white" />
-                </div>
-                <span className="font-unbounded text-white">The Record Base</span>
-              </Link>
-
-              <div className="grid lg:grid-cols-[1.08fr_0.92fr] gap-10 items-start">
-                <div>
-                  <p className="text-sm uppercase tracking-[0.24em] text-[#66a8ff] mb-4">Artist Profile</p>
-                  <div className="mb-4 flex flex-wrap items-center gap-3">
-                    <h1 className="font-unbounded text-4xl sm:text-5xl">{artist.name}</h1>
-                    {artist.verified && <VerifiedBadge className="mt-1" />}
-                    {artist.claimed_artist && (
-                      <span className="mt-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-200">
-                        Claimed Artist
-                      </span>
+    <div className="min-h-screen bg-black text-white">
+      {loading ? (
+        <div className="flex min-h-screen items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-[#1ed760]" />
+        </div>
+      ) : !artist ? (
+        <div className="mx-auto flex min-h-screen max-w-xl items-center justify-center px-5">
+          <div className="w-full rounded-lg border border-red-500/30 bg-red-500/10 p-6 text-red-200">
+            Artist profile not found.
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="grid min-h-screen gap-2 p-2 pb-28 lg:grid-cols-[290px_minmax(0,1fr)_320px]">
+            <aside className="hidden overflow-hidden rounded-lg bg-[#121212] lg:block">
+              <div className="flex items-center justify-between border-b border-white/5 px-5 py-5">
+                <Link to="/store" className="flex items-center gap-3 font-unbounded text-lg">
+                  <Music className="h-6 w-6" />
+                  TRB Store
+                </Link>
+                <Button size="icon" variant="ghost" className="rounded-full text-gray-300 hover:bg-white/10">
+                  <Search className="h-5 w-5" />
+                </Button>
+              </div>
+              <div className="space-y-2 p-3">
+                <div className="px-3 py-2 text-sm font-semibold text-gray-300">Artist Library</div>
+                {releases.slice(0, 9).map((release) => (
+                  <a
+                    key={release.id || release.title}
+                    href={`#release-${release.id || release.title}`}
+                    className="flex items-center gap-3 rounded-md px-3 py-2 hover:bg-white/10"
+                  >
+                    {release.artwork_url ? (
+                      <img src={release.artwork_url} alt="" className="h-12 w-12 rounded object-cover" />
+                    ) : (
+                      <div className="flex h-12 w-12 items-center justify-center rounded bg-white/10">
+                        <Music className="h-5 w-5 text-gray-500" />
+                      </div>
                     )}
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-white">{release.title}</p>
+                      <p className="truncate text-xs text-gray-400">{getReleaseYear(release.release_date)} • Release</p>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </aside>
+
+            <main className="min-w-0 overflow-hidden rounded-lg bg-[#121212]">
+              <div className="sticky top-0 z-20 flex items-center justify-between bg-black/80 px-4 py-3 backdrop-blur">
+                <Link to="/store" className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-semibold hover:bg-white/15">
+                  <Music className="h-4 w-4" />
+                  Store
+                </Link>
+                <div className="hidden min-w-0 max-w-md flex-1 items-center gap-3 rounded-full bg-[#242424] px-4 py-2 text-gray-400 sm:mx-6 sm:flex">
+                  <Search className="h-5 w-5 shrink-0" />
+                  <span className="truncate">Search releases, songs, and artists</span>
+                </div>
+                <Link to="/" className="rounded-full bg-white px-4 py-2 text-sm font-bold text-black hover:bg-gray-200">
+                  The Record Base
+                </Link>
+              </div>
+
+              <section className="relative min-h-[390px] overflow-hidden">
+                {heroImage ? (
+                  <img src={heroImage} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                ) : (
+                  <div className="absolute inset-0 bg-[linear-gradient(135deg,_#233142,_#111,_#172554)]" />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#121212] via-black/35 to-black/15" />
+                <div className="relative flex min-h-[390px] flex-col justify-end px-5 pb-8 sm:px-8">
+                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                    {artist.verified && <VerifiedBadge />}
+                    <span>{artist.claimed_artist ? 'Claimed artist' : 'Artist'}</span>
                   </div>
-                  <p className="text-xl text-gray-200 max-w-2xl mb-4">
-                    {artist.headline || artist.notes || 'Independent artist profile powered by The Record Base.'}
-                  </p>
-                  <div className="flex flex-wrap gap-4 text-sm text-gray-300 mb-6">
+                  <h1 className="max-w-full break-words font-unbounded text-5xl leading-none sm:text-7xl lg:text-8xl">
+                    {artist.name}
+                  </h1>
+                  <div className="mt-5 flex flex-wrap items-center gap-4 text-sm text-gray-100">
+                    <span>{formatNumber(artist.monthly_listener_count)} monthly listeners</span>
+                    <span>{formatNumber(artist.store_stream_count)} streams</span>
                     {artist.hometown && (
-                      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                        <MapPin className="w-4 h-4 text-[#66a8ff]" />
+                      <span className="inline-flex items-center gap-1.5">
+                        <MapPin className="h-4 w-4" />
                         {artist.hometown}
                       </span>
                     )}
-                    <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                      <Mail className="w-4 h-4 text-[#66a8ff]" />
-                      {artist.signup_count || 0} fans on the list
-                    </span>
-                  </div>
-                  {artist.notes && (
-                    <p className="text-base text-gray-300 max-w-2xl mb-6">{artist.notes}</p>
-                  )}
-                  <div className="flex flex-wrap gap-3 mb-8">
-                    {(artist.tags || []).map((tag) => (
-                      <span key={tag} className="px-3 py-1 rounded-full border border-white/10 bg-white/5 text-sm text-gray-200">{tag}</span>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap gap-3">
-                    {socialLinks.map(([label, href, Icon]) => (
-                      <a key={label} href={href} target="_blank" rel="noreferrer">
-                        <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">
-                          <Icon className="w-4 h-4 mr-2" />
-                          {label}
-                        </Button>
-                      </a>
-                    ))}
-                    {artist.press_kit_url && (
-                      <a href={artist.press_kit_url} target="_blank" rel="noreferrer">
-                        <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                          <Sparkles className="w-4 h-4 mr-2" />
-                          Press Kit
-                        </Button>
-                      </a>
-                    )}
                   </div>
                 </div>
+              </section>
 
-                <div className="space-y-5">
-                  <div className="rounded-3xl border border-white/10 bg-white/5 p-6">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                        <p className="text-xs text-gray-500 mb-2">Public Releases</p>
-                        <p className="font-unbounded text-3xl">{artist.releases?.length || 0}</p>
-                      </div>
-                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                        <p className="text-xs text-gray-500 mb-2">Profile Status</p>
-                        <p className="text-lg capitalize text-[#66a8ff]">{(artist.status || 'active').replace(/_/g, ' ')}</p>
-                      </div>
-                    </div>
-                    <div className="mt-4 grid grid-cols-2 gap-4">
-                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                        <p className="text-xs text-gray-500 mb-2">Claim Status</p>
-                        <p className="text-lg capitalize text-emerald-200">{artist.claimed_artist ? 'Claimed Artist' : 'Unclaimed'}</p>
-                      </div>
-                      <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-                        <p className="text-xs text-gray-500 mb-2">TRB Store Listeners</p>
-                        <p className="font-unbounded text-2xl">{Number(artist.monthly_listener_count || 0).toLocaleString()}</p>
-                      </div>
-                    </div>
-                    <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
-                      <p className="text-xs text-gray-500 mb-2">TRB Store Streams</p>
-                      <p className="font-unbounded text-2xl">{Number(artist.store_stream_count || 0).toLocaleString()}</p>
-                    </div>
-                    <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4 text-sm text-gray-300">
-                      Share this page to route fans, managers, and press to one place with music, links, and contact capture.
-                    </div>
-                  </div>
-
-                  <div className="rounded-3xl border border-white/10 bg-surface p-6">
-                    <div className="flex items-center gap-3 mb-4">
-                      <div className="w-10 h-10 rounded-lg bg-[#0070f3]/15 flex items-center justify-center">
-                        <Mail className="w-5 h-5 text-[#66a8ff]" />
-                      </div>
-                      <div>
-                        <h2 className="font-unbounded text-lg text-white">Join The Mailing List</h2>
-                        <p className="text-sm text-gray-400">{artist.mailing_list_intro || 'Get new music, release dates, and artist updates first.'}</p>
-                      </div>
-                    </div>
-                    <form onSubmit={handleSignup} className="space-y-3">
-                      <Input value={signupName} onChange={(e) => setSignupName(e.target.value)} placeholder="First name (optional)" className="bg-surface-elevated border-white/10 text-white" />
-                      <Input value={signupEmail} onChange={(e) => setSignupEmail(e.target.value)} placeholder="Email address" className="bg-surface-elevated border-white/10 text-white" />
-                      {signupError && <p className="text-sm text-red-300">{signupError}</p>}
-                      {signupMessage && <p className="text-sm text-emerald-300">{signupMessage}</p>}
-                      <Button type="submit" disabled={signupLoading} className="w-full bg-[#0070f3] hover:bg-[#328bf6] text-white">
-                        {signupLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
-                        Stay Updated
-                      </Button>
-                    </form>
-                  </div>
+              <section className="bg-gradient-to-b from-white/10 to-[#121212] px-4 py-6 sm:px-8">
+                <div className="mb-8 flex items-center gap-5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstPlayable = popularTracks.find((track) => track.audio_url);
+                      if (firstPlayable) toggleTrack(firstPlayable.release, firstPlayable, firstPlayable.index);
+                    }}
+                    disabled={!popularTracks.some((track) => track.audio_url)}
+                    className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1ed760] text-black shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-white/40"
+                    aria-label="Play artist"
+                  >
+                    <Play className="ml-1 h-7 w-7 fill-current" />
+                  </button>
+                  <Button variant="outline" className="rounded-full border-white/30 bg-transparent text-white hover:bg-white/10">
+                    <UserPlus className="mr-2 h-4 w-4" />
+                    Follow
+                  </Button>
+                  <Button size="icon" variant="ghost" className="rounded-full text-gray-300 hover:bg-white/10">
+                    <MoreHorizontal className="h-6 w-6" />
+                  </Button>
                 </div>
-              </div>
-            </>
-          )}
-        </div>
-      </section>
 
-      {!loading && artist && (
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10">
-          {artist.featured_release && (
-            <div className="rounded-3xl border border-white/10 bg-surface p-6">
-              <div className="flex items-center gap-3 mb-5">
-                <Sparkles className="w-5 h-5 text-[#66a8ff]" />
-                <h2 className="font-unbounded text-2xl">Featured Release</h2>
-              </div>
-              <div className="grid md:grid-cols-[160px_minmax(0,1fr)] gap-5 items-center">
-                {artist.featured_release.artwork_url ? (
-                  <img src={artist.featured_release.artwork_url} alt={artist.featured_release.title} className="w-40 h-40 object-cover rounded-2xl" />
-                ) : (
-                  <div className="w-40 h-40 rounded-2xl bg-surface-elevated flex items-center justify-center">
-                    <Music className="w-10 h-10 text-gray-500" />
-                  </div>
-                )}
-                <div>
-                  <p className="text-sm uppercase tracking-[0.2em] text-gray-500 mb-2">Latest focus</p>
-                  <h3 className="font-unbounded text-2xl text-white mb-2">{artist.featured_release.title}</h3>
-                  <p className="text-gray-400 mb-4">{artist.featured_release.release_date || 'Release date TBA'}</p>
-                  {artist.featured_release.tracks?.length > 0 && (
-                    <div className="mb-4 max-w-xl">
-                      <TrackList tracks={artist.featured_release.tracks} title="Songs on this release" />
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-3">
-                    {artist.featured_release.smart_link_url && (
-                      <a href={artist.featured_release.smart_link_url} target="_blank" rel="noreferrer">
-                        <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">Open Smart Link</Button>
-                      </a>
-                    )}
-                    {artist.featured_release.pre_save_url && (
-                      <a href={artist.featured_release.pre_save_url} target="_blank" rel="noreferrer">
-                        <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Pre-Save</Button>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {artist.social_posts?.length > 0 && (
-            <div>
-              <div className="flex items-center gap-3 mb-6">
-                <Radio className="w-5 h-5 text-[#66a8ff]" />
-                <h2 className="font-unbounded text-2xl">Updates</h2>
-              </div>
-              <div className="space-y-4">
-                {artist.social_posts.map((post) => (
-                  <SocialPostCard key={post.id} post={post} compact />
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center gap-3 mb-6">
-            <Radio className="w-5 h-5 text-[#66a8ff]" />
-            <h2 className="font-unbounded text-2xl">Releases</h2>
-          </div>
-          {artist.releases?.length ? (
-            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
-              {artist.releases.map((release) => (
-                <div key={release.id} className="rounded-2xl border border-white/10 bg-surface p-5">
-                  {release.artwork_url ? (
-                    <img src={release.artwork_url} alt={release.title} className="w-full aspect-square object-cover rounded-xl mb-4" />
-                  ) : (
-                    <div className="w-full aspect-square rounded-xl bg-surface-elevated flex items-center justify-center mb-4">
-                      <Music className="w-10 h-10 text-gray-500" />
-                    </div>
-                  )}
-                  <h3 className="font-semibold text-white text-lg mb-1">{release.title}</h3>
-                  <p className="text-sm text-gray-400 mb-1">{release.release_date || 'Release date TBA'}</p>
-                  {release.label_name && <p className="text-xs text-gray-500 mb-4">Released via {release.label_name}</p>}
-                  {release.tracks?.length > 0 && (
-                    <div className="mb-4 space-y-2">
-                      <p className="text-xs uppercase tracking-[0.2em] text-gray-500">Songs</p>
-                      {release.tracks.map((track, index) => {
-                        const key = `${release.id}:${track.id || track.track_number || index}`;
-                        const isPlaying = playingTrackKey === key;
-                        return (
-                          <div key={key} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                            <div className="flex items-center gap-3">
+                <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_300px]">
+                  <div className="min-w-0 space-y-10">
+                    <section>
+                      <h2 className="mb-4 font-unbounded text-2xl">Popular</h2>
+                      {popularTracks.length ? (
+                        <div className="space-y-1">
+                          {popularTracks.map((track, index) => {
+                            const isPlaying = playingTrackKey === track.key;
+                            return (
                               <button
+                                key={track.key}
                                 type="button"
-                                onClick={() => toggleTrack(release, track, index)}
+                                onClick={() => toggleTrack(track.release, track, track.index)}
                                 disabled={!track.audio_url}
-                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:bg-white/10 disabled:text-white/30"
+                                className="grid w-full grid-cols-[28px_44px_minmax(0,1fr)_86px_34px] items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-white/10 disabled:cursor-default disabled:opacity-70 sm:grid-cols-[34px_48px_minmax(0,1fr)_120px_40px]"
                               >
-                                {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                                <span className="text-center text-sm text-gray-400">{isPlaying ? <Pause className="mx-auto h-4 w-4 fill-current text-[#1ed760]" /> : index + 1}</span>
+                                {track.artwork_url ? (
+                                  <img src={track.artwork_url} alt="" className="h-11 w-11 rounded object-cover" />
+                                ) : (
+                                  <div className="flex h-11 w-11 items-center justify-center rounded bg-white/10">
+                                    <Music className="h-4 w-4 text-gray-500" />
+                                  </div>
+                                )}
+                                <span className="min-w-0">
+                                  <span className="block truncate font-medium text-white">{track.title}</span>
+                                  <ArtistBadgeName artist={artist} className="text-sm text-gray-400" />
+                                </span>
+                                <span className="hidden text-right text-sm text-gray-400 sm:block">{formatNumber(track.play_count)} streams</span>
+                                <span className="flex justify-end text-gray-400">
+                                  {track.audio_url ? <Play className="h-4 w-4 fill-current" /> : <Clock className="h-4 w-4" />}
+                                </span>
                               </button>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-medium text-white">{track.title || `Track ${track.track_number || index + 1}`}</p>
-                                <p className="text-xs text-gray-500">
-                                  {track.audio_url ? 'Playable on TRB Store' : 'Audio unavailable'}
-                                  {track.play_count ? ` | ${Number(track.play_count).toLocaleString()} streams` : ''}
-                                </p>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-white/10 p-8 text-center text-gray-400">
+                          No playable songs are public yet.
+                        </div>
+                      )}
+                    </section>
+
+                    <section>
+                      <h2 className="mb-4 font-unbounded text-2xl">Discography</h2>
+                      {releases.length ? (
+                        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                          {releases.map((release) => (
+                            <div id={`release-${release.id || release.title}`} key={release.id || release.title} className="rounded-md bg-[#181818] p-4 hover:bg-[#282828]">
+                              {release.artwork_url ? (
+                                <img src={release.artwork_url} alt={release.title} className="mb-4 aspect-square w-full rounded object-cover shadow-lg" />
+                              ) : (
+                                <div className="mb-4 flex aspect-square w-full items-center justify-center rounded bg-white/10">
+                                  <Music className="h-10 w-10 text-gray-500" />
+                                </div>
+                              )}
+                              <h3 className="truncate font-semibold text-white">{release.title}</h3>
+                              <p className="mt-1 truncate text-sm text-gray-400">{getReleaseYear(release.release_date)} • {release.tracks?.length || 0} songs</p>
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                {release.smart_link_url && (
+                                  <a href={release.smart_link_url} target="_blank" rel="noreferrer" className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black hover:bg-gray-200">
+                                    Smart Link
+                                  </a>
+                                )}
+                                {release.pre_save_url && (
+                                  <a href={release.pre_save_url} target="_blank" rel="noreferrer" className="rounded-full border border-white/20 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/10">
+                                    Pre-Save
+                                  </a>
+                                )}
                               </div>
                             </div>
-                            {isPlaying && track.audio_url && (
-                              <audio className="mt-3 w-full" src={track.audio_url} controls autoPlay />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-3">
-                    {release.smart_link_url && (
-                      <a href={release.smart_link_url} target="_blank" rel="noreferrer">
-                        <Button className="bg-[#0070f3] hover:bg-[#328bf6] text-white">Open Smart Link</Button>
-                      </a>
-                    )}
-                    {release.pre_save_url && (
-                      <a href={release.pre_save_url} target="_blank" rel="noreferrer">
-                        <Button variant="outline" className="border-white/10 text-white hover:bg-white/5">Pre-Save</Button>
-                      </a>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-white/10 p-8 text-center text-gray-400">
+                          This artist does not have public releases yet.
+                        </div>
+                      )}
+                    </section>
+
+                    {artist.social_posts?.length > 0 && (
+                      <section>
+                        <div className="mb-4 flex items-center gap-3">
+                          <Radio className="h-5 w-5 text-[#1ed760]" />
+                          <h2 className="font-unbounded text-2xl">Updates</h2>
+                        </div>
+                        <div className="space-y-4">
+                          {artist.social_posts.map((post) => (
+                            <SocialPostCard key={post.id} post={post} compact />
+                          ))}
+                        </div>
+                      </section>
                     )}
                   </div>
+
+                  <aside className="space-y-4">
+                    <div className="rounded-lg bg-[#181818] p-5">
+                      <h2 className="mb-4 font-unbounded text-xl">About the artist</h2>
+                      {artistImage ? (
+                        <img src={artistImage} alt={artist.name} className="mb-4 aspect-square w-28 rounded-full object-cover" />
+                      ) : (
+                        <div className="mb-4 flex h-28 w-28 items-center justify-center rounded-full bg-white/10">
+                          <Music className="h-8 w-8 text-gray-500" />
+                        </div>
+                      )}
+                      <p className="text-sm leading-6 text-gray-300">
+                        {artist.notes || artist.headline || `${artist.name} on The Record Base.`}
+                      </p>
+                      <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
+                        <div className="rounded bg-black/30 p-3">
+                          <p className="text-gray-500">Listeners</p>
+                          <p className="font-semibold">{formatNumber(artist.monthly_listener_count)}</p>
+                        </div>
+                        <div className="rounded bg-black/30 p-3">
+                          <p className="text-gray-500">Releases</p>
+                          <p className="font-semibold">{formatNumber(releases.length)}</p>
+                        </div>
+                      </div>
+                      <div className="mt-5 flex flex-wrap gap-2">
+                        {socialLinks.map(([label, href, Icon]) => (
+                          <a key={label} href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10">
+                            <Icon className="h-3.5 w-3.5" />
+                            {label}
+                          </a>
+                        ))}
+                        {artist.press_kit_url && (
+                          <a href={artist.press_kit_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            Press Kit
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-[#181818] p-5">
+                      <div className="mb-4 flex items-center gap-3">
+                        <Mail className="h-5 w-5 text-[#1ed760]" />
+                        <h2 className="font-unbounded text-lg">Stay updated</h2>
+                      </div>
+                      <p className="mb-4 text-sm text-gray-400">{artist.mailing_list_intro || 'Get new releases and artist updates.'}</p>
+                      <form onSubmit={handleSignup} className="space-y-3">
+                        <Input value={signupName} onChange={(e) => setSignupName(e.target.value)} placeholder="First name" className="border-white/10 bg-[#242424] text-white" />
+                        <Input value={signupEmail} onChange={(e) => setSignupEmail(e.target.value)} placeholder="Email address" className="border-white/10 bg-[#242424] text-white" />
+                        {signupError && <p className="text-sm text-red-300">{signupError}</p>}
+                        {signupMessage && <p className="text-sm text-emerald-300">{signupMessage}</p>}
+                        <Button type="submit" disabled={signupLoading} className="w-full rounded-full bg-[#1ed760] font-bold text-black hover:bg-[#3be477]">
+                          {signupLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+                          Join list
+                        </Button>
+                      </form>
+                    </div>
+                  </aside>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-white/10 bg-surface p-8 text-center text-gray-400">
-              This artist does not have public releases yet.
+              </section>
+            </main>
+
+            <aside className="hidden overflow-hidden rounded-lg bg-[#121212] p-5 xl:block">
+              <h2 className="mb-4 font-unbounded text-lg">{artist.featured_release?.title || releases[0]?.title || artist.name}</h2>
+              {(artist.featured_release?.artwork_url || releases[0]?.artwork_url) ? (
+                <img src={artist.featured_release?.artwork_url || releases[0]?.artwork_url} alt="" className="mb-5 aspect-square w-full rounded-md object-cover" />
+              ) : (
+                <div className="mb-5 flex aspect-square w-full items-center justify-center rounded-md bg-white/10">
+                  <Music className="h-10 w-10 text-gray-500" />
+                </div>
+              )}
+              <h3 className="font-unbounded text-2xl">{artist.featured_release?.title || releases[0]?.title || artist.name}</h3>
+              <p className="mt-1 text-gray-400">{artist.name}</p>
+              <div className="mt-6 rounded-lg bg-[#1f1f1f] p-4">
+                <h4 className="mb-3 font-semibold">Artist stats</h4>
+                <div className="space-y-3 text-sm text-gray-300">
+                  <div className="flex justify-between gap-4"><span>Monthly listeners</span><span className="text-white">{formatNumber(artist.monthly_listener_count)}</span></div>
+                  <div className="flex justify-between gap-4"><span>Streams</span><span className="text-white">{formatNumber(artist.store_stream_count)}</span></div>
+                  <div className="flex justify-between gap-4"><span>Fans listed</span><span className="text-white">{formatNumber(artist.signup_count)}</span></div>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          {currentTrack?.audio_url && (
+            <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-black px-4 py-3">
+              <div className="mx-auto grid max-w-7xl items-center gap-4 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)_160px]">
+                <div className="flex min-w-0 items-center gap-3">
+                  {currentTrack.artwork_url ? (
+                    <img src={currentTrack.artwork_url} alt="" className="h-14 w-14 rounded object-cover" />
+                  ) : (
+                    <div className="flex h-14 w-14 items-center justify-center rounded bg-white/10">
+                      <Music className="h-5 w-5 text-gray-500" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{currentTrack.title}</p>
+                    <ArtistBadgeName artist={artist} className="text-sm text-gray-400" />
+                  </div>
+                  <Heart className="hidden h-4 w-4 text-gray-400 sm:block" />
+                </div>
+                <audio className="w-full" src={currentTrack.audio_url} controls autoPlay />
+                <div className="hidden justify-end text-sm text-gray-400 md:flex">{formatNumber(currentTrack.play_count)} streams</div>
+              </div>
             </div>
           )}
-        </section>
+        </>
       )}
     </div>
   );
